@@ -1,0 +1,127 @@
+[
+  {
+    "path": "core/Paths.ps1"
+  },
+  {
+    "path": "core/Defaults.ps1"
+  },
+  {
+    "path": "core/Common.ps1"
+  },
+  {
+    "path": "core/TerminalUI.ps1"
+  },
+  {
+    "path": "native/WinApi.cs",
+    "before": "$script:winApiSource = @'\n",
+    "after": "'@\n\n"
+  },
+  {
+    "path": "core/Native.ps1"
+  },
+  {
+    "path": "core/Display.ps1"
+  },
+  {
+    "path": "core/Health.ps1"
+  },
+  {
+    "path": "core/AndroidApps.ps1"
+  },
+  {
+    "path": "core/Integrations.ps1"
+  },
+  {
+    "path": "native/AudioApi.cs",
+    "before": "$script:dockAudioSource = @'\n",
+    "after": "'@\n"
+  },
+  {
+    "path": "core/AudioRouting.ps1"
+  },
+  {
+    "path": "core/StartupRecovery.ps1"
+  },
+  {
+    "path": "core/Profiles.ps1"
+  },
+  {
+    "path": "core/ToolDiscovery.ps1"
+  },
+  {
+    "path": "core/Tools.ps1"
+  },
+  {
+    "path": "core/Connection.ps1"
+  },
+  {
+    "path": "core/Device.ps1"
+  },
+  {
+    "path": "core/Settings.ps1"
+  },
+  {
+    "path": "core/Menu.ps1"
+  },
+  {
+    "path": "core/Scrcpy.ps1"
+  },
+  {
+    "path": "modes/RemoteMonitor.ps1",
+    "before": "# =====================================================================\n#  4b. Zero-Display-Change Modes: Remote Monitor, Input, Camera, Audio, USB Tether\n# =====================================================================\nif ($selectedMode -eq \"Remote Monitor\") {\n",
+    "after": "}\n\n"
+  },
+  {
+    "path": "modes/Input.ps1",
+    "before": "if ($selectedMode -eq \"Input Mode\") {\n",
+    "after": "}\n\n"
+  },
+  {
+    "path": "modes/Camera.ps1",
+    "before": "if ($selectedMode -eq \"Camera Mode\") {\n",
+    "after": "}\n\n"
+  },
+  {
+    "path": "modes/Audio.ps1",
+    "before": "if ($selectedMode -eq \"Remote Audio\") {\n",
+    "after": "}\n\n"
+  },
+  {
+    "path": "core/DisplaySession.ps1"
+  },
+  {
+    "path": "core/AppPicker.ps1"
+  },
+  {
+    "path": "core/Recovery.ps1"
+  },
+  {
+    "path": "modes/Reset.ps1",
+    "before": "# =====================================================================\n#  6. Execute Selected Display Mode\n# =====================================================================\nswitch ($selectedMode) {\n    \"Reset\" {\n",
+    "after": "    }\n\n"
+  },
+  {
+    "path": "modes/Mirror.ps1",
+    "before": "    \"Mirror Mode\" {\n",
+    "after": "    }\n\n"
+  },
+  {
+    "path": "modes/Dock.ps1",
+    "before": "    \"Dock Mode\" {\n",
+    "after": "    }\n\n"
+  },
+  {
+    "path": "modes/MultiMonitor.ps1",
+    "before": "    \"Multi Monitor\" {\n",
+    "after": "    }\n\n"
+  },
+  {
+    "path": "modes/Game.ps1",
+    "before": "    \"Game Mode\" {\n",
+    "after": "    }\n"
+  },
+  {
+    "path": "core/Finish.ps1",
+    "before": "}\n"
+  }
+]

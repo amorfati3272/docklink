@@ -1,0 +1,61 @@
+<resources>
+    <string name="app_name">DockLink</string>
+    <string name="nav_dock">Dock</string>
+    <string name="nav_stream">Stream</string>
+    <string name="nav_web_hub">Web Hub</string>
+    <string name="nav_shortcuts">Shortcuts</string>
+
+    <string name="hero_subtitle">Low-Latency ADB &amp; scrcpy Control Deck</string>
+    <string name="section_remote_modes">Remote Control Modes</string>
+    <string name="section_wireless_devices">Wireless ADB Devices</string>
+    <string name="section_hardware_pipeline">Hardware Low-Latency Pipeline</string>
+    <string name="section_adb_console">ADB Shell Console</string>
+    <string name="section_web_hub_server">Local Web Hub Server</string>
+    <string name="section_ecosystem_integrations">Ecosystem Integrations</string>
+
+    <string name="mode_virtual_display">Dock Mode</string>
+    <string name="mode_virtual_display_desc">Virtual display session via --new-display</string>
+    <string name="mode_mirror">Mirror Mode</string>
+    <string name="mode_mirror_desc">Direct zero-copy hardware screen mirror</string>
+    <string name="mode_mic">Audio Mode</string>
+    <string name="mode_mic_desc">Low-latency Opus/PCM audio stream</string>
+    <string name="mode_cam">Camera Mode</string>
+    <string name="mode_cam_desc">Front/back camera video feed</string>
+
+    <string name="action_scan_mdns">Scan Wi-Fi ADB</string>
+    <string name="action_stop_scan">Scanning...</string>
+    <string name="action_add_device">Add Device</string>
+    <string name="action_connect">Connect</string>
+    <string name="action_disconnect">Disconnect</string>
+    <string name="action_start_stream">Launch Stream</string>
+    <string name="action_stop_stream">Stop Stream</string>
+    <string name="action_start_hub">Start Web Hub</string>
+    <string name="action_stop_hub">Stop Web Hub</string>
+    <string name="action_rotate_token">Rotate PIN</string>
+    <string name="action_copy_url">Copy URL</string>
+    <string name="action_send_command">Run</string>
+    <string name="action_add_shortcut">Add Shortcut</string>
+
+    <string name="notification_channel_hub">DockLink Web Hub</string>
+    <string name="notification_hub_title">DockLink Web Hub Active</string>
+    <string name="notification_hub_text">Serving remote monitor &amp; input on port %1$d</string>
+
+    <string name="cd_app_logo">DockLink icon</string>
+    <string name="cd_hero_backdrop">DockLink hardware deck backdrop</string>
+    <string name="cd_scan_devices">Scan network for Wireless Debugging devices</string>
+    <string name="cd_add_device">Add target ADB device</string>
+    <string name="cd_delete_device">Remove saved device</string>
+    <string name="cd_copy_url">Copy Web Hub URL to clipboard</string>
+    <string name="cd_copy_token">Copy access PIN to clipboard</string>
+    <string name="cd_rotate_token">Generate new Web Hub access PIN</string>
+    <string name="cd_remote_back">Send Back key to target</string>
+    <string name="cd_remote_home">Send Home key to target</string>
+    <string name="cd_remote_recents">Send Recents key to target</string>
+    <string name="cd_remote_power">Toggle target screen power</string>
+    <string name="cd_remote_vol_up">Increase target volume</string>
+    <string name="cd_remote_vol_down">Decrease target volume</string>
+    <string name="cd_fullscreen_toggle">Toggle fullscreen viewport</string>
+    <string name="cd_keyboard_input">Open remote keyboard input</string>
+    <string name="cd_launch_shortcut">Launch shortcut</string>
+    <string name="cd_probe_host">Check host reachability</string>
+</resources>

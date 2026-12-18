@@ -1,0 +1,55 @@
+package com.example
+
+import android.app.Application
+import com.example.core.adb.AdbKeyManager
+import com.example.core.adb.AdbTcpClient
+import com.example.core.adb.MdnsDeviceDiscovery
+import com.example.core.integrations.EcosystemLauncher
+import com.example.core.network.NetworkInspector
+import com.example.core.scrcpy.ScrcpySessionClient
+import com.example.data.DockPreferences
+import com.example.data.DockRepository
+import com.example.data.local.DockDatabase
+
+/**
+ * Application container holding persistent hardware/network engine singletons so active
+ * ADB sessions, scrcpy decoders, and Web Hub servers survive Activity recreation.
+ */
+class DockLinkApplication : Application() {
+
+    lateinit var database: DockDatabase
+        private set
+    lateinit var repository: DockRepository
+        private set
+    lateinit var preferences: DockPreferences
+        private set
+    lateinit var adbKeyManager: AdbKeyManager
+        private set
+    lateinit var adbClient: AdbTcpClient
+        private set
+    lateinit var mdnsDiscovery: MdnsDeviceDiscovery
+        private set
+    lateinit var scrcpyClient: ScrcpySessionClient
+        private set
+    lateinit var networkInspector: NetworkInspector
+        private set
+    lateinit var ecosystemLauncher: EcosystemLauncher
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        database = DockDatabase.getInstance(this)
+        repository = DockRepository(
+            deviceDao = database.targetDeviceDao(),
+            shortcutDao = database.appShortcutDao(),
+            logDao = database.sessionLogDao()
+        )
+        preferences = DockPreferences(this)
+        adbKeyManager = AdbKeyManager(this)
+        adbClient = AdbTcpClient(adbKeyManager)
+        mdnsDiscovery = MdnsDeviceDiscovery(this)
+        scrcpyClient = ScrcpySessionClient(adbClient)
+        networkInspector = NetworkInspector(this)
+        ecosystemLauncher = EcosystemLauncher(this)
+    }
+}
