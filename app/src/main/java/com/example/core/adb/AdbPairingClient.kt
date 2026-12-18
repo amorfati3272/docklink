@@ -28,38 +28,81 @@ class AdbPairingClient(private val keyManager: AdbKeyManager) {
         host: String,
         pairingPort: Int,
         pairingCode: String,
-        timeoutMs: Int = 12_000
+        timeoutMs: Int = 20_000
     ): Result<String> = withContext(Dispatchers.IO) {
-        val cleanHost = host.trim()
-        val cleanCode = pairingCode.trim()
+        val (cleanHost, effectivePort) = normalizeEndpoint(host, pairingPort)
+        val cleanCode = pairingCode.filter(Char::isDigit)
         if (cleanHost.isBlank()) return@withContext Result.failure(IllegalArgumentException("Host IP is required"))
-        if (pairingPort !in 1..65535) return@withContext Result.failure(IllegalArgumentException("Invalid pairing port"))
-        if (cleanCode.length < 6) return@withContext Result.failure(IllegalArgumentException("Enter the 6-digit pairing code"))
+        if (effectivePort !in 1..65535) return@withContext Result.failure(IllegalArgumentException("Invalid pairing port"))
+        if (cleanCode.length != 6) return@withContext Result.failure(IllegalArgumentException("Enter the 6-digit pairing code"))
 
+        val scalarModes = listOf(
+            Spake25519.PasswordScalarMode.LEFT_SHIFT_3,
+            Spake25519.PasswordScalarMode.MOD_L_MULTIPLE_OF_8,
+            Spake25519.PasswordScalarMode.RAW_REDUCED
+        )
+
+        var lastError: Exception? = null
+        for (scalarMode in scalarModes) {
+            when (val attempt = attemptPair(cleanHost, effectivePort, cleanCode, timeoutMs, scalarMode)) {
+                is AttemptResult.Success -> return@withContext Result.success(attempt.peerGuid)
+                is AttemptResult.CryptoMismatch -> {
+                    lastError = attempt.error
+                    // Continue to next scalar mode in case target adbd uses an older/alternate BoringSSL build.
+                }
+                is AttemptResult.FatalFailure -> return@withContext Result.failure(attempt.error)
+            }
+        }
+        Result.failure(
+            lastError ?: IllegalStateException(
+                "Pairing code mismatch or rejected by target. Keep the pairing screen awake on the target (especially Wear OS watches), confirm you used the Pairing port (not Connect port), and verify both devices are on the same Wi-Fi without VPN."
+            )
+        )
+    }
+
+    private sealed class AttemptResult {
+        data class Success(val peerGuid: String) : AttemptResult()
+        data class CryptoMismatch(val error: Exception) : AttemptResult()
+        data class FatalFailure(val error: Exception) : AttemptResult()
+    }
+
+    private fun attemptPair(
+        cleanHost: String,
+        pairingPort: Int,
+        cleanCode: String,
+        timeoutMs: Int,
+        scalarMode: Spake25519.PasswordScalarMode
+    ): AttemptResult {
         var rawSocket: Socket? = null
         var sslSocket: SSLSocket? = null
-        try {
+        var stage = "TCP"
+        var sentPeerInfo = false
+        return try {
             val sslContext = keyManager.createTls13SslContext()
             rawSocket = Socket().apply {
                 tcpNoDelay = true
+                keepAlive = true
                 connect(InetSocketAddress(cleanHost, pairingPort), timeoutMs)
                 soTimeout = timeoutMs
             }
 
-            sslSocket = (sslContext.socketFactory.createSocket(rawSocket, cleanHost, pairingPort, true) as SSLSocket).apply {
+            stage = "TLS 1.3"
+            val sniHost = cleanHost.substringBefore('%')
+            sslSocket = (sslContext.socketFactory.createSocket(rawSocket, sniHost, pairingPort, true) as SSLSocket).apply {
                 enabledProtocols = arrayOf("TLSv1.3")
                 soTimeout = timeoutMs
                 startHandshake()
             }
 
+            stage = "TLS Key Export"
             val exportedKeyMaterial = Conscrypt.exportKeyingMaterial(
                 sslSocket,
                 EXPORT_KEY_LABEL,
                 null,
                 EXPORT_KEY_SIZE
-            ) ?: throw IllegalStateException("TLS keying material export failed")
+            ) ?: throw IllegalStateException("TLS keying material export returned null")
 
-            val codeBytes = cleanCode.toByteArray(Charsets.UTF_8)
+            val codeBytes = cleanCode.toByteArray(Charsets.US_ASCII)
             val password = ByteArray(codeBytes.size + exportedKeyMaterial.size)
             System.arraycopy(codeBytes, 0, password, 0, codeBytes.size)
             System.arraycopy(exportedKeyMaterial, 0, password, codeBytes.size, exportedKeyMaterial.size)
@@ -68,15 +111,20 @@ class AdbPairingClient(private val keyManager: AdbKeyManager) {
             val output = BufferedOutputStream(sslSocket.outputStream, 16384)
 
             // 1. SPAKE2 Message Exchange (Client = Alice, Server = Bob)
+            stage = "SPAKE2"
             val spake = Spake25519(
                 role = Spake25519.Role.ALICE,
-                myName = CLIENT_NAME.toByteArray(Charsets.UTF_8),
-                theirName = SERVER_NAME.toByteArray(Charsets.UTF_8)
+                myName = CLIENT_NAME.toByteArray(Charsets.US_ASCII),
+                theirName = SERVER_NAME.toByteArray(Charsets.US_ASCII),
+                passwordScalarMode = scalarMode
             )
             val ourSpakeMsg = spake.generateMessage(password)
             writePairingPacket(output, TYPE_SPAKE2_MSG, ourSpakeMsg)
 
             val peerSpakePacket = readPairingPacket(input)
+            if (peerSpakePacket.version != CURRENT_KEY_HEADER_VERSION) {
+                throw IllegalStateException("Unsupported pairing protocol version ${peerSpakePacket.version}")
+            }
             if (peerSpakePacket.type != TYPE_SPAKE2_MSG) {
                 throw IllegalStateException("Unexpected pairing packet type ${peerSpakePacket.type}")
             }
@@ -86,11 +134,12 @@ class AdbPairingClient(private val keyManager: AdbKeyManager) {
             val aesKey = hkdfSha256(
                 ikm = sharedSecret,
                 salt = ByteArray(0),
-                info = HKDF_INFO.toByteArray(Charsets.UTF_8),
+                info = HKDF_INFO.toByteArray(Charsets.US_ASCII),
                 length = 16
             )
 
             // 3. Exchange encrypted 8192-byte PeerInfo containing our ADB RSA public key
+            stage = "PeerInfo"
             val ourPeerInfo = ByteArray(PEER_INFO_SIZE)
             ourPeerInfo[0] = PEER_INFO_TYPE_ADB_RSA_PUB_KEY
             val pubKeyPayload = keyManager.getAdbPublicKeyPayload()
@@ -99,25 +148,67 @@ class AdbPairingClient(private val keyManager: AdbKeyManager) {
 
             val encryptedPeerInfo = aesGcmEncrypt(aesKey, sequenceNumber = 0L, plaintext = ourPeerInfo)
             writePairingPacket(output, TYPE_PEER_INFO, encryptedPeerInfo)
+            sentPeerInfo = true
 
             val theirPeerPacket = readPairingPacket(input)
+            if (theirPeerPacket.version != CURRENT_KEY_HEADER_VERSION) {
+                throw IllegalStateException("Unsupported PeerInfo version ${theirPeerPacket.version}")
+            }
             if (theirPeerPacket.type != TYPE_PEER_INFO) {
                 throw IllegalStateException("Expected PeerInfo packet, got type ${theirPeerPacket.type}")
             }
             val decryptedPeer = try {
                 aesGcmDecrypt(aesKey, sequenceNumber = 0L, ciphertext = theirPeerPacket.payload)
             } catch (_: Exception) {
-                throw IllegalStateException("Pairing code mismatch or rejected by target device")
+                return AttemptResult.CryptoMismatch(
+                    IllegalStateException(
+                        "Pairing code mismatch or rejected by target. Keep the pairing screen awake (Wear OS watches close the port quickly), verify the 6-digit code & Pairing port, and retry."
+                    )
+                )
             }
 
             val peerGuid = parsePeerInfoName(decryptedPeer)
-            Result.success(peerGuid.ifBlank { "$cleanHost:$pairingPort" })
+            AttemptResult.Success(peerGuid.ifBlank { "$cleanHost:$pairingPort" })
+        } catch (e: EOFException) {
+            if (sentPeerInfo) {
+                AttemptResult.CryptoMismatch(
+                    IllegalStateException(
+                        "Target closed connection after key exchange (code mismatch or expired pairing dialog). Keep the pairing screen open and retry."
+                    )
+                )
+            } else {
+                AttemptResult.FatalFailure(
+                    EOFException("[$stage] Connection closed by target — keep the Wireless Debugging pairing screen awake and check the Pairing port.")
+                )
+            }
         } catch (e: Exception) {
-            Result.failure(e)
+            val detail = e.message?.takeIf { it.isNotBlank() } ?: e::class.java.simpleName
+            AttemptResult.FatalFailure(IllegalStateException("[$stage] $detail", e))
         } finally {
             runCatching { sslSocket?.close() }
             runCatching { rawSocket?.close() }
         }
+    }
+
+    private fun normalizeEndpoint(host: String, fallbackPort: Int): Pair<String, Int> {
+        val trimmed = host.trim()
+        if (trimmed.startsWith("[")) {
+            val closeIdx = trimmed.indexOf(']')
+            if (closeIdx > 1) {
+                val ipv6 = trimmed.substring(1, closeIdx)
+                val portPart = trimmed.substring(closeIdx + 1).removePrefix(":").toIntOrNull()
+                return ipv6 to (portPart ?: fallbackPort)
+            }
+        }
+        val colonCount = trimmed.count { it == ':' }
+        if (colonCount == 1) {
+            val h = trimmed.substringBefore(':').trim()
+            val p = trimmed.substringAfter(':').trim().toIntOrNull()
+            if (h.isNotBlank() && p != null && p in 1..65535) {
+                return h to p
+            }
+        }
+        return trimmed to fallbackPort
     }
 
     private data class PairingPacket(val version: Byte, val type: Byte, val payload: ByteArray)

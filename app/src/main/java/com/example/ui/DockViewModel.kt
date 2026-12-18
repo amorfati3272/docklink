@@ -8,24 +8,31 @@ import android.view.WindowManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.DockLinkApplication
+import com.example.core.adb.ShizukuBridge
+import com.example.core.adb.ShizukuStatus
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.integrations.HomeServerClient
+import com.example.core.integrations.WakeOnLanClient
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.AspectRatioOption
 import com.example.core.model.AudioCodecType
 import com.example.core.model.CameraFacing
 import com.example.core.model.CursorMode
+import com.example.core.model.DeviceStreamProfile
 import com.example.core.model.DeviceTelemetry
 import com.example.core.model.DiscoveredAdbService
+import com.example.core.model.GamepadComboMacro
 import com.example.core.model.HardwareCodecInfo
 import com.example.core.model.InputSubset
 import com.example.core.model.NetworkSnapshot
+import com.example.core.model.PinnedRemoteApp
 import com.example.core.model.RemoteMode
 import com.example.core.model.ResolutionLabelStyle
 import com.example.core.model.ResolutionTier
 import com.example.core.model.StreamConfig
+import com.example.core.model.StreamModeDefaults
 import com.example.core.model.StreamTelemetry
 import com.example.core.model.TargetAppEntry
 import com.example.core.model.TargetDisplaySnapshot
@@ -112,6 +119,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val ecosystemLauncher = app.ecosystemLauncher
     private val bluetoothHidController = app.bluetoothHidController
     private val homeServerClient = HomeServerClient()
+    private val shizukuBridge = ShizukuBridge(app)
 
     private val _uiState = MutableStateFlow(DockUiState())
     val uiState: StateFlow<DockUiState> = _uiState.asStateFlow()
@@ -129,6 +137,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingHidAutoConnectAddress: String? = null
     private var adbReconnectJob: Job? = null
     private var homePerfPollJob: Job? = null
+    private var liveTelemetryJob: Job? = null
 
     val savedDevices: StateFlow<List<TargetDeviceEntity>> = repository.devices
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -149,6 +158,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val isMdnsScanning: StateFlow<Boolean> = mdnsDiscovery.isScanning
     val discoveredServices: StateFlow<List<DiscoveredAdbService>> = mdnsDiscovery.discoveredServices
     val hidState: StateFlow<BluetoothHidState> = bluetoothHidController.state
+    val shizukuStatus: StateFlow<ShizukuStatus> = shizukuBridge.status
 
     private val webHubServer = WebHubServer(
         statusProvider = {
@@ -293,6 +303,21 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 ?: ResolutionTier.P1080
             val ratioOptions = detectDockDisplayAspectOptions()
             val defaultRatioOption = ratioOptions.firstOrNull { it.isNative } ?: AspectRatioOption.DEFAULT_16_9
+            sessionModeProfiles.putAll(savedSettings.modeStreamProfiles)
+            val restoredMode = RemoteMode.fromId(savedSettings.lastRemoteModeId)
+            val baseConfig = _uiState.value.streamConfig
+                .withDisplayGeometry(tier = savedTier, ratioOption = defaultRatioOption)
+                .copy(
+                    maxFps = savedSettings.defaultMaxFps,
+                    scrcpyPort = savedSettings.defaultScrcpyPort,
+                    lowLatencyDecoder = savedSettings.lowLatencyDecoder
+                )
+            val restoredConfig = StreamModeDefaults.resolveConfig(
+                mode = restoredMode,
+                base = baseConfig,
+                modeProfiles = sessionModeProfiles,
+                deviceKey = null
+            )
             _uiState.update { state ->
                 state.copy(
                     adbKeyFingerprint = fingerprint,
@@ -301,13 +326,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     networkSnapshot = net,
                     preConnectDisplaySnapshot = savedSnap,
                     aspectRatioOptions = ratioOptions,
-                    streamConfig = state.streamConfig
-                        .withDisplayGeometry(tier = savedTier, ratioOption = defaultRatioOption)
-                        .copy(
-                            maxFps = savedSettings.defaultMaxFps,
-                            scrcpyPort = savedSettings.defaultScrcpyPort,
-                            lowLatencyDecoder = savedSettings.lowLatencyDecoder
-                        )
+                    streamConfig = restoredConfig
                 )
             }
 
@@ -340,8 +359,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                         wasConnected = true
                         adbReconnectJob?.cancel()
                         adbReconnectJob = null
+                        startLiveTelemetryPolling()
                     }
                     AdbConnectionState.DISCONNECTED -> {
+                        stopLiveTelemetryPolling()
                         if (wasConnected && !userRequestedAdbDisconnect) {
                             val target = lastConnectedDevice
                             if (target != null) {
@@ -529,16 +550,154 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val sessionModeProfiles = java.util.concurrent.ConcurrentHashMap<String, DeviceStreamProfile>()
+
     fun selectRemoteMode(mode: RemoteMode) {
-        _uiState.update { it.copy(streamConfig = it.streamConfig.copy(mode = mode)) }
-        logEvent("SCRCPY", "Selected mode: ${mode.title}")
+        val prev = _uiState.value.streamConfig
+        if (prev.mode == mode) return
+
+        val activeKey = currentActiveDeviceKey()
+        val outgoingProfile = DeviceStreamProfile.fromConfig(prev)
+        sessionModeProfiles[prev.mode.id] = outgoingProfile
+        if (!activeKey.isNullOrBlank()) {
+            sessionModeProfiles["$activeKey#${prev.mode.id}"] = outgoingProfile
+        }
+
+        val mergedProfiles = settings.value.modeStreamProfiles + sessionModeProfiles
+        val nextConfig = StreamModeDefaults.resolveConfig(
+            mode = mode,
+            base = prev,
+            modeProfiles = mergedProfiles,
+            deviceKey = activeKey
+        )
+        _uiState.update { it.copy(streamConfig = nextConfig) }
+        logEvent("SCRCPY", "Switched to ${mode.title} (${nextConfig.width}x${nextConfig.height} @ ${nextConfig.maxFps}fps)")
+
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.saveModeStreamProfile(prev.mode.id, outgoingProfile, activeKey)
+            preferences.setLastRemoteModeId(mode.id)
+        }
         if (mode == RemoteMode.GAME_MODE && adbClient.isConnected() && _uiState.value.targetApps.isEmpty()) {
             loadTargetApps()
         }
     }
 
+    private fun startLiveTelemetryPolling() {
+        if (liveTelemetryJob?.isActive == true) return
+        liveTelemetryJob = viewModelScope.launch(Dispatchers.IO) {
+            while (isActive && adbClient.isConnected()) {
+                val snap = adbClient.fetchDeviceTelemetry()
+                if (adbClient.isConnected()) {
+                    _uiState.update { it.copy(deviceTelemetry = snap) }
+                }
+                delay(4_000L)
+            }
+        }
+    }
+
+    private fun stopLiveTelemetryPolling() {
+        liveTelemetryJob?.cancel()
+        liveTelemetryJob = null
+        // Ephemeral only: clear live telemetry immediately when disconnected.
+        _uiState.update { it.copy(deviceTelemetry = DeviceTelemetry()) }
+    }
+
+    fun refreshShizukuStatus() {
+        shizukuBridge.refreshStatus()
+    }
+
+    fun requestShizukuPermission() {
+        val requested = shizukuBridge.requestPermission()
+        val st = shizukuBridge.status.value
+        when {
+            st.isReady -> showBanner("Shizuku bridge ready (${st.versionLabel})")
+            !st.isInstalled -> showBanner("Install Shizuku app first to enable local privileged bridge")
+            !st.isBinderAlive -> showBanner("Start Shizuku service first, then retry permission")
+            requested -> logEvent("SHIZUKU", "Requested Shizuku runtime permission")
+        }
+    }
+
+    private fun currentActiveDeviceKey(): String? =
+        adbClient.connectedEndpoint.value
+            ?: _uiState.value.selectedDevice?.let { "${it.host}:${it.adbPort}" }
+
     fun updateStreamConfig(transform: (StreamConfig) -> StreamConfig) {
-        _uiState.update { it.copy(streamConfig = transform(it.streamConfig)) }
+        val prev = _uiState.value.streamConfig
+        val next = transform(prev)
+        _uiState.update { it.copy(streamConfig = next) }
+
+        val activeKey = currentActiveDeviceKey()
+        val nextProfile = DeviceStreamProfile.fromConfig(next)
+        sessionModeProfiles[next.mode.id] = nextProfile
+        if (!activeKey.isNullOrBlank()) {
+            sessionModeProfiles["$activeKey#${next.mode.id}"] = nextProfile
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (next.isCustomResolution &&
+                (!prev.isCustomResolution || next.width != prev.width || next.height != prev.height)
+            ) {
+                preferences.setLastCustomResolution(next.width, next.height)
+            }
+            if (next.aspectRatioOption.isCustom && !next.isCustomResolution &&
+                (!prev.aspectRatioOption.isCustom ||
+                    next.aspectRatioOption.widthRatio != prev.aspectRatioOption.widthRatio ||
+                    next.aspectRatioOption.heightRatio != prev.aspectRatioOption.heightRatio)
+            ) {
+                preferences.setLastCustomRatio(
+                    next.aspectRatioOption.widthRatio.toFloat(),
+                    next.aspectRatioOption.heightRatio.toFloat()
+                )
+            }
+            preferences.saveModeStreamProfile(next.mode.id, nextProfile, activeKey)
+            if (next.mode != prev.mode) {
+                preferences.setLastRemoteModeId(next.mode.id)
+            }
+            if (!activeKey.isNullOrBlank()) {
+                preferences.saveDeviceStreamProfile(activeKey, nextProfile)
+            }
+        }
+    }
+
+    fun applyLiveStreamConfigChange(transform: (StreamConfig) -> StreamConfig) {
+        updateStreamConfig(transform)
+        if (scrcpyClient.telemetry.value.isStreaming) {
+            reconnectStream()
+        }
+    }
+
+    fun resetActiveDeviceStreamProfile() {
+        val key = currentActiveDeviceKey() ?: return
+        resetDeviceStreamProfile(key)
+    }
+
+    fun resetDeviceStreamProfile(endpointKey: String) {
+        val cleanKey = endpointKey.trim()
+        if (cleanKey.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.removeDeviceStreamProfile(cleanKey)
+            val prefix = "$cleanKey#"
+            sessionModeProfiles.keys.removeAll { it.startsWith(prefix) }
+            if (currentActiveDeviceKey() == cleanKey) {
+                val savedSettings = preferences.settingsFlow.first()
+                val savedTier = ResolutionTier.entries.firstOrNull { it.id == savedSettings.defaultResolutionTierId }
+                    ?: ResolutionTier.P1080
+                val defaultRatio = _uiState.value.aspectRatioOptions.firstOrNull { it.isNative }
+                    ?: AspectRatioOption.DEFAULT_16_9
+                _uiState.update { state ->
+                    state.copy(
+                        streamConfig = StreamConfig()
+                            .withDisplayGeometry(tier = savedTier, ratioOption = defaultRatio)
+                            .copy(
+                                maxFps = savedSettings.defaultMaxFps,
+                                scrcpyPort = state.selectedDevice?.scrcpyPort ?: savedSettings.defaultScrcpyPort,
+                                lowLatencyDecoder = savedSettings.lowLatencyDecoder
+                            )
+                    )
+                }
+            }
+            logEvent("SCRCPY", "Reset saved stream profile for $cleanKey")
+            showBanner("Reset stream profile for $cleanKey")
+        }
     }
 
     /**
@@ -602,16 +761,23 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 logEvent("ADB", "Paired successfully with $cleanHost ($peerId)")
                 appendShellOutput("Successfully paired to $cleanHost:$pairingPort [$peerId]")
 
-                // If mDNS already discovered the main Wireless Debugging connect port on the same host, save it!
+                // If mDNS already discovered the main Wireless Debugging connect port on the same host, save and auto-connect!
                 val discoveredConnect = discoveredServices.value
                     .firstOrNull { !it.isPairingService && it.host == cleanHost }
+                var autoSavedDevice: TargetDeviceEntity? = null
                 if (discoveredConnect != null) {
-                    addOrUpdateDevice(
+                    val entity = TargetDeviceEntity(
                         name = discoveredConnect.serviceName.ifBlank { "Paired ($cleanHost)" },
                         host = cleanHost,
-                        adbPort = discoveredConnect.port,
-                        scrcpyPort = _uiState.value.streamConfig.scrcpyPort
+                        adbPort = discoveredConnect.port.coerceIn(1, 65535),
+                        scrcpyPort = _uiState.value.streamConfig.scrcpyPort.coerceIn(1, 65535),
+                        preferredMode = _uiState.value.streamConfig.mode.id,
+                        isTailscale = networkInspector.isTailscaleAddress(cleanHost)
                     )
+                    val savedId = repository.saveDevice(entity)
+                    autoSavedDevice = entity.copy(id = savedId)
+                    _uiState.update { it.copy(selectedDevice = autoSavedDevice) }
+                    logEvent("ADB", "Saved paired device ${autoSavedDevice.name} ($cleanHost:${discoveredConnect.port})")
                 }
 
                 _uiState.update {
@@ -619,13 +785,18 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                         isPairing = false,
                         pairingSucceeded = true,
                         pairingStatusMessage = if (discoveredConnect != null) {
-                            "Paired! Auto-saved connect port ${discoveredConnect.port}. Ready to connect."
+                            "Paired! Auto-connecting to port ${discoveredConnect.port}..."
                         } else {
                             "Paired with $cleanHost! Now connect using the main Wireless Debugging port shown on your target device."
                         }
                     )
                 }
-                showBanner("Wireless Debugging paired!")
+                showBanner(
+                    if (autoSavedDevice != null) "Paired! Auto-connecting..." else "Wireless Debugging paired!"
+                )
+                if (autoSavedDevice != null) {
+                    connectAdb(autoSavedDevice)
+                }
             }.onFailure { err ->
                 val msg = err.message ?: "Pairing failed"
                 logEvent("ADB", "Pairing failed: $msg")
@@ -715,9 +886,20 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 val telemetry = adbClient.fetchDeviceTelemetry()
                 _uiState.update { it.copy(deviceTelemetry = telemetry) }
 
+                // Apply per-device saved stream profile if present
+                val currentSettings = preferences.settingsFlow.first()
+                val deviceProfile = currentSettings.deviceStreamProfiles[endpoint]
+                if (deviceProfile != null) {
+                    _uiState.update { state ->
+                        state.copy(streamConfig = deviceProfile.applyTo(state.streamConfig))
+                    }
+                    logEvent("SCRCPY", "Applied saved stream profile for $endpoint")
+                }
+
+                startLiveTelemetryPolling()
+
                 // Capture pre-connection display settings unless a dirty session snapshot for this
                 // exact target is still awaiting restore (prevents overwriting original settings).
-                val currentSettings = preferences.settingsFlow.first()
                 val existingSnap = TargetDisplaySnapshot.deserialize(currentSettings.preConnectDisplaySnapshotRaw)
                 if (currentSettings.dirtyDisplaySession && existingSnap?.endpoint == endpoint) {
                     _uiState.update { it.copy(preConnectDisplaySnapshot = existingSnap) }
@@ -764,6 +946,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             adbClient.disconnect()
+            stopLiveTelemetryPolling()
             displayModifiedInCurrentSession = false
             _uiState.update {
                 it.copy(
@@ -805,6 +988,91 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     .onFailure { showBanner("Failed to launch ${appEntry.label}") }
             }
+        }
+    }
+
+    fun togglePinTargetApp(entry: TargetAppEntry) {
+        val endpoint = adbClient.connectedEndpoint.value
+            ?: _uiState.value.selectedDevice?.let { "${it.host}:${it.adbPort}" }
+            ?: run {
+                showBanner("Connect a device first to pin apps")
+                return
+            }
+        val host = endpoint.substringBefore(":")
+        val port = endpoint.substringAfter(":", "5555").toIntOrNull() ?: 5555
+        val devName = savedDevices.value.firstOrNull { it.host == host && it.adbPort == port }?.name
+            ?: _uiState.value.selectedDevice?.name
+            ?: host
+        val pinned = PinnedRemoteApp(
+            packageName = entry.packageName,
+            label = entry.label,
+            deviceName = devName,
+            deviceHost = host,
+            adbPort = port,
+            category = entry.category.name
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val wasPinned = settings.value.pinnedRemoteApps.any { it.uniqueKey == pinned.uniqueKey }
+            preferences.togglePinnedRemoteApp(pinned)
+            showBanner(if (wasPinned) "Unpinned ${entry.label}" else "Pinned ${entry.label} to Dock")
+        }
+    }
+
+    fun unpinRemoteApp(appEntry: PinnedRemoteApp) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.removePinnedRemoteApp(appEntry.uniqueKey)
+            showBanner("Unpinned ${appEntry.label}")
+        }
+    }
+
+    fun launchPinnedRemoteApp(appEntry: PinnedRemoteApp) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val targetEndpoint = "${appEntry.deviceHost}:${appEntry.adbPort}"
+            if (!adbClient.isConnected() || adbClient.connectedEndpoint.value != targetEndpoint) {
+                val targetDevice = savedDevices.value.firstOrNull {
+                    it.host == appEntry.deviceHost && it.adbPort == appEntry.adbPort
+                } ?: TargetDeviceEntity(
+                    name = appEntry.deviceName,
+                    host = appEntry.deviceHost,
+                    adbPort = appEntry.adbPort,
+                    scrcpyPort = _uiState.value.streamConfig.scrcpyPort
+                )
+                val (_, res) = connectWithDynamicPortRecovery(targetDevice)
+                if (res.isFailure) {
+                    showBanner("Could not connect to ${appEntry.deviceName}")
+                    return@launch
+                }
+            }
+            adbClient.launchTargetApp(appEntry.packageName)
+                .onSuccess {
+                    logEvent("ADB", "Launched pinned app ${appEntry.label} on ${appEntry.deviceName}")
+                    showBanner("Launched ${appEntry.label}")
+                }
+                .onFailure { showBanner("Failed to launch ${appEntry.label}") }
+        }
+    }
+
+    fun streamPinnedRemoteApp(appEntry: PinnedRemoteApp) {
+        updateStreamConfig { it.copy(mode = RemoteMode.GAME_MODE, launchAppPackage = appEntry.packageName) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val targetEndpoint = "${appEntry.deviceHost}:${appEntry.adbPort}"
+            val targetDevice = savedDevices.value.firstOrNull {
+                it.host == appEntry.deviceHost && it.adbPort == appEntry.adbPort
+            } ?: TargetDeviceEntity(
+                name = appEntry.deviceName,
+                host = appEntry.deviceHost,
+                adbPort = appEntry.adbPort,
+                scrcpyPort = _uiState.value.streamConfig.scrcpyPort
+            )
+            _uiState.update { it.copy(selectedDevice = targetDevice) }
+            if (!adbClient.isConnected() || adbClient.connectedEndpoint.value != targetEndpoint) {
+                val (_, res) = connectWithDynamicPortRecovery(targetDevice)
+                if (res.isFailure) {
+                    showBanner("Could not connect to ${appEntry.deviceName}")
+                    return@launch
+                }
+            }
+            startStreamSession()
         }
     }
 
@@ -1098,6 +1366,15 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun reconnectStream() {
+        viewModelScope.launch(Dispatchers.IO) {
+            scrcpyClient.stopSession()
+            logEvent("SCRCPY", "Reconnecting stream...")
+            delay(250L)
+            startStreamSession()
+        }
+    }
+
     fun sendRemoteTouch(action: Int, normX: Float, normY: Float) {
         scrcpyClient.sendTouchNormalized(action, normX, normY)
     }
@@ -1348,9 +1625,62 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setShowKeyboardModifiers(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setShowKeyboardModifiers(enabled)
+        }
+    }
+
+    fun setVolumeKeyClickMode(mode: com.example.data.VolumeKeyClickMode) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setVolumeKeyClickMode(mode)
+        }
+    }
+
+    fun setLastControlInputMode(modeId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setLastControlInputMode(modeId)
+        }
+    }
+
     fun setPinchCalibration(thresholdMs2: Float, gyroGate: Float) {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setPinchCalibration(thresholdMs2, gyroGate)
+        }
+    }
+
+    fun setGamepadAppearance(scale: Float, opacity: Float, haptics: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadAppearance(scale, opacity, haptics)
+        }
+    }
+
+    fun addGamepadMacro(label: String, mask: Int, adbKeys: List<Int>) {
+        val cleanLabel = label.trim().take(16)
+        if (cleanLabel.isBlank() || mask == 0) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val next = settings.value.gamepadMacros + GamepadComboMacro(
+                id = "macro_${System.currentTimeMillis()}",
+                label = cleanLabel,
+                buttonMask = mask,
+                adbKeyCodes = adbKeys
+            )
+            preferences.setGamepadMacros(next)
+            showBanner("Saved macro $cleanLabel")
+        }
+    }
+
+    fun deleteGamepadMacro(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val next = settings.value.gamepadMacros.filterNot { it.id == id }
+            preferences.setGamepadMacros(next)
+        }
+    }
+
+    fun resetGamepadCustomization() {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.resetGamepadCustomization()
+            showBanner("Gamepad layout & macros reset")
         }
     }
 
@@ -1532,6 +1862,39 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 _homeServerState.value = HomeServerUiState()
                 logEvent("HUB", "Home Server URL cleared")
             }
+        }
+    }
+
+    fun updateHomeServerConfig(rawUrl: String, mac: String, broadcast: String, wolPort: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setHomePcWolConfig(mac, broadcast, wolPort)
+            val cleanMac = WakeOnLanClient.formatMac(mac)
+            if (!cleanMac.isNullOrBlank()) {
+                logEvent("HUB", "Saved Wake-on-LAN MAC $cleanMac")
+            }
+        }
+        updateHomeServerUrl(rawUrl)
+    }
+
+    fun wakeHomePc() {
+        val mac = settings.value.homePcMacAddress
+        val broadcast = settings.value.homePcBroadcastIp
+        val port = settings.value.homePcWolPort
+        if (mac.isBlank()) {
+            showBanner("Add Home PC MAC address in Home Server setup first")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            WakeOnLanClient.sendMagicPacket(mac, broadcast, port)
+                .onSuccess { msg ->
+                    logEvent("HUB", msg)
+                    showBanner(msg)
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "Wake-on-LAN failed"
+                    logEvent("HUB", msg)
+                    showBanner(msg)
+                }
         }
     }
 
@@ -1731,10 +2094,12 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        stopLiveTelemetryPolling()
         stopHomeServerPerformancePolling()
         bluetoothHidController.stopMonitoring()
         mdnsDiscovery.stopDiscovery()
         scrcpyClient.stopSession()
+        shizukuBridge.release()
         if (webHubServer.isRunning.value) {
             webHubServer.stop()
         }

@@ -287,17 +287,23 @@ private fun PickerAppRow(
 @Composable
 fun ConfigureHomeServerDialog(
     initialUrl: String,
-    onSave: (String) -> Unit,
+    initialMac: String = "",
+    initialBroadcast: String = "255.255.255.255",
+    initialWolPort: Int = 9,
+    onSave: (url: String, mac: String, broadcast: String, wolPort: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     var url by remember { mutableStateOf(initialUrl) }
+    var mac by remember { mutableStateOf(initialMac) }
+    var broadcast by remember { mutableStateOf(initialBroadcast) }
+    var wolPort by remember { mutableStateOf(initialWolPort.toString()) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Tailscale Home Server", style = MaterialTheme.typography.headlineSmall) },
+        title = { Text("Home PC & Wake-on-LAN", style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Enter your Home Server Tailscale Serve URL or Tailscale IP (e.g. https://home-pc.tailnet.ts.net or http://100.118.220.4). Leave empty to disconnect.",
+                    text = "Enter your Home Server Tailscale Serve URL or IP (e.g. http://100.118.220.4) and optional Wake-on-LAN MAC address.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -311,12 +317,51 @@ fun ConfigureHomeServerDialog(
                         .fillMaxWidth()
                         .testTag("home_server_url_input")
                 )
+                OutlinedTextField(
+                    value = mac,
+                    onValueChange = { mac = it },
+                    label = { Text("PC MAC Address (WoL, optional)") },
+                    placeholder = { Text("AA:BB:CC:DD:EE:FF") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_pc_mac_input")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = broadcast,
+                        onValueChange = { broadcast = it },
+                        label = { Text("Broadcast IP") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .testTag("home_pc_broadcast_input")
+                    )
+                    OutlinedTextField(
+                        value = wolPort,
+                        onValueChange = { wolPort = it.filter(Char::isDigit).take(5) },
+                        label = { Text("Port") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(0.6f)
+                            .testTag("home_pc_wol_port_input")
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(url)
+                    onSave(
+                        url,
+                        mac,
+                        broadcast.ifBlank { "255.255.255.255" },
+                        wolPort.toIntOrNull()?.coerceIn(1, 65535) ?: 9
+                    )
                     onDismiss()
                 },
                 modifier = Modifier.testTag("save_home_server_button")

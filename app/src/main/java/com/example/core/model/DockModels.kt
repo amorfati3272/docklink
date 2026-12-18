@@ -75,6 +75,36 @@ enum class AudioCodecType(val id: String, val label: String, val scrcpyArg: Stri
     }
 }
 
+enum class AudioSourceType(
+    val id: String,
+    val label: String,
+    val scrcpyArg: String,
+    val description: String
+) {
+    OUTPUT(
+        id = "output",
+        label = "Device Audio",
+        scrcpyArg = "output",
+        description = "Stream connected device internal audio only"
+    ),
+    PLAYBACK(
+        id = "playback",
+        label = "Keep Local + Stream",
+        scrcpyArg = "playback",
+        description = "Stream internal audio while keeping playback on target"
+    ),
+    MIC(
+        id = "mic",
+        label = "Microphone",
+        scrcpyArg = "mic",
+        description = "Stream target microphone input"
+    );
+
+    companion object {
+        fun fromId(id: String?): AudioSourceType = entries.firstOrNull { it.id == id } ?: OUTPUT
+    }
+}
+
 enum class CameraFacing(val id: String, val label: String) {
     BACK("back", "Rear Camera"),
     FRONT("front", "Front Camera")
@@ -313,6 +343,7 @@ data class StreamConfig(
     val bitrateMbps: Int = 12,
     val videoCodec: VideoCodecType = VideoCodecType.AUTO,
     val audioCodec: AudioCodecType = AudioCodecType.OPUS,
+    val audioSource: AudioSourceType = AudioSourceType.OUTPUT,
     val cameraFacing: CameraFacing = CameraFacing.BACK,
     val inputSubset: InputSubset = InputSubset.ALL,
     val cursorMode: CursorMode = CursorMode.ANDROID_UHID,
@@ -431,7 +462,7 @@ data class StreamConfig(
             }
             RemoteMode.MIC_AUDIO -> {
                 parts += "--no-video"
-                parts += "--audio-source=mic"
+                parts += "--audio-source=${audioSource.scrcpyArg}"
                 parts += "--audio-codec=${audioCodec.scrcpyArg}"
                 parts += "--audio-buffer=20"
             }
@@ -471,13 +502,22 @@ enum class AdbConnectionState {
     ERROR
 }
 
+/**
+ * Ephemeral live telemetry snapshot for the currently connected target device.
+ * Never persisted or collected — held strictly in memory while connected and cleared on disconnect.
+ */
 data class DeviceTelemetry(
     val model: String = "Unknown",
     val androidVersion: String = "-",
     val batteryLevel: Int = -1,
     val isCharging: Boolean = false,
     val resolution: String = "-",
-    val displayCount: Int = 1
+    val displayCount: Int = 1,
+    val tempC: Float? = null,
+    val cpuUsagePct: Int? = null,
+    val ramUsedMb: Int? = null,
+    val ramTotalMb: Int? = null,
+    val uptimeLabel: String = "-"
 )
 
 /**
@@ -550,7 +590,8 @@ data class StreamTelemetry(
     val totalFrames: Long = 0L,
     val audioLevelDb: Float = -60f,
     val codecName: String = "None",
-    val statusDetail: String = "Ready"
+    val statusDetail: String = "Ready",
+    val remoteRotationDegrees: Int = 0
 )
 
 data class DiscoveredAdbService(

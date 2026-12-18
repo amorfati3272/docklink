@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +46,12 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Mouse
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,16 +82,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.adb.ShizukuStatus
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.DiscoveredAdbService
+import com.example.core.model.PinnedRemoteApp
 import com.example.core.model.RemoteMode
 import com.example.core.model.StreamTelemetry
 import com.example.data.local.TargetDeviceEntity
 import com.example.ui.DockUiState
 import com.example.ui.components.AddDeviceDialog
+import com.example.ui.components.LiveTargetTelemetryCard
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.PairWirelessAdbDialog
+import com.example.ui.components.PinnedRemoteAppsCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.components.TelemetryPill
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.AlertCoral
@@ -105,9 +117,16 @@ fun DockScreen(
     isMdnsScanning: Boolean,
     discoveredServices: List<DiscoveredAdbService>,
     dirtyDisplaySession: Boolean,
+    shizukuStatus: ShizukuStatus = ShizukuStatus(),
+    pinnedRemoteApps: List<PinnedRemoteApp> = emptyList(),
+    savedProfileKeys: Set<String> = emptySet(),
     isTv: Boolean = false,
+    activeControlInputMode: String = "mouse",
+    onSelectControlInputMode: (String) -> Unit = {},
     onSelectMode: (RemoteMode) -> Unit,
     onOpenStream: () -> Unit,
+    onOpenAndStartStream: () -> Unit = onOpenStream,
+    onOpenControlMode: (String) -> Unit = {},
     onToggleMdnsScan: () -> Unit,
     onPairDevice: (String, Int, String) -> Unit,
     onClearPairingFeedback: () -> Unit,
@@ -116,6 +135,12 @@ fun DockScreen(
     onConnectDevice: (TargetDeviceEntity) -> Unit,
     onDisconnectAdb: () -> Unit,
     onDeleteDevice: (Long) -> Unit,
+    onResetDeviceProfile: (String) -> Unit = {},
+    onLaunchPinnedApp: (PinnedRemoteApp) -> Unit = {},
+    onStreamPinnedApp: (PinnedRemoteApp) -> Unit = {},
+    onUnpinRemoteApp: (PinnedRemoteApp) -> Unit = {},
+    onRequestShizukuPermission: () -> Unit = {},
+    onRefreshShizukuStatus: () -> Unit = {},
     onRunShellCommand: (String) -> Unit,
     onResetTargetDisplay: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -158,7 +183,7 @@ fun DockScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Atmospheric Control Deck Hero Card
+        // 1. Atmospheric Dock Deck Hero Card (tap mode area to cycle, Stream starts immediately)
         item {
             DockHeroBanner(
                 uiState = uiState,
@@ -166,8 +191,22 @@ fun DockScreen(
                 connectedEndpoint = connectedEndpoint,
                 isTv = isTv,
                 streamTelemetry = streamTelemetry,
-                onLaunchStream = onOpenStream,
+                onCycleMode = {
+                    val modes = RemoteMode.entries
+                    val nextIdx = (modes.indexOf(uiState.streamConfig.mode) + 1) % modes.size
+                    onSelectMode(modes[nextIdx])
+                },
+                onLaunchStream = onOpenAndStartStream,
                 onOpenSettings = onOpenSettings
+            )
+        }
+
+        // 1b. Matching Control Deck Card (tap input area to cycle, Control opens straight to it)
+        item {
+            ControlDeckBanner(
+                activeInputModeId = activeControlInputMode,
+                onCycleInputMode = { nextId -> onSelectControlInputMode(nextId) },
+                onOpenControl = onOpenControlMode
             )
         }
 
@@ -222,100 +261,15 @@ fun DockScreen(
             }
         }
 
-        // 2. Remote Modes (Dock / Mirror / Game / Reset Display / Audio / Camera)
+        // 2. Pinned Favorite Remote Apps (one-tap Launch or Stream across devices)
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(
-                    title = stringResource(R.string.section_remote_modes),
-                    icon = Icons.Filled.DesktopWindows
-                )
-                val activeSnapshot = uiState.preConnectDisplaySnapshot
-                    ?.takeIf { connectedEndpoint == null || it.endpoint == connectedEndpoint }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ModeTile(
-                        tileId = RemoteMode.VIRTUAL_DISPLAY.id,
-                        title = RemoteMode.VIRTUAL_DISPLAY.title,
-                        description = RemoteMode.VIRTUAL_DISPLAY.description,
-                        icon = Icons.Filled.DesktopWindows,
-                        accent = SignalCyan,
-                        selected = uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY,
-                        onClick = { onSelectMode(RemoteMode.VIRTUAL_DISPLAY) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ModeTile(
-                        tileId = RemoteMode.MIRROR.id,
-                        title = RemoteMode.MIRROR.title,
-                        description = RemoteMode.MIRROR.description,
-                        icon = Icons.Filled.Cast,
-                        accent = MeshEmerald,
-                        selected = uiState.streamConfig.mode == RemoteMode.MIRROR,
-                        onClick = { onSelectMode(RemoteMode.MIRROR) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ModeTile(
-                        tileId = RemoteMode.GAME_MODE.id,
-                        title = RemoteMode.GAME_MODE.title,
-                        description = RemoteMode.GAME_MODE.description,
-                        icon = Icons.Filled.SportsEsports,
-                        accent = Color(0xFFA855F7),
-                        selected = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
-                        onClick = { onSelectMode(RemoteMode.GAME_MODE) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ModeTile(
-                        tileId = "reset_display",
-                        title = if (uiState.isResettingDisplay) "Resetting..." else "Reset Display",
-                        description = if (activeSnapshot != null) {
-                            "Restore pre-connect (${activeSnapshot.summaryLabel()})"
-                        } else {
-                            "Restore size, DPI, rotation & clear virtual display"
-                        },
-                        icon = Icons.Filled.RestartAlt,
-                        accent = TelemetryAmber,
-                        selected = dirtyDisplaySession || uiState.isResettingDisplay,
-                        badgeLabel = when {
-                            uiState.isResettingDisplay -> "RESETTING"
-                            dirtyDisplaySession -> "RESTORE"
-                            else -> null
-                        },
-                        onClick = onResetTargetDisplay,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ModeTile(
-                        tileId = RemoteMode.MIC_AUDIO.id,
-                        title = RemoteMode.MIC_AUDIO.title,
-                        description = RemoteMode.MIC_AUDIO.description,
-                        icon = Icons.Filled.Mic,
-                        accent = TelemetryAmber,
-                        selected = uiState.streamConfig.mode == RemoteMode.MIC_AUDIO,
-                        onClick = { onSelectMode(RemoteMode.MIC_AUDIO) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ModeTile(
-                        tileId = RemoteMode.REMOTE_CAM.id,
-                        title = RemoteMode.REMOTE_CAM.title,
-                        description = RemoteMode.REMOTE_CAM.description,
-                        icon = Icons.Filled.Videocam,
-                        accent = AlertCoral,
-                        selected = uiState.streamConfig.mode == RemoteMode.REMOTE_CAM,
-                        onClick = { onSelectMode(RemoteMode.REMOTE_CAM) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
+            PinnedRemoteAppsCard(
+                pinnedApps = pinnedRemoteApps,
+                connectedEndpoint = connectedEndpoint,
+                onLaunchApp = onLaunchPinnedApp,
+                onStreamApp = onStreamPinnedApp,
+                onUnpinApp = onUnpinRemoteApp
+            )
         }
 
         // 3. Wireless Debugging Pairing & ADB Target Manager
@@ -428,55 +382,40 @@ fun DockScreen(
                     )
                 }
 
-                // Live Target Telemetry if connected
+                // Ephemeral Live Target Telemetry while connected (never stored/collected)
                 AnimatedVisibility(visible = adbState == AdbConnectionState.CONNECTED) {
-                    Column(modifier = Modifier.padding(top = 12.dp)) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = MaterialTheme.shapes.medium,
-                            border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.4f))
+                    Column(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiveTargetTelemetryCard(
+                            telemetry = uiState.deviceTelemetry,
+                            endpointLabel = connectedEndpoint.orEmpty()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
+                            OutlinedButton(
+                                onClick = onResetTargetDisplay,
+                                enabled = !uiState.isResettingDisplay,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    .weight(1f)
+                                    .testTag("connected_reset_display_button")
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = uiState.deviceTelemetry.model,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "${connectedEndpoint ?: ""} • ${uiState.deviceTelemetry.androidVersion} • ${uiState.deviceTelemetry.resolution}",
-                                            style = MonoTextStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = onDisconnectAdb,
-                                        modifier = Modifier.testTag("disconnect_adb_button")
-                                    ) {
-                                        Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(stringResource(R.string.action_disconnect))
-                                    }
-                                }
-                                val savedSnap = uiState.preConnectDisplaySnapshot
-                                    ?.takeIf { connectedEndpoint == null || it.endpoint == connectedEndpoint }
-                                if (savedSnap != null) {
-                                    Text(
-                                        text = "Pre-connect snapshot saved: ${savedSnap.summaryLabel()}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (uiState.isResettingDisplay) "Resetting..." else "Reset Display")
+                            }
+                            OutlinedButton(
+                                onClick = onDisconnectAdb,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("disconnect_adb_button")
+                            ) {
+                                Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.action_disconnect))
                             }
                         }
                     }
@@ -597,17 +536,30 @@ fun DockScreen(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         savedDevices.forEach { device ->
-                            val isActive = connectedEndpoint == "${device.host}:${device.adbPort}"
+                            val epKey = "${device.host}:${device.adbPort}"
+                            val isActive = connectedEndpoint == epKey
+                            val hasProfile = epKey in savedProfileKeys
                             SavedDeviceRow(
                                 device = device,
                                 isConnected = isActive,
+                                hasSavedProfile = hasProfile,
                                 onConnect = { onConnectDevice(device) },
+                                onResetProfile = { onResetDeviceProfile(epKey) },
                                 onDelete = { onDeleteDevice(device.id) }
                             )
                         }
                     }
                 }
             }
+        }
+
+        // 4. Shizuku Local Privileged Bridge Status
+        item {
+            ShizukuStatusCard(
+                status = shizukuStatus,
+                onRequestPermission = onRequestShizukuPermission,
+                onRefresh = onRefreshShizukuStatus
+            )
         }
 
         // 4. Collapsible Pure-Kotlin ADB Shell Console
@@ -724,6 +676,7 @@ private fun DockHeroBanner(
     connectedEndpoint: String?,
     isTv: Boolean,
     streamTelemetry: StreamTelemetry,
+    onCycleMode: () -> Unit,
     onLaunchStream: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -827,39 +780,72 @@ private fun DockHeroBanner(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Active Mode: ${uiState.streamConfig.mode.title}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color.White
-                        )
-                        Text(
-                            text = if (streamTelemetry.isStreaming) {
-                                "${streamTelemetry.transportLabel} • ${"%.1f".format(streamTelemetry.fps)} fps"
-                            } else if (adbState == AdbConnectionState.CONNECTED) {
-                                "Ready on $connectedEndpoint (${uiState.streamConfig.width}x${uiState.streamConfig.height} @ ${uiState.streamConfig.maxFps}fps)"
-                            } else {
-                                "Pair with 6-digit code & connect wireless ADB to launch"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    // Single tap cycles active stream mode directly
+                    Surface(
+                        onClick = onCycleMode,
+                        shape = RoundedCornerShape(14.dp),
+                        color = ObsidianBg.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .testTag("hero_cycle_stream_mode")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Active Mode: ${uiState.streamConfig.mode.title}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.SwapHoriz,
+                                    contentDescription = "Tap to cycle stream mode",
+                                    tint = SignalCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = if (streamTelemetry.isStreaming) {
+                                    "${streamTelemetry.transportLabel} • ${"%.1f".format(streamTelemetry.fps)} fps"
+                                } else if (adbState == AdbConnectionState.CONNECTED) {
+                                    "Tap to switch • ${uiState.streamConfig.width}x${uiState.streamConfig.height} @ ${uiState.streamConfig.maxFps}fps"
+                                } else {
+                                    "Tap to switch • ${uiState.streamConfig.width}x${uiState.streamConfig.height} @ ${uiState.streamConfig.maxFps}fps"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(8.dp))
+
                     Button(
                         onClick = onLaunchStream,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SignalCyan,
                             contentColor = ObsidianBg
                         ),
-                        modifier = Modifier.testTag("hero_open_stream_button")
+                        modifier = Modifier
+                            .heightIn(min = 52.dp)
+                            .testTag("hero_open_stream_button")
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Stream", fontWeight = FontWeight.Bold)
+                        Text("Stream", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -952,7 +938,9 @@ private fun ModeTile(
 private fun SavedDeviceRow(
     device: TargetDeviceEntity,
     isConnected: Boolean,
+    hasSavedProfile: Boolean,
     onConnect: () -> Unit,
+    onResetProfile: () -> Unit,
     onDelete: () -> Unit
 ) {
     Surface(
@@ -988,6 +976,13 @@ private fun SavedDeviceRow(
                             color = MeshEmerald
                         )
                     }
+                    if (hasSavedProfile) {
+                        Text(
+                            text = "PROFILE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SignalCyan
+                        )
+                    }
                 }
                 Text(
                     text = "${device.host}:${device.adbPort} • scrcpy:${device.scrcpyPort}",
@@ -997,6 +992,19 @@ private fun SavedDeviceRow(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (hasSavedProfile) {
+                    IconButton(
+                        onClick = onResetProfile,
+                        modifier = Modifier.testTag("reset_profile_device_${device.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.RestartAlt,
+                            contentDescription = stringResource(R.string.action_reset_device_profile),
+                            tint = TelemetryAmber,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 FilledTonalButton(
                     onClick = onConnect,
                     modifier = Modifier.testTag("connect_device_${device.id}")
@@ -1020,3 +1028,158 @@ private fun SavedDeviceRow(
         }
     }
 }
+
+private enum class ControlLaunchOption(
+    val id: String,
+    val label: String,
+    val description: String,
+    val icon: ImageVector
+) {
+    MOUSE("mouse", "Mouse", "Trackpad & Air Mouse pointer", Icons.Filled.Mouse),
+    GAMEPAD("gamepad", "Controller", "Virtual gamepad & macros", Icons.Filled.SportsEsports),
+    KEYBOARD("keyboard", "Keyboard", "Live typing & OS modifiers", Icons.Filled.Keyboard),
+    MEDIA("media", "Media & TV", "Playback, volume & D-pad", Icons.Filled.Tv),
+    PASSTHROUGH("passthrough", "Share Input", "Forward USB/BT peripherals", Icons.Filled.Gamepad);
+
+    companion object {
+        fun fromId(id: String?): ControlLaunchOption = when (id) {
+            "trackpad", "air_mouse", "mouse" -> MOUSE
+            else -> entries.firstOrNull { it.id == id } ?: MOUSE
+        }
+    }
+}
+
+@Composable
+private fun ControlDeckBanner(
+    activeInputModeId: String,
+    onCycleInputMode: (String) -> Unit,
+    onOpenControl: (String) -> Unit
+) {
+    val activeOption = remember(activeInputModeId) { ControlLaunchOption.fromId(activeInputModeId) }
+
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF0E1D1B),
+                            ObsidianBg.copy(alpha = 0.96f)
+                        )
+                    )
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "CONTROL DECK",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MeshEmerald
+                        )
+                        Text(
+                            text = "Wireless Mouse, Gamepad & Input",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                    TelemetryPill(
+                        label = "BT / ADB",
+                        dotColor = MeshEmerald
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Single tap cycles input mode directly (Mouse merges Trackpad & Air Mouse)
+                    Surface(
+                        onClick = {
+                            val entries = ControlLaunchOption.entries
+                            val nextIdx = (entries.indexOf(activeOption) + 1) % entries.size
+                            onCycleInputMode(entries[nextIdx].id)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = ObsidianBg.copy(alpha = 0.6f),
+                        border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .testTag("control_deck_cycle_mode")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = activeOption.icon,
+                                    contentDescription = null,
+                                    tint = MeshEmerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Input: ${activeOption.label}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.SwapHoriz,
+                                    contentDescription = "Tap to cycle input mode",
+                                    tint = MeshEmerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = "Tap to switch • ${activeOption.description}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = { onOpenControl(activeOption.id) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MeshEmerald,
+                            contentColor = ObsidianBg
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 52.dp)
+                            .testTag("control_deck_open_button")
+                    ) {
+                        Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Control", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+    }
+}
+

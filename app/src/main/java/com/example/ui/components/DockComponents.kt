@@ -296,13 +296,22 @@ fun PairWirelessAdbDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "On the target phone, open Developer Options -> Wireless debugging -> Pair device with pairing code, then enter the IP, pairing port, and 6-digit code.",
+                    text = "Phone/Tablet/Watch: open Developer options → Wireless debugging → Pair new device, keep that screen awake, and enter its IP, pairing port, and 6-digit code.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = host,
-                    onValueChange = { host = it },
+                    onValueChange = { raw ->
+                        if (raw.count { it == ':' } == 1 && !raw.contains('[')) {
+                            val h = raw.substringBefore(':')
+                            val p = raw.substringAfter(':').filter(Char::isDigit).take(5)
+                            host = h
+                            if (p.isNotEmpty()) port = p
+                        } else {
+                            host = raw
+                        }
+                    },
                     label = { Text("Target IP Address") },
                     placeholder = { Text("192.168.1.42") },
                     singleLine = true,

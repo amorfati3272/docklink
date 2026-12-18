@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
@@ -166,7 +167,8 @@ fun HomeServerDashboardSection(
     onTogglePerformancePause: () -> Unit,
     onPingPeer: (HomeServerClient.PeerStatus) -> Unit,
     onRefreshNetwork: () -> Unit,
-    onAddPortShortcut: (title: String, subtitle: String, url: String) -> Unit
+    onAddPortShortcut: (title: String, subtitle: String, url: String) -> Unit,
+    onWakePc: () -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
@@ -326,6 +328,21 @@ fun HomeServerDashboardSection(
                         ) {
                             Text("RDP")
                         }
+                    }
+                }
+                if (settings.homePcMacAddress.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = onWakePc,
+                        colors = ButtonDefaults.buttonColors(containerColor = MeshEmerald, contentColor = ObsidianBg),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("wake_home_pc_button")
+                    ) {
+                        Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Wake PC (${settings.homePcMacAddress})", fontWeight = FontWeight.Bold)
                     }
                 }
             }

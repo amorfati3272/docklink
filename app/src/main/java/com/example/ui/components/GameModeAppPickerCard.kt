@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -34,8 +36,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.model.TargetAppEntry
 import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
@@ -48,9 +52,11 @@ fun GameModeAppPickerCard(
     targetApps: List<TargetAppEntry>,
     isLoadingApps: Boolean,
     selectedPackage: String,
+    pinnedPackages: Set<String> = emptySet(),
     isAdbConnected: Boolean,
     onRefreshApps: () -> Unit,
     onLaunchApp: (TargetAppEntry) -> Unit,
+    onTogglePinApp: (TargetAppEntry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf<TargetAppEntry.Category?>(null) }
@@ -242,7 +248,19 @@ fun GameModeAppPickerCard(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(4.dp))
+                                val isPinned = entry.packageName in pinnedPackages
+                                IconButton(
+                                    onClick = { onTogglePinApp(entry) },
+                                    modifier = Modifier.testTag("pin_game_${entry.packageName}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                        contentDescription = if (isPinned) stringResource(R.string.cd_unpin_app) else stringResource(R.string.cd_pin_app),
+                                        tint = if (isPinned) TelemetryAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 FilledTonalButton(
                                     onClick = { onLaunchApp(entry) },
                                     modifier = Modifier.testTag("launch_game_${entry.packageName}")

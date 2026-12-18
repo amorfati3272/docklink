@@ -133,7 +133,8 @@ fun HubScreen(
     onAddCustomShortcut: (String, String, String) -> Unit,
     onDeleteCustomShortcut: (Long) -> Unit,
     onRefreshEnvironment: () -> Unit,
-    onUpdateHomeServerUrl: (String) -> Unit,
+    onUpdateHomeServerConfig: (url: String, mac: String, broadcast: String, port: Int) -> Unit,
+    onWakeHomePc: () -> Unit = {},
     onRefreshHomeServer: () -> Unit,
     onOpenExternalUrl: (String, String) -> Unit,
     onToggleHomeFavorite: (String) -> Unit,
@@ -196,7 +197,10 @@ fun HubScreen(
     if (showHomeServerDialog) {
         ConfigureHomeServerDialog(
             initialUrl = settings.homeServerUrl,
-            onSave = onUpdateHomeServerUrl,
+            initialMac = settings.homePcMacAddress,
+            initialBroadcast = settings.homePcBroadcastIp,
+            initialWolPort = settings.homePcWolPort,
+            onSave = onUpdateHomeServerConfig,
             onDismiss = { showHomeServerDialog = false }
         )
     }
@@ -562,7 +566,8 @@ fun HubScreen(
                     onTogglePerformancePause = onToggleHomePerfPause,
                     onPingPeer = onPingHomePeer,
                     onRefreshNetwork = onRefreshHomeNetwork,
-                    onAddPortShortcut = onAddCustomShortcut
+                    onAddPortShortcut = onAddCustomShortcut,
+                    onWakePc = onWakeHomePc
                 )
             }
         }
@@ -815,76 +820,6 @@ fun HubScreen(
                                 Icon(Icons.Filled.Watch, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Preview UI")
-                            }
-                        }
-                    }
-
-                    // Collapsible Activity Log
-                    MachinedCard {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Filled.MonitorHeart, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(18.dp))
-                                Text("Activity Log (${sessionLogs.size})", style = MaterialTheme.typography.titleSmall)
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (logsExpanded && sessionLogs.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = onClearLogs,
-                                        modifier = Modifier.testTag("clear_logs_button")
-                                    ) {
-                                        Icon(Icons.Filled.DeleteSweep, contentDescription = "Clear logs")
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { logsExpanded = !logsExpanded },
-                                    modifier = Modifier.testTag("toggle_logs_expand_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (logsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                        contentDescription = if (logsExpanded) "Collapse logs" else "Expand logs"
-                                    )
-                                }
-                            }
-                        }
-                        if (logsExpanded) {
-                            Spacer(Modifier.height(8.dp))
-                            Surface(
-                                color = ObsidianBg,
-                                shape = MaterialTheme.shapes.small,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    if (sessionLogs.isEmpty()) {
-                                        Text("No events logged yet.", style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    } else {
-                                        sessionLogs.take(12).forEach { log ->
-                                            val ts = timeFormatter.format(Date(log.timestampMs))
-                                            val catColor = when (log.category) {
-                                                "ADB" -> SignalCyan
-                                                "SCRCPY" -> MeshEmerald
-                                                "HUB" -> TelemetryAmber
-                                                else -> MaterialTheme.colorScheme.onSurface
-                                            }
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(ts, style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                Text("[${log.category}]", style = MonoTextStyle, color = catColor)
-                                                Text(log.message, style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
                             }
                         }
                     }

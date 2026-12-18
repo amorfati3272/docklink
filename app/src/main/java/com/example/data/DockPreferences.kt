@@ -10,6 +10,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.core.model.DeviceStreamProfile
+import com.example.core.model.DeviceStreamProfileCodec
+import com.example.core.model.GamepadComboMacro
+import com.example.core.model.PinnedRemoteApp
+import com.example.core.model.RemoteMode
 import com.example.core.model.ResolutionLabelStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -38,6 +43,17 @@ enum class AppAccentPreset(val id: String, val label: String) {
 
     companion object {
         fun fromId(id: String?): AppAccentPreset = entries.firstOrNull { it.id == id } ?: CYAN
+    }
+}
+
+enum class VolumeKeyClickMode(val id: String, val label: String) {
+    UP_LEFT_DOWN_RIGHT("up_left", "Vol+ Left, Vol− Right"),
+    UP_RIGHT_DOWN_LEFT("up_right", "Vol+ Right, Vol− Left"),
+    OFF("off", "Off — adjust volume");
+
+    companion object {
+        fun fromId(id: String?): VolumeKeyClickMode =
+            entries.firstOrNull { it.id == id } ?: UP_LEFT_DOWN_RIGHT
     }
 }
 
@@ -73,7 +89,25 @@ data class DockSettings(
     val resolutionLabelStyle: ResolutionLabelStyle = ResolutionLabelStyle.PIXELS,
     val homeServerUrl: String = "",
     val homeServerHideInactive: Boolean = true,
-    val homeServerFavorites: Set<String> = emptySet()
+    val homeServerFavorites: Set<String> = emptySet(),
+    val homePcMacAddress: String = "",
+    val homePcBroadcastIp: String = "255.255.255.255",
+    val homePcWolPort: Int = 9,
+    val lastCustomWidth: Int = 0,
+    val lastCustomHeight: Int = 0,
+    val lastCustomRatioW: Float = 0f,
+    val lastCustomRatioH: Float = 0f,
+    val deviceStreamProfiles: Map<String, DeviceStreamProfile> = emptyMap(),
+    val modeStreamProfiles: Map<String, DeviceStreamProfile> = emptyMap(),
+    val lastRemoteModeId: String = RemoteMode.VIRTUAL_DISPLAY.id,
+    val lastControlInputMode: String = "mouse",
+    val gamepadScale: Float = 1.0f,
+    val gamepadOpacity: Float = 1.0f,
+    val gamepadHapticsEnabled: Boolean = true,
+    val gamepadMacros: List<GamepadComboMacro> = GamepadComboMacro.DEFAULT_MACROS,
+    val pinnedRemoteApps: List<PinnedRemoteApp> = emptyList(),
+    val showKeyboardModifiers: Boolean = true,
+    val volumeKeyClickMode: VolumeKeyClickMode = VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT
 )
 
 class DockPreferences(private val context: Context) {
@@ -117,7 +151,25 @@ class DockPreferences(private val context: Context) {
                 .split(',')
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
-                .toSet()
+                .toSet(),
+            homePcMacAddress = prefs[KEY_HOME_PC_MAC] ?: "",
+            homePcBroadcastIp = prefs[KEY_HOME_PC_BROADCAST] ?: "255.255.255.255",
+            homePcWolPort = prefs[KEY_HOME_PC_WOL_PORT] ?: 9,
+            lastCustomWidth = prefs[KEY_LAST_CUSTOM_W] ?: 0,
+            lastCustomHeight = prefs[KEY_LAST_CUSTOM_H] ?: 0,
+            lastCustomRatioW = prefs[KEY_LAST_CUSTOM_RATIO_W] ?: 0f,
+            lastCustomRatioH = prefs[KEY_LAST_CUSTOM_RATIO_H] ?: 0f,
+            deviceStreamProfiles = DeviceStreamProfileCodec.decodeMap(prefs[KEY_DEVICE_STREAM_PROFILES] ?: ""),
+            modeStreamProfiles = DeviceStreamProfileCodec.decodeMap(prefs[KEY_MODE_STREAM_PROFILES] ?: ""),
+            lastRemoteModeId = prefs[KEY_LAST_REMOTE_MODE_ID] ?: RemoteMode.VIRTUAL_DISPLAY.id,
+            lastControlInputMode = prefs[KEY_LAST_CONTROL_INPUT_MODE] ?: "mouse",
+            gamepadScale = (prefs[KEY_GAMEPAD_SCALE] ?: 1.0f).coerceIn(0.8f, 1.25f),
+            gamepadOpacity = (prefs[KEY_GAMEPAD_OPACITY] ?: 1.0f).coerceIn(0.4f, 1.0f),
+            gamepadHapticsEnabled = prefs[KEY_GAMEPAD_HAPTICS] ?: true,
+            gamepadMacros = GamepadComboMacro.deserializeList(prefs[KEY_GAMEPAD_MACROS] ?: ""),
+            pinnedRemoteApps = PinnedRemoteApp.deserializeList(prefs[KEY_PINNED_REMOTE_APPS] ?: ""),
+            showKeyboardModifiers = prefs[KEY_SHOW_KEYBOARD_MODIFIERS] ?: true,
+            volumeKeyClickMode = VolumeKeyClickMode.fromId(prefs[KEY_VOLUME_KEY_CLICK_MODE])
         )
     }
 
@@ -230,6 +282,14 @@ class DockPreferences(private val context: Context) {
         context.dockDataStore.edit { it[KEY_AMOLED_FULLSCREEN] = enabled }
     }
 
+    suspend fun setShowKeyboardModifiers(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_SHOW_KEYBOARD_MODIFIERS] = enabled }
+    }
+
+    suspend fun setVolumeKeyClickMode(mode: VolumeKeyClickMode) {
+        context.dockDataStore.edit { it[KEY_VOLUME_KEY_CLICK_MODE] = mode.id }
+    }
+
     suspend fun setPinchCalibration(thresholdMs2: Float, gyroGate: Float) {
         context.dockDataStore.edit {
             it[KEY_PINCH_THRESHOLD] = thresholdMs2.coerceIn(1.0f, 8.0f)
@@ -265,6 +325,120 @@ class DockPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setHomePcWolConfig(macAddress: String, broadcastIp: String, port: Int) {
+        context.dockDataStore.edit {
+            it[KEY_HOME_PC_MAC] = macAddress.trim()
+            it[KEY_HOME_PC_BROADCAST] = broadcastIp.trim().ifBlank { "255.255.255.255" }
+            it[KEY_HOME_PC_WOL_PORT] = port.coerceIn(1, 65535)
+        }
+    }
+
+    suspend fun setLastCustomResolution(width: Int, height: Int) {
+        context.dockDataStore.edit {
+            it[KEY_LAST_CUSTOM_W] = width
+            it[KEY_LAST_CUSTOM_H] = height
+        }
+    }
+
+    suspend fun setLastCustomRatio(widthPart: Float, heightPart: Float) {
+        context.dockDataStore.edit {
+            it[KEY_LAST_CUSTOM_RATIO_W] = widthPart
+            it[KEY_LAST_CUSTOM_RATIO_H] = heightPart
+        }
+    }
+
+    suspend fun saveDeviceStreamProfile(deviceKey: String, profile: DeviceStreamProfile) {
+        val cleanKey = deviceKey.trim()
+        if (cleanKey.isBlank()) return
+        context.dockDataStore.edit { prefs ->
+            val map = DeviceStreamProfileCodec.decodeMap(prefs[KEY_DEVICE_STREAM_PROFILES] ?: "").toMutableMap()
+            map[cleanKey] = profile
+            prefs[KEY_DEVICE_STREAM_PROFILES] = DeviceStreamProfileCodec.encodeMap(map)
+        }
+    }
+
+    suspend fun removeDeviceStreamProfile(deviceKey: String) {
+        val cleanKey = deviceKey.trim()
+        if (cleanKey.isBlank()) return
+        context.dockDataStore.edit { prefs ->
+            val map = DeviceStreamProfileCodec.decodeMap(prefs[KEY_DEVICE_STREAM_PROFILES] ?: "").toMutableMap()
+            if (map.remove(cleanKey) != null) {
+                prefs[KEY_DEVICE_STREAM_PROFILES] = DeviceStreamProfileCodec.encodeMap(map)
+            }
+            val modeMap = DeviceStreamProfileCodec.decodeMap(prefs[KEY_MODE_STREAM_PROFILES] ?: "").toMutableMap()
+            val prefix = "$cleanKey#"
+            val removed = modeMap.keys.removeAll { it.startsWith(prefix) }
+            if (removed) {
+                prefs[KEY_MODE_STREAM_PROFILES] = DeviceStreamProfileCodec.encodeMap(modeMap)
+            }
+        }
+    }
+
+    suspend fun saveModeStreamProfile(modeKey: String, profile: DeviceStreamProfile, deviceKey: String? = null) {
+        val cleanModeKey = modeKey.trim()
+        if (cleanModeKey.isBlank()) return
+        context.dockDataStore.edit { prefs ->
+            val map = DeviceStreamProfileCodec.decodeMap(prefs[KEY_MODE_STREAM_PROFILES] ?: "").toMutableMap()
+            map[cleanModeKey] = profile
+            if (!deviceKey.isNullOrBlank()) {
+                map["${deviceKey.trim()}#$cleanModeKey"] = profile
+            }
+            prefs[KEY_MODE_STREAM_PROFILES] = DeviceStreamProfileCodec.encodeMap(map)
+        }
+    }
+
+    suspend fun setLastRemoteModeId(modeId: String) {
+        context.dockDataStore.edit { it[KEY_LAST_REMOTE_MODE_ID] = modeId }
+    }
+
+    suspend fun setLastControlInputMode(modeId: String) {
+        context.dockDataStore.edit { it[KEY_LAST_CONTROL_INPUT_MODE] = modeId }
+    }
+
+    suspend fun setGamepadAppearance(scale: Float, opacity: Float, hapticsEnabled: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_SCALE] = scale.coerceIn(0.8f, 1.25f)
+            it[KEY_GAMEPAD_OPACITY] = opacity.coerceIn(0.4f, 1.0f)
+            it[KEY_GAMEPAD_HAPTICS] = hapticsEnabled
+        }
+    }
+
+    suspend fun setGamepadMacros(macros: List<GamepadComboMacro>) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_MACROS] = GamepadComboMacro.serializeList(macros)
+        }
+    }
+
+    suspend fun resetGamepadCustomization() {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_SCALE] = 1.0f
+            it[KEY_GAMEPAD_OPACITY] = 1.0f
+            it[KEY_GAMEPAD_HAPTICS] = true
+            it[KEY_GAMEPAD_MACROS] = GamepadComboMacro.serializeList(GamepadComboMacro.DEFAULT_MACROS)
+        }
+    }
+
+    suspend fun togglePinnedRemoteApp(app: PinnedRemoteApp) {
+        context.dockDataStore.edit { prefs ->
+            val current = PinnedRemoteApp.deserializeList(prefs[KEY_PINNED_REMOTE_APPS] ?: "").toMutableList()
+            val idx = current.indexOfFirst { it.uniqueKey == app.uniqueKey }
+            if (idx >= 0) {
+                current.removeAt(idx)
+            } else {
+                current.add(0, app)
+            }
+            prefs[KEY_PINNED_REMOTE_APPS] = PinnedRemoteApp.serializeList(current)
+        }
+    }
+
+    suspend fun removePinnedRemoteApp(uniqueKey: String) {
+        context.dockDataStore.edit { prefs ->
+            val current = PinnedRemoteApp.deserializeList(prefs[KEY_PINNED_REMOTE_APPS] ?: "")
+                .filterNot { it.uniqueKey == uniqueKey }
+            prefs[KEY_PINNED_REMOTE_APPS] = PinnedRemoteApp.serializeList(current)
+        }
+    }
+
     suspend fun resetSettingsToDefaults() {
         context.dockDataStore.edit { prefs ->
             prefs[KEY_WEB_HUB_PORT] = 8765
@@ -285,6 +459,10 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_PINCH_THRESHOLD] = 2.8f
             prefs[KEY_PINCH_GYRO_GATE] = 3.2f
             prefs[KEY_RESOLUTION_LABEL_STYLE] = ResolutionLabelStyle.PIXELS.id
+            prefs[KEY_SHOW_KEYBOARD_MODIFIERS] = true
+            prefs[KEY_VOLUME_KEY_CLICK_MODE] = VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT.id
+            prefs[KEY_LAST_REMOTE_MODE_ID] = RemoteMode.VIRTUAL_DISPLAY.id
+            prefs[KEY_LAST_CONTROL_INPUT_MODE] = "mouse"
         }
     }
 
@@ -326,5 +504,23 @@ class DockPreferences(private val context: Context) {
         private val KEY_HOME_SERVER_URL = stringPreferencesKey("home_server_url")
         private val KEY_HOME_SERVER_HIDE_INACTIVE = booleanPreferencesKey("home_server_hide_inactive")
         private val KEY_HOME_SERVER_FAVORITES = stringPreferencesKey("home_server_favorites")
+        private val KEY_HOME_PC_MAC = stringPreferencesKey("home_pc_mac")
+        private val KEY_HOME_PC_BROADCAST = stringPreferencesKey("home_pc_broadcast")
+        private val KEY_HOME_PC_WOL_PORT = intPreferencesKey("home_pc_wol_port")
+        private val KEY_LAST_CUSTOM_W = intPreferencesKey("last_custom_width")
+        private val KEY_LAST_CUSTOM_H = intPreferencesKey("last_custom_height")
+        private val KEY_LAST_CUSTOM_RATIO_W = floatPreferencesKey("last_custom_ratio_w")
+        private val KEY_LAST_CUSTOM_RATIO_H = floatPreferencesKey("last_custom_ratio_h")
+        private val KEY_DEVICE_STREAM_PROFILES = stringPreferencesKey("device_stream_profiles")
+        private val KEY_MODE_STREAM_PROFILES = stringPreferencesKey("mode_stream_profiles")
+        private val KEY_LAST_REMOTE_MODE_ID = stringPreferencesKey("last_remote_mode_id")
+        private val KEY_LAST_CONTROL_INPUT_MODE = stringPreferencesKey("last_control_input_mode")
+        private val KEY_GAMEPAD_SCALE = floatPreferencesKey("gamepad_scale")
+        private val KEY_GAMEPAD_OPACITY = floatPreferencesKey("gamepad_opacity")
+        private val KEY_GAMEPAD_HAPTICS = booleanPreferencesKey("gamepad_haptics_enabled")
+        private val KEY_GAMEPAD_MACROS = stringPreferencesKey("gamepad_macros")
+        private val KEY_PINNED_REMOTE_APPS = stringPreferencesKey("pinned_remote_apps")
+        private val KEY_SHOW_KEYBOARD_MODIFIERS = booleanPreferencesKey("show_keyboard_modifiers")
+        private val KEY_VOLUME_KEY_CLICK_MODE = stringPreferencesKey("volume_key_click_mode")
     }
 }

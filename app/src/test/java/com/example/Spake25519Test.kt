@@ -63,4 +63,30 @@ class Spake25519Test {
 
         assertFalse(aliceSecret.contentEquals(bobSecret))
     }
+
+    @Test
+    fun allPasswordScalarModesAgreeAndLeftShift3IsDefault() {
+        val clientName = "adb pair client\u0000".toByteArray(Charsets.UTF_8)
+        val serverName = "adb pair server\u0000".toByteArray(Charsets.UTF_8)
+        val password = ("918273" + "fedcba9876543210fedcba9876543210").toByteArray(Charsets.UTF_8)
+        val pwHash = java.security.MessageDigest.getInstance("SHA-512").digest(password)
+
+        val leftShiftScalar = Spake25519.derivePasswordScalar(pwHash, Spake25519.PasswordScalarMode.LEFT_SHIFT_3)
+        val modLMult8Scalar = Spake25519.derivePasswordScalar(pwHash, Spake25519.PasswordScalarMode.MOD_L_MULTIPLE_OF_8)
+        assertEquals(java.math.BigInteger.ZERO, leftShiftScalar.and(java.math.BigInteger.valueOf(7)))
+        assertEquals(java.math.BigInteger.ZERO, modLMult8Scalar.and(java.math.BigInteger.valueOf(7)))
+        assertFalse(leftShiftScalar == modLMult8Scalar)
+
+        for (mode in Spake25519.PasswordScalarMode.entries) {
+            val alice = Spake25519(Spake25519.Role.ALICE, clientName, serverName, mode)
+            val bob = Spake25519(Spake25519.Role.BOB, serverName, clientName, mode)
+
+            val aliceMsg = alice.generateMessage(password, SecureRandom())
+            val bobMsg = bob.generateMessage(password, SecureRandom())
+
+            val aliceSecret = alice.processMessage(bobMsg)
+            val bobSecret = bob.processMessage(aliceMsg)
+            assertArrayEquals(aliceSecret, bobSecret)
+        }
+    }
 }

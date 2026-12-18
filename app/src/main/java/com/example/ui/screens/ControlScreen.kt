@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.view.HapticFeedbackConstants
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import androidx.activity.compose.BackHandler
@@ -57,7 +59,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.SportsEsports
@@ -116,11 +117,11 @@ import com.example.core.model.InputSubset
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
 import com.example.core.wear.AirMouseSensorController
-import com.example.core.wear.PinchGestureMode
-import com.example.core.wear.SensorTelemetrySample
 import com.example.data.DockSettings
+import com.example.data.VolumeKeyClickMode
 import com.example.ui.components.FullScreenVirtualController
-import com.example.ui.components.SensorLabPanel
+import com.example.ui.components.GamepadCustomizeDialog
+import com.example.ui.components.RemoteKeyboardDeck
 import com.example.ui.components.VirtualControllerPanel
 import com.example.ui.components.rememberVirtualGamepadState
 import com.example.ui.theme.AlertCoral
@@ -139,12 +140,11 @@ private enum class ControlTransport(val label: String) {
 }
 
 private enum class ControlPane(val label: String, val icon: ImageVector) {
-    TRACKPAD("Trackpad", Icons.Filled.Mouse),
+    TRACKPAD("Mouse", Icons.Filled.Mouse),
     GAMEPAD("Controller", Icons.Filled.SportsEsports),
     KEYBOARD("Keyboard", Icons.Filled.Keyboard),
     MEDIA("Media & TV", Icons.Filled.Tv),
-    PASSTHROUGH("Share Input", Icons.Filled.Gamepad),
-    SENSORS("Sensors", Icons.Filled.Sensors)
+    PASSTHROUGH("Share Input", Icons.Filled.Gamepad)
 }
 
 /**
@@ -185,17 +185,28 @@ fun ControlScreen(
     onAdbSwipe: (Float, Float, Float, Float) -> Unit,
     onAdbKey: (Int) -> Unit,
     onAdbText: (String) -> Unit,
+    onSetGamepadAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit = { _, _, _ -> },
+    onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>) -> Unit = { _, _, _ -> },
+    onDeleteGamepadMacro: (String) -> Unit = {},
+    onResetGamepadCustomization: () -> Unit = {},
+    onSetShowKeyboardModifiers: (Boolean) -> Unit = {},
     openSharePaneInitially: Boolean = false,
     onConsumedInitialPane: () -> Unit = {},
+    initialControlMode: String? = null,
+    onConsumedInitialControlMode: () -> Unit = {},
+    onVolumeMouseHandlerChanged: (((Int) -> Boolean)?) -> Unit = {},
     isFullScreen: Boolean = false,
     onFullScreenChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit = { _, _ -> }
 ) {
     var transport by remember { mutableStateOf(ControlTransport.BLUETOOTH_HID) }
     var activePane by remember { mutableStateOf(if (openSharePaneInitially) ControlPane.PASSTHROUGH else ControlPane.TRACKPAD) }
+    var airMouseMode by remember { mutableStateOf(false) }
+    var longPressHeld by remember { mutableStateOf(false) }
     var sensitivity by remember { mutableFloatStateOf(settings.trackpadSensitivity) }
     var dragLocked by remember { mutableStateOf(false) }
     var showPhysicalButtons by remember { mutableStateOf(settings.showTrackpadButtons) }
     var amoledBlack by remember { mutableStateOf(settings.amoledFullScreen) }
+    var showGamepadCustomize by remember { mutableStateOf(false) }
 
     LaunchedEffect(settings.trackpadSensitivity) {
         sensitivity = settings.trackpadSensitivity
@@ -214,9 +225,31 @@ fun ControlScreen(
         }
     }
 
+    LaunchedEffect(initialControlMode) {
+        if (!initialControlMode.isNullOrBlank()) {
+            when (initialControlMode) {
+                "mouse" -> activePane = ControlPane.TRACKPAD
+                "trackpad" -> {
+                    activePane = ControlPane.TRACKPAD
+                    airMouseMode = false
+                }
+                "air_mouse" -> {
+                    activePane = ControlPane.TRACKPAD
+                    airMouseMode = true
+                }
+                "gamepad" -> activePane = ControlPane.GAMEPAD
+                "keyboard" -> activePane = ControlPane.KEYBOARD
+                "media" -> activePane = ControlPane.MEDIA
+                "passthrough" -> activePane = ControlPane.PASSTHROUGH
+            }
+            onConsumedInitialControlMode()
+        }
+    }
+
     // Ensure full-screen / landscape lock resets & all HID inputs unstick when leaving ControlScreen
     DisposableEffect(Unit) {
         onDispose {
+            onVolumeMouseHandlerChanged(null)
             onReleaseAllHidInputs()
             onFullScreenChanged(false, false)
         }
@@ -235,30 +268,15 @@ fun ControlScreen(
     var metaHeld by remember { mutableStateOf(false) }
     var textDraft by remember { mutableStateOf("") }
 
-    // Live Sensor Lab state
+    // Air Mouse sensor controller (reused inside Trackpad -> Air Mouse mode)
     val context = LocalContext.current
-    val sensorSamples = remember { mutableStateListOf<SensorTelemetrySample>() }
-    var latestSample by remember { mutableStateOf(SensorTelemetrySample()) }
-    var peakAccel by remember { mutableFloatStateOf(0f) }
-    var sensorFrozen by remember { mutableStateOf(false) }
-    var sensorAirMouse by remember { mutableStateOf(false) }
-    var pinchMode by remember { mutableStateOf(PinchGestureMode.DOUBLE_PINCH_DRAG_HOLD) }
-    var pinchThreshold by remember { mutableFloatStateOf(settings.pinchThresholdMs2) }
-    var gyroGate by remember { mutableFloatStateOf(settings.pinchGyroGate) }
-    var pinchLeftHeld by remember { mutableStateOf(false) }
-    var pinchEventCount by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(settings.pinchThresholdMs2, settings.pinchGyroGate) {
-        pinchThreshold = settings.pinchThresholdMs2
-        gyroGate = settings.pinchGyroGate
-    }
-
     val latestTransport by rememberUpdatedState(transport)
-    val latestFrozen by rememberUpdatedState(sensorFrozen)
     val latestOnHidMove by rememberUpdatedState(onHidMouseMove)
     val latestOnHidClick by rememberUpdatedState(onHidMouseClick)
     val latestOnSetHidBtn by rememberUpdatedState(onSetHidMouseButton)
     val latestOnAdbTap by rememberUpdatedState(onAdbTap)
+    val latestOnAdbKey by rememberUpdatedState(onAdbKey)
+    val latestVolumeClickMode by rememberUpdatedState(settings.volumeKeyClickMode)
 
     val sensorController = remember(context) {
         AirMouseSensorController(
@@ -269,7 +287,6 @@ fun ControlScreen(
                 }
             },
             onDoublePinchClick = {
-                pinchEventCount += 1
                 if (latestTransport == ControlTransport.BLUETOOTH_HID) {
                     latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
                 } else {
@@ -277,46 +294,72 @@ fun ControlScreen(
                 }
             },
             onLeftButtonHoldChanged = { held ->
-                pinchLeftHeld = held
-                pinchEventCount += 1
                 if (latestTransport == ControlTransport.BLUETOOTH_HID) {
                     latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, held)
                 }
             },
-            onTelemetrySample = { sample ->
-                if (!latestFrozen) {
-                    latestSample = sample
-                    if (sample.linMag > peakAccel) peakAccel = sample.linMag
-                    sensorSamples.add(sample)
-                    if (sensorSamples.size > 90) {
-                        sensorSamples.removeAt(0)
-                    }
-                }
-            }
+            onTelemetrySample = {}
         )
     }
-    val hardwareSensors = remember(sensorController) { sensorController.listHardwareSensors() }
 
-    LaunchedEffect(sensorAirMouse, pinchMode, pinchThreshold, gyroGate) {
-        sensorController.airMouseEnabled = sensorAirMouse
-        sensorController.setPinchMode(pinchMode)
-        sensorController.setThresholdMs2(pinchThreshold)
-        sensorController.setMaxGyroGate(gyroGate)
+    LaunchedEffect(airMouseMode, settings.pinchThresholdMs2, settings.pinchGyroGate) {
+        sensorController.airMouseEnabled = airMouseMode
+        sensorController.setThresholdMs2(settings.pinchThresholdMs2)
+        sensorController.setMaxGyroGate(settings.pinchGyroGate)
     }
 
-    DisposableEffect(activePane) {
+    DisposableEffect(activePane, airMouseMode) {
         dragLocked = false
+        longPressHeld = false
         onReleaseAllHidInputs()
-        if (activePane == ControlPane.SENSORS) {
+        if (activePane == ControlPane.TRACKPAD && airMouseMode) {
             sensorController.start()
         } else {
             sensorController.stop()
-            pinchLeftHeld = false
         }
         onDispose {
             sensorController.stop()
-            pinchLeftHeld = false
+            longPressHeld = false
             onReleaseAllHidInputs()
+        }
+    }
+
+    // Hardware volume button clicks while on Trackpad / Air Mouse
+    DisposableEffect(activePane, settings.volumeKeyClickMode) {
+        val handler: ((Int) -> Boolean)? =
+            if (activePane == ControlPane.TRACKPAD && settings.volumeKeyClickMode != VolumeKeyClickMode.OFF) {
+                { keyCode ->
+                    val mode = latestVolumeClickMode
+                    val triggerLeft = (mode == VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT && keyCode == KeyEvent.KEYCODE_VOLUME_UP) ||
+                        (mode == VolumeKeyClickMode.UP_RIGHT_DOWN_LEFT && keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+                    val triggerRight = (mode == VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT && keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) ||
+                        (mode == VolumeKeyClickMode.UP_RIGHT_DOWN_LEFT && keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+                    when {
+                        triggerLeft -> {
+                            if (latestTransport == ControlTransport.BLUETOOTH_HID) {
+                                latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
+                            } else {
+                                latestOnAdbTap(0.5f, 0.5f)
+                            }
+                            true
+                        }
+                        triggerRight -> {
+                            if (latestTransport == ControlTransport.BLUETOOTH_HID) {
+                                latestOnHidClick(BluetoothHidController.MOUSE_RIGHT)
+                            } else {
+                                latestOnAdbKey(4)
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            } else {
+                null
+            }
+        onVolumeMouseHandlerChanged(handler)
+        onDispose {
+            onVolumeMouseHandlerChanged(null)
         }
     }
 
@@ -346,12 +389,31 @@ fun ControlScreen(
         onSendAdbKey = onAdbKey
     )
 
+    if (showGamepadCustomize) {
+        GamepadCustomizeDialog(
+            initialScale = settings.gamepadScale,
+            initialOpacity = settings.gamepadOpacity,
+            initialHaptics = settings.gamepadHapticsEnabled,
+            macros = settings.gamepadMacros,
+            onSaveAppearance = onSetGamepadAppearance,
+            onAddMacro = onAddGamepadMacro,
+            onDeleteMacro = onDeleteGamepadMacro,
+            onResetAll = onResetGamepadCustomization,
+            onDismiss = { showGamepadCustomize = false }
+        )
+    }
+
     if (isFullScreen) {
         if (activePane == ControlPane.GAMEPAD) {
             FullScreenVirtualController(
                 gamepadState = gamepadState,
                 isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
                 amoledBlack = amoledBlack,
+                controlScale = settings.gamepadScale,
+                controlOpacity = settings.gamepadOpacity,
+                hapticsEnabled = settings.gamepadHapticsEnabled,
+                macros = settings.gamepadMacros,
+                onOpenCustomize = { showGamepadCustomize = true },
                 onToggleAmoled = {
                     val next = !amoledBlack
                     amoledBlack = next
@@ -373,6 +435,7 @@ fun ControlScreen(
                 onExitFullScreen = { onFullScreenChanged(false, false) },
                 onHidMove = onHidMouseMove,
                 onHidClick = onHidMouseClick,
+                onSetHidButton = onSetHidMouseButton,
                 onAdbTap = onAdbTap,
                 onAdbSwipe = onAdbSwipe
             )
@@ -611,7 +674,7 @@ fun ControlScreen(
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Compact Pinned Trackpad Toolbar
+                            // Compact Pinned Trackpad / Air Mouse Toolbar
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -620,19 +683,26 @@ fun ControlScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 FilterChip(
-                                    selected = showPhysicalButtons,
-                                    onClick = {
-                                        val next = !showPhysicalButtons
-                                        showPhysicalButtons = next
-                                        onSetShowTrackpadButtons(next)
+                                    selected = !airMouseMode,
+                                    onClick = { airMouseMode = false },
+                                    label = { Text("Trackpad") },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
                                     },
-                                    label = { Text(if (showPhysicalButtons) "Buttons" else "No Buttons") },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("control_trackpad_mode_chip")
+                                )
+                                FilterChip(
+                                    selected = airMouseMode,
+                                    onClick = { airMouseMode = true },
+                                    label = { Text("Air Mouse") },
                                     leadingIcon = {
                                         Icon(Icons.Filled.Mouse, contentDescription = null, modifier = Modifier.size(16.dp))
                                     },
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
-                                        .testTag("control_buttons_toggle")
+                                        .testTag("control_air_mouse_mode_chip")
                                 )
                                 FilterChip(
                                     selected = dragLocked,
@@ -651,35 +721,49 @@ fun ControlScreen(
                                         .heightIn(min = 48.dp)
                                         .testTag("control_drag_lock_chip")
                                 )
-                                FilterChip(
-                                    selected = speedPanelExpanded,
-                                    onClick = { speedPanelExpanded = !speedPanelExpanded },
-                                    label = { Text("${"%.1f".format(sensitivity)}x", style = MonoTextStyle) },
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("control_speed_toggle_chip")
-                                )
-                                Button(
-                                    onClick = { onFullScreenChanged(true, true) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = SignalCyan,
-                                        contentColor = ObsidianBg
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("control_fullscreen_rotate_btn")
-                                ) {
-                                    Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Full", fontWeight = FontWeight.Bold)
+                                if (!airMouseMode) {
+                                    FilterChip(
+                                        selected = showPhysicalButtons,
+                                        onClick = {
+                                            val next = !showPhysicalButtons
+                                            showPhysicalButtons = next
+                                            onSetShowTrackpadButtons(next)
+                                        },
+                                        label = { Text(if (showPhysicalButtons) "Buttons" else "No Buttons") },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("control_buttons_toggle")
+                                    )
+                                    FilterChip(
+                                        selected = speedPanelExpanded,
+                                        onClick = { speedPanelExpanded = !speedPanelExpanded },
+                                        label = { Text("${"%.1f".format(sensitivity)}x", style = MonoTextStyle) },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("control_speed_toggle_chip")
+                                    )
+                                    Button(
+                                        onClick = { onFullScreenChanged(true, true) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = SignalCyan,
+                                            contentColor = ObsidianBg
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("control_fullscreen_rotate_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Full", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
 
-                            AnimatedVisibility(visible = speedPanelExpanded) {
+                            AnimatedVisibility(visible = !airMouseMode && speedPanelExpanded) {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -709,26 +793,74 @@ fun ControlScreen(
                                 }
                             }
 
-                            // Pinned Full-Weight Trackpad Surface (never slips vertically)
-                            BlukeTrackpadSurface(
-                                isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
-                                sensitivity = sensitivity,
-                                dragLocked = dragLocked,
-                                amoledBlack = false,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f),
-                                onHidMove = onHidMouseMove,
-                                onHidClick = onHidMouseClick,
-                                onAdbTap = onAdbTap,
-                                onAdbSwipe = onAdbSwipe
-                            )
+                            if (airMouseMode) {
+                                // Air Mouse active stage with clear guidance + volume button hint
+                                Surface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    border = BorderStroke(1.5.dp, if (dragLocked) TelemetryAmber else SignalCyan.copy(alpha = 0.65f)),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .testTag("control_air_mouse_surface")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.radialGradient(
+                                                    colors = listOf(Color(0xFF152538), Color(0xFF0A0F18))
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(20.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Mouse,
+                                                contentDescription = null,
+                                                tint = if (dragLocked) TelemetryAmber else SignalCyan,
+                                                modifier = Modifier.size(48.dp)
+                                            )
+                                            Text(
+                                                text = if (dragLocked) "AIR MOUSE • DRAG HELD" else "AIR MOUSE ACTIVE",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (dragLocked) TelemetryAmber else SignalCyan
+                                            )
+                                            Text(
+                                                text = "Tilt and aim your phone to move the cursor smoothly on your connected device.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            val volHint = when (settings.volumeKeyClickMode) {
+                                                VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT -> "Vol+ = Left Click  •  Vol− = Right Click"
+                                                VolumeKeyClickMode.UP_RIGHT_DOWN_LEFT -> "Vol+ = Right Click  •  Vol− = Left Click"
+                                                VolumeKeyClickMode.OFF -> "Volume button clicks are Off in Settings"
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                            ) {
+                                                Text(
+                                                    text = volHint,
+                                                    style = MonoTextStyle,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
 
-                            // Pinned Bottom Physical Mouse Buttons
-                            if (showPhysicalButtons) {
+                                // Two bottom buttons for Air Mouse (Left Click & Right Click)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Button(
                                         onClick = {
@@ -739,25 +871,11 @@ fun ControlScreen(
                                             }
                                         },
                                         modifier = Modifier
-                                            .weight(1.3f)
-                                            .heightIn(min = 52.dp)
-                                            .testTag("control_left_click_btn")
+                                            .weight(1f)
+                                            .heightIn(min = 64.dp)
+                                            .testTag("air_mouse_left_click_btn")
                                     ) {
-                                        Text("Left Click", fontWeight = FontWeight.SemiBold)
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                onHidMouseClick(BluetoothHidController.MOUSE_MIDDLE)
-                                            }
-                                        },
-                                        enabled = transport == ControlTransport.BLUETOOTH_HID,
-                                        modifier = Modifier
-                                            .weight(0.8f)
-                                            .heightIn(min = 52.dp)
-                                            .testTag("control_middle_click_btn")
-                                    ) {
-                                        Text("Mid")
+                                        Text("Left Click", fontWeight = FontWeight.Bold)
                                     }
                                     Button(
                                         onClick = {
@@ -772,11 +890,89 @@ fun ControlScreen(
                                             contentColor = MaterialTheme.colorScheme.onSurface
                                         ),
                                         modifier = Modifier
-                                            .weight(1.3f)
-                                            .heightIn(min = 52.dp)
-                                            .testTag("control_right_click_btn")
+                                            .weight(1f)
+                                            .heightIn(min = 64.dp)
+                                            .testTag("air_mouse_right_click_btn")
                                     ) {
-                                        Text("Right Click", fontWeight = FontWeight.SemiBold)
+                                        Text("Right Click", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            } else {
+                                // Pinned Full-Weight Trackpad Surface (never slips vertically)
+                                BlukeTrackpadSurface(
+                                    isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                                    sensitivity = sensitivity,
+                                    dragLocked = dragLocked || longPressHeld,
+                                    amoledBlack = false,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                    onHidMove = onHidMouseMove,
+                                    onHidClick = onHidMouseClick,
+                                    onSetHidButton = { bit, pressed ->
+                                        if (bit == BluetoothHidController.MOUSE_LEFT) {
+                                            longPressHeld = pressed
+                                        }
+                                        onSetHidMouseButton(bit, pressed)
+                                    },
+                                    onAdbTap = onAdbTap,
+                                    onAdbSwipe = onAdbSwipe
+                                )
+
+                                // Pinned Bottom Physical Mouse Buttons
+                                if (showPhysicalButtons) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                if (transport == ControlTransport.BLUETOOTH_HID) {
+                                                    onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
+                                                } else {
+                                                    onAdbTap(0.5f, 0.5f)
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .weight(1.3f)
+                                                .heightIn(min = 52.dp)
+                                                .testTag("control_left_click_btn")
+                                        ) {
+                                            Text("Left Click", fontWeight = FontWeight.SemiBold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (transport == ControlTransport.BLUETOOTH_HID) {
+                                                    onHidMouseClick(BluetoothHidController.MOUSE_MIDDLE)
+                                                }
+                                            },
+                                            enabled = transport == ControlTransport.BLUETOOTH_HID,
+                                            modifier = Modifier
+                                                .weight(0.8f)
+                                                .heightIn(min = 52.dp)
+                                                .testTag("control_middle_click_btn")
+                                        ) {
+                                            Text("Mid")
+                                        }
+                                        Button(
+                                            onClick = {
+                                                if (transport == ControlTransport.BLUETOOTH_HID) {
+                                                    onHidMouseClick(BluetoothHidController.MOUSE_RIGHT)
+                                                } else {
+                                                    onAdbKey(4)
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                contentColor = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1.3f)
+                                                .heightIn(min = 52.dp)
+                                                .testTag("control_right_click_btn")
+                                        ) {
+                                            Text("Right Click", fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
                                 }
                             }
@@ -793,6 +989,11 @@ fun ControlScreen(
                             VirtualControllerPanel(
                                 gamepadState = gamepadState,
                                 isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                                controlScale = settings.gamepadScale,
+                                controlOpacity = settings.gamepadOpacity,
+                                hapticsEnabled = settings.gamepadHapticsEnabled,
+                                macros = settings.gamepadMacros,
+                                onOpenCustomize = { showGamepadCustomize = true },
                                 onEnterFullScreenLandscape = { onFullScreenChanged(true, true) },
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -806,145 +1007,25 @@ fun ControlScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             item {
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Text(
-                                            text = "Type & Send Text",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            OutlinedTextField(
-                                                value = textDraft,
-                                                onValueChange = { textDraft = it },
-                                                placeholder = { Text("Type text to send to host...") },
-                                                singleLine = true,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .testTag("control_keyboard_input")
-                                            )
-                                            Button(
-                                                onClick = {
-                                                    val payload = textDraft
-                                                    if (payload.isNotEmpty()) {
-                                                        if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                            onHidText(payload)
-                                                        } else {
-                                                            onAdbText(payload)
-                                                        }
-                                                        textDraft = ""
-                                                    }
-                                                },
-                                                modifier = Modifier
-                                                    .heightIn(min = 52.dp)
-                                                    .testTag("control_keyboard_send_btn")
-                                            ) {
-                                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send text")
-                                            }
-                                        }
-
+                                RemoteKeyboardDeck(
+                                    isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                                    showModifiers = settings.showKeyboardModifiers,
+                                    onToggleShowModifiers = onSetShowKeyboardModifiers,
+                                    onSendText = { payload ->
                                         if (transport == ControlTransport.BLUETOOTH_HID) {
-                                            Text(
-                                                text = "Sticky Modifiers (tap before a key)",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                ModifierChip("Ctrl", ctrlHeld, { ctrlHeld = !ctrlHeld }, Modifier.weight(1f), "mod_ctrl")
-                                                ModifierChip("Alt", altHeld, { altHeld = !altHeld }, Modifier.weight(1f), "mod_alt")
-                                                ModifierChip("Shift", shiftHeld, { shiftHeld = !shiftHeld }, Modifier.weight(1f), "mod_shift")
-                                                ModifierChip("Win", metaHeld, { metaHeld = !metaHeld }, Modifier.weight(1f), "mod_meta")
-                                            }
+                                            onHidText(payload)
+                                        } else {
+                                            onAdbText(payload)
                                         }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            KeyButton("Esc", Modifier.weight(1f), "key_esc") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_ESC, 111)
-                                            }
-                                            KeyButton("Tab", Modifier.weight(1f), "key_tab") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_TAB, 61)
-                                            }
-                                            KeyButton("Bksp", Modifier.weight(1f), "key_bksp") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_BACKSPACE, 67)
-                                            }
-                                            KeyButton("Enter", Modifier.weight(1f), "key_enter") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_ENTER, 66)
-                                            }
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            KeyButton("←", Modifier.weight(1f), "key_left") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_LEFT, 21)
-                                            }
-                                            KeyButton("↑", Modifier.weight(1f), "key_up") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_UP, 19)
-                                            }
-                                            KeyButton("↓", Modifier.weight(1f), "key_down") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_DOWN, 20)
-                                            }
-                                            KeyButton("→", Modifier.weight(1f), "key_right") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_RIGHT, 22)
-                                            }
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            KeyButton("Space", Modifier.weight(1.6f), "key_space") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_SPACE, 62)
-                                            }
-                                            KeyButton("Del", Modifier.weight(1f), "key_del") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_DELETE, 112)
-                                            }
-                                            KeyButton("F11", Modifier.weight(1f), "key_f11") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_F11, null)
-                                            }
-                                        }
-
-                                        if (transport == ControlTransport.BLUETOOTH_HID) {
-                                            Text(
-                                                text = "Desktop Combos",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .horizontalScroll(rememberScrollState()),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                val ctrl = BluetoothHidController.MOD_CTRL
-                                                val alt = BluetoothHidController.MOD_ALT
-                                                val meta = BluetoothHidController.MOD_META
-                                                ComboChip("Copy") { onHidKeyTap(0x06, ctrl) }
-                                                ComboChip("Paste") { onHidKeyTap(0x19, ctrl) }
-                                                ComboChip("Undo") { onHidKeyTap(0x1D, ctrl) }
-                                                ComboChip("Alt+Tab") { onHidKeyTap(HidKeyMap.KEY_TAB, alt) }
-                                                ComboChip("Win+D") { onHidKeyTap(0x07, meta) }
-                                            }
+                                    },
+                                    onSendKey = { hidUsage, hidMods, adbKey ->
+                                        if (transport == ControlTransport.BLUETOOTH_HID && hidUsage != null) {
+                                            onHidKeyTap(hidUsage, hidMods)
+                                        } else if (adbKey != null) {
+                                            onAdbKey(adbKey)
                                         }
                                     }
-                                }
+                                )
                             }
                         }
                     }
@@ -1130,46 +1211,6 @@ fun ControlScreen(
                                     onUpdateStreamConfig = onUpdateStreamConfig,
                                     onStartPassthrough = onStartInputPassthrough,
                                     onStopPassthrough = onStopInputPassthrough
-                                )
-                            }
-                        }
-                    }
-
-                    ControlPane.SENSORS -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            item {
-                                SensorLabPanel(
-                                    samples = sensorSamples,
-                                    latest = latestSample,
-                                    peakAccel = peakAccel,
-                                    isFrozen = sensorFrozen,
-                                    airMouseEnabled = sensorAirMouse,
-                                    pinchMode = pinchMode,
-                                    thresholdMs2 = pinchThreshold,
-                                    maxGyroGate = gyroGate,
-                                    isLeftHeld = pinchLeftHeld,
-                                    eventCount = pinchEventCount,
-                                    hardwareSensors = hardwareSensors,
-                                    onToggleFreeze = { sensorFrozen = !sensorFrozen },
-                                    onResetPeak = { peakAccel = 0f },
-                                    onToggleAirMouse = { sensorAirMouse = !sensorAirMouse },
-                                    onSelectPinchMode = { pinchMode = it },
-                                    onThresholdChange = {
-                                        pinchThreshold = it
-                                        onSetPinchCalibration(it, gyroGate)
-                                    },
-                                    onGyroGateChange = {
-                                        gyroGate = it
-                                        onSetPinchCalibration(pinchThreshold, it)
-                                    },
-                                    onForceReleaseHold = {
-                                        sensorController.forceReleaseHold()
-                                        pinchLeftHeld = false
-                                    }
                                 )
                             }
                         }
@@ -1534,11 +1575,13 @@ private fun FullScreenMousePad(
     onExitFullScreen: () -> Unit,
     onHidMove: (dx: Int, dy: Int, wheel: Int) -> Unit,
     onHidClick: (buttonBit: Int) -> Unit,
+    onSetHidButton: (buttonBit: Int, pressed: Boolean) -> Unit,
     onAdbTap: (Float, Float) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit
 ) {
     var showCornerControls by remember { mutableStateOf(true) }
     var showInitialHint by remember { mutableStateOf(true) }
+    var longPressHeld by remember { mutableStateOf(false) }
 
     LaunchedEffect(showCornerControls, amoledBlack) {
         if (showCornerControls) {
@@ -1557,7 +1600,7 @@ private fun FullScreenMousePad(
         BlukeTrackpadSurface(
             isBluetoothHid = isBluetoothHid,
             sensitivity = sensitivity,
-            dragLocked = dragLocked,
+            dragLocked = dragLocked || longPressHeld,
             amoledBlack = amoledBlack,
             isEdgeToEdge = true,
             modifier = Modifier.fillMaxSize(),
@@ -1567,6 +1610,10 @@ private fun FullScreenMousePad(
             },
             onHidMove = onHidMove,
             onHidClick = onHidClick,
+            onSetHidButton = { bit, pressed ->
+                if (bit == BluetoothHidController.MOUSE_LEFT) longPressHeld = pressed
+                onSetHidButton(bit, pressed)
+            },
             onAdbTap = onAdbTap,
             onAdbSwipe = onAdbSwipe
         )
@@ -1646,6 +1693,7 @@ private fun BlukeTrackpadSurface(
     onTripleTap: (() -> Unit)? = null,
     onHidMove: (dx: Int, dy: Int, wheel: Int) -> Unit,
     onHidClick: (buttonBit: Int) -> Unit,
+    onSetHidButton: (buttonBit: Int, pressed: Boolean) -> Unit = { _, _ -> },
     onAdbTap: (Float, Float) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit
 ) {
@@ -1654,6 +1702,7 @@ private fun BlukeTrackpadSurface(
     val latestTripleTap by rememberUpdatedState(onTripleTap)
     val latestHidMove by rememberUpdatedState(onHidMove)
     val latestHidClick by rememberUpdatedState(onHidClick)
+    val latestSetHidButton by rememberUpdatedState(onSetHidButton)
     val latestAdbTap by rememberUpdatedState(onAdbTap)
     val latestAdbSwipe by rememberUpdatedState(onAdbSwipe)
 
@@ -1724,17 +1773,17 @@ private fun BlukeTrackpadSurface(
                         Icon(
                             imageVector = Icons.Filled.TouchApp,
                             contentDescription = null,
-                            tint = SignalCyan.copy(alpha = 0.45f),
+                            tint = if (dragLocked) TelemetryAmber else SignalCyan.copy(alpha = 0.45f),
                             modifier = Modifier.size(34.dp)
                         )
                         Text(
-                            text = if (dragLocked) "DRAG LOCK ACTIVE" else "MULTI-TOUCH TRACKPAD",
+                            text = if (dragLocked) "HOLDING LEFT CLICK" else "MULTI-TOUCH TRACKPAD",
                             style = MaterialTheme.typography.labelLarge,
                             color = if (dragLocked) TelemetryAmber else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = if (isBluetoothHid) {
-                                "1-finger move/tap • 2-finger tap Right-Click • 2-finger drag Scroll"
+                                "Move/tap • Long-press to hold & drag • 2-finger tap Right-Click • 2-finger scroll"
                             } else {
                                 "Tap or drag to inject normalized touch on Wireless ADB target"
                             },
@@ -1743,7 +1792,7 @@ private fun BlukeTrackpadSurface(
                         )
                     } else {
                         Text(
-                            text = if (dragLocked) "DRAG HELD" else "AMOLED BLACK TRACKPAD",
+                            text = if (dragLocked) "HOLDING" else "AMOLED BLACK TRACKPAD",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (dragLocked) TelemetryAmber.copy(alpha = 0.7f) else Color(0xFF262626)
                         )
@@ -1751,7 +1800,7 @@ private fun BlukeTrackpadSurface(
                 }
             }
 
-            // Native View touch listener avoids experimental Compose pointer interop opt-ins
+            // Native View touch listener with stationary long-press-to-hold drag support
             AndroidView(
                 factory = { ctx ->
                     View(ctx).apply {
@@ -1765,6 +1814,13 @@ private fun BlukeTrackpadSurface(
                         var scrollAccum = 0f
                         var tapStreak = 0
                         var lastTapUpTime = 0L
+                        var longPressHolding = false
+                        var longPressRunnable: Runnable? = null
+
+                        fun cancelPendingLongPress(hostView: View) {
+                            longPressRunnable?.let { hostView.removeCallbacks(it) }
+                            longPressRunnable = null
+                        }
 
                         setOnTouchListener { v, event ->
                             v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -1778,10 +1834,22 @@ private fun BlukeTrackpadSurface(
                                     maxPointers = 1
                                     totalTravel = 0f
                                     scrollAccum = 0f
+                                    longPressHolding = false
+                                    cancelPendingLongPress(v)
+                                    val runnable = Runnable {
+                                        if (maxPointers == 1 && totalTravel < 28f && latestIsHid) {
+                                            longPressHolding = true
+                                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                            latestSetHidButton(BluetoothHidController.MOUSE_LEFT, true)
+                                        }
+                                    }
+                                    longPressRunnable = runnable
+                                    v.postDelayed(runnable, 380L)
                                 }
                                 MotionEvent.ACTION_POINTER_DOWN -> {
                                     maxPointers = maxOf(maxPointers, event.pointerCount)
                                     lastY = event.getY(0)
+                                    cancelPendingLongPress(v)
                                 }
                                 MotionEvent.ACTION_MOVE -> {
                                     maxPointers = maxOf(maxPointers, event.pointerCount)
@@ -1790,6 +1858,10 @@ private fun BlukeTrackpadSurface(
                                     totalTravel += hypot(dxRaw.toDouble(), dyRaw.toDouble()).toFloat()
                                     lastX = event.x
                                     lastY = event.y
+
+                                    if (!longPressHolding && totalTravel >= 28f) {
+                                        cancelPendingLongPress(v)
+                                    }
 
                                     if (latestIsHid) {
                                         if (event.pointerCount >= 2) {
@@ -1809,6 +1881,15 @@ private fun BlukeTrackpadSurface(
                                     }
                                 }
                                 MotionEvent.ACTION_UP -> {
+                                    cancelPendingLongPress(v)
+                                    if (longPressHolding) {
+                                        longPressHolding = false
+                                        latestSetHidButton(BluetoothHidController.MOUSE_LEFT, false)
+                                        tapStreak = 0
+                                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                                        return@setOnTouchListener true
+                                    }
+
                                     val dt = event.eventTime - downTime
                                     val isQuickTap = dt < 260L && totalTravel < 26f
                                     val tripleHandler = latestTripleTap
@@ -1863,6 +1944,11 @@ private fun BlukeTrackpadSurface(
                                     v.parent?.requestDisallowInterceptTouchEvent(false)
                                 }
                                 MotionEvent.ACTION_CANCEL -> {
+                                    cancelPendingLongPress(v)
+                                    if (longPressHolding) {
+                                        longPressHolding = false
+                                        latestSetHidButton(BluetoothHidController.MOUSE_LEFT, false)
+                                    }
                                     tapStreak = 0
                                     v.parent?.requestDisallowInterceptTouchEvent(false)
                                 }

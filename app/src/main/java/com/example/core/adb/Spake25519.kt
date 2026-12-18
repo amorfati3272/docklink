@@ -13,9 +13,19 @@ import java.security.SecureRandom
 class Spake25519(
     private val role: Role,
     private val myName: ByteArray,
-    private val theirName: ByteArray
+    private val theirName: ByteArray,
+    private val passwordScalarMode: PasswordScalarMode = PasswordScalarMode.LEFT_SHIFT_3
 ) {
     enum class Role { ALICE, BOB }
+
+    /**
+     * Password scalar cofactor-clearing modes for cross-version BoringSSL compatibility:
+     * - LEFT_SHIFT_3: `8 * (SHA512(pw) mod L)` — matches BoringSSL `spake25519.cc`
+     *   commit 9f69f139ed (`x25519_sc_reduce(password_tmp); left_shift_3(password_tmp);`).
+     * - MOD_L_MULTIPLE_OF_8: `(pw mod L) + k * L` congruent to 0 (mod 8) and pw (mod L).
+     * - RAW_REDUCED: `pw mod L` without cofactor clearing (`disable_password_scalar_hack = 1`).
+     */
+    enum class PasswordScalarMode { LEFT_SHIFT_3, MOD_L_MULTIPLE_OF_8, RAW_REDUCED }
 
     private var privateKey: BigInteger = BigInteger.ZERO
     private var passwordScalar: BigInteger = BigInteger.ZERO
@@ -26,12 +36,7 @@ class Spake25519(
     fun generateMessage(password: ByteArray, random: SecureRandom = SecureRandom()): ByteArray {
         val pwHash = MessageDigest.getInstance("SHA-512").digest(password)
         passwordHash = pwHash.copyOf()
-        val reducedPw = decodeLittleEndian(pwHash).mod(L)
-        // Match BoringSSL spake25519.cc default password_scalar_hack (CVE-2017-15423 fix):
-        // add a multiple of L (order of base point) so passwordScalar ≡ reducedPw (mod L)
-        // AND passwordScalar ≡ 0 (mod 8), clearing the order-8 subgroup component of M/N
-        // while staying 100% wire-compatible with BoringSSL / Android adbd.
-        passwordScalar = makeMultipleOfEightModL(reducedPw)
+        passwordScalar = derivePasswordScalar(pwHash, passwordScalarMode)
 
         // Match BoringSSL SPAKE2_generate_msg: 64 random bytes -> sc_reduce (mod L) -> left_shift_3 (* 8)
         val privTmp = ByteArray(64)
@@ -51,6 +56,9 @@ class Spake25519(
 
         val theirPoint = decodePoint(theirMsg)
             ?: throw IllegalArgumentException("Invalid Ed25519 point from peer")
+        if (theirPoint == IDENTITY) {
+            throw IllegalArgumentException("Peer sent identity Ed25519 point")
+        }
 
         val peerMaskPoint = if (role == Role.ALICE) POINT_N else POINT_M
         val unblinded = theirPoint.add(scalarMult(peerMaskPoint, passwordScalar).negate())
@@ -141,6 +149,18 @@ class Spake25519(
         internal fun isPointNValidCurvePoint(): Boolean = isOnCurve(POINT_N)
         internal fun isPointMInPrimeSubgroup(): Boolean = scalarMult(POINT_M, L) == IDENTITY
         internal fun isPointNInPrimeSubgroup(): Boolean = scalarMult(POINT_N, L) == IDENTITY
+
+        internal fun derivePasswordScalar(
+            passwordHash: ByteArray,
+            mode: PasswordScalarMode = PasswordScalarMode.LEFT_SHIFT_3
+        ): BigInteger {
+            val reduced = decodeLittleEndian(passwordHash).mod(L)
+            return when (mode) {
+                PasswordScalarMode.LEFT_SHIFT_3 -> reduced.shiftLeft(3)
+                PasswordScalarMode.MOD_L_MULTIPLE_OF_8 -> makeMultipleOfEightModL(reduced)
+                PasswordScalarMode.RAW_REDUCED -> reduced
+            }
+        }
 
         internal fun makeMultipleOfEightModL(w: BigInteger): BigInteger {
             // L ≡ 5 (mod 8), and 5⁻¹ ≡ 5 (mod 8), so k = ((8 - (w mod 8)) * 5) mod 8

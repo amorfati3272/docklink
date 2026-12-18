@@ -1,0 +1,177 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.model.PinnedRemoteApp
+import com.example.ui.theme.MeshEmerald
+import com.example.ui.theme.MonoTextStyle
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.SignalCyan
+import com.example.ui.theme.TelemetryAmber
+
+@Composable
+fun PinnedRemoteAppsCard(
+    pinnedApps: List<PinnedRemoteApp>,
+    connectedEndpoint: String?,
+    onLaunchApp: (PinnedRemoteApp) -> Unit,
+    onStreamApp: (PinnedRemoteApp) -> Unit,
+    onUnpinApp: (PinnedRemoteApp) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    MachinedCard(
+        modifier = modifier,
+        borderColor = TelemetryAmber.copy(alpha = 0.45f)
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.section_pinned_remote_apps),
+            icon = Icons.Filled.PushPin,
+            trailing = {
+                if (pinnedApps.isNotEmpty()) {
+                    TelemetryPill(
+                        label = "${pinnedApps.size} PINNED",
+                        dotColor = TelemetryAmber
+                    )
+                }
+            }
+        )
+        Spacer(Modifier.height(8.dp))
+
+        if (pinnedApps.isEmpty()) {
+            Text(
+                text = "Pin any app from a connected device in Stream -> Game Mode to launch or stream it in one tap.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                pinnedApps.forEach { app ->
+                    val isTargetOnline = connectedEndpoint == "${app.deviceHost}:${app.adbPort}"
+                    Surface(
+                        color = ObsidianBg,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isTargetOnline) MeshEmerald.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = app.label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isTargetOnline) {
+                                            Text(
+                                                text = "ONLINE",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MeshEmerald
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "${app.deviceName} • ${app.packageName}",
+                                        style = MonoTextStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onUnpinApp(app) },
+                                    modifier = Modifier.testTag("unpin_remote_app_${app.packageName}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = stringResource(R.string.cd_unpin_app),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { onLaunchApp(app) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("pinned_launch_${app.packageName}")
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Launch")
+                                }
+                                Button(
+                                    onClick = { onStreamApp(app) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SignalCyan,
+                                        contentColor = ObsidianBg
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("pinned_stream_${app.packageName}")
+                                ) {
+                                    Icon(Icons.Filled.LiveTv, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Stream", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

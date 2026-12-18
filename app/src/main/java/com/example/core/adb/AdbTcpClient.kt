@@ -415,6 +415,18 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
     }
 
     /**
+     * Reads the connected target device's current display/camera rotation (0, 90, 180, or 270°)
+     * so DockLink's Camera Mode viewport can auto-rotate when the remote camera device turns.
+     */
+    suspend fun fetchDeviceRotationDegrees(): Int? {
+        if (!isConnected()) return null
+        val inputOut = shell("dumpsys input | grep -m1 SurfaceOrientation", 1_500L).getOrDefault("")
+        com.example.core.camera.CameraRotationHelper.parseRemoteRotationDegrees(inputOut)?.let { return it }
+        val winOut = shell("dumpsys window displays | grep -m1 -E 'mCurrentOrientation|mRotation'", 1_500L).getOrDefault("")
+        return com.example.core.camera.CameraRotationHelper.parseRemoteRotationDegrees(winOut)
+    }
+
+    /**
      * Verifies a package exists on the target via `pm path`, then launches via `am start`
      * with automatic fallback to `monkey -c LAUNCHER` (important on Wear OS watches).
      */
@@ -550,14 +562,31 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         val wm = shell("wm size", 3_000L).getOrDefault("")
         val res = wm.substringAfter("Override size:", wm.substringAfter("Physical size:", "-")).trim()
         val battOut = shell("dumpsys battery", 3_000L).getOrDefault("")
-        val level = Regex("level:\\s*(\\d+)").find(battOut)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
-        val charging = battOut.contains("AC powered: true") || battOut.contains("USB powered: true")
+        val batt = DeviceTelemetryParser.parseBattery(battOut)
+        val memOut = shell("cat /proc/meminfo", 3_000L).getOrDefault("")
+        val ram = DeviceTelemetryParser.parseMemInfo(memOut)
+        val uptimeOut = shell("cat /proc/uptime", 2_500L).getOrDefault("")
+        val uptimeLabel = DeviceTelemetryParser.parseUptimeLabel(uptimeOut)
+        val cpuPct = run {
+            val s1 = shell("head -n 1 /proc/stat", 2_000L).getOrDefault("")
+            delay(180L)
+            val s2 = shell("head -n 1 /proc/stat", 2_000L).getOrDefault("")
+            DeviceTelemetryParser.parseCpuUsageFromStat(s1, s2)
+                ?: DeviceTelemetryParser.parseCpuLineFromTop(
+                    shell("top -n 1 -b | head -n 5", 3_000L).getOrDefault("")
+                )
+        }
         return DeviceTelemetry(
             model = model,
             androidVersion = "Android $ver",
-            batteryLevel = level,
-            isCharging = charging,
-            resolution = res.ifBlank { "-" }
+            batteryLevel = batt.level,
+            isCharging = batt.isCharging,
+            resolution = res.ifBlank { "-" },
+            tempC = batt.tempC,
+            cpuUsagePct = cpuPct,
+            ramUsedMb = ram?.usedMb,
+            ramTotalMb = ram?.totalMb,
+            uptimeLabel = uptimeLabel
         )
     }
 

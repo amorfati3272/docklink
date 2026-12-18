@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -98,6 +99,25 @@ private enum class DockDestination(
 }
 
 class MainActivity : ComponentActivity() {
+    private var volumeMouseHandler: ((Int) -> Boolean)? = null
+    private val suppressedVolumeKeyCodes = mutableSetOf<Int>()
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val handled = volumeMouseHandler?.invoke(code) == true
+                if (handled) {
+                    suppressedVolumeKeyCodes.add(code)
+                    return true
+                }
+            } else if (event.action == KeyEvent.ACTION_UP && suppressedVolumeKeyCodes.remove(code)) {
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -140,6 +160,10 @@ class MainActivity : ComponentActivity() {
                     } else {
                         controller.show(WindowInsetsCompat.Type.systemBars())
                     }
+                },
+                onVolumeMouseHandlerChanged = { handler ->
+                    volumeMouseHandler = handler
+                    if (handler == null) suppressedVolumeKeyCodes.clear()
                 }
             )
         }
@@ -151,6 +175,7 @@ private fun DockLinkApp(
     onSystemBarThemeChanged: (darkTheme: Boolean, amoled: Boolean) -> Unit,
     onKeepScreenOnChanged: (Boolean) -> Unit,
     onFullScreenLandscapeChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit,
+    onVolumeMouseHandlerChanged: (((Int) -> Boolean)?) -> Unit,
     viewModel: DockViewModel = viewModel()
 ) {
     val navController = rememberNavController()
@@ -174,6 +199,28 @@ private fun DockLinkApp(
     val webHubLastError by viewModel.webHubLastError.collectAsStateWithLifecycle()
     val hidState by viewModel.hidState.collectAsStateWithLifecycle()
     val homeServerState by viewModel.homeServerState.collectAsStateWithLifecycle()
+    val shizukuStatus by viewModel.shizukuStatus.collectAsStateWithLifecycle()
+
+    val activeDeviceKey = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" }
+    val activeDeviceName = remember(activeDeviceKey, savedDevices, uiState.selectedDevice) {
+        if (activeDeviceKey != null) {
+            val host = activeDeviceKey.substringBefore(":")
+            val port = activeDeviceKey.substringAfter(":", "5555").toIntOrNull()
+            savedDevices.firstOrNull { it.host == host && it.adbPort == port }?.name
+                ?: uiState.selectedDevice?.name
+                ?: host
+        } else {
+            null
+        }
+    }
+    val hasSavedDeviceProfile = activeDeviceKey != null && activeDeviceKey in settings.deviceStreamProfiles
+    val pinnedPackagesForActiveDevice = remember(settings.pinnedRemoteApps, activeDeviceKey) {
+        if (activeDeviceKey == null) emptySet()
+        else settings.pinnedRemoteApps
+            .filter { "${it.deviceHost}:${it.adbPort}" == activeDeviceKey }
+            .map { it.packageName }
+            .toSet()
+    }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -273,6 +320,8 @@ private fun DockLinkApp(
     val isWearOs = rememberIsWearOs()
     var showWearPreview by remember { mutableStateOf(false) }
     var isControlFullScreen by remember { mutableStateOf(false) }
+    var pendingAutoStartStream by remember { mutableStateOf(false) }
+    var pendingControlMode by remember { mutableStateOf<String?>(null) }
     val hideChrome = isControlFullScreen || currentRoute == ROUTE_SETTINGS
 
     DockLinkTheme(
@@ -401,8 +450,22 @@ private fun DockLinkApp(
                                 discoveredServices = discoveredServices,
                                 isTv = isTv,
                                 dirtyDisplaySession = settings.dirtyDisplaySession,
+                                shizukuStatus = shizukuStatus,
+                                pinnedRemoteApps = settings.pinnedRemoteApps,
+                                savedProfileKeys = settings.deviceStreamProfiles.keys,
+                                activeControlInputMode = settings.lastControlInputMode,
+                                onSelectControlInputMode = viewModel::setLastControlInputMode,
                                 onSelectMode = viewModel::selectRemoteMode,
                                 onOpenStream = { navigateTo(DockDestination.STREAM.route) },
+                                onOpenAndStartStream = {
+                                    pendingAutoStartStream = true
+                                    navigateTo(DockDestination.STREAM.route)
+                                },
+                                onOpenControlMode = { mode ->
+                                    viewModel.setLastControlInputMode(mode)
+                                    pendingControlMode = mode
+                                    navigateTo(DockDestination.CONTROL.route)
+                                },
                                 onToggleMdnsScan = viewModel::toggleMdnsDiscovery,
                                 onAddDevice = viewModel::addOrUpdateDevice,
                                 onPairDevice = viewModel::pairWirelessDevice,
@@ -411,6 +474,15 @@ private fun DockLinkApp(
                                 onConnectDevice = viewModel::connectAdb,
                                 onDisconnectAdb = viewModel::disconnectAdb,
                                 onDeleteDevice = viewModel::deleteDevice,
+                                onResetDeviceProfile = viewModel::resetDeviceStreamProfile,
+                                onLaunchPinnedApp = viewModel::launchPinnedRemoteApp,
+                                onStreamPinnedApp = { app ->
+                                    viewModel.streamPinnedRemoteApp(app)
+                                    navigateTo(DockDestination.STREAM.route)
+                                },
+                                onUnpinRemoteApp = viewModel::unpinRemoteApp,
+                                onRequestShizukuPermission = viewModel::requestShizukuPermission,
+                                onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
                                 onRunShellCommand = viewModel::runAdbShellCommand,
                                 onResetTargetDisplay = viewModel::resetTargetDisplay,
                                 onOpenSettings = {
@@ -427,6 +499,7 @@ private fun DockLinkApp(
                                 settings = settings,
                                 adbState = adbState,
                                 logCount = sessionLogs.size,
+                                sessionLogs = sessionLogs,
                                 onSetThemeMode = viewModel::setThemeMode,
                                 onSetAccentPreset = viewModel::setAccentPreset,
                                 onSetUseDynamicColor = viewModel::setUseDynamicColor,
@@ -445,6 +518,8 @@ private fun DockLinkApp(
                                 onClearDisplaySnapshot = viewModel::clearSavedDisplaySnapshot,
                                 onClearLogs = viewModel::clearLogs,
                                 onResetAllSettings = viewModel::resetAllSettingsToDefaults,
+                                onSetShowKeyboardModifiers = viewModel::setShowKeyboardModifiers,
+                                onSetVolumeKeyClickMode = viewModel::setVolumeKeyClickMode,
                                 onNavigateBack = { navController.popBackStack() }
                             )
                         }
@@ -485,8 +560,16 @@ private fun DockLinkApp(
                                 onAdbSwipe = viewModel::sendRemoteSwipe,
                                 onAdbKey = viewModel::sendRemoteKey,
                                 onAdbText = viewModel::sendRemoteText,
+                                onSetGamepadAppearance = viewModel::setGamepadAppearance,
+                                onAddGamepadMacro = viewModel::addGamepadMacro,
+                                onDeleteGamepadMacro = viewModel::deleteGamepadMacro,
+                                onResetGamepadCustomization = viewModel::resetGamepadCustomization,
+                                onSetShowKeyboardModifiers = viewModel::setShowKeyboardModifiers,
                                 openSharePaneInitially = false,
                                 onConsumedInitialPane = {},
+                                initialControlMode = pendingControlMode,
+                                onConsumedInitialControlMode = { pendingControlMode = null },
+                                onVolumeMouseHandlerChanged = onVolumeMouseHandlerChanged,
                                 isFullScreen = isControlFullScreen,
                                 onFullScreenChanged = { fullScreen, landscape ->
                                     isControlFullScreen = fullScreen
@@ -501,17 +584,32 @@ private fun DockLinkApp(
                                 streamTelemetry = streamTelemetry,
                                 connectedEndpoint = connectedEndpoint,
                                 resolutionLabelStyle = settings.resolutionLabelStyle,
+                                activeDeviceName = activeDeviceName,
+                                hasSavedDeviceProfile = hasSavedDeviceProfile,
+                                lastCustomWidth = settings.lastCustomWidth,
+                                lastCustomHeight = settings.lastCustomHeight,
+                                lastCustomRatioW = settings.lastCustomRatioW,
+                                lastCustomRatioH = settings.lastCustomRatioH,
+                                pinnedPackages = pinnedPackagesForActiveDevice,
                                 onAttachSurface = viewModel::attachVideoSurface,
                                 onStartStream = viewModel::startStreamSession,
                                 onStopStream = viewModel::stopStreamSession,
+                                onReconnectStream = viewModel::reconnectStream,
                                 onSelectMode = viewModel::selectRemoteMode,
                                 onUpdateConfig = viewModel::updateStreamConfig,
+                                onApplyLiveConfigChange = viewModel::applyLiveStreamConfigChange,
+                                onResetDeviceProfile = viewModel::resetActiveDeviceStreamProfile,
                                 onLoadTargetApps = viewModel::loadTargetApps,
                                 onLaunchGameApp = viewModel::launchGameApp,
+                                onTogglePinApp = viewModel::togglePinTargetApp,
                                 onSendTouch = viewModel::sendRemoteTouch,
                                 onSendKey = viewModel::sendRemoteKey,
                                 onSendText = viewModel::sendRemoteText,
-                                onTogglePower = viewModel::toggleTargetScreenPower
+                                onTogglePower = viewModel::toggleTargetScreenPower,
+                                showKeyboardModifiers = settings.showKeyboardModifiers,
+                                onSetShowKeyboardModifiers = viewModel::setShowKeyboardModifiers,
+                                autoStartOnOpen = pendingAutoStartStream,
+                                onConsumedAutoStart = { pendingAutoStartStream = false }
                             )
                         }
 
@@ -554,7 +652,8 @@ private fun DockLinkApp(
                                 onAddCustomShortcut = viewModel::addCustomShortcut,
                                 onDeleteCustomShortcut = viewModel::deleteCustomShortcut,
                                 onRefreshEnvironment = viewModel::refreshEnvironment,
-                                onUpdateHomeServerUrl = viewModel::updateHomeServerUrl,
+                                onUpdateHomeServerConfig = viewModel::updateHomeServerConfig,
+                                onWakeHomePc = viewModel::wakeHomePc,
                                 onRefreshHomeServer = { viewModel.refreshHomeServerHome() },
                                 onOpenExternalUrl = viewModel::openExternalUrl,
                                 onToggleHomeFavorite = viewModel::toggleHomeServerFavorite,

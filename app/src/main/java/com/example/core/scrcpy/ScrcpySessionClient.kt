@@ -173,12 +173,12 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                     runAdbRawH264Stream(config, onLog)
                     endedNaturally = true
                 } else if (config.mode == RemoteMode.MIC_AUDIO) {
-                    onLog("Audio Mode waiting for scrcpy audio socket on $host:${config.scrcpyPort}. Run the generated scrcpy command on target or enable audio tunnel.")
+                    onLog("Audio Mode (${config.audioSource.label}) waiting for scrcpy audio socket on $host:${config.scrcpyPort} (--audio-source=${config.audioSource.scrcpyArg}).")
                     _telemetry.update {
                         it.copy(
                             isStreaming = false,
-                            transportLabel = "Awaiting Audio Host",
-                            statusDetail = "Start scrcpy audio listener on port ${config.scrcpyPort}"
+                            transportLabel = "Awaiting ${config.audioSource.label}",
+                            statusDetail = "Start scrcpy (--audio-source=${config.audioSource.scrcpyArg}) on port ${config.scrcpyPort}"
                         )
                     }
                 } else {
@@ -232,7 +232,8 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                 decodeLatencyMs = 0f,
                 bitrateMbps = 0f,
                 audioLevelDb = -60f,
-                statusDetail = "Ready"
+                statusDetail = "Ready",
+                remoteRotationDegrees = 0
             )
         }
     }
@@ -582,8 +583,13 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     private fun startTelemetryPoller() {
         telemetryJob?.cancel()
         telemetryJob = scope.launch {
+            var tick = 0
             while (isActive) {
                 val m = decoder.currentMetrics()
+                var latestRotation: Int? = null
+                if (activeConfig.mode == RemoteMode.REMOTE_CAM && adbClient.isConnected() && tick % 3 == 0) {
+                    latestRotation = adbClient.fetchDeviceRotationDegrees()
+                }
                 _telemetry.update { current ->
                     if (!current.isStreaming) current
                     else current.copy(
@@ -591,9 +597,11 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                         decodeLatencyMs = m.decodeLatencyMs,
                         bitrateMbps = m.bitrateMbps,
                         totalFrames = m.totalFrames,
-                        codecName = if (m.codecName != "None") m.codecName else current.codecName
+                        codecName = if (m.codecName != "None") m.codecName else current.codecName,
+                        remoteRotationDegrees = latestRotation ?: current.remoteRotationDegrees
                     )
                 }
+                tick++
                 delay(350L)
             }
         }

@@ -10,7 +10,7 @@
     <string name="hero_subtitle">Low-Latency ADB &amp; scrcpy Control Deck</string>
     <string name="section_remote_modes">Remote Control Modes</string>
     <string name="section_wireless_devices">Wireless ADB Devices</string>
-    <string name="section_hardware_pipeline">Hardware Low-Latency Pipeline</string>
+    <string name="section_hardware_pipeline">Pipeline</string>
     <string name="section_adb_console">ADB Shell Console</string>
     <string name="section_web_hub_server">Local Web Hub Server</string>
     <string name="section_ecosystem_integrations">Ecosystem Integrations</string>
@@ -72,4 +72,24 @@
     <string name="custom_ratio_w_label">Width</string>
     <string name="custom_ratio_h_label">Height</string>
     <string name="action_apply">Apply</string>
+    <string name="cd_stream_quick_overlay">Toggle stream quick overlay</string>
+    <string name="action_flip_orientation">Flip Orientation</string>
+    <string name="action_reconnect_stream">Reconnect</string>
+    <string name="action_reset_device_profile">Reset Device Profile</string>
+    <string name="cd_pin_app">Pin app to favorites</string>
+    <string name="cd_unpin_app">Unpin app from favorites</string>
+    <string name="action_wake_pc">Wake PC</string>
+    <string name="section_pinned_remote_apps">Pinned Remote Apps</string>
+    <string name="section_live_telemetry">Live Device Telemetry</string>
+    <string name="section_shizuku_bridge">Shizuku Local Bridge</string>
+    <string name="cd_customize_gamepad">Customize gamepad layout and macros</string>
+    <string name="action_camera_preview">Cam Preview</string>
+    <string name="action_hide_camera_preview">Hide Cam</string>
+    <string name="action_rotate_camera">Rotate 90°</string>
+    <string name="action_auto_rotate_camera">Auto-Rotate</string>
+    <string name="cd_camera_preview_toggle">Toggle live camera preview</string>
+    <string name="cd_rotate_camera_preview">Rotate camera preview 90 degrees</string>
+    <string name="cd_flip_camera_lens">Switch front or rear camera</string>
+    <string name="camera_permission_needed">Camera permission is needed to show a live preview while streaming.</string>
+    <string name="camera_permission_grant">Allow Camera</string>
 </resources>

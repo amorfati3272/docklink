@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -47,6 +50,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -56,10 +60,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.hid.BluetoothHidController
+import com.example.core.model.GamepadComboMacro
 import com.example.ui.theme.AlertCoral
 import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
@@ -103,6 +110,17 @@ class VirtualGamepadControllerState(
             emitHid()
         } else if (pressed) {
             onSendAdbKey(adbKeyCode)
+        }
+    }
+
+    fun setMacroMask(mask: Int, adbKeys: List<Int>, pressed: Boolean) {
+        val next = if (pressed) buttonsMask or mask else buttonsMask and mask.inv()
+        if (next == buttonsMask) return
+        buttonsMask = next
+        if (isBluetoothHidProvider()) {
+            emitHid()
+        } else if (pressed) {
+            adbKeys.forEach { onSendAdbKey(it) }
         }
     }
 
@@ -245,15 +263,23 @@ fun rememberVirtualGamepadState(
 fun VirtualControllerPanel(
     gamepadState: VirtualGamepadControllerState,
     isBluetoothHid: Boolean,
+    controlScale: Float = 1.0f,
+    controlOpacity: Float = 1.0f,
+    hapticsEnabled: Boolean = true,
+    macros: List<GamepadComboMacro> = emptyList(),
+    onOpenCustomize: () -> Unit = {},
     onEnterFullScreenLandscape: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val safeScale = controlScale.coerceIn(0.8f, 1.25f)
+    val safeOpacity = controlOpacity.coerceIn(0.4f, 1.0f)
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
             .fillMaxSize()
+            .alpha(safeOpacity)
             .testTag("virtual_controller_pinned_panel")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -280,13 +306,14 @@ fun VirtualControllerPanel(
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 val compactHeight = maxHeight < 490.dp
-                val dpadSize = 48.dp
-                val abxySize = if (compactHeight) 48.dp else 50.dp
-                val stickSize = when {
+                val dpadSize = (48.dp * safeScale).coerceAtLeast(48.dp)
+                val abxySize = ((if (compactHeight) 48.dp else 50.dp) * safeScale).coerceAtLeast(48.dp)
+                val baseStick = when {
                     maxHeight < 440.dp -> 96.dp
                     maxHeight < 500.dp -> 108.dp
                     else -> 118.dp
                 }
+                val stickSize = (baseStick * safeScale).coerceIn(84.dp, 148.dp)
 
                 Column(
                     modifier = Modifier.fillMaxSize(),
@@ -313,20 +340,36 @@ fun VirtualControllerPanel(
                                 dotColor = if (isBluetoothHid) MeshEmerald else SignalCyan
                             )
                         }
-                        Button(
-                            onClick = onEnterFullScreenLandscape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("gamepad_fullscreen_landscape_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Landscape", fontWeight = FontWeight.Bold)
+                            IconButton(
+                                onClick = onOpenCustomize,
+                                modifier = Modifier.testTag("gamepad_customize_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Tune,
+                                    contentDescription = stringResource(R.string.cd_customize_gamepad),
+                                    tint = SignalCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Button(
+                                onClick = onEnterFullScreenLandscape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gamepad_fullscreen_landscape_button")
+                            ) {
+                                Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Landscape", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
 
@@ -386,12 +429,14 @@ fun VirtualControllerPanel(
                         DpadCluster(
                             hat = gamepadState.hat,
                             onHatChanged = { nextHat -> gamepadState.updateHat(nextHat) },
-                            buttonSize = dpadSize
+                            buttonSize = dpadSize,
+                            hapticsEnabled = hapticsEnabled
                         )
                         AbxyCluster(
                             buttonsMask = gamepadState.buttonsMask,
                             onAbxyMaskChanged = { mask -> gamepadState.updateAbxyMask(mask) },
-                            buttonSize = abxySize
+                            buttonSize = abxySize,
+                            hapticsEnabled = hapticsEnabled
                         )
                     }
 
@@ -480,7 +525,31 @@ fun VirtualControllerPanel(
                         )
                     }
 
-                    if (!compactHeight) {
+                    if (macros.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            macros.forEach { macro ->
+                                val active = (gamepadState.buttonsMask and macro.buttonMask) == macro.buttonMask
+                                HoldablePadButton(
+                                    label = macro.label,
+                                    pressed = active,
+                                    accent = TelemetryAmber,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onPressChanged = { p ->
+                                        gamepadState.setMacroMask(macro.buttonMask, macro.adbKeyCodes, p)
+                                    },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .width(88.dp)
+                                        .testTag("gamepad_macro_${macro.id}")
+                                )
+                            }
+                        }
+                    } else if (!compactHeight) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             shape = MaterialTheme.shapes.small,
@@ -507,15 +576,23 @@ fun FullScreenVirtualController(
     gamepadState: VirtualGamepadControllerState,
     isBluetoothHid: Boolean,
     amoledBlack: Boolean,
+    controlScale: Float = 1.0f,
+    controlOpacity: Float = 1.0f,
+    hapticsEnabled: Boolean = true,
+    macros: List<GamepadComboMacro> = emptyList(),
+    onOpenCustomize: () -> Unit = {},
     onToggleAmoled: () -> Unit,
     onExitFullScreen: () -> Unit
 ) {
     val bgColor = if (amoledBlack) Color.Black else ObsidianBg
+    val safeScale = controlScale.coerceIn(0.8f, 1.25f)
+    val safeOpacity = controlOpacity.coerceIn(0.4f, 1.0f)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(bgColor)
+            .alpha(safeOpacity)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -549,6 +626,16 @@ fun FullScreenVirtualController(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(
+                    onClick = onOpenCustomize,
+                    modifier = Modifier.testTag("fullscreen_gamepad_customize_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = stringResource(R.string.cd_customize_gamepad),
+                        tint = SignalCyan
+                    )
+                }
                 IconButton(
                     onClick = onToggleAmoled,
                     modifier = Modifier.testTag("fullscreen_gamepad_amoled_button")
@@ -616,13 +703,14 @@ fun FullScreenVirtualController(
                     AnalogStickPad(
                         label = "L",
                         accent = SignalCyan,
-                        size = 132.dp,
+                        size = (132.dp * safeScale).coerceIn(104.dp, 160.dp),
                         onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) }
                     )
                     HoldablePadButton(
                         label = "L3",
                         pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
                         accent = SignalCyan,
+                        hapticsEnabled = hapticsEnabled,
                         onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
                         modifier = Modifier
                             .width(68.dp)
@@ -632,7 +720,8 @@ fun FullScreenVirtualController(
                 DpadCluster(
                     hat = gamepadState.hat,
                     onHatChanged = { nextHat -> gamepadState.updateHat(nextHat) },
-                    buttonSize = 48.dp
+                    buttonSize = (48.dp * safeScale).coerceAtLeast(48.dp),
+                    hapticsEnabled = hapticsEnabled
                 )
             }
 
@@ -672,6 +761,26 @@ fun FullScreenVirtualController(
                             .height(48.dp)
                     )
                 }
+                if (macros.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        macros.take(3).forEach { macro ->
+                            val active = (gamepadState.buttonsMask and macro.buttonMask) == macro.buttonMask
+                            HoldablePadButton(
+                                label = macro.label,
+                                pressed = active,
+                                accent = TelemetryAmber,
+                                hapticsEnabled = hapticsEnabled,
+                                onPressChanged = { p -> gamepadState.setMacroMask(macro.buttonMask, macro.adbKeyCodes, p) },
+                                modifier = Modifier
+                                    .width(72.dp)
+                                    .height(48.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = "L(${gamepadState.leftX},${gamepadState.leftY}) R(${gamepadState.rightX},${gamepadState.rightY})",
                     style = MonoTextStyle,
@@ -692,13 +801,14 @@ fun FullScreenVirtualController(
                     AnalogStickPad(
                         label = "R",
                         accent = TelemetryAmber,
-                        size = 132.dp,
+                        size = (132.dp * safeScale).coerceIn(104.dp, 160.dp),
                         onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) }
                     )
                     HoldablePadButton(
                         label = "R3",
                         pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
                         accent = TelemetryAmber,
+                        hapticsEnabled = hapticsEnabled,
                         onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
                         modifier = Modifier
                             .width(68.dp)
@@ -708,7 +818,8 @@ fun FullScreenVirtualController(
                 AbxyCluster(
                     buttonsMask = gamepadState.buttonsMask,
                     onAbxyMaskChanged = { mask -> gamepadState.updateAbxyMask(mask) },
-                    buttonSize = 52.dp
+                    buttonSize = (52.dp * safeScale).coerceAtLeast(48.dp),
+                    hapticsEnabled = hapticsEnabled
                 )
             }
         }
@@ -719,7 +830,8 @@ fun FullScreenVirtualController(
 private fun DpadCluster(
     hat: Int,
     onHatChanged: (Int) -> Unit,
-    buttonSize: Dp
+    buttonSize: Dp,
+    hapticsEnabled: Boolean = true
 ) {
     val haptic = LocalHapticFeedback.current
     val latestOnHatChanged by rememberUpdatedState(onHatChanged)
@@ -779,7 +891,7 @@ private fun DpadCluster(
                         val nextHat = resolveHat(pos)
                         if (nextHat != lastHat) {
                             lastHat = nextHat
-                            if (nextHat != BluetoothHidController.GAMEPAD_HAT_CENTER) {
+                            if (hapticsEnabled && nextHat != BluetoothHidController.GAMEPAD_HAT_CENTER) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                             latestOnHatChanged(nextHat)
@@ -891,7 +1003,8 @@ private fun DpadArmVisual(
 private fun AbxyCluster(
     buttonsMask: Int,
     onAbxyMaskChanged: (Int) -> Unit,
-    buttonSize: Dp
+    buttonSize: Dp,
+    hapticsEnabled: Boolean = true
 ) {
     val haptic = LocalHapticFeedback.current
     val latestOnAbxyMaskChanged by rememberUpdatedState(onAbxyMaskChanged)
@@ -978,7 +1091,7 @@ private fun AbxyCluster(
                         if (combined != lastMask) {
                             val newlyPressed = combined and lastMask.inv()
                             lastMask = combined
-                            if (newlyPressed != 0) {
+                            if (hapticsEnabled && newlyPressed != 0) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                             latestOnAbxyMaskChanged(combined)
@@ -1119,7 +1232,8 @@ private fun HoldablePadButton(
     onPressChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    isCircle: Boolean = false
+    isCircle: Boolean = false,
+    hapticsEnabled: Boolean = true
 ) {
     val haptic = LocalHapticFeedback.current
     val latestCallback by rememberUpdatedState(onPressChanged)
@@ -1136,7 +1250,9 @@ private fun HoldablePadButton(
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 down.consume()
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (hapticsEnabled) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
                 latestCallback(true)
                 try {
                     while (true) {

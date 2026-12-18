@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
@@ -74,6 +75,8 @@ import com.example.core.model.ResolutionTier
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
 import com.example.data.DockSettings
+import com.example.data.VolumeKeyClickMode
+import com.example.data.local.SessionLogEntity
 import com.example.ui.DockUiState
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
@@ -81,9 +84,13 @@ import com.example.ui.components.TelemetryPill
 import com.example.ui.theme.AlertCoral
 import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
+import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SignalCyan
 import com.example.ui.theme.TelemetryAmber
 import com.example.ui.theme.accentPreviewColor
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -91,6 +98,7 @@ fun SettingsScreen(
     settings: DockSettings,
     adbState: AdbConnectionState,
     logCount: Int,
+    sessionLogs: List<SessionLogEntity> = emptyList(),
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetAccentPreset: (AppAccentPreset) -> Unit,
     onSetUseDynamicColor: (Boolean) -> Unit,
@@ -109,6 +117,8 @@ fun SettingsScreen(
     onClearDisplaySnapshot: () -> Unit,
     onClearLogs: () -> Unit,
     onResetAllSettings: () -> Unit,
+    onSetShowKeyboardModifiers: (Boolean) -> Unit = {},
+    onSetVolumeKeyClickMode: (VolumeKeyClickMode) -> Unit = {},
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -116,6 +126,8 @@ fun SettingsScreen(
     var scrcpyPortDraft by remember(settings.defaultScrcpyPort) { mutableStateOf(settings.defaultScrcpyPort.toString()) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var decodersExpanded by remember { mutableStateOf(false) }
+    var logsExpanded by remember { mutableStateOf(false) }
+    val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
 
     if (showResetConfirm) {
         AlertDialog(
@@ -396,6 +408,51 @@ fun SettingsScreen(
                         testTag = "settings_low_latency_switch"
                     )
 
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(10.dp))
+
+                    SettingsSwitchRow(
+                        title = "Show OS / Ctrl / Shift / Alt Keys",
+                        subtitle = "Show modifier keys and desktop combos on the remote keyboard",
+                        checked = settings.showKeyboardModifiers,
+                        onCheckedChange = onSetShowKeyboardModifiers,
+                        testTag = "settings_show_keyboard_mods_switch"
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(10.dp))
+
+                    Text(
+                        text = "Volume Button Mouse Clicks",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Use hardware volume keys for clicks on Trackpad & Air Mouse",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VolumeKeyClickMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = settings.volumeKeyClickMode == mode,
+                                onClick = { onSetVolumeKeyClickMode(mode) },
+                                label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_vol_click_${mode.id}")
+                            )
+                        }
+                    }
+
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = "Resolution Label Style",
@@ -645,6 +702,71 @@ fun SettingsScreen(
                                                 else -> TelemetryAmber
                                             }
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5b. Collapsible Activity Log (moved from Hub)
+            item {
+                MachinedCard {
+                    SectionHeader(
+                        title = "Activity Log (${sessionLogs.size})",
+                        icon = Icons.Filled.MonitorHeart,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (logsExpanded && sessionLogs.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = onClearLogs,
+                                        modifier = Modifier.testTag("settings_inline_clear_logs_button")
+                                    ) {
+                                        Icon(Icons.Filled.DeleteSweep, contentDescription = "Clear logs")
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { logsExpanded = !logsExpanded },
+                                    modifier = Modifier.testTag("toggle_logs_expand_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (logsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = if (logsExpanded) "Collapse logs" else "Expand logs"
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    AnimatedVisibility(visible = logsExpanded) {
+                        Surface(
+                            color = ObsidianBg,
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (sessionLogs.isEmpty()) {
+                                    Text("No events logged yet.", style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    sessionLogs.take(20).forEach { log ->
+                                        val ts = timeFormatter.format(Date(log.timestampMs))
+                                        val catColor = when (log.category) {
+                                            "ADB" -> SignalCyan
+                                            "SCRCPY" -> MeshEmerald
+                                            "HUB" -> TelemetryAmber
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(ts, style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("[${log.category}]", style = MonoTextStyle, color = catColor)
+                                            Text(log.message, style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }

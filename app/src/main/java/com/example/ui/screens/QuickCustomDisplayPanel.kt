@@ -72,6 +72,10 @@ fun QuickCustomDisplayPanel(
     onApplyCustomRatio: (Float, Float) -> Unit,
     onApplyPresetRatio: (AspectRatioOption) -> Unit,
     onClose: () -> Unit,
+    lastCustomWidth: Int = 0,
+    lastCustomHeight: Int = 0,
+    lastCustomRatioW: Float = 0f,
+    lastCustomRatioH: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     var widthInput by remember { mutableStateOf(config.width.toString()) }
@@ -161,6 +165,20 @@ fun QuickCustomDisplayPanel(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (lastCustomWidth >= StreamConfig.MIN_STREAM_EDGE && lastCustomHeight >= StreamConfig.MIN_STREAM_EDGE) {
+                            FilterChip(
+                                selected = config.isCustomResolution &&
+                                    config.width == lastCustomWidth &&
+                                    config.height == lastCustomHeight,
+                                onClick = {
+                                    widthInput = lastCustomWidth.toString()
+                                    heightInput = lastCustomHeight.toString()
+                                    onApplyCustomResolution(lastCustomWidth, lastCustomHeight)
+                                },
+                                label = { Text("Last: ${lastCustomWidth}×${lastCustomHeight}", style = MonoTextStyle) },
+                                modifier = Modifier.testTag("quick_res_last_custom")
+                            )
+                        }
                         QUICK_CUSTOM_RES_PRESETS.forEach { preset ->
                             FilterChip(
                                 selected = config.isCustomResolution &&
@@ -275,6 +293,21 @@ fun QuickCustomDisplayPanel(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (lastCustomRatioW > 0f && lastCustomRatioH > 0f) {
+                            val savedOpt = remember(lastCustomRatioW, lastCustomRatioH) {
+                                AspectRatioOption.custom(lastCustomRatioW, lastCustomRatioH)
+                            }
+                            FilterChip(
+                                selected = config.aspectRatioOption.id == savedOpt.id,
+                                onClick = {
+                                    ratioWInput = savedOpt.widthRatio.toString()
+                                    ratioHInput = savedOpt.heightRatio.toString()
+                                    onApplyCustomRatio(lastCustomRatioW, lastCustomRatioH)
+                                },
+                                label = { Text("Last: ${savedOpt.label}", style = MonoTextStyle) },
+                                modifier = Modifier.testTag("quick_ratio_last_custom")
+                            )
+                        }
                         AspectRatioOption.QUICK_CUSTOM_RATIOS.forEach { preset ->
                             FilterChip(
                                 selected = config.aspectRatioOption.id == preset.id,
