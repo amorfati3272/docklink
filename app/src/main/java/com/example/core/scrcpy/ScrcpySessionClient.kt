@@ -35,6 +35,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.sqrt
 
@@ -59,12 +60,32 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     @Volatile private var activeConfig: StreamConfig = StreamConfig()
     @Volatile private var videoWidth: Int = 1920
     @Volatile private var videoHeight: Int = 1080
+    @Volatile private var adbDownX: Int = 0
+    @Volatile private var adbDownY: Int = 0
+    @Volatile private var adbDownTimeMs: Long = 0L
+    @Volatile private var hasAdbDown: Boolean = false
 
     private val _telemetry = MutableStateFlow(StreamTelemetry())
     val telemetry: StateFlow<StreamTelemetry> = _telemetry.asStateFlow()
 
     fun attachSurface(surface: Surface?) {
-        attachedSurface = surface
+        val validSurface = surface?.takeIf { it.isValid }
+        attachedSurface = validSurface
+        if (_telemetry.value.isStreaming && activeConfig.mode != RemoteMode.MIC_AUDIO) {
+            scope.launch {
+                decoder.updateSurface(validSurface)
+            }
+        }
+    }
+
+    private suspend fun waitForValidSurface(timeoutMs: Long = 1_500L): Surface? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val s = attachedSurface
+            if (s != null && s.isValid) return s
+            delay(50L)
+        }
+        return attachedSurface?.takeIf { it.isValid }
     }
 
     fun startInputPassthrough(
@@ -233,8 +254,32 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                     else -> return@launch
                 }
                 sendScrcpyTouchPacket(out, scrcpyAction, x, y, videoWidth, videoHeight)
-            } else if (adbClient.isConnected() && action == MotionEvent.ACTION_UP) {
-                adbClient.injectTap(x, y)
+            } else if (adbClient.isConnected()) {
+                when (action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        adbDownX = x
+                        adbDownY = y
+                        adbDownTimeMs = System.currentTimeMillis()
+                        hasAdbDown = true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (hasAdbDown) {
+                            val dist = hypot((x - adbDownX).toDouble(), (y - adbDownY).toDouble())
+                            val elapsed = (System.currentTimeMillis() - adbDownTimeMs).toInt().coerceIn(80, 1200)
+                            hasAdbDown = false
+                            if (dist > 24.0) {
+                                adbClient.injectSwipe(adbDownX, adbDownY, x, y, elapsed)
+                            } else {
+                                adbClient.injectTap(x, y)
+                            }
+                        } else {
+                            adbClient.injectTap(x, y)
+                        }
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        hasAdbDown = false
+                    }
+                }
             }
         }
     }
@@ -318,7 +363,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                 return true
             }
 
-            val surface = attachedSurface
+            val surface = waitForValidSurface()
                 ?: throw IllegalStateException("Video surface not ready yet. Switch to Stream tab.")
 
             val input = BufferedInputStream(sock.getInputStream(), 131072)
@@ -333,9 +378,14 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
             videoHeight = h
 
             val resolvedCodec = when (codecId) {
+                0x68323634 -> VideoCodecType.H264
                 0x68323635 -> VideoCodecType.HEVC
                 0x00617631 -> VideoCodecType.AV1
-                else -> config.videoCodec
+                else -> if (config.videoCodec == VideoCodecType.AUTO) {
+                    LowLatencyVideoDecoder.pickBestAutoCodec()
+                } else {
+                    config.videoCodec
+                }
             }
 
             val decoderName = decoder.start(surface, resolvedCodec, w, h, config.lowLatencyDecoder)
@@ -377,7 +427,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
      * Android's native `screenrecord --output-format=h264 -` encoder as a zero-install fallback.
      */
     private suspend fun runAdbRawH264Stream(config: StreamConfig, onLog: (String) -> Unit) {
-        val surface = attachedSurface
+        val surface = waitForValidSurface()
             ?: throw IllegalStateException("Video surface not ready. Open the Stream viewport first.")
 
         val w = config.width.coerceIn(480, 1920)
@@ -401,34 +451,55 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
 
         val nalBuffer = ByteArrayOutputStream(65536)
         val cmd = "shell:screenrecord --output-format=h264 --bit-rate=$bitRateBps --size=${w}x${h} -"
+        var quickFailures = 0
 
-        adbClient.openContinuousStream(cmd) { chunk ->
-            // Split incoming H.264 Annex-B byte stream on 0x00 0x00 0x00 0x01 start codes
-            nalBuffer.write(chunk)
-            val bytes = nalBuffer.toByteArray()
-            var lastStart = -1
-            var i = 0
-            while (i <= bytes.size - 4) {
-                if (bytes[i] == 0.toByte() && bytes[i + 1] == 0.toByte() &&
-                    bytes[i + 2] == 0.toByte() && bytes[i + 3] == 1.toByte()
-                ) {
-                    if (lastStart >= 0 && i > lastStart) {
-                        val nal = bytes.copyOfRange(lastStart, i)
-                        val nalType = if (nal.size > 4) (nal[4].toInt() and 0x1F) else 0
-                        decoder.queueAccessUnit(nal, isConfig = nalType == 7 || nalType == 8)
+        while (streamJob?.isActive == true && adbClient.isConnected()) {
+            val segmentStartMs = System.currentTimeMillis()
+            nalBuffer.reset()
+
+            val result = adbClient.openContinuousStream(cmd) { chunk ->
+                // Split incoming H.264 Annex-B byte stream on 0x00 0x00 0x00 0x01 start codes
+                nalBuffer.write(chunk)
+                val bytes = nalBuffer.toByteArray()
+                var lastStart = -1
+                var i = 0
+                while (i <= bytes.size - 4) {
+                    if (bytes[i] == 0.toByte() && bytes[i + 1] == 0.toByte() &&
+                        bytes[i + 2] == 0.toByte() && bytes[i + 3] == 1.toByte()
+                    ) {
+                        if (lastStart >= 0 && i > lastStart) {
+                            val nal = bytes.copyOfRange(lastStart, i)
+                            val nalType = if (nal.size > 4) (nal[4].toInt() and 0x1F) else 0
+                            decoder.queueAccessUnit(nal, isConfig = nalType == 7 || nalType == 8)
+                        }
+                        lastStart = i
+                        i += 4
+                    } else {
+                        i++
                     }
-                    lastStart = i
-                    i += 4
-                } else {
-                    i++
+                }
+                nalBuffer.reset()
+                if (lastStart >= 0 && lastStart < bytes.size) {
+                    nalBuffer.write(bytes, lastStart, bytes.size - lastStart)
+                } else if (bytes.size < 512 * 1024) {
+                    nalBuffer.write(bytes)
                 }
             }
-            nalBuffer.reset()
-            if (lastStart >= 0 && lastStart < bytes.size) {
-                nalBuffer.write(bytes, lastStart, bytes.size - lastStart)
-            } else if (bytes.size < 512 * 1024) {
-                nalBuffer.write(bytes)
+
+            if (streamJob?.isActive != true || !adbClient.isConnected()) break
+
+            val elapsedMs = System.currentTimeMillis() - segmentStartMs
+            if (result.isFailure || elapsedMs < 2_000L) {
+                quickFailures++
+                if (quickFailures >= 3) {
+                    onLog("ADB H.264 stream stopped after repeated encoder exits.")
+                    break
+                }
+            } else {
+                quickFailures = 0
+                onLog("Refreshing ADB H.264 stream segment (bypassing 3-minute screenrecord cap)...")
             }
+            delay(120L)
         }
     }
 

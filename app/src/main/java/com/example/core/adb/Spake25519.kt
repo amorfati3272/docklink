@@ -19,21 +19,24 @@ class Spake25519(
 
     private var privateKey: BigInteger = BigInteger.ZERO
     private var passwordScalar: BigInteger = BigInteger.ZERO
-    private var passwordScalarBytes: ByteArray = ByteArray(32)
+    private var passwordHash: ByteArray = ByteArray(64)
     private var myMsg: ByteArray = ByteArray(32)
     private var generated = false
 
     fun generateMessage(password: ByteArray, random: SecureRandom = SecureRandom()): ByteArray {
         val pwHash = MessageDigest.getInstance("SHA-512").digest(password)
-        passwordScalar = decodeLittleEndian(pwHash).mod(L)
-        passwordScalarBytes = encodeLittleEndian32(passwordScalar)
+        passwordHash = pwHash.copyOf()
+        val reducedPw = decodeLittleEndian(pwHash).mod(L)
+        // Match BoringSSL spake25519.cc default password_scalar_hack (CVE-2017-15423 fix):
+        // add a multiple of L (order of base point) so passwordScalar ≡ reducedPw (mod L)
+        // AND passwordScalar ≡ 0 (mod 8), clearing the order-8 subgroup component of M/N
+        // while staying 100% wire-compatible with BoringSSL / Android adbd.
+        passwordScalar = makeMultipleOfEightModL(reducedPw)
 
-        val privBytes = ByteArray(32)
-        random.nextBytes(privBytes)
-        // Clamp ephemeral scalar like BoringSSL (multiple of cofactor 8; do NOT reduce mod L)
-        privBytes[0] = (privBytes[0].toInt() and 248).toByte()
-        privBytes[31] = ((privBytes[31].toInt() and 63) or 64).toByte()
-        privateKey = decodeLittleEndian(privBytes)
+        // Match BoringSSL SPAKE2_generate_msg: 64 random bytes -> sc_reduce (mod L) -> left_shift_3 (* 8)
+        val privTmp = ByteArray(64)
+        random.nextBytes(privTmp)
+        privateKey = decodeLittleEndian(privTmp).mod(L).shiftLeft(3)
 
         val maskPoint = if (role == Role.ALICE) POINT_M else POINT_N
         val blinded = scalarMult(BASE_POINT, privateKey).add(scalarMult(maskPoint, passwordScalar))
@@ -67,7 +70,8 @@ class Spake25519(
             updateLengthPrefixed(sha512, myMsg)
         }
         updateLengthPrefixed(sha512, dhShared)
-        updateLengthPrefixed(sha512, passwordScalarBytes)
+        // BoringSSL SPAKE2_process_msg hashes the full 64-byte ctx->password_hash (SHA-512 of password)
+        updateLengthPrefixed(sha512, passwordHash)
         return sha512.digest()
     }
 
@@ -116,10 +120,10 @@ class Spake25519(
             Point(bx, by)
         }
 
-        // Exact BoringSSL crypto/curve25519/spake25519.c & RFC 9382 Ed25519 generator points
-        // (derived from "edwards25519 point generation seed (M/N)" with prime-order L subgroup check).
-        private const val BORINGSSL_M_HEX = "d048032c6ea0b6d697ddc2e86bda85a33adac920f1bf18e1b0c6d166a5cecdaf"
-        private const val BORINGSSL_N_HEX = "d3bfb518f44f3430f29d0c92af503865a1ed3281dc69b35dd868ba85f886c4ab"
+        // Exact BoringSSL crypto/curve25519/spake25519.cc Ed25519 generator points kM and kN
+        // used by Android 11+ adbd wireless pairing (NOTE: distinct from RFC 9382!).
+        private const val BORINGSSL_M_HEX = "5ada7e4bf6ddd9adb6626d32131c6b5c51a1e347a3478f53cfcf441b88eed12e"
+        private const val BORINGSSL_N_HEX = "10e3df0ae37d8e7a99b5fe74b44672103dbddcbd06af680d71329a11693bc778"
 
         private val POINT_M: Point by lazy {
             decodePoint(hexToBytes(BORINGSSL_M_HEX))
@@ -133,19 +137,25 @@ class Spake25519(
 
         internal fun encodedPointMHex(): String = encodePoint(POINT_M).joinToString("") { "%02x".format(it) }
         internal fun encodedPointNHex(): String = encodePoint(POINT_N).joinToString("") { "%02x".format(it) }
+        internal fun isPointMValidCurvePoint(): Boolean = isOnCurve(POINT_M)
+        internal fun isPointNValidCurvePoint(): Boolean = isOnCurve(POINT_N)
         internal fun isPointMInPrimeSubgroup(): Boolean = scalarMult(POINT_M, L) == IDENTITY
         internal fun isPointNInPrimeSubgroup(): Boolean = scalarMult(POINT_N, L) == IDENTITY
 
-        internal fun deriveSubgroupPointHex(seed: String): String {
-            val sha256 = MessageDigest.getInstance("SHA-256")
-            var v = sha256.digest(seed.toByteArray(Charsets.UTF_8))
-            while (true) {
-                val pt = decodePoint(v)
-                if (pt != null && pt != IDENTITY && scalarMult(pt, L) == IDENTITY) {
-                    return encodePoint(pt).joinToString("") { "%02x".format(it) }
-                }
-                v = sha256.digest(v)
-            }
+        internal fun makeMultipleOfEightModL(w: BigInteger): BigInteger {
+            // L ≡ 5 (mod 8), and 5⁻¹ ≡ 5 (mod 8), so k = ((8 - (w mod 8)) * 5) mod 8
+            // yields (w + k*L) ≡ 0 (mod 8) and (w + k*L) ≡ w (mod L).
+            val rem = w.and(BigInteger.valueOf(7)).toInt()
+            val k = ((8 - rem) * 5) and 7
+            return w.add(L.multiply(BigInteger.valueOf(k.toLong())))
+        }
+
+        private fun isOnCurve(pt: Point): Boolean {
+            val x2 = pt.x.multiply(pt.x).mod(P)
+            val y2 = pt.y.multiply(pt.y).mod(P)
+            val lhs = y2.subtract(x2).mod(P)
+            val rhs = BigInteger.ONE.add(D.multiply(x2).mod(P).multiply(y2).mod(P)).mod(P)
+            return lhs == rhs
         }
 
         private fun hexToBytes(hex: String): ByteArray {

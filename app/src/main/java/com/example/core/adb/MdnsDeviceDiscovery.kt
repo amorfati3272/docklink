@@ -5,31 +5,57 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import com.example.core.model.DiscoveredAdbService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 /**
  * Discovers Wireless Debugging ADB services on the local network using Android NsdManager (mDNS):
  * - _adb-tls-connect._tcp. (Android 11+ Wireless Debugging connect port)
  * - _adb-tls-pairing._tcp. (Android 11+ Wireless Debugging pairing port)
  * - _adb._tcp. (ADB over TCP/IP 5555)
+ *
+ * Uses a serialized resolve queue so simultaneous NsdManager discoveries never drop with
+ * FAILURE_ALREADY_ACTIVE, and supports one-shot host port lookups for dynamic port recovery.
  */
 class MdnsDeviceDiscovery(context: Context) {
 
     private val appContext = context.applicationContext
     private val nsdManager = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
     private val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var multicastLock: WifiManager.MulticastLock? = null
     private val activeListeners = mutableListOf<NsdManager.DiscoveryListener>()
+    private val resolveQueue = Channel<Pair<NsdServiceInfo, String>>(Channel.UNLIMITED)
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
 
     private val _discoveredServices = MutableStateFlow<List<DiscoveredAdbService>>(emptyList())
     val discoveredServices: StateFlow<List<DiscoveredAdbService>> = _discoveredServices.asStateFlow()
+
+    init {
+        // Process NsdManager.resolveService sequentially to avoid FAILURE_ALREADY_ACTIVE drops
+        scope.launch {
+            for ((serviceInfo, serviceType) in resolveQueue) {
+                val manager = nsdManager ?: continue
+                withTimeoutOrNull(2_500L) {
+                    resolveSingleService(manager, serviceInfo, serviceType)
+                }
+            }
+        }
+    }
 
     fun startDiscovery() {
         val manager = nsdManager ?: return
@@ -73,23 +99,51 @@ class MdnsDeviceDiscovery(context: Context) {
         _isScanning.value = false
     }
 
-    private fun createListener(
+    /**
+     * Resolves the latest Wireless Debugging connect port (`_adb-tls-connect._tcp.` or `_adb._tcp.`)
+     * for [host] via mDNS. Used when Android 11+ rotates a target's connect port after reboot/Wi-Fi toggle.
+     */
+    suspend fun discoverConnectPortForHost(host: String, timeoutMs: Long = 3_500L): Int? {
+        val cleanHost = host.trim()
+        if (cleanHost.isBlank() || nsdManager == null) return null
+
+        val cached = _discoveredServices.value
+            .firstOrNull { !it.isPairingService && it.host == cleanHost && it.port in 1..65535 }
+        if (cached != null) return cached.port
+
+        val wasAlreadyScanning = _isScanning.value
+        if (!wasAlreadyScanning) {
+            startDiscovery()
+        }
+        return try {
+            withTimeoutOrNull(timeoutMs) {
+                _discoveredServices.firstOrNull { list ->
+                    list.any { !it.isPairingService && it.host == cleanHost && it.port in 1..65535 }
+                }?.firstOrNull { !it.isPairingService && it.host == cleanHost && it.port in 1..65535 }?.port
+            }
+        } finally {
+            if (!wasAlreadyScanning) {
+                stopDiscovery()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun resolveSingleService(
         manager: NsdManager,
+        serviceInfo: NsdServiceInfo,
         serviceType: String
-    ): NsdManager.DiscoveryListener = object : NsdManager.DiscoveryListener {
-        override fun onDiscoveryStarted(regType: String) = Unit
+    ) = suspendCancellableCoroutine<Unit> { cont ->
+        runCatching {
+            manager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                    if (cont.isActive) cont.resume(Unit)
+                }
 
-        override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-            @Suppress("DEPRECATION")
-            runCatching {
-                manager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
-
-                    override fun onServiceResolved(resolved: NsdServiceInfo) {
-                        @Suppress("DEPRECATION")
-                        val hostAddress = resolved.host?.hostAddress ?: return
-                        val port = resolved.port
-                        if (port <= 0) return
+                override fun onServiceResolved(resolved: NsdServiceInfo) {
+                    val hostAddress = resolved.host?.hostAddress
+                    val port = resolved.port
+                    if (!hostAddress.isNullOrBlank() && port in 1..65535) {
                         val item = DiscoveredAdbService(
                             serviceName = resolved.serviceName,
                             host = hostAddress,
@@ -98,17 +152,33 @@ class MdnsDeviceDiscovery(context: Context) {
                             isPairingService = serviceType == SERVICE_ADB_TLS_PAIRING
                         )
                         _discoveredServices.update { current ->
-                            val filtered = current.filterNot { it.host == item.host && it.port == item.port }
+                            val filtered = current.filterNot {
+                                it.host == item.host && it.serviceType == item.serviceType && it.serviceName == item.serviceName
+                            }
                             filtered + item
                         }
                     }
-                })
-            }
+                    if (cont.isActive) cont.resume(Unit)
+                }
+            })
+        }.onFailure {
+            if (cont.isActive) cont.resume(Unit)
+        }
+    }
+
+    private fun createListener(
+        manager: NsdManager,
+        serviceType: String
+    ): NsdManager.DiscoveryListener = object : NsdManager.DiscoveryListener {
+        override fun onDiscoveryStarted(regType: String) = Unit
+
+        override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+            resolveQueue.trySend(serviceInfo to serviceType)
         }
 
         override fun onServiceLost(serviceInfo: NsdServiceInfo) {
             _discoveredServices.update { list ->
-                list.filterNot { it.serviceName == serviceInfo.serviceName }
+                list.filterNot { it.serviceName == serviceInfo.serviceName && it.serviceType == serviceType }
             }
         }
 

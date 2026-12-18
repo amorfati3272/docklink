@@ -121,8 +121,18 @@ class AdbKeyManager(context: Context) {
             private val alias = "docklink_adb"
             override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> = arrayOf(alias)
             override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?): String = alias
+            override fun chooseEngineClientAlias(
+                keyType: Array<out String>?,
+                issuers: Array<out Principal>?,
+                engine: javax.net.ssl.SSLEngine?
+            ): String = alias
             override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? = null
             override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? = null
+            override fun chooseEngineServerAlias(
+                keyType: String?,
+                issuers: Array<out Principal>?,
+                engine: javax.net.ssl.SSLEngine?
+            ): String? = null
             override fun getCertificateChain(alias: String?): Array<X509Certificate> = certChain
             override fun getPrivateKey(alias: String?): PrivateKey = kp.private
         }

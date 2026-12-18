@@ -12,16 +12,20 @@ class Spake25519Test {
 
     @Test
     fun generatorPointsMatchBoringSslConstants() {
-        // Exact compressed Ed25519 constants from BoringSSL crypto/curve25519/spake25519.c & RFC 9382
-        val expectedM = "d048032c6ea0b6d697ddc2e86bda85a33adac920f1bf18e1b0c6d166a5cecdaf"
-        val expectedN = "d3bfb518f44f3430f29d0c92af503865a1ed3281dc69b35dd868ba85f886c4ab"
+        // Exact compressed Ed25519 constants from BoringSSL crypto/curve25519/spake25519.cc
+        val expectedM = "5ada7e4bf6ddd9adb6626d32131c6b5c51a1e347a3478f53cfcf441b88eed12e"
+        val expectedN = "10e3df0ae37d8e7a99b5fe74b44672103dbddcbd06af680d71329a11693bc778"
 
         assertEquals(expectedM, Spake25519.encodedPointMHex())
         assertEquals(expectedN, Spake25519.encodedPointNHex())
-        assertTrue(Spake25519.isPointMInPrimeSubgroup())
-        assertTrue(Spake25519.isPointNInPrimeSubgroup())
-        assertEquals(expectedM, Spake25519.deriveSubgroupPointHex("edwards25519 point generation seed (M)"))
-        assertEquals(expectedN, Spake25519.deriveSubgroupPointHex("edwards25519 point generation seed (N)"))
+        assertTrue(Spake25519.isPointMValidCurvePoint())
+        assertTrue(Spake25519.isPointNValidCurvePoint())
+
+        for (r in 0..7) {
+            val w = java.math.BigInteger.valueOf(r.toLong() + 123456789L)
+            val adjusted = Spake25519.makeMultipleOfEightModL(w)
+            assertEquals(java.math.BigInteger.ZERO, adjusted.and(java.math.BigInteger.valueOf(7)))
+        }
     }
 
     @Test

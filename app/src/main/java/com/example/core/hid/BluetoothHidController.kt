@@ -9,12 +9,17 @@ import android.bluetooth.BluetoothHidDeviceAppQosSettings
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +63,93 @@ class BluetoothHidController(private val context: Context) {
     @Volatile private var hidDevice: BluetoothHidDevice? = null
     @Volatile private var connectedDevice: BluetoothDevice? = null
     @Volatile private var activeMouseButtons: Int = 0
+    @Volatile private var activeGamepadButtons: Int = 0
+    @Volatile private var activeGamepadHat: Int = GAMEPAD_HAT_CENTER
+    @Volatile private var activeGamepadLx: Int = 0
+    @Volatile private var activeGamepadLy: Int = 0
+    @Volatile private var activeGamepadRx: Int = 0
+    @Volatile private var activeGamepadRy: Int = 0
+
+    private val gamepadLock = Any()
+    @Volatile private var lastGamepadSendMs: Long = 0L
+    private var pendingGamepadFlushJob: Job? = null
+    private var lastSentGamepadButtons: Int = 0
+    private var lastSentGamepadHat: Int = GAMEPAD_HAT_CENTER
+    private var lastSentGamepadLx: Int = 0
+    private var lastSentGamepadLy: Int = 0
+    private var lastSentGamepadRx: Int = 0
+    private var lastSentGamepadRy: Int = 0
+
+    @Volatile private var isMonitoringBluetooth: Boolean = false
+    @Volatile private var wasRegisteredBeforeBtOff: Boolean = false
+    @Volatile private var onBluetoothTurnedOnCallback: (() -> Unit)? = null
+
+    private val btStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            when (intent?.action) {
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                    when (btState) {
+                        BluetoothAdapter.STATE_TURNING_OFF,
+                        BluetoothAdapter.STATE_OFF -> {
+                            if (_state.value.isRegistered) {
+                                wasRegisteredBeforeBtOff = true
+                            }
+                            synchronized(gamepadLock) {
+                                pendingGamepadFlushJob?.cancel()
+                                pendingGamepadFlushJob = null
+                                activeGamepadButtons = 0
+                                activeGamepadHat = GAMEPAD_HAT_CENTER
+                                activeGamepadLx = 0
+                                activeGamepadLy = 0
+                                activeGamepadRx = 0
+                                activeGamepadRy = 0
+                                lastSentGamepadButtons = 0
+                                lastSentGamepadHat = GAMEPAD_HAT_CENTER
+                                lastSentGamepadLx = 0
+                                lastSentGamepadLy = 0
+                                lastSentGamepadRx = 0
+                                lastSentGamepadRy = 0
+                            }
+                            hidDevice = null
+                            connectedDevice = null
+                            activeMouseButtons = 0
+                            _state.update {
+                                it.copy(
+                                    isBluetoothEnabled = false,
+                                    isRegistered = false,
+                                    connectedHostName = null,
+                                    connectedHostAddress = null,
+                                    bondedHosts = emptyList(),
+                                    statusDetail = "Bluetooth turned off"
+                                )
+                            }
+                        }
+                        BluetoothAdapter.STATE_ON -> {
+                            _state.update {
+                                it.copy(
+                                    isBluetoothEnabled = true,
+                                    statusDetail = "Bluetooth turned on — refreshing paired hosts"
+                                )
+                            }
+                            refreshBondedHosts()
+                            if (wasRegisteredBeforeBtOff && hasConnectPermission()) {
+                                wasRegisteredBeforeBtOff = false
+                                registerHidProfile()
+                            }
+                            onBluetoothTurnedOnCallback?.invoke()
+                        }
+                    }
+                }
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                    val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)
+                    if (bondState == BluetoothDevice.BOND_BONDED || bondState == BluetoothDevice.BOND_NONE) {
+                        refreshBondedHosts()
+                    }
+                }
+            }
+        }
+    }
 
     private val _state = MutableStateFlow(
         BluetoothHidState(
@@ -68,6 +160,32 @@ class BluetoothHidController(private val context: Context) {
         )
     )
     val state: StateFlow<BluetoothHidState> = _state.asStateFlow()
+
+    fun startMonitoring(onBluetoothTurnedOn: () -> Unit = {}) {
+        onBluetoothTurnedOnCallback = onBluetoothTurnedOn
+        if (isMonitoringBluetooth) return
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                context.applicationContext,
+                btStateReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            isMonitoringBluetooth = true
+        }
+        refreshBondedHosts()
+    }
+
+    fun stopMonitoring() {
+        onBluetoothTurnedOnCallback = null
+        if (!isMonitoringBluetooth) return
+        isMonitoringBluetooth = false
+        runCatching { context.applicationContext.unregisterReceiver(btStateReceiver) }
+    }
 
     fun hasConnectPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -170,6 +288,7 @@ class BluetoothHidController(private val context: Context) {
     fun disconnectHost() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return
         val dev = connectedDevice ?: return
+        releaseAllInputs()
         runCatching { hidDevice?.disconnect(dev) }
         connectedDevice = null
         activeMouseButtons = 0
@@ -184,6 +303,7 @@ class BluetoothHidController(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun unregister() {
+        releaseAllInputs()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching {
                 if (hasConnectPermission()) {
@@ -280,6 +400,126 @@ class BluetoothHidController(private val context: Context) {
         }
     }
 
+    /**
+     * Sends a 7-byte standard Bluetooth HID Gamepad report (Report ID 4):
+     * - Bytes 0..1: 16-bit button mask (A/B/X/Y/L1/R1/L2/R2/Select/Start/L3/R3/Home)
+     * - Byte 2: 4-bit Hat Switch (0=N, 1=NE, ..., 7=NW, 8=Center)
+     * - Bytes 3..6: Signed 8-bit Left Stick (X, Y) and Right Stick (Z, Rz) in [-127..127]
+     *
+     * Button transitions, D-pad changes, and stick releases are dispatched immediately, while
+     * high-frequency analog stick movement is paced & coalesced at ~120 Hz (8 ms) to prevent
+     * Bluetooth HID L2CAP queue congestion and latency spikes.
+     */
+    @SuppressLint("MissingPermission")
+    fun sendGamepadReport(
+        buttonsMask: Int = activeGamepadButtons,
+        hat: Int = activeGamepadHat,
+        leftX: Int = activeGamepadLx,
+        leftY: Int = activeGamepadLy,
+        rightX: Int = activeGamepadRx,
+        rightY: Int = activeGamepadRy
+    ): Boolean {
+        val nextButtons = buttonsMask and 0xFFFF
+        val nextHat = hat and 0x0F
+        val nextLx = leftX.coerceIn(-127, 127)
+        val nextLy = leftY.coerceIn(-127, 127)
+        val nextRx = rightX.coerceIn(-127, 127)
+        val nextRy = rightY.coerceIn(-127, 127)
+
+        synchronized(gamepadLock) {
+            activeGamepadButtons = nextButtons
+            activeGamepadHat = nextHat
+            activeGamepadLx = nextLx
+            activeGamepadLy = nextLy
+            activeGamepadRx = nextRx
+            activeGamepadRy = nextRy
+
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
+            if (hidDevice == null || connectedDevice == null) return false
+
+            val unchangedFromSent = pendingGamepadFlushJob == null &&
+                nextButtons == lastSentGamepadButtons &&
+                nextHat == lastSentGamepadHat &&
+                nextLx == lastSentGamepadLx &&
+                nextLy == lastSentGamepadLy &&
+                nextRx == lastSentGamepadRx &&
+                nextRy == lastSentGamepadRy
+            if (unchangedFromSent) return true
+
+            val isPriorityEvent = (nextButtons != lastSentGamepadButtons) ||
+                (nextHat != lastSentGamepadHat) ||
+                (nextLx == 0 && nextLy == 0 && nextRx == 0 && nextRy == 0)
+
+            val now = SystemClock.elapsedRealtime()
+            val elapsed = now - lastGamepadSendMs
+            if (isPriorityEvent || elapsed >= GAMEPAD_REPORT_MIN_INTERVAL_MS) {
+                pendingGamepadFlushJob?.cancel()
+                pendingGamepadFlushJob = null
+                return flushGamepadReportLocked()
+            }
+
+            if (pendingGamepadFlushJob?.isActive != true) {
+                val waitMs = (GAMEPAD_REPORT_MIN_INTERVAL_MS - elapsed)
+                    .coerceIn(1L, GAMEPAD_REPORT_MIN_INTERVAL_MS)
+                pendingGamepadFlushJob = scope.launch {
+                    delay(waitMs)
+                    synchronized(gamepadLock) {
+                        pendingGamepadFlushJob = null
+                        flushGamepadReportLocked()
+                    }
+                }
+            }
+            return true
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun flushGamepadReportLocked(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
+        val proxy = hidDevice ?: return false
+        val dev = connectedDevice ?: return false
+
+        val report = byteArrayOf(
+            (activeGamepadButtons and 0xFF).toByte(),
+            ((activeGamepadButtons ushr 8) and 0xFF).toByte(),
+            (activeGamepadHat and 0x0F).toByte(),
+            activeGamepadLx.toByte(),
+            activeGamepadLy.toByte(),
+            activeGamepadRx.toByte(),
+            activeGamepadRy.toByte()
+        )
+        val sent = runCatching { proxy.sendReport(dev, REPORT_ID_GAMEPAD, report) }.getOrDefault(false)
+        if (sent) {
+            lastGamepadSendMs = SystemClock.elapsedRealtime()
+            lastSentGamepadButtons = activeGamepadButtons
+            lastSentGamepadHat = activeGamepadHat
+            lastSentGamepadLx = activeGamepadLx
+            lastSentGamepadLy = activeGamepadLy
+            lastSentGamepadRx = activeGamepadRx
+            lastSentGamepadRy = activeGamepadRy
+        }
+        return sent
+    }
+
+    fun resetGamepad() {
+        synchronized(gamepadLock) {
+            pendingGamepadFlushJob?.cancel()
+            pendingGamepadFlushJob = null
+        }
+        sendGamepadReport(0, GAMEPAD_HAT_CENTER, 0, 0, 0, 0)
+    }
+
+    /**
+     * Releases all held mouse buttons, keyboard modifiers/keys, and gamepad controls.
+     * Prevents stuck inputs when backgrounding the app, switching panes, or disconnecting HID.
+     */
+    fun releaseAllInputs() {
+        activeMouseButtons = 0
+        sendMouseReport(0, 0, 0, 0)
+        sendKeyboardReport(0, 0)
+        resetGamepad()
+    }
+
     private val serviceListener = object : BluetoothProfile.ServiceListener {
         @SuppressLint("MissingPermission")
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
@@ -289,7 +529,7 @@ class BluetoothHidController(private val context: Context) {
             if (!hasConnectPermission()) return
             val sdp = BluetoothHidDeviceAppSdpSettings(
                 "DockLink HID",
-                "Wireless Mouse, Keyboard & Media Remote",
+                "Wireless Mouse, Keyboard, Media & Gamepad",
                 "DockLink",
                 BluetoothHidDevice.SUBCLASS1_COMBO,
                 HID_REPORT_DESCRIPTOR
@@ -373,9 +613,36 @@ class BluetoothHidController(private val context: Context) {
     }
 
     companion object {
+        private const val GAMEPAD_REPORT_MIN_INTERVAL_MS = 8L
+
         const val REPORT_ID_MOUSE = 1
         const val REPORT_ID_KEYBOARD = 2
         const val REPORT_ID_CONSUMER = 3
+        const val REPORT_ID_GAMEPAD = 4
+
+        const val GAMEPAD_BTN_A = 1 shl 0
+        const val GAMEPAD_BTN_B = 1 shl 1
+        const val GAMEPAD_BTN_X = 1 shl 2
+        const val GAMEPAD_BTN_Y = 1 shl 3
+        const val GAMEPAD_BTN_L1 = 1 shl 4
+        const val GAMEPAD_BTN_R1 = 1 shl 5
+        const val GAMEPAD_BTN_L2 = 1 shl 6
+        const val GAMEPAD_BTN_R2 = 1 shl 7
+        const val GAMEPAD_BTN_SELECT = 1 shl 8
+        const val GAMEPAD_BTN_START = 1 shl 9
+        const val GAMEPAD_BTN_L3 = 1 shl 10
+        const val GAMEPAD_BTN_R3 = 1 shl 11
+        const val GAMEPAD_BTN_HOME = 1 shl 12
+
+        const val GAMEPAD_HAT_UP = 0
+        const val GAMEPAD_HAT_UP_RIGHT = 1
+        const val GAMEPAD_HAT_RIGHT = 2
+        const val GAMEPAD_HAT_DOWN_RIGHT = 3
+        const val GAMEPAD_HAT_DOWN = 4
+        const val GAMEPAD_HAT_DOWN_LEFT = 5
+        const val GAMEPAD_HAT_LEFT = 6
+        const val GAMEPAD_HAT_UP_LEFT = 7
+        const val GAMEPAD_HAT_CENTER = 8
 
         const val MOUSE_LEFT = 0x01
         const val MOUSE_RIGHT = 0x02
@@ -399,6 +666,7 @@ class BluetoothHidController(private val context: Context) {
         // Report ID 1: 3-button Relative Mouse + Scroll Wheel (4 bytes)
         // Report ID 2: 104-key Keyboard (8 bytes: mod, reserved, 6 keys)
         // Report ID 3: Consumer Media Control (2 bytes: 16-bit usage)
+        // Report ID 4: 16-button Dual-Stick + Hat-Switch Gamepad (7 bytes)
         val HID_REPORT_DESCRIPTOR: ByteArray = byteArrayOf(
             // --- Mouse (Report ID 1) ---
             0x05, 0x01,       // Usage Page (Generic Desktop)
@@ -468,6 +736,44 @@ class BluetoothHidController(private val context: Context) {
             0x95.toByte(), 0x01, // Report Count (1)
             0x75, 0x10,       //   Report Size (16)
             0x81.toByte(), 0x00, // Input (Data, Array)
+            0xC0.toByte(),    // End Collection
+
+            // --- Gamepad (Report ID 4) ---
+            0x05, 0x01,       // Usage Page (Generic Desktop)
+            0x09, 0x05,       // Usage (Game Pad)
+            0xA1.toByte(), 0x01, // Collection (Application)
+            0x85.toByte(), REPORT_ID_GAMEPAD.toByte(),
+            0x05, 0x09,       //   Usage Page (Buttons)
+            0x19, 0x01,       //   Usage Minimum (Button 1)
+            0x29, 0x10,       //   Usage Maximum (Button 16)
+            0x15, 0x00,       //   Logical Minimum (0)
+            0x25, 0x01,       //   Logical Maximum (1)
+            0x75, 0x01,       //   Report Size (1)
+            0x95.toByte(), 0x10, // Report Count (16) -> 2 bytes
+            0x81.toByte(), 0x02, // Input (Data, Variable, Absolute)
+            0x05, 0x01,       //   Usage Page (Generic Desktop)
+            0x09, 0x39,       //   Usage (Hat switch)
+            0x15, 0x00,       //   Logical Minimum (0)
+            0x25, 0x07,       //   Logical Maximum (7)
+            0x35, 0x00,       //   Physical Minimum (0)
+            0x46, 0x3B, 0x01, //   Physical Maximum (315)
+            0x65, 0x14,       //   Unit (Degrees)
+            0x75, 0x04,       //   Report Size (4)
+            0x95.toByte(), 0x01, // Report Count (1)
+            0x81.toByte(), 0x42, // Input (Data, Variable, Absolute, Null State)
+            0x75, 0x04,       //   Report Size (4)
+            0x95.toByte(), 0x01, // Report Count (1) -> 4-bit padding
+            0x81.toByte(), 0x01, // Input (Constant)
+            0x05, 0x01,       //   Usage Page (Generic Desktop)
+            0x09, 0x30,       //   Usage (X - Left Stick X)
+            0x09, 0x31,       //   Usage (Y - Left Stick Y)
+            0x09, 0x32,       //   Usage (Z - Right Stick X)
+            0x09, 0x35,       //   Usage (Rz - Right Stick Y)
+            0x15, 0x81.toByte(), // Logical Minimum (-127)
+            0x25, 0x7F,       //   Logical Maximum (127)
+            0x75, 0x08,       //   Report Size (8)
+            0x95.toByte(), 0x04, // Report Count (4) -> 4 bytes
+            0x81.toByte(), 0x02, // Input (Data, Variable, Absolute)
             0xC0.toByte()     // End Collection
         )
     }

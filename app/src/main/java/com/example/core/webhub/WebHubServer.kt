@@ -92,12 +92,28 @@ class WebHubServer(
         _lastError.value = null
 
         return runCatching {
-            val srv = ServerSocket()
-            srv.reuseAddress = true
-            srv.bind(InetSocketAddress("0.0.0.0", safePort), 32)
+            val maxPort = (safePort + 5).coerceAtMost(65535)
+            var boundSocket: ServerSocket? = null
+            var chosenPort = safePort
+            var lastBindError: Exception? = null
+
+            for (candidate in safePort..maxPort) {
+                try {
+                    val srv = ServerSocket()
+                    srv.reuseAddress = true
+                    srv.bind(InetSocketAddress("0.0.0.0", candidate), 32)
+                    boundSocket = srv
+                    chosenPort = candidate
+                    break
+                } catch (e: java.net.BindException) {
+                    lastBindError = e
+                }
+            }
+
+            val srv = boundSocket ?: throw (lastBindError ?: IllegalStateException("Ports $safePort..$maxPort unavailable"))
             serverSocket = srv
-            boundPort = safePort
-            _activePort.value = safePort
+            boundPort = chosenPort
+            _activePort.value = chosenPort
             _isRunning.value = true
 
             acceptJob = scope.launch {
@@ -110,7 +126,7 @@ class WebHubServer(
                     }
                 }
             }
-            safePort
+            chosenPort
         }.onFailure { err ->
             _isRunning.value = false
             _lastError.value = err.message ?: "Failed to bind port $safePort"
@@ -596,9 +612,10 @@ class WebHubServer(
     document.getElementById('logs').textContent = (d.logs || []).join('\n');
   }
 
-  document.getElementById('unlockBtn').addEventListener('click', async () => {
+  async function unlockWithPin(pin) {
     authErr.textContent = '';
-    authToken = document.getElementById('pinInput').value.trim();
+    authToken = (pin || '').trim();
+    if (!authToken) return;
     try {
       const status = await api('/api/status');
       renderStatus(status);
@@ -612,7 +629,18 @@ class WebHubServer(
     } catch (_) {
       authErr.textContent = 'Invalid Access PIN. Check DockLink on your phone.';
     }
+  }
+
+  document.getElementById('unlockBtn').addEventListener('click', () => {
+    unlockWithPin(document.getElementById('pinInput').value);
   });
+
+  const urlPin = new URLSearchParams(window.location.search).get('pin');
+  if (urlPin) {
+    document.getElementById('pinInput').value = urlPin;
+    try { window.history.replaceState(null, '', window.location.pathname); } catch (_) {}
+    unlockWithPin(urlPin);
+  }
 
   document.getElementById('modeHidBtn').addEventListener('click', () => {
     padMode = 'hid';
@@ -779,8 +807,9 @@ class WebHubServer(
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   }
-  document.getElementById('wGo').onclick = async () => {
-    tok = document.getElementById('wPin').value.trim();
+  async function unlockWatch(pin) {
+    tok = (pin || '').trim();
+    if (!tok) return;
     try {
       await call('/api/status');
       document.getElementById('wAuth').classList.add('hidden');
@@ -788,7 +817,14 @@ class WebHubServer(
     } catch (_) {
       document.getElementById('wErr').textContent = 'Wrong PIN';
     }
-  };
+  }
+  document.getElementById('wGo').onclick = () => unlockWatch(document.getElementById('wPin').value);
+  const watchPin = new URLSearchParams(window.location.search).get('pin');
+  if (watchPin) {
+    document.getElementById('wPin').value = watchPin;
+    try { window.history.replaceState(null, '', window.location.pathname); } catch (_) {}
+    unlockWatch(watchPin);
+  }
   document.getElementById('wL').onclick = () => call('/api/input/mouse', { dx:0, dy:0, wheel:0, click:1 });
   document.getElementById('wR').onclick = () => call('/api/input/mouse', { dx:0, dy:0, wheel:0, click:2 });
   document.getElementById('wPlay').onclick = () => call('/api/input/media', { consumer:205, adbKey:85 });

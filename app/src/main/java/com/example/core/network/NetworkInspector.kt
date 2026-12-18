@@ -3,9 +3,19 @@ package com.example.core.network
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.BatteryManager
 import com.example.core.model.NetworkSnapshot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.net.Inet4Address
 import java.net.InetSocketAddress
@@ -17,6 +27,62 @@ import java.net.Socket
  * dock battery/thermal telemetry, and performs real TCP reachability probes for Sunshine/ADB hosts.
  */
 class NetworkInspector(private val context: Context) {
+
+    /**
+     * Observes live Wi-Fi, Ethernet, Cellular, and Tailscale VPN interface transitions via
+     * [ConnectivityManager] callbacks so DockLink reacts immediately without waiting for polling.
+     */
+    fun observeNetworkChanges(): Flow<NetworkSnapshot> = callbackFlow {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        trySend(readSnapshot())
+
+        if (cm == null) {
+            awaitClose {}
+            return@callbackFlow
+        }
+
+        val emitLatest = {
+            trySend(readSnapshot())
+            Unit
+        }
+
+        val lanCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = emitLatest()
+            override fun onLost(network: Network) = emitLatest()
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = emitLatest()
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = emitLatest()
+        }
+
+        val vpnCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = emitLatest()
+            override fun onLost(network: Network) = emitLatest()
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = emitLatest()
+        }
+
+        val lanRegistered = runCatching {
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                .build()
+            cm.registerNetworkCallback(request, lanCallback)
+            true
+        }.getOrDefault(false)
+
+        val vpnRegistered = runCatching {
+            val vpnRequest = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            cm.registerNetworkCallback(vpnRequest, vpnCallback)
+            true
+        }.getOrDefault(false)
+
+        awaitClose {
+            if (lanRegistered) runCatching { cm.unregisterNetworkCallback(lanCallback) }
+            if (vpnRegistered) runCatching { cm.unregisterNetworkCallback(vpnCallback) }
+        }
+    }.conflate().distinctUntilChanged()
 
     fun readSnapshot(): NetworkSnapshot {
         var lanIp: String? = null

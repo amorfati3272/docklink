@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -44,6 +45,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +59,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -64,17 +69,21 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.AppThemeMode
 import com.example.ui.DockViewModel
 import com.example.ui.components.rememberIsAndroidTv
 import com.example.ui.components.rememberIsWearOs
 import com.example.ui.screens.ControlScreen
 import com.example.ui.screens.DockScreen
 import com.example.ui.screens.HubScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StreamScreen
 import com.example.ui.theme.DockLinkTheme
+import com.example.ui.theme.LightBg
 import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCyan
 import com.example.ui.wear.WearRemoteScreen
+
+private const val ROUTE_SETTINGS = "settings"
 
 private enum class DockDestination(
     val route: String,
@@ -96,38 +105,50 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(ObsidianBg.toArgb())
         )
         setContent {
-            DockLinkTheme(darkTheme = true) {
-                DockLinkApp(
-                    onKeepScreenOnChanged = { keepOn ->
-                        if (keepOn) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        } else {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        }
-                    },
-                    onFullScreenLandscapeChanged = { fullScreen, landscape ->
-                        requestedOrientation = if (fullScreen && landscape) {
-                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        } else {
-                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                        }
-                        val controller = WindowCompat.getInsetsController(window, window.decorView)
-                        if (fullScreen) {
-                            controller.systemBarsBehavior =
-                                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                            controller.hide(WindowInsetsCompat.Type.systemBars())
-                        } else {
-                            controller.show(WindowInsetsCompat.Type.systemBars())
-                        }
+            DockLinkApp(
+                onSystemBarThemeChanged = { darkTheme, amoled ->
+                    val barColor = when {
+                        amoled -> Color.Black.toArgb()
+                        darkTheme -> ObsidianBg.toArgb()
+                        else -> LightBg.toArgb()
                     }
-                )
-            }
+                    val style = if (darkTheme) {
+                        SystemBarStyle.dark(barColor)
+                    } else {
+                        SystemBarStyle.light(barColor, barColor)
+                    }
+                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                },
+                onKeepScreenOnChanged = { keepOn ->
+                    if (keepOn) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                },
+                onFullScreenLandscapeChanged = { fullScreen, landscape ->
+                    requestedOrientation = if (fullScreen && landscape) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    if (fullScreen) {
+                        controller.systemBarsBehavior =
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        controller.hide(WindowInsetsCompat.Type.systemBars())
+                    } else {
+                        controller.show(WindowInsetsCompat.Type.systemBars())
+                    }
+                }
+            )
         }
     }
 }
 
 @Composable
 private fun DockLinkApp(
+    onSystemBarThemeChanged: (darkTheme: Boolean, amoled: Boolean) -> Unit,
     onKeepScreenOnChanged: (Boolean) -> Unit,
     onFullScreenLandscapeChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit,
     viewModel: DockViewModel = viewModel()
@@ -152,9 +173,24 @@ private fun DockLinkApp(
     val webHubClientCount by viewModel.webHubClientCount.collectAsStateWithLifecycle()
     val webHubLastError by viewModel.webHubLastError.collectAsStateWithLifecycle()
     val hidState by viewModel.hidState.collectAsStateWithLifecycle()
+    val homeServerState by viewModel.homeServerState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Unstick any held Bluetooth HID mouse/keyboard/gamepad inputs when app is backgrounded
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                viewModel.releaseAllHidInputs()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     // Runtime notification permission request for Android 13+ Foreground Service notification
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -201,6 +237,16 @@ private fun DockLinkApp(
         }
     }
 
+    val systemDark = isSystemInDarkTheme()
+    val effectiveDark = when (settings.themeMode) {
+        AppThemeMode.DARK, AppThemeMode.AMOLED -> true
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.SYSTEM -> systemDark
+    }
+    LaunchedEffect(effectiveDark, settings.themeMode) {
+        onSystemBarThemeChanged(effectiveDark, settings.themeMode == AppThemeMode.AMOLED)
+    }
+
     LaunchedEffect(settings.keepScreenOn) {
         onKeepScreenOnChanged(settings.keepScreenOn)
     }
@@ -227,6 +273,13 @@ private fun DockLinkApp(
     val isWearOs = rememberIsWearOs()
     var showWearPreview by remember { mutableStateOf(false) }
     var isControlFullScreen by remember { mutableStateOf(false) }
+    val hideChrome = isControlFullScreen || currentRoute == ROUTE_SETTINGS
+
+    DockLinkTheme(
+        themeMode = settings.themeMode,
+        accentPreset = settings.accentPreset,
+        useDynamicColor = settings.useDynamicColor
+    ) {
 
     if (isWearOs) {
         WearRemoteScreen(
@@ -255,7 +308,7 @@ private fun DockLinkApp(
             onLaunchLocalShortcut = viewModel::launchShortcutBySlug,
             onSaveWatchHubEndpoint = viewModel::saveWatchHubEndpoint
         )
-        return
+        return@DockLinkTheme
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -267,7 +320,7 @@ private fun DockLinkApp(
             contentWindowInsets = if (isControlFullScreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                if (!useNavRail && !isControlFullScreen) {
+                if (!useNavRail && !hideChrome) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 2.dp
@@ -285,9 +338,9 @@ private fun DockLinkApp(
                                 },
                                 label = { Text(stringResource(dest.labelRes)) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = SignalCyan,
-                                    selectedTextColor = SignalCyan,
-                                    indicatorColor = SignalCyan.copy(alpha = 0.16f)
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                                 ),
                                 modifier = Modifier.testTag("nav_tab_${dest.route}")
                             )
@@ -301,7 +354,7 @@ private fun DockLinkApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavRail && !isControlFullScreen) {
+                if (useNavRail && !hideChrome) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface
                     ) {
@@ -348,9 +401,7 @@ private fun DockLinkApp(
                                 discoveredServices = discoveredServices,
                                 isTv = isTv,
                                 dirtyDisplaySession = settings.dirtyDisplaySession,
-                                autoRestoreDisplayOnEnd = settings.autoRestoreDisplayOnEnd,
                                 onSelectMode = viewModel::selectRemoteMode,
-                                onSetAutoRestoreDisplayOnEnd = viewModel::setAutoRestoreDisplayOnEnd,
                                 onOpenStream = { navigateTo(DockDestination.STREAM.route) },
                                 onToggleMdnsScan = viewModel::toggleMdnsDiscovery,
                                 onAddDevice = viewModel::addOrUpdateDevice,
@@ -362,13 +413,45 @@ private fun DockLinkApp(
                                 onDeleteDevice = viewModel::deleteDevice,
                                 onRunShellCommand = viewModel::runAdbShellCommand,
                                 onResetTargetDisplay = viewModel::resetTargetDisplay,
-                                onInstallSelfToTarget = viewModel::installSelfOnConnectedTarget,
-                                onLaunchSelfOnTarget = viewModel::launchSelfOnConnectedTarget
+                                onOpenSettings = {
+                                    navController.navigate(ROUTE_SETTINGS) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            )
+                        }
+
+                        composable(ROUTE_SETTINGS) {
+                            SettingsScreen(
+                                uiState = uiState,
+                                settings = settings,
+                                adbState = adbState,
+                                logCount = sessionLogs.size,
+                                onSetThemeMode = viewModel::setThemeMode,
+                                onSetAccentPreset = viewModel::setAccentPreset,
+                                onSetUseDynamicColor = viewModel::setUseDynamicColor,
+                                onSetKeepScreenOn = viewModel::setKeepScreenOn,
+                                onSetAutoRestoreDisplayOnEnd = viewModel::setAutoRestoreDisplayOnEnd,
+                                onSetAutoReconnectAdb = viewModel::setAutoReconnectAdbOnLaunch,
+                                onSetAutoReconnectHid = viewModel::setAutoReconnectHidOnResume,
+                                onSetLowLatencyDecoder = viewModel::setLowLatencyDecoder,
+                                onSetDefaultResolutionTier = viewModel::setDefaultResolutionTier,
+                                onSetResolutionLabelStyle = viewModel::setResolutionLabelStyle,
+                                onSetDefaultMaxFps = viewModel::setDefaultMaxFps,
+                                onUpdateWebHubPort = viewModel::updateWebHubPort,
+                                onUpdateDefaultScrcpyPort = viewModel::setDefaultScrcpyPort,
+                                onRotateWebHubPin = viewModel::rotateWebHubPin,
+                                onResetTargetDisplay = viewModel::resetTargetDisplay,
+                                onClearDisplaySnapshot = viewModel::clearSavedDisplaySnapshot,
+                                onClearLogs = viewModel::clearLogs,
+                                onResetAllSettings = viewModel::resetAllSettingsToDefaults,
+                                onNavigateBack = { navController.popBackStack() }
                             )
                         }
 
                         composable(DockDestination.CONTROL.route) {
                             ControlScreen(
+                                settings = settings,
                                 hidState = hidState,
                                 adbState = adbState,
                                 connectedEndpoint = connectedEndpoint,
@@ -382,12 +465,19 @@ private fun DockLinkApp(
                                 onRefreshHosts = viewModel::refreshBluetoothHosts,
                                 onConnectHost = viewModel::connectBluetoothHost,
                                 onDisconnectHost = viewModel::disconnectBluetoothHost,
+                                onReleaseAllHidInputs = viewModel::releaseAllHidInputs,
+                                onSetTrackpadSensitivity = viewModel::setTrackpadSensitivity,
+                                onSetShowTrackpadButtons = viewModel::setShowTrackpadButtons,
+                                onSetAmoledFullScreen = viewModel::setAmoledFullScreen,
+                                onSetPinchCalibration = viewModel::setPinchCalibration,
                                 onHidMouseMove = viewModel::sendHidMouseMove,
                                 onSetHidMouseButton = viewModel::setHidMouseButton,
                                 onHidMouseClick = viewModel::sendHidMouseClick,
                                 onHidKeyTap = viewModel::sendHidKeyTap,
                                 onHidText = viewModel::sendHidText,
                                 onHidConsumerKey = viewModel::sendHidConsumerKey,
+                                onHidGamepadReport = viewModel::sendHidGamepadReport,
+                                onResetHidGamepad = viewModel::resetHidGamepad,
                                 onAdbTap = { x, y ->
                                     viewModel.sendRemoteTouch(android.view.MotionEvent.ACTION_DOWN, x, y)
                                     viewModel.sendRemoteTouch(android.view.MotionEvent.ACTION_UP, x, y)
@@ -410,8 +500,7 @@ private fun DockLinkApp(
                                 uiState = uiState,
                                 streamTelemetry = streamTelemetry,
                                 connectedEndpoint = connectedEndpoint,
-                                lowLatencyDecoder = settings.lowLatencyDecoder,
-                                autoRestoreDisplayOnEnd = settings.autoRestoreDisplayOnEnd,
+                                resolutionLabelStyle = settings.resolutionLabelStyle,
                                 onAttachSurface = viewModel::attachVideoSurface,
                                 onStartStream = viewModel::startStreamSession,
                                 onStopStream = viewModel::stopStreamSession,
@@ -419,8 +508,6 @@ private fun DockLinkApp(
                                 onUpdateConfig = viewModel::updateStreamConfig,
                                 onLoadTargetApps = viewModel::loadTargetApps,
                                 onLaunchGameApp = viewModel::launchGameApp,
-                                onSetLowLatency = viewModel::setLowLatencyDecoder,
-                                onSetAutoRestoreDisplayOnEnd = viewModel::setAutoRestoreDisplayOnEnd,
                                 onSendTouch = viewModel::sendRemoteTouch,
                                 onSendKey = viewModel::sendRemoteKey,
                                 onSendText = viewModel::sendRemoteText,
@@ -432,6 +519,10 @@ private fun DockLinkApp(
                             HubScreen(
                                 uiState = uiState,
                                 settings = settings,
+                                homeServerState = homeServerState,
+                                resolvedHomeHost = remember(settings.homeServerUrl, homeServerState.homeSnapshot, settings.sunshineHost) {
+                                    viewModel.resolveHomeServerHost()
+                                },
                                 adbState = adbState,
                                 isRunning = isWebHubRunning,
                                 activePort = webHubActivePort,
@@ -446,9 +537,7 @@ private fun DockLinkApp(
                                         viewModel.toggleWebHub()
                                     }
                                 },
-                                onUpdatePort = viewModel::updateWebHubPort,
                                 onRotatePin = viewModel::rotateWebHubPin,
-                                onSetKeepScreenOn = viewModel::setKeepScreenOn,
                                 onClearLogs = viewModel::clearLogs,
                                 onOpenWearPreview = { showWearPreview = true },
                                 onInstallSelfToTarget = viewModel::installSelfOnConnectedTarget,
@@ -464,7 +553,16 @@ private fun DockLinkApp(
                                 onSelectMoonlightFork = viewModel::selectMoonlightFork,
                                 onAddCustomShortcut = viewModel::addCustomShortcut,
                                 onDeleteCustomShortcut = viewModel::deleteCustomShortcut,
-                                onRefreshEnvironment = viewModel::refreshEnvironment
+                                onRefreshEnvironment = viewModel::refreshEnvironment,
+                                onUpdateHomeServerUrl = viewModel::updateHomeServerUrl,
+                                onRefreshHomeServer = { viewModel.refreshHomeServerHome() },
+                                onOpenExternalUrl = viewModel::openExternalUrl,
+                                onToggleHomeFavorite = viewModel::toggleHomeServerFavorite,
+                                onSetHomeHideInactive = viewModel::setHomeServerHideInactive,
+                                onSetHomePerfExpanded = viewModel::setHomeServerPerformanceExpanded,
+                                onToggleHomePerfPause = viewModel::toggleHomeServerPerformancePause,
+                                onPingHomePeer = viewModel::pingHomeServerPeer,
+                                onRefreshHomeNetwork = viewModel::refreshHomeServerNetwork
                             )
                         }
                     }
@@ -501,5 +599,6 @@ private fun DockLinkApp(
                 onExitPreview = { showWearPreview = false }
             )
         }
+    }
     }
 }

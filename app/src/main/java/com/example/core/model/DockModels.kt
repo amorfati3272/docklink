@@ -54,13 +54,14 @@ enum class CursorMode(val id: String, val label: String, val scrcpyMouseArg: Str
     SDK_POINTER("sdk", "SDK Pointer", "sdk")
 }
 
-enum class VideoCodecType(val id: String, val label: String, val mimeType: String, val scrcpyArg: String) {
+enum class VideoCodecType(val id: String, val label: String, val mimeType: String, val scrcpyArg: String?) {
+    AUTO("auto", "Auto", "video/avc", null),
     H264("h264", "H.264", "video/avc", "h264"),
     HEVC("h265", "H.265 / HEVC", "video/hevc", "h265"),
     AV1("av1", "AV1", "video/av01", "av1");
 
     companion object {
-        fun fromId(id: String): VideoCodecType = entries.firstOrNull { it.id == id } ?: H264
+        fun fromId(id: String): VideoCodecType = entries.firstOrNull { it.id == id } ?: AUTO
     }
 }
 
@@ -98,18 +99,199 @@ data class MoonlightFork(
     val isInstalled: Boolean
 )
 
-enum class ResolutionTier(val id: String, val label: String, val shortEdge: Int) {
-    P480("480p", "480p", 480),
-    P720("720p", "720p", 720),
-    P1080("1080p", "1080p", 1080),
-    P1440("1440p", "1440p", 1440),
-    P2160("2160p", "2160p 4K", 2160)
+enum class ResolutionLabelStyle(val id: String, val label: String, val summary: String) {
+    PIXELS("pixels", "480p – 2160p", "Numeric pixel height (480p, 720p, 1080p, 1440p, 2160p)"),
+    STANDARD("standard", "SD – UHD", "Broadcast tiers (SD, HD, FHD, QHD, UHD)"),
+    K_SCALE("k_scale", "1K – 4K", "Horizontal width tiers (480p, 1K, 2K, 2.5K, 4K)");
+
+    companion object {
+        fun fromId(id: String?): ResolutionLabelStyle =
+            entries.firstOrNull { it.id == id } ?: PIXELS
+    }
+}
+
+enum class ResolutionTier(
+    val id: String,
+    val label: String,
+    val standardLabel: String,
+    val kLabel: String,
+    val shortEdge: Int
+) {
+    P480("480p", "480p", "SD", "480p", 480),
+    P720("720p", "720p", "HD", "1K", 720),
+    P1080("1080p", "1080p", "FHD", "2K", 1080),
+    P1440("1440p", "1440p", "QHD", "2.5K", 1440),
+    P2160("2160p", "2160p", "UHD", "4K", 2160);
+
+    fun labelFor(style: ResolutionLabelStyle): String = when (style) {
+        ResolutionLabelStyle.PIXELS -> label
+        ResolutionLabelStyle.STANDARD -> standardLabel
+        ResolutionLabelStyle.K_SCALE -> kLabel
+    }
 }
 
 enum class DisplayAspectRatio(val id: String, val label: String, val widthRatio: Int, val heightRatio: Int) {
     RATIO_16_9("16_9", "16:9", 16, 9),
     RATIO_18_9("18_9", "18:9", 18, 9),
     RATIO_21_9("21_9", "21:9", 21, 9)
+}
+
+data class AspectRatioOption(
+    val id: String,
+    val label: String,
+    val widthRatio: Int,
+    val heightRatio: Int,
+    val isNative: Boolean = false,
+    val isCustom: Boolean = false
+) {
+    companion object {
+        val DEFAULT_16_9 = AspectRatioOption("16_9", "16:9", 16, 9, false)
+
+        val QUICK_CUSTOM_RATIOS: List<AspectRatioOption> = listOf(
+            AspectRatioOption("custom_16_10", "16:10", 16, 10, isCustom = true),
+            AspectRatioOption("custom_4_3", "4:3", 4, 3, isCustom = true),
+            AspectRatioOption("custom_3_2", "3:2", 3, 2, isCustom = true),
+            AspectRatioOption("custom_19_5_9", "19.5:9", 39, 18, isCustom = true),
+            AspectRatioOption("custom_20_9", "20:9", 20, 9, isCustom = true),
+            AspectRatioOption("custom_32_9", "32:9", 32, 9, isCustom = true),
+            AspectRatioOption("custom_1_1", "1:1", 1, 1, isCustom = true)
+        )
+
+        fun custom(widthPart: Float, heightPart: Float): AspectRatioOption {
+            val safeW = widthPart.coerceIn(0.25f, 100f)
+            val safeH = heightPart.coerceIn(0.25f, 100f)
+            val longPart = maxOf(safeW, safeH)
+            val shortPart = minOf(safeW, safeH)
+            // Keep ratio within sane display bounds (1:1 to 4:1)
+            val clampedLong = longPart.coerceAtMost(shortPart * 4f)
+            val scaledW = kotlin.math.round(clampedLong * 100f).toInt().coerceAtLeast(1)
+            val scaledH = kotlin.math.round(shortPart * 100f).toInt().coerceAtLeast(1)
+            val g = gcd(scaledW, scaledH)
+            val wInt = (scaledW / g).coerceAtLeast(1)
+            val hInt = (scaledH / g).coerceAtLeast(1)
+            val label = "${formatRatioPart(clampedLong)}:${formatRatioPart(shortPart)}"
+            return AspectRatioOption(
+                id = "custom_${wInt}_${hInt}",
+                label = label,
+                widthRatio = wInt,
+                heightRatio = hInt,
+                isNative = false,
+                isCustom = true
+            )
+        }
+
+        fun fromDimensions(widthPx: Int, heightPx: Int): AspectRatioOption {
+            val longEdge = maxOf(widthPx, heightPx).coerceAtLeast(1)
+            val shortEdge = minOf(widthPx, heightPx).coerceAtLeast(1)
+            val ratio = longEdge.toFloat() / shortEdge.toFloat()
+            val presetMatch = DisplayAspectRatio.entries.firstOrNull { preset ->
+                kotlin.math.abs(ratio - preset.widthRatio.toFloat() / preset.heightRatio.toFloat()) <= 0.02f
+            }
+            if (presetMatch != null) {
+                return AspectRatioOption(presetMatch.id, presetMatch.label, presetMatch.widthRatio, presetMatch.heightRatio)
+            }
+            val quickMatch = QUICK_CUSTOM_RATIOS.firstOrNull { opt ->
+                kotlin.math.abs(ratio - opt.widthRatio.toFloat() / opt.heightRatio.toFloat()) <= 0.02f
+            }
+            if (quickMatch != null) return quickMatch
+            val g = gcd(longEdge, shortEdge)
+            val rw = (longEdge / g).coerceAtLeast(1)
+            val rh = (shortEdge / g).coerceAtLeast(1)
+            val friendlyLabel = if (rw <= 32 && rh <= 32) {
+                "$rw:$rh"
+            } else {
+                val decimal = kotlin.math.round(ratio * 100f) / 100f
+                "${formatRatioPart(decimal)}:1"
+            }
+            return AspectRatioOption(
+                id = "custom_${rw}_${rh}",
+                label = friendlyLabel,
+                widthRatio = rw,
+                heightRatio = rh,
+                isNative = false,
+                isCustom = true
+            )
+        }
+
+        private fun formatRatioPart(value: Float): String {
+            val rounded = kotlin.math.round(value * 100f) / 100f
+            val asInt = rounded.toInt()
+            return if (kotlin.math.abs(rounded - asInt) < 0.005f) {
+                asInt.toString()
+            } else {
+                String.format(java.util.Locale.US, "%.2f", rounded).trimEnd('0').trimEnd('.')
+            }
+        }
+
+        fun buildOptionsForDevice(screenWidthPx: Int, screenHeightPx: Int): List<AspectRatioOption> {
+            val presets = DisplayAspectRatio.entries.map {
+                AspectRatioOption(it.id, it.label, it.widthRatio, it.heightRatio, isNative = false)
+            }
+            if (screenWidthPx <= 0 || screenHeightPx <= 0) return presets
+
+            val longEdge = maxOf(screenWidthPx, screenHeightPx)
+            val shortEdge = minOf(screenWidthPx, screenHeightPx)
+            val nativeRatio = longEdge.toFloat() / shortEdge.toFloat()
+
+            // If native aspect ratio matches one of the standard presets (16:9, 18:9, 21:9), merge them
+            val matchIndex = presets.indexOfFirst { preset ->
+                val presetRatio = preset.widthRatio.toFloat() / preset.heightRatio.toFloat()
+                kotlin.math.abs(nativeRatio - presetRatio) <= 0.045f
+            }
+            if (matchIndex >= 0) {
+                return presets.mapIndexed { idx, opt ->
+                    if (idx == matchIndex) opt.copy(label = "${opt.label} (Native)", isNative = true)
+                    else opt
+                }
+            }
+
+            // Otherwise compute a clean friendly native ratio option and suggest it first
+            val nativeOpt = when {
+                kotlin.math.abs(nativeRatio - 20f / 9f) <= 0.035f ->
+                    AspectRatioOption("native_20_9", "20:9 (Native)", 20, 9, isNative = true)
+                kotlin.math.abs(nativeRatio - 19.5f / 9f) <= 0.035f ->
+                    AspectRatioOption("native_19_5_9", "19.5:9 (Native)", 39, 18, isNative = true)
+                kotlin.math.abs(nativeRatio - 19f / 9f) <= 0.035f ->
+                    AspectRatioOption("native_19_9", "19:9 (Native)", 19, 9, isNative = true)
+                kotlin.math.abs(nativeRatio - 20.5f / 9f) <= 0.035f ->
+                    AspectRatioOption("native_20_5_9", "20.5:9 (Native)", 41, 18, isNative = true)
+                kotlin.math.abs(nativeRatio - 16f / 10f) <= 0.035f ->
+                    AspectRatioOption("native_16_10", "16:10 (Native)", 16, 10, isNative = true)
+                kotlin.math.abs(nativeRatio - 3f / 2f) <= 0.035f ->
+                    AspectRatioOption("native_3_2", "3:2 (Native)", 3, 2, isNative = true)
+                kotlin.math.abs(nativeRatio - 4f / 3f) <= 0.035f ->
+                    AspectRatioOption("native_4_3", "4:3 (Native)", 4, 3, isNative = true)
+                else -> {
+                    val over9HalfSteps = kotlin.math.round(nativeRatio * 18f).toInt().coerceAtLeast(18)
+                    val over9Label = if (over9HalfSteps % 2 == 0) {
+                        "${over9HalfSteps / 2}:9"
+                    } else {
+                        "${over9HalfSteps / 2}.5:9"
+                    }
+                    val g = gcd(longEdge, shortEdge)
+                    AspectRatioOption(
+                        id = "native_custom",
+                        label = "$over9Label (Native)",
+                        widthRatio = (longEdge / g).coerceAtLeast(1),
+                        heightRatio = (shortEdge / g).coerceAtLeast(1),
+                        isNative = true
+                    )
+                }
+            }
+            return listOf(nativeOpt) + presets
+        }
+
+        private fun gcd(a: Int, b: Int): Int {
+            var x = kotlin.math.abs(a)
+            var y = kotlin.math.abs(b)
+            while (y != 0) {
+                val t = x % y
+                x = y
+                y = t
+            }
+            return x.coerceAtLeast(1)
+        }
+    }
 }
 
 enum class DisplayOrientation(val id: String, val label: String) {
@@ -121,13 +303,15 @@ data class StreamConfig(
     val mode: RemoteMode = RemoteMode.VIRTUAL_DISPLAY,
     val resolutionTier: ResolutionTier = ResolutionTier.P1080,
     val aspectRatio: DisplayAspectRatio = DisplayAspectRatio.RATIO_16_9,
+    val aspectRatioOption: AspectRatioOption = AspectRatioOption.DEFAULT_16_9,
     val orientation: DisplayOrientation = DisplayOrientation.HORIZONTAL,
+    val isCustomResolution: Boolean = false,
     val width: Int = 1920,
     val height: Int = 1080,
     val dpi: Int = 240,
     val maxFps: Int = 60,
     val bitrateMbps: Int = 12,
-    val videoCodec: VideoCodecType = VideoCodecType.H264,
+    val videoCodec: VideoCodecType = VideoCodecType.AUTO,
     val audioCodec: AudioCodecType = AudioCodecType.OPUS,
     val cameraFacing: CameraFacing = CameraFacing.BACK,
     val inputSubset: InputSubset = InputSubset.ALL,
@@ -141,38 +325,95 @@ data class StreamConfig(
     fun withDisplayGeometry(
         tier: ResolutionTier = this.resolutionTier,
         ratio: DisplayAspectRatio = this.aspectRatio,
+        ratioOption: AspectRatioOption? = null,
         orient: DisplayOrientation = this.orientation
     ): StreamConfig {
+        val resolvedOption = ratioOption ?: if (ratio != this.aspectRatio) {
+            AspectRatioOption(ratio.id, ratio.label, ratio.widthRatio, ratio.heightRatio)
+        } else {
+            this.aspectRatioOption
+        }
+        val matchingEnum = DisplayAspectRatio.entries.firstOrNull { it.id == resolvedOption.id } ?: ratio
         val shortEdge = tier.shortEdge
-        val rawLong = (shortEdge * ratio.widthRatio) / ratio.heightRatio
+        val rawLong = (shortEdge.toLong() * resolvedOption.widthRatio) / resolvedOption.heightRatio.coerceAtLeast(1)
         // Hardware video encoders (H.264 / HEVC / AV1) require 8-pixel macroblock alignment
-        val longEdge = ((rawLong + 4) / 8) * 8
+        val longEdge = alignToMacroblock(rawLong.toInt(), min = shortEdge, max = MAX_STREAM_EDGE)
         val (w, h) = when (orient) {
             DisplayOrientation.HORIZONTAL -> longEdge to shortEdge
             DisplayOrientation.VERTICAL -> shortEdge to longEdge
         }
         return copy(
             resolutionTier = tier,
-            aspectRatio = ratio,
+            aspectRatio = matchingEnum,
+            aspectRatioOption = resolvedOption,
+            orientation = orient,
+            isCustomResolution = false,
+            width = w,
+            height = h
+        )
+    }
+
+    fun withOrientation(orient: DisplayOrientation): StreamConfig {
+        if (!isCustomResolution) return withDisplayGeometry(orient = orient)
+        val longEdge = maxOf(width, height)
+        val shortEdge = minOf(width, height)
+        val (w, h) = when (orient) {
+            DisplayOrientation.HORIZONTAL -> longEdge to shortEdge
+            DisplayOrientation.VERTICAL -> shortEdge to longEdge
+        }
+        return copy(
             orientation = orient,
             width = w,
             height = h
         )
     }
 
+    fun withCustomResolution(rawWidth: Int, rawHeight: Int): StreamConfig {
+        val w = alignToMacroblock(rawWidth, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
+        val h = alignToMacroblock(rawHeight, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
+        val orient = if (w >= h) DisplayOrientation.HORIZONTAL else DisplayOrientation.VERTICAL
+        val derivedRatio = AspectRatioOption.fromDimensions(w, h)
+        val matchingEnum = DisplayAspectRatio.entries.firstOrNull { it.id == derivedRatio.id } ?: aspectRatio
+        return copy(
+            aspectRatio = matchingEnum,
+            aspectRatioOption = derivedRatio,
+            orientation = orient,
+            isCustomResolution = true,
+            width = w,
+            height = h
+        )
+    }
+
+    fun withCustomAspectRatio(widthPart: Float, heightPart: Float): StreamConfig {
+        val orient = if (widthPart < heightPart) DisplayOrientation.VERTICAL else this.orientation
+        val customRatio = AspectRatioOption.custom(widthPart, heightPart)
+        return withDisplayGeometry(ratioOption = customRatio, orient = orient)
+    }
+
+    companion object {
+        const val MIN_STREAM_EDGE = 320
+        const val MAX_STREAM_EDGE = 5120
+
+        fun alignToMacroblock(value: Int, min: Int = MIN_STREAM_EDGE, max: Int = MAX_STREAM_EDGE): Int {
+            val clamped = value.coerceIn(min, max)
+            return (((clamped + 4) / 8) * 8).coerceIn(min, max)
+        }
+    }
+
     fun buildScrcpyCommand(serial: String): String {
         val parts = mutableListOf("scrcpy", "-s", serial)
+        val codecArg = videoCodec.scrcpyArg
         when (mode) {
             RemoteMode.VIRTUAL_DISPLAY -> {
                 parts += "--new-display=${width}x${height}/$dpi"
-                parts += "--video-codec=${videoCodec.scrcpyArg}"
+                if (codecArg != null) parts += "--video-codec=$codecArg"
                 parts += "--max-fps=$maxFps"
                 parts += "--video-bit-rate=${bitrateMbps}M"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 parts += "--audio-codec=${audioCodec.scrcpyArg}"
             }
             RemoteMode.MIRROR -> {
-                parts += "--video-codec=${videoCodec.scrcpyArg}"
+                if (codecArg != null) parts += "--video-codec=$codecArg"
                 parts += "--max-fps=$maxFps"
                 parts += "--video-bit-rate=${bitrateMbps}M"
                 parts += "--max-size=${maxOf(width, height)}"
@@ -181,7 +422,7 @@ data class StreamConfig(
             }
             RemoteMode.GAME_MODE -> {
                 parts += "--new-display=${width}x${height}/$dpi"
-                parts += "--video-codec=${videoCodec.scrcpyArg}"
+                if (codecArg != null) parts += "--video-codec=$codecArg"
                 parts += "--max-fps=$maxFps"
                 parts += "--video-bit-rate=${bitrateMbps}M"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
@@ -199,7 +440,7 @@ data class StreamConfig(
                 parts += "--camera-facing=${cameraFacing.id}"
                 parts += "--camera-size=${width}x${height}"
                 parts += "--camera-fps=$maxFps"
-                parts += "--video-codec=${videoCodec.scrcpyArg}"
+                if (codecArg != null) parts += "--video-codec=$codecArg"
                 parts += "--video-bit-rate=${bitrateMbps}M"
             }
         }

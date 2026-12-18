@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.DeveloperMode
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Mic
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Videocam
@@ -46,14 +49,12 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -104,10 +105,8 @@ fun DockScreen(
     isMdnsScanning: Boolean,
     discoveredServices: List<DiscoveredAdbService>,
     dirtyDisplaySession: Boolean,
-    autoRestoreDisplayOnEnd: Boolean,
     isTv: Boolean = false,
     onSelectMode: (RemoteMode) -> Unit,
-    onSetAutoRestoreDisplayOnEnd: (Boolean) -> Unit,
     onOpenStream: () -> Unit,
     onToggleMdnsScan: () -> Unit,
     onPairDevice: (String, Int, String) -> Unit,
@@ -119,8 +118,7 @@ fun DockScreen(
     onDeleteDevice: (Long) -> Unit,
     onRunShellCommand: (String) -> Unit,
     onResetTargetDisplay: () -> Unit,
-    onInstallSelfToTarget: () -> Unit,
-    onLaunchSelfOnTarget: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
@@ -128,6 +126,7 @@ fun DockScreen(
     var pairPrefillHost by remember { mutableStateOf("") }
     var pairPrefillPort by remember { mutableStateOf("") }
     var shellInput by remember { mutableStateOf("") }
+    var shellExpanded by remember { mutableStateOf(false) }
 
     if (showAddDialog) {
         AddDeviceDialog(
@@ -167,7 +166,8 @@ fun DockScreen(
                 connectedEndpoint = connectedEndpoint,
                 isTv = isTv,
                 streamTelemetry = streamTelemetry,
-                onLaunchStream = onOpenStream
+                onLaunchStream = onOpenStream,
+                onOpenSettings = onOpenSettings
             )
         }
 
@@ -323,45 +323,7 @@ fun DockScreen(
             MachinedCard {
                 SectionHeader(
                     title = stringResource(R.string.section_wireless_devices),
-                    icon = Icons.Filled.DeveloperMode,
-                    trailing = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            IconButton(
-                                onClick = onToggleMdnsScan,
-                                modifier = Modifier.testTag("scan_mdns_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Radar,
-                                    contentDescription = stringResource(R.string.cd_scan_devices),
-                                    tint = if (isMdnsScanning) SignalCyan else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    pairPrefillHost = uiState.selectedDevice?.host ?: ""
-                                    pairPrefillPort = ""
-                                    showPairDialog = true
-                                },
-                                modifier = Modifier.testTag("open_pair_dialog_icon")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Pin,
-                                    contentDescription = "Pair Wireless Debugging with 6-digit code",
-                                    tint = TelemetryAmber
-                                )
-                            }
-                            IconButton(
-                                onClick = { showAddDialog = true },
-                                modifier = Modifier.testTag("add_device_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Add,
-                                    contentDescription = stringResource(R.string.cd_add_device),
-                                    tint = SignalCyan
-                                )
-                            }
-                        }
-                    }
+                    icon = Icons.Filled.DeveloperMode
                 )
 
                 Spacer(Modifier.height(10.dp))
@@ -506,37 +468,13 @@ fun DockScreen(
                                         Text(stringResource(R.string.action_disconnect))
                                     }
                                 }
-
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
                                 val savedSnap = uiState.preConnectDisplaySnapshot
                                     ?.takeIf { connectedEndpoint == null || it.endpoint == connectedEndpoint }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Reset screen on disconnect",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = if (savedSnap != null) {
-                                                "Saved pre-connect: ${savedSnap.summaryLabel()}"
-                                            } else {
-                                                "Restores size, DPI & virtual display when session ends"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    Switch(
-                                        checked = autoRestoreDisplayOnEnd,
-                                        onCheckedChange = onSetAutoRestoreDisplayOnEnd,
-                                        modifier = Modifier.testTag("dock_auto_restore_display_switch")
+                                if (savedSnap != null) {
+                                    Text(
+                                        text = "Pre-connect snapshot saved: ${savedSnap.summaryLabel()}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -672,112 +610,106 @@ fun DockScreen(
             }
         }
 
-        // 4. Pure-Kotlin ADB Shell Console + Reset Mode Chip
+        // 4. Collapsible Pure-Kotlin ADB Shell Console
         item {
             MachinedCard {
                 SectionHeader(
                     title = stringResource(R.string.section_adb_console),
-                    icon = Icons.Filled.Terminal
-                )
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AssistChip(
-                        onClick = onInstallSelfToTarget,
-                        enabled = !uiState.isInstallingSelf,
-                        label = {
-                            Text(
-                                if (uiState.isInstallingSelf) "Installing..." else "Install DockLink (Watch/TV)",
-                                style = MonoTextStyle,
-                                color = MeshEmerald
-                            )
-                        },
-                        modifier = Modifier.testTag("chip_install_docklink")
-                    )
-                    AssistChip(
-                        onClick = onLaunchSelfOnTarget,
-                        label = { Text("Launch DockLink", style = MonoTextStyle, color = SignalCyan) },
-                        modifier = Modifier.testTag("chip_launch_docklink")
-                    )
-                    AssistChip(
-                        onClick = onResetTargetDisplay,
-                        label = { Text("Reset Mode", style = MonoTextStyle, color = TelemetryAmber) },
-                        modifier = Modifier.testTag("chip_reset_virt")
-                    )
-                    AssistChip(
-                        onClick = { onRunShellCommand("wm size") },
-                        label = { Text("wm size", style = MonoTextStyle) },
-                        modifier = Modifier.testTag("chip_wm_size")
-                    )
-                    AssistChip(
-                        onClick = { onRunShellCommand("dumpsys battery | grep level") },
-                        label = { Text("battery", style = MonoTextStyle) },
-                        modifier = Modifier.testTag("chip_battery")
-                    )
-                    AssistChip(
-                        onClick = { onRunShellCommand("dumpsys display | grep mDisplayId") },
-                        label = { Text("displays", style = MonoTextStyle) },
-                        modifier = Modifier.testTag("chip_displays")
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                Surface(
-                    color = ObsidianBg,
-                    shape = MaterialTheme.shapes.small,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        uiState.adbShellOutput.takeLast(8).forEach { line ->
-                            Text(
-                                text = line,
-                                style = MonoTextStyle,
-                                color = if (line.startsWith("$")) SignalCyan
-                                else if (line.startsWith("error:") || line.startsWith("pair error:")) AlertCoral
-                                else if (line.startsWith("Successfully paired")) MeshEmerald
-                                else MaterialTheme.colorScheme.onSurface
+                    icon = Icons.Filled.Terminal,
+                    trailing = {
+                        IconButton(
+                            onClick = { shellExpanded = !shellExpanded },
+                            modifier = Modifier.testTag("toggle_adb_shell_expand_button")
+                        ) {
+                            Icon(
+                                imageVector = if (shellExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (shellExpanded) "Collapse ADB shell" else "Expand ADB shell"
                             )
                         }
                     }
-                }
+                )
 
-                Spacer(Modifier.height(10.dp))
+                AnimatedVisibility(visible = shellExpanded) {
+                    Column {
+                        Spacer(Modifier.height(10.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = shellInput,
-                        onValueChange = { shellInput = it },
-                        placeholder = { Text("adb shell command...", style = MonoTextStyle) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("adb_shell_input")
-                    )
-                    Button(
-                        onClick = {
-                            onRunShellCommand(shellInput)
-                            shellInput = ""
-                        },
-                        enabled = shellInput.isNotBlank() && adbState == AdbConnectionState.CONNECTED,
-                        modifier = Modifier.testTag("adb_shell_run_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_send_command))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AssistChip(
+                                onClick = { onRunShellCommand("wm size") },
+                                label = { Text("wm size", style = MonoTextStyle) },
+                                modifier = Modifier.testTag("chip_wm_size")
+                            )
+                            AssistChip(
+                                onClick = { onRunShellCommand("dumpsys battery | grep level") },
+                                label = { Text("battery", style = MonoTextStyle) },
+                                modifier = Modifier.testTag("chip_battery")
+                            )
+                            AssistChip(
+                                onClick = { onRunShellCommand("dumpsys display | grep mDisplayId") },
+                                label = { Text("displays", style = MonoTextStyle) },
+                                modifier = Modifier.testTag("chip_displays")
+                            )
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Surface(
+                            color = ObsidianBg,
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                uiState.adbShellOutput.takeLast(8).forEach { line ->
+                                    Text(
+                                        text = line,
+                                        style = MonoTextStyle,
+                                        color = if (line.startsWith("$")) SignalCyan
+                                        else if (line.startsWith("error:") || line.startsWith("pair error:")) AlertCoral
+                                        else if (line.startsWith("Successfully paired")) MeshEmerald
+                                        else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = shellInput,
+                                onValueChange = { shellInput = it },
+                                placeholder = { Text("adb shell command...", style = MonoTextStyle) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("adb_shell_input")
+                            )
+                            Button(
+                                onClick = {
+                                    onRunShellCommand(shellInput)
+                                    shellInput = ""
+                                },
+                                enabled = shellInput.isNotBlank() && adbState == AdbConnectionState.CONNECTED,
+                                modifier = Modifier.testTag("adb_shell_run_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.action_send_command))
+                            }
+                        }
                     }
                 }
             }
@@ -792,11 +724,12 @@ private fun DockHeroBanner(
     connectedEndpoint: String?,
     isTv: Boolean,
     streamTelemetry: StreamTelemetry,
-    onLaunchStream: () -> Unit
+    onLaunchStream: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
-        border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -833,7 +766,7 @@ private fun DockHeroBanner(
                         Text(
                             text = "DOCKLINK DECK",
                             style = MaterialTheme.typography.labelMedium,
-                            color = SignalCyan
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Text(
                             text = stringResource(R.string.hero_subtitle),
@@ -841,10 +774,25 @@ private fun DockHeroBanner(
                             color = Color.White
                         )
                     }
-                    TelemetryPill(
-                        label = if (uiState.networkSnapshot.isTailscaleActive) "TAILSCALE" else "LAN ONLY",
-                        dotColor = if (uiState.networkSnapshot.isTailscaleActive) MeshEmerald else TelemetryAmber
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TelemetryPill(
+                            label = if (uiState.networkSnapshot.isTailscaleActive) "TAILSCALE" else "LAN ONLY",
+                            dotColor = if (uiState.networkSnapshot.isTailscaleActive) MeshEmerald else TelemetryAmber
+                        )
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("open_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Settings,
+                                contentDescription = stringResource(R.string.nav_settings),
+                                tint = Color.White
+                            )
+                        }
+                    }
                 }
 
                 Row(

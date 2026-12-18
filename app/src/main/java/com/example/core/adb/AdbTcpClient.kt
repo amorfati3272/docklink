@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +50,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
     private var input: BufferedInputStream? = null
     private var output: BufferedOutputStream? = null
     private var readerJob: Job? = null
+    private var heartbeatJob: Job? = null
     private var maxPayload: Int = 256 * 1024
 
     private val streams = ConcurrentHashMap<Int, AdbStreamChannel>()
@@ -160,6 +162,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
                 _deviceBanner.value = if (tlsUpgraded) "TLS • $banner" else banner
                 _connectionState.value = AdbConnectionState.CONNECTED
                 startReaderLoop(inStream)
+                startHeartbeatLoop()
 
                 Result.success(_deviceBanner.value ?: banner)
             } catch (e: Exception) {
@@ -176,6 +179,8 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         }
 
     fun disconnect() {
+        heartbeatJob?.cancel()
+        heartbeatJob = null
         readerJob?.cancel()
         readerJob = null
         streams.values.forEach { ch ->
@@ -608,6 +613,8 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
                     }
                 }
             } catch (_: Exception) {
+                heartbeatJob?.cancel()
+                heartbeatJob = null
                 if (_connectionState.value == AdbConnectionState.CONNECTED) {
                     _connectionState.value = AdbConnectionState.DISCONNECTED
                     _connectedEndpoint.value = null
@@ -619,6 +626,27 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
                     it.dataChannel.close()
                 }
                 streams.clear()
+            }
+        }
+    }
+
+    private fun startHeartbeatLoop() {
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
+            var consecutiveFailures = 0
+            while (isActive && isConnected()) {
+                delay(20_000L)
+                if (!isConnected()) break
+                val ping = shell("true", timeoutMs = 4_000L)
+                if (ping.isSuccess) {
+                    consecutiveFailures = 0
+                } else {
+                    consecutiveFailures++
+                    if (consecutiveFailures >= 2) {
+                        disconnect()
+                        break
+                    }
+                }
             }
         }
     }

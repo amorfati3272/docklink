@@ -14,50 +14,112 @@ import com.example.core.model.MoonlightFork
  */
 class EcosystemLauncher(private val context: Context) {
 
+    data class InstalledAppOption(
+        val packageName: String,
+        val appName: String,
+        val isLimelightPrefix: Boolean
+    )
+
     data class InstalledStatus(
         val moonlightInstalled: Boolean,
         val moonlightPackage: String,
         val moonlightForks: List<MoonlightFork>,
+        val installedApps: List<InstalledAppOption> = emptyList(),
         val tailscaleInstalled: Boolean,
         val termuxInstalled: Boolean
     )
 
-    fun queryInstalledStatus(preferredMoonlightPackage: String = ""): InstalledStatus {
-        val knownForks = KNOWN_MOONLIGHT_FORKS.map { (id, name, pkg) ->
-            MoonlightFork(
-                id = id,
-                name = name,
-                packageName = pkg,
-                isInstalled = isPackageInstalled(pkg)
-            )
-        }.toMutableList()
+    fun queryInstalledLauncherApps(): List<InstalledAppOption> {
+        val pm = context.packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(launcherIntent, 0)
+            }
+        }.getOrDefault(emptyList())
 
-        val cleanCustom = preferredMoonlightPackage.trim()
-        if (cleanCustom.isNotBlank() && knownForks.none { it.packageName == cleanCustom }) {
-            knownForks.add(
-                0,
-                MoonlightFork(
-                    id = "custom",
-                    name = "Custom Fork",
-                    packageName = cleanCustom,
-                    isInstalled = isPackageInstalled(cleanCustom)
-                )
+        val byPackage = LinkedHashMap<String, InstalledAppOption>()
+        for (info in resolved) {
+            val pkg = info.activityInfo?.packageName?.trim().orEmpty()
+            if (pkg.isBlank() || pkg == context.packageName) continue
+            if (byPackage.containsKey(pkg)) continue
+            val label = runCatching { info.loadLabel(pm)?.toString()?.trim() }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: pkg
+            byPackage[pkg] = InstalledAppOption(
+                packageName = pkg,
+                appName = label,
+                isLimelightPrefix = pkg.startsWith("com.limelight", ignoreCase = true)
             )
         }
 
+        // Also check official Moonlight explicitly if visible via <package> query
+        if (!byPackage.containsKey(PKG_MOONLIGHT) && isPackageInstalled(PKG_MOONLIGHT)) {
+            byPackage[PKG_MOONLIGHT] = InstalledAppOption(
+                packageName = PKG_MOONLIGHT,
+                appName = getAppLabel(PKG_MOONLIGHT) ?: "Moonlight",
+                isLimelightPrefix = true
+            )
+        }
+
+        return byPackage.values.sortedWith(
+            compareByDescending<InstalledAppOption> { it.isLimelightPrefix }
+                .thenByDescending {
+                    it.appName.contains("moonlight", ignoreCase = true) ||
+                        it.packageName.contains("moonlight", ignoreCase = true)
+                }
+                .thenBy { it.appName.lowercase() }
+        )
+    }
+
+    fun queryInstalledStatus(preferredMoonlightPackage: String = ""): InstalledStatus {
+        val installedApps = queryInstalledLauncherApps()
+        val cleanCustom = preferredMoonlightPackage.trim()
+
+        val installedLimelight = installedApps.filter { it.isLimelightPrefix }
         val resolvedPackage = when {
             cleanCustom.isNotBlank() && isPackageInstalled(cleanCustom) -> cleanCustom
-            else -> knownForks.firstOrNull { it.isInstalled }?.packageName
-                ?: cleanCustom.ifBlank { PKG_MOONLIGHT }
+            isPackageInstalled(PKG_MOONLIGHT) -> PKG_MOONLIGHT
+            installedLimelight.isNotEmpty() -> installedLimelight.first().packageName
+            else -> cleanCustom.ifBlank { PKG_MOONLIGHT }
         }
+        val resolvedInstalled = isPackageInstalled(resolvedPackage)
+        val resolvedLabel = installedApps.firstOrNull { it.packageName == resolvedPackage }?.appName
+            ?: getAppLabel(resolvedPackage)
+            ?: "Moonlight"
+
+        val singleMoonlightEntry = MoonlightFork(
+            id = "moonlight",
+            name = if (resolvedInstalled) resolvedLabel else "Moonlight",
+            packageName = resolvedPackage,
+            isInstalled = resolvedInstalled
+        )
 
         return InstalledStatus(
-            moonlightInstalled = knownForks.any { it.isInstalled },
+            moonlightInstalled = resolvedInstalled,
             moonlightPackage = resolvedPackage,
-            moonlightForks = knownForks,
+            moonlightForks = listOf(singleMoonlightEntry),
+            installedApps = installedApps,
             tailscaleInstalled = isPackageInstalled(PKG_TAILSCALE),
             termuxInstalled = isPackageInstalled(PKG_TERMUX)
         )
+    }
+
+    private fun getAppLabel(packageName: String): String? {
+        return runCatching {
+            val pm = context.packageManager
+            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(packageName, 0)
+            }
+            pm.getApplicationLabel(appInfo)?.toString()?.trim()?.takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     fun isPackageInstalled(packageName: String): Boolean {
@@ -104,28 +166,8 @@ class EcosystemLauncher(private val context: Context) {
 
     companion object {
         const val PKG_MOONLIGHT = "com.limelight"
-        const val PKG_MOONLIGHT_VPLUS = "com.limelight.vplus"
-        const val PKG_MOONLIGHT_VPLUSR = "com.limelight.vplusr"
-        const val PKG_MOONLIGHT_NOIR = "com.limelight.noir"
-        const val PKG_MOONLIGHT_NOIR_DEBUG = "com.limelight.noirdebug"
-        const val PKG_MOONLIGHT_ZWM = "com.limelight.zwm"
-        const val PKG_MOONLIGHT_TCL = "com.limelight.tcl"
-        const val PKG_MOONLIGHT_ROOT = "com.limelight.root"
-        const val PKG_MOONLIGHT_DEBUG = "com.limelight.debug"
         const val PKG_TAILSCALE = "com.tailscale.ipn"
         const val PKG_TERMUX = "com.termux"
-
-        val KNOWN_MOONLIGHT_FORKS: List<Triple<String, String, String>> = listOf(
-            Triple("vplus", "Moonlight V+", PKG_MOONLIGHT_VPLUS),
-            Triple("vplusr", "Moonlight V+ (R)", PKG_MOONLIGHT_VPLUSR),
-            Triple("artemis", "Artemis (Noir)", PKG_MOONLIGHT_NOIR),
-            Triple("artemis_dbg", "Artemis Debug", PKG_MOONLIGHT_NOIR_DEBUG),
-            Triple("official", "Moonlight Official", PKG_MOONLIGHT),
-            Triple("zwm", "Moonlight ZWM", PKG_MOONLIGHT_ZWM),
-            Triple("tcl", "Moonlight TV/TCL", PKG_MOONLIGHT_TCL),
-            Triple("root", "Moonlight Root", PKG_MOONLIGHT_ROOT),
-            Triple("debug", "Moonlight Debug", PKG_MOONLIGHT_DEBUG)
-        )
 
         const val URL_MOONLIGHT_STORE = "https://play.google.com/store/apps/details?id=com.limelight"
         const val URL_TAILSCALE_STORE = "https://play.google.com/store/apps/details?id=com.tailscale.ipn"

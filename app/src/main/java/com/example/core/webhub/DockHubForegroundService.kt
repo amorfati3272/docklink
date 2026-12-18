@@ -9,27 +9,35 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 
 /**
- * Keeps the DockLink local Web Hub & ADB control sessions responsive while docked.
- * Uses Play-compliant foregroundServiceType="dataSync".
+ * Keeps DockLink's active Web Hub, live video/audio stream, and Bluetooth HID sessions
+ * responsive while docked or backgrounded using a Play-compliant foregroundServiceType="dataSync"
+ * notification and a bounded partial wake lock.
  */
 class DockHubForegroundService : Service() {
+
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
         val port = intent?.getIntExtra(EXTRA_PORT, 8765) ?: 8765
+        val customStatus = intent?.getStringExtra(EXTRA_STATUS_TEXT)?.takeIf { it.isNotBlank() }
+        val statusText = customStatus ?: getString(R.string.notification_hub_text, port)
         createNotificationChannel()
+        acquireOrRefreshWakeLock()
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -44,8 +52,9 @@ class DockHubForegroundService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(getString(R.string.notification_hub_title))
-            .setContentText(getString(R.string.notification_hub_text, port))
+            .setContentText(statusText)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(pendingIntent)
             .build()
 
@@ -56,6 +65,34 @@ class DockHubForegroundService : Service() {
         }
 
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        super.onDestroy()
+    }
+
+    private fun acquireOrRefreshWakeLock() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val existing = wakeLock ?: pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "DockLink:SessionWakeLock"
+            ).apply {
+                setReferenceCounted(false)
+                wakeLock = this
+            }
+            existing.acquire(WAKE_LOCK_TIMEOUT_MS)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            wakeLock?.let { wl ->
+                if (wl.isHeld) wl.release()
+            }
+            wakeLock = null
+        }
     }
 
     private fun createNotificationChannel() {
@@ -73,22 +110,26 @@ class DockHubForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "docklink_web_hub"
         private const val NOTIFICATION_ID = 4081
+        private const val WAKE_LOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L
         const val ACTION_START = "com.example.action.START_HUB"
         const val ACTION_STOP = "com.example.action.STOP_HUB"
         const val EXTRA_PORT = "extra_port"
+        const val EXTRA_STATUS_TEXT = "extra_status_text"
 
         fun start(context: Context, port: Int) {
             val intent = Intent(context, DockHubForegroundService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_PORT, port)
             }
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+            startServiceCompat(context, intent)
+        }
+
+        fun startSession(context: Context, statusText: String) {
+            val intent = Intent(context, DockHubForegroundService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_STATUS_TEXT, statusText)
             }
+            startServiceCompat(context, intent)
         }
 
         fun stop(context: Context) {
@@ -96,6 +137,16 @@ class DockHubForegroundService : Service() {
                 action = ACTION_STOP
             }
             runCatching { context.startService(intent) }
+        }
+
+        private fun startServiceCompat(context: Context, intent: Intent) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
         }
     }
 }

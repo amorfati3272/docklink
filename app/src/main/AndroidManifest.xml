@@ -39,12 +39,20 @@
         <package android:name="com.limelight.vplusr" />
         <package android:name="com.limelight.noir" />
         <package android:name="com.limelight.noirdebug" />
+        <package android:name="com.limelight.artemis" />
+        <package android:name="com.limelight.moonlight" />
+        <package android:name="com.limelight.canary" />
+        <package android:name="com.limelight.beta" />
         <package android:name="com.limelight.zwm" />
         <package android:name="com.limelight.tcl" />
         <package android:name="com.limelight.root" />
         <package android:name="com.limelight.debug" />
         <package android:name="com.tailscale.ipn" />
         <package android:name="com.termux" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />

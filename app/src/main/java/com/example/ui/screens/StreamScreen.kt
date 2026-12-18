@@ -4,9 +4,11 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,9 +32,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -54,10 +56,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,12 +77,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
+import com.example.core.model.AspectRatioOption
 import com.example.core.model.AudioCodecType
 import com.example.core.model.CameraFacing
 import com.example.core.model.CursorMode
-import com.example.core.model.DisplayAspectRatio
 import com.example.core.model.DisplayOrientation
 import com.example.core.model.RemoteMode
+import com.example.core.model.ResolutionLabelStyle
 import com.example.core.model.ResolutionTier
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
@@ -102,8 +107,7 @@ fun StreamScreen(
     uiState: DockUiState,
     streamTelemetry: StreamTelemetry,
     connectedEndpoint: String?,
-    lowLatencyDecoder: Boolean,
-    autoRestoreDisplayOnEnd: Boolean,
+    resolutionLabelStyle: ResolutionLabelStyle,
     onAttachSurface: (Surface?) -> Unit,
     onStartStream: () -> Unit,
     onStopStream: () -> Unit,
@@ -111,8 +115,6 @@ fun StreamScreen(
     onUpdateConfig: ((StreamConfig) -> StreamConfig) -> Unit,
     onLoadTargetApps: () -> Unit,
     onLaunchGameApp: (TargetAppEntry) -> Unit,
-    onSetLowLatency: (Boolean) -> Unit,
-    onSetAutoRestoreDisplayOnEnd: (Boolean) -> Unit,
     onSendTouch: (Int, Float, Float) -> Unit,
     onSendKey: (Int) -> Unit,
     onSendText: (String) -> Unit,
@@ -201,16 +203,11 @@ fun StreamScreen(
                     item {
                         StreamTuningCard(
                             config = uiState.streamConfig,
-                            lowLatencyDecoder = lowLatencyDecoder,
-                            autoRestoreDisplayOnEnd = autoRestoreDisplayOnEnd,
-                            preConnectSummary = uiState.preConnectDisplaySnapshot
-                                ?.takeIf { connectedEndpoint == null || it.endpoint == connectedEndpoint }
-                                ?.summaryLabel(),
+                            aspectRatioOptions = uiState.aspectRatioOptions,
+                            resolutionLabelStyle = resolutionLabelStyle,
                             serial = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" } ?: "192.168.1.42:5555",
                             onSelectMode = onSelectMode,
-                            onUpdateConfig = onUpdateConfig,
-                            onSetLowLatency = onSetLowLatency,
-                            onSetAutoRestoreDisplayOnEnd = onSetAutoRestoreDisplayOnEnd
+                            onUpdateConfig = onUpdateConfig
                         )
                     }
                     if (uiState.streamConfig.mode == RemoteMode.GAME_MODE) {
@@ -224,9 +221,6 @@ fun StreamScreen(
                                 onLaunchApp = onLaunchGameApp
                             )
                         }
-                    }
-                    item {
-                        HardwareCodecDiagnosticsCard(uiState = uiState)
                     }
                 }
             }
@@ -264,16 +258,11 @@ fun StreamScreen(
                 item {
                     StreamTuningCard(
                         config = uiState.streamConfig,
-                        lowLatencyDecoder = lowLatencyDecoder,
-                        autoRestoreDisplayOnEnd = autoRestoreDisplayOnEnd,
-                        preConnectSummary = uiState.preConnectDisplaySnapshot
-                            ?.takeIf { connectedEndpoint == null || it.endpoint == connectedEndpoint }
-                            ?.summaryLabel(),
+                        aspectRatioOptions = uiState.aspectRatioOptions,
+                        resolutionLabelStyle = resolutionLabelStyle,
                         serial = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" } ?: "192.168.1.42:5555",
                         onSelectMode = onSelectMode,
-                        onUpdateConfig = onUpdateConfig,
-                        onSetLowLatency = onSetLowLatency,
-                        onSetAutoRestoreDisplayOnEnd = onSetAutoRestoreDisplayOnEnd
+                        onUpdateConfig = onUpdateConfig
                     )
                 }
                 if (uiState.streamConfig.mode == RemoteMode.GAME_MODE) {
@@ -287,9 +276,6 @@ fun StreamScreen(
                             onLaunchApp = onLaunchGameApp
                         )
                     }
-                }
-                item {
-                    HardwareCodecDiagnosticsCard(uiState = uiState)
                 }
             }
         }
@@ -319,7 +305,15 @@ private fun StreamViewportCard(
         Box(modifier = Modifier.fillMaxSize()) {
             val isVideoMode = uiState.streamConfig.mode != RemoteMode.MIC_AUDIO
 
-            // Zero-copy Hardware SurfaceView for MediaCodec output + Direct Touch Passthrough
+            val latestVideoW by rememberUpdatedState(
+                (telemetry.videoWidth.takeIf { it > 0 } ?: uiState.streamConfig.width).toFloat().coerceAtLeast(1f)
+            )
+            val latestVideoH by rememberUpdatedState(
+                (telemetry.videoHeight.takeIf { it > 0 } ?: uiState.streamConfig.height).toFloat().coerceAtLeast(1f)
+            )
+            val latestOnSendTouch by rememberUpdatedState(onSendTouch)
+
+            // Zero-copy Hardware SurfaceView for MediaCodec output + Aspect-Ratio-Mapped Touch Passthrough
             if (isVideoMode) {
                 AndroidView(
                     factory = { ctx ->
@@ -338,15 +332,33 @@ private fun StreamViewportCard(
                                 }
                             })
                             setOnTouchListener { v, event ->
-                                val w = v.width.toFloat().coerceAtLeast(1f)
-                                val h = v.height.toFloat().coerceAtLeast(1f)
-                                val nx = (event.x / w).coerceIn(0f, 1f)
-                                val ny = (event.y / h).coerceIn(0f, 1f)
+                                val vw = v.width.toFloat().coerceAtLeast(1f)
+                                val vh = v.height.toFloat().coerceAtLeast(1f)
+                                val videoAspect = latestVideoW / latestVideoH
+                                val viewAspect = vw / vh
+                                val drawW: Float
+                                val drawH: Float
+                                val offsetX: Float
+                                val offsetY: Float
+                                if (viewAspect > videoAspect) {
+                                    drawH = vh
+                                    drawW = vh * videoAspect
+                                    offsetX = (vw - drawW) * 0.5f
+                                    offsetY = 0f
+                                } else {
+                                    drawW = vw
+                                    drawH = vw / videoAspect
+                                    offsetX = 0f
+                                    offsetY = (vh - drawH) * 0.5f
+                                }
+                                val nx = ((event.x - offsetX) / drawW.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                val ny = ((event.y - offsetY) / drawH.coerceAtLeast(1f)).coerceIn(0f, 1f)
                                 if (event.action == MotionEvent.ACTION_DOWN ||
                                     event.action == MotionEvent.ACTION_UP ||
-                                    event.action == MotionEvent.ACTION_MOVE
+                                    event.action == MotionEvent.ACTION_MOVE ||
+                                    event.action == MotionEvent.ACTION_CANCEL
                                 ) {
-                                    onSendTouch(event.action, nx, ny)
+                                    latestOnSendTouch(event.action, nx, ny)
                                 }
                                 if (event.action == MotionEvent.ACTION_UP) {
                                     v.performClick()
@@ -579,17 +591,15 @@ private fun RemoteControlBar(
 @Composable
 private fun StreamTuningCard(
     config: StreamConfig,
-    lowLatencyDecoder: Boolean,
-    autoRestoreDisplayOnEnd: Boolean,
-    preConnectSummary: String?,
+    aspectRatioOptions: List<AspectRatioOption>,
+    resolutionLabelStyle: ResolutionLabelStyle,
     serial: String,
     onSelectMode: (RemoteMode) -> Unit,
-    onUpdateConfig: ((StreamConfig) -> StreamConfig) -> Unit,
-    onSetLowLatency: (Boolean) -> Unit,
-    onSetAutoRestoreDisplayOnEnd: (Boolean) -> Unit
+    onUpdateConfig: ((StreamConfig) -> StreamConfig) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     val cmd = remember(config, serial) { config.buildScrcpyCommand(serial) }
+    var customPanelTab by remember { mutableStateOf<CustomDisplayTab?>(null) }
 
     MachinedCard {
         SectionHeader(
@@ -643,10 +653,41 @@ private fun StreamTuningCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Resolution, Ratio & Orientation", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${config.width}×${config.height}", style = MonoTextStyle, color = SignalCyan)
+                    Surface(
+                        color = if (customPanelTab != null || config.isCustomResolution || config.aspectRatioOption.isCustom) {
+                            SignalCyan.copy(alpha = 0.16f)
+                        } else {
+                            Color.Transparent
+                        },
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(
+                            1.dp,
+                            if (customPanelTab != null) SignalCyan else SignalCyan.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable {
+                                customPanelTab = if (customPanelTab == null) CustomDisplayTab.RESOLUTION else null
+                            }
+                            .testTag("resolution_readout_quick_edit")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("${config.width}×${config.height}", style = MonoTextStyle, color = SignalCyan)
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = stringResource(R.string.custom_res_tab),
+                                tint = SignalCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.height(6.dp))
-                // Base Resolution Tiers: 480p, 720p, 1080p, 1440p, 2160p 4K
+                Spacer(Modifier.height(4.dp))
+                // Base Resolution Tiers (labeled according to Settings: 480p-2160p, SD-UHD, or 1K-4K)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -655,33 +696,33 @@ private fun StreamTuningCard(
                 ) {
                     ResolutionTier.entries.forEach { tier ->
                         FilterChip(
-                            selected = config.resolutionTier == tier,
+                            selected = !config.isCustomResolution && config.resolutionTier == tier,
                             onClick = { onUpdateConfig { it.withDisplayGeometry(tier = tier) } },
-                            label = { Text(tier.label, style = MonoTextStyle) },
+                            label = { Text(tier.labelFor(resolutionLabelStyle), style = MonoTextStyle) },
                             modifier = Modifier.testTag("resolution_chip_${tier.id}")
                         )
                     }
                 }
 
-                // Aspect Ratio (16:9, 18:9, 21:9) & Orientation (Horizontal / Vertical)
+                // Aspect Ratio (Device Native merged if matching preset + 16:9, 18:9, 21:9) & Orientation
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    DisplayAspectRatio.entries.forEach { ratio ->
+                    aspectRatioOptions.forEach { ratioOpt ->
                         FilterChip(
-                            selected = config.aspectRatio == ratio,
-                            onClick = { onUpdateConfig { it.withDisplayGeometry(ratio = ratio) } },
-                            label = { Text(ratio.label, style = MonoTextStyle) },
-                            modifier = Modifier.testTag("aspect_ratio_chip_${ratio.id}")
+                            selected = config.aspectRatioOption.id == ratioOpt.id,
+                            onClick = { onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) } },
+                            label = { Text(ratioOpt.label, style = MonoTextStyle) },
+                            modifier = Modifier.testTag("aspect_ratio_chip_${ratioOpt.id}")
                         )
                     }
                     DisplayOrientation.entries.forEach { orient ->
                         FilterChip(
                             selected = config.orientation == orient,
-                            onClick = { onUpdateConfig { it.withDisplayGeometry(orient = orient) } },
+                            onClick = { onUpdateConfig { it.withOrientation(orient) } },
                             leadingIcon = {
                                 Icon(
                                     imageVector = if (orient == DisplayOrientation.HORIZONTAL) {
@@ -696,6 +737,29 @@ private fun StreamTuningCard(
                             label = { Text(orient.label) },
                             modifier = Modifier.testTag("orientation_chip_${orient.id}")
                         )
+                    }
+                }
+
+                AnimatedVisibility(visible = customPanelTab != null) {
+                    val activeTab = customPanelTab ?: CustomDisplayTab.RESOLUTION
+                    Column {
+                        Spacer(Modifier.height(6.dp))
+                        QuickCustomDisplayPanel(
+                            config = config,
+                            activeTab = activeTab,
+                            onSelectTab = { customPanelTab = it },
+                            onApplyCustomResolution = { w, h ->
+                                onUpdateConfig { it.withCustomResolution(w, h) }
+                            },
+                            onApplyCustomRatio = { wPart, hPart ->
+                                onUpdateConfig { it.withCustomAspectRatio(wPart, hPart) }
+                            },
+                            onApplyPresetRatio = { ratioOpt ->
+                                onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) }
+                            },
+                            onClose = { customPanelTab = null }
+                        )
+                        Spacer(Modifier.height(6.dp))
                     }
                 }
 
@@ -800,60 +864,16 @@ private fun StreamTuningCard(
                         FilterChip(
                             selected = config.videoCodec == codec,
                             onClick = { onUpdateConfig { it.copy(videoCodec = codec) } },
-                            label = { Text(codec.label) }
+                            label = { Text(codec.label) },
+                            modifier = Modifier.testTag("video_codec_chip_${codec.id}")
                         )
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Hardware Low-Latency Decode", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "Sets KEY_LOW_LATENCY + realtime priority on MediaCodec",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(
-                checked = lowLatencyDecoder,
-                onCheckedChange = onSetLowLatency,
-                modifier = Modifier.testTag("low_latency_switch")
-            )
-        }
-
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Reset Screen on Disconnect", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    text = if (preConnectSummary != null) {
-                        "Auto-restores pre-connect ($preConnectSummary) when stream or ADB ends"
-                    } else {
-                        "Auto-restores pre-connect size, DPI & display when stream or ADB ends"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(
-                checked = autoRestoreDisplayOnEnd,
-                onCheckedChange = onSetAutoRestoreDisplayOnEnd,
-                modifier = Modifier.testTag("stream_auto_restore_display_switch")
-            )
-        }
-
         if (config.mode == RemoteMode.MIRROR) {
+            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -895,55 +915,6 @@ private fun StreamTuningCard(
                         contentDescription = "Copy scrcpy profile command",
                         modifier = Modifier.size(18.dp)
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HardwareCodecDiagnosticsCard(uiState: DockUiState) {
-    MachinedCard {
-        SectionHeader(
-            title = "Dock Hardware Decoders",
-            icon = Icons.Filled.Memory
-        )
-        Spacer(Modifier.height(10.dp))
-        if (uiState.hardwareDecoders.isEmpty()) {
-            Text(
-                text = "Inspecting MediaCodec hardware decoders...",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                uiState.hardwareDecoders.forEach { info ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(info.mimeType.uppercase(), style = MaterialTheme.typography.labelLarge)
-                            Text(
-                                text = info.codecName,
-                                style = MonoTextStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        TelemetryPill(
-                            label = when {
-                                info.supportsLowLatency -> "HW LOW-LAT"
-                                info.isHardwareAccelerated -> "HW ACCEL"
-                                else -> "SW FALLBACK"
-                            },
-                            dotColor = when {
-                                info.supportsLowLatency -> MeshEmerald
-                                info.isHardwareAccelerated -> SignalCyan
-                                else -> TelemetryAmber
-                            }
-                        )
-                    }
                 }
             }
         }

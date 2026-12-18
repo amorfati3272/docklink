@@ -1,14 +1,19 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
+import android.os.Build
 import android.view.Surface
+import android.view.WindowManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.DockLinkApplication
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
 import com.example.core.integrations.EcosystemLauncher
+import com.example.core.integrations.HomeServerClient
 import com.example.core.model.AdbConnectionState
+import com.example.core.model.AspectRatioOption
 import com.example.core.model.AudioCodecType
 import com.example.core.model.CameraFacing
 import com.example.core.model.CursorMode
@@ -18,6 +23,8 @@ import com.example.core.model.HardwareCodecInfo
 import com.example.core.model.InputSubset
 import com.example.core.model.NetworkSnapshot
 import com.example.core.model.RemoteMode
+import com.example.core.model.ResolutionLabelStyle
+import com.example.core.model.ResolutionTier
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
 import com.example.core.model.TargetAppEntry
@@ -26,16 +33,20 @@ import com.example.core.model.VideoCodecType
 import com.example.core.scrcpy.LowLatencyVideoDecoder
 import com.example.core.webhub.DockHubForegroundService
 import com.example.core.webhub.WebHubServer
+import com.example.data.AppAccentPreset
+import com.example.data.AppThemeMode
 import com.example.data.DockSettings
 import com.example.data.local.AppShortcutEntity
 import com.example.data.local.SessionLogEntity
 import com.example.data.local.TargetDeviceEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -45,6 +56,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 data class DockUiState(
     val streamConfig: StreamConfig = StreamConfig(),
+    val aspectRatioOptions: List<AspectRatioOption> = listOf(AspectRatioOption.DEFAULT_16_9),
     val selectedDevice: TargetDeviceEntity? = null,
     val deviceTelemetry: DeviceTelemetry = DeviceTelemetry(),
     val networkSnapshot: NetworkSnapshot = NetworkSnapshot(),
@@ -71,6 +83,22 @@ data class DockUiState(
     val statusBanner: String? = null
 )
 
+data class HomeServerUiState(
+    val isRefreshingHome: Boolean = false,
+    val homeSnapshot: HomeServerClient.HomeSnapshot? = null,
+    val homeError: String? = null,
+    val lastHomeUpdatedMs: Long = 0L,
+    val isPollingPerformance: Boolean = false,
+    val performancePaused: Boolean = false,
+    val telemetry: HomeServerClient.TelemetrySnapshot? = null,
+    val telemetryError: String? = null,
+    val isLoadingNetwork: Boolean = false,
+    val networkSnapshot: HomeServerClient.NetworkSnapshotData? = null,
+    val networkError: String? = null,
+    val pingingPeerIp: String? = null,
+    val pingStatusText: String? = null
+)
+
 class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as DockLinkApplication
@@ -83,12 +111,24 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val networkInspector = app.networkInspector
     private val ecosystemLauncher = app.ecosystemLauncher
     private val bluetoothHidController = app.bluetoothHidController
+    private val homeServerClient = HomeServerClient()
 
     private val _uiState = MutableStateFlow(DockUiState())
     val uiState: StateFlow<DockUiState> = _uiState.asStateFlow()
 
+    private val _homeServerState = MutableStateFlow(HomeServerUiState())
+    val homeServerState: StateFlow<HomeServerUiState> = _homeServerState.asStateFlow()
+
     @Volatile
     private var displayModifiedInCurrentSession: Boolean = false
+    @Volatile
+    private var userRequestedAdbDisconnect: Boolean = false
+    @Volatile
+    private var lastConnectedDevice: TargetDeviceEntity? = null
+    @Volatile
+    private var pendingHidAutoConnectAddress: String? = null
+    private var adbReconnectJob: Job? = null
+    private var homePerfPollJob: Job? = null
 
     val savedDevices: StateFlow<List<TargetDeviceEntity>> = repository.devices
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -249,22 +289,232 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             val installed = ecosystemLauncher.queryInstalledStatus(savedSettings.preferredMoonlightPackage)
             val net = networkInspector.readSnapshot()
             val savedSnap = TargetDisplaySnapshot.deserialize(savedSettings.preConnectDisplaySnapshotRaw)
-            _uiState.update {
-                it.copy(
+            val savedTier = ResolutionTier.entries.firstOrNull { it.id == savedSettings.defaultResolutionTierId }
+                ?: ResolutionTier.P1080
+            val ratioOptions = detectDockDisplayAspectOptions()
+            val defaultRatioOption = ratioOptions.firstOrNull { it.isNative } ?: AspectRatioOption.DEFAULT_16_9
+            _uiState.update { state ->
+                state.copy(
                     adbKeyFingerprint = fingerprint,
                     hardwareDecoders = codecs,
                     installedStatus = installed,
                     networkSnapshot = net,
-                    preConnectDisplaySnapshot = savedSnap
+                    preConnectDisplaySnapshot = savedSnap,
+                    aspectRatioOptions = ratioOptions,
+                    streamConfig = state.streamConfig
+                        .withDisplayGeometry(tier = savedTier, ratioOption = defaultRatioOption)
+                        .copy(
+                            maxFps = savedSettings.defaultMaxFps,
+                            scrcpyPort = savedSettings.defaultScrcpyPort,
+                            lowLatencyDecoder = savedSettings.lowLatencyDecoder
+                        )
                 )
+            }
+
+            // Optional auto-reconnect to last Wireless ADB target on app launch
+            if (savedSettings.autoReconnectAdbOnLaunch && savedSettings.lastConnectedDeviceId > 0L) {
+                val devices = repository.devices.first()
+                val lastTarget = devices.firstOrNull { it.id == savedSettings.lastConnectedDeviceId }
+                if (lastTarget != null && !adbClient.isConnected()) {
+                    logEvent("ADB", "Auto-reconnecting to ${lastTarget.name} (${lastTarget.host}:${lastTarget.adbPort})...")
+                    connectAdb(lastTarget)
+                }
+            }
+
+            // Optional auto-reconnect to last Bluetooth HID host on app launch (only if permission already granted)
+            if (savedSettings.autoReconnectHidOnResume &&
+                savedSettings.lastHidHostAddress.isNotBlank() &&
+                bluetoothHidController.hasConnectPermission()
+            ) {
+                pendingHidAutoConnectAddress = savedSettings.lastHidHostAddress
+                bluetoothHidController.registerHidProfile()
             }
         }
 
+        // Observe unexpected ADB drops and retry with exponential backoff
+        viewModelScope.launch(Dispatchers.IO) {
+            var wasConnected = false
+            adbClient.connectionState.collect { state ->
+                when (state) {
+                    AdbConnectionState.CONNECTED -> {
+                        wasConnected = true
+                        adbReconnectJob?.cancel()
+                        adbReconnectJob = null
+                    }
+                    AdbConnectionState.DISCONNECTED -> {
+                        if (wasConnected && !userRequestedAdbDisconnect) {
+                            val target = lastConnectedDevice
+                            if (target != null) {
+                                startAdbReconnectBackoff(target)
+                            }
+                        }
+                        wasConnected = false
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        // Persist last connected Bluetooth HID host and fulfill pending auto-reconnect once registered
+        viewModelScope.launch(Dispatchers.IO) {
+            var lastSavedAddr: String? = null
+            bluetoothHidController.state.collect { hid ->
+                val connectedAddr = hid.connectedHostAddress
+                if (!connectedAddr.isNullOrBlank()) {
+                    pendingHidAutoConnectAddress = null
+                    if (connectedAddr != lastSavedAddr) {
+                        lastSavedAddr = connectedAddr
+                        preferences.setLastHidHostAddress(connectedAddr)
+                    }
+                } else if (hid.isRegistered) {
+                    val pending = pendingHidAutoConnectAddress
+                    if (!pending.isNullOrBlank()) {
+                        pendingHidAutoConnectAddress = null
+                        logEvent("HID", "Auto-reconnecting BT HID host $pending...")
+                        bluetoothHidController.connectHost(pending)
+                    }
+                }
+            }
+        }
+
+        // Monitor live Bluetooth adapter ON/OFF and pairing bond transitions
+        bluetoothHidController.startMonitoring {
+            viewModelScope.launch(Dispatchers.IO) {
+                val cur = settings.value
+                if (cur.autoReconnectHidOnResume &&
+                    cur.lastHidHostAddress.isNotBlank() &&
+                    bluetoothHidController.hasConnectPermission()
+                ) {
+                    pendingHidAutoConnectAddress = cur.lastHidHostAddress
+                    bluetoothHidController.registerHidProfile()
+                }
+            }
+        }
+
+        // Event-driven Wi-Fi / Ethernet / Tailscale VPN network listener with auto-reconnect trigger
+        viewModelScope.launch(Dispatchers.IO) {
+            var prevLanIp: String? = null
+            var prevTailscaleIp: String? = null
+            networkInspector.observeNetworkChanges().collect { snap ->
+                val lanRecovered = snap.lanIp != null && snap.lanIp != prevLanIp
+                val tsRecovered = snap.tailscaleIp != null && snap.tailscaleIp != prevTailscaleIp
+                prevLanIp = snap.lanIp
+                prevTailscaleIp = snap.tailscaleIp
+                _uiState.update { it.copy(networkSnapshot = snap) }
+
+                if (lanRecovered || tsRecovered) {
+                    val target = lastConnectedDevice
+                    if (target != null &&
+                        !adbClient.isConnected() &&
+                        !userRequestedAdbDisconnect &&
+                        settings.value.autoReconnectAdbOnLaunch
+                    ) {
+                        logEvent("ADB", "Network restored (${snap.activeInterfaceName}) — retrying ${target.host}")
+                        startAdbReconnectBackoff(target)
+                    }
+                }
+            }
+        }
+
+        // Periodic lightweight battery/thermal telemetry refresh
         viewModelScope.launch(Dispatchers.IO) {
             while (isActive) {
+                delay(15_000L)
                 val snap = networkInspector.readSnapshot()
                 _uiState.update { it.copy(networkSnapshot = snap) }
-                delay(4_000L)
+            }
+        }
+
+        // Unified background session protection: keep foreground service + partial wake lock alive
+        // whenever Web Hub, live video/audio stream, or Bluetooth HID is active.
+        viewModelScope.launch(Dispatchers.IO) {
+            var lastServiceSummary: String? = null
+            combine(
+                webHubServer.isRunning,
+                webHubServer.activePort,
+                scrcpyClient.telemetry,
+                bluetoothHidController.state
+            ) { hubRunning, hubPort, stream, hid ->
+                buildList {
+                    if (hubRunning) add("Web Hub :$hubPort")
+                    if (stream.isStreaming) add("Live ${stream.activeMode.shortLabel}")
+                    val hostName = hid.connectedHostName
+                    if (!hostName.isNullOrBlank()) add("BT HID ($hostName)")
+                }
+            }.collect { activeParts ->
+                if (activeParts.isNotEmpty()) {
+                    val summary = activeParts.joinToString(" • ")
+                    if (summary != lastServiceSummary) {
+                        lastServiceSummary = summary
+                        DockHubForegroundService.startSession(app, summary)
+                    }
+                } else if (lastServiceSummary != null) {
+                    lastServiceSummary = null
+                    DockHubForegroundService.stop(app)
+                }
+            }
+        }
+    }
+
+    /**
+     * Attempts Wireless ADB connect on the saved port; if refused, queries live LAN mDNS
+     * (_adb-tls-connect._tcp / _adb._tcp) to recover Android 11+ rotating Wireless Debugging ports
+     * automatically and updates the saved target device record.
+     */
+    private suspend fun connectWithDynamicPortRecovery(
+        device: TargetDeviceEntity
+    ): Pair<TargetDeviceEntity, Result<String>> {
+        val initialResult = adbClient.connect(device.host, device.adbPort)
+        if (initialResult.isSuccess || userRequestedAdbDisconnect) {
+            return device to initialResult
+        }
+
+        appendShellOutput("Port ${device.adbPort} unavailable — checking mDNS for updated Wireless Debugging port...")
+        val discoveredPort = mdnsDiscovery.discoverConnectPortForHost(device.host, timeoutMs = 3_500L)
+        if (discoveredPort != null && discoveredPort != device.adbPort) {
+            val updated = device.copy(adbPort = discoveredPort)
+            val savedId = repository.saveDevice(updated)
+            val persisted = if (updated.id == 0L && savedId > 0L) updated.copy(id = savedId) else updated
+            lastConnectedDevice = persisted
+            _uiState.update { state ->
+                if (state.selectedDevice?.host == persisted.host) {
+                    state.copy(selectedDevice = persisted)
+                } else {
+                    state
+                }
+            }
+            logEvent("ADB", "Auto-updated Wireless Debugging port for ${persisted.host}: ${device.adbPort} -> $discoveredPort")
+            appendShellOutput("mDNS found rotated port $discoveredPort — reconnecting...")
+            val retryResult = adbClient.connect(persisted.host, discoveredPort)
+            return persisted to retryResult
+        }
+
+        return device to initialResult
+    }
+
+    private fun startAdbReconnectBackoff(device: TargetDeviceEntity) {
+        if (adbReconnectJob?.isActive == true) return
+        adbReconnectJob = viewModelScope.launch(Dispatchers.IO) {
+            var activeTarget = device
+            val delaysMs = listOf(1_500L, 3_000L, 6_000L)
+            for ((idx, waitMs) in delaysMs.withIndex()) {
+                if (userRequestedAdbDisconnect || adbClient.isConnected()) return@launch
+                appendShellOutput("ADB connection dropped — reconnecting (${idx + 1}/${delaysMs.size})...")
+                delay(waitMs)
+                if (userRequestedAdbDisconnect || adbClient.isConnected()) return@launch
+                val (resolvedTarget, res) = connectWithDynamicPortRecovery(activeTarget)
+                activeTarget = resolvedTarget
+                if (res.isSuccess) {
+                    logEvent("ADB", "Auto-reconnected to ${activeTarget.host}:${activeTarget.adbPort}")
+                    appendShellOutput("Reconnected to ${activeTarget.host}:${activeTarget.adbPort}")
+                    val telemetry = adbClient.fetchDeviceTelemetry()
+                    _uiState.update { it.copy(deviceTelemetry = telemetry) }
+                    return@launch
+                }
+            }
+            if (!userRequestedAdbDisconnect && !adbClient.isConnected()) {
+                logEvent("ADB", "Auto-reconnect to ${activeTarget.host}:${activeTarget.adbPort} failed after ${delaysMs.size} attempts")
+                showBanner("ADB connection lost — tap Connect to retry")
             }
         }
     }
@@ -442,6 +692,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun connectAdb(device: TargetDeviceEntity) {
+        userRequestedAdbDisconnect = false
+        lastConnectedDevice = device
+        adbReconnectJob?.cancel()
+        adbReconnectJob = null
         _uiState.update {
             it.copy(
                 selectedDevice = device,
@@ -451,10 +705,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             logEvent("ADB", "Connecting to ${device.host}:${device.adbPort}...")
             appendShellOutput("$ adb connect ${device.host}:${device.adbPort}")
-            val result = adbClient.connect(device.host, device.adbPort)
+            val (resolvedDevice, result) = connectWithDynamicPortRecovery(device)
             result.onSuccess { banner ->
-                val endpoint = "${device.host}:${device.adbPort}"
-                repository.markDeviceConnected(device.id)
+                val endpoint = "${resolvedDevice.host}:${resolvedDevice.adbPort}"
+                repository.markDeviceConnected(resolvedDevice.id)
+                preferences.setLastConnectedDeviceId(resolvedDevice.id)
                 logEvent("ADB", "Connected to $endpoint")
                 appendShellOutput("connected to $endpoint ($banner)")
                 val telemetry = adbClient.fetchDeviceTelemetry()
@@ -488,6 +743,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun disconnectAdb() {
+        userRequestedAdbDisconnect = true
+        adbReconnectJob?.cancel()
+        adbReconnectJob = null
         scrcpyClient.stopSession()
         viewModelScope.launch(Dispatchers.IO) {
             val shouldRestore = settings.value.autoRestoreDisplayOnEnd &&
@@ -909,6 +1167,32 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         bluetoothHidController.sendConsumerKey(usage16)
     }
 
+    fun sendHidGamepadReport(
+        buttonsMask: Int,
+        hat: Int,
+        leftX: Int,
+        leftY: Int,
+        rightX: Int,
+        rightY: Int
+    ) {
+        bluetoothHidController.sendGamepadReport(
+            buttonsMask = buttonsMask,
+            hat = hat,
+            leftX = leftX,
+            leftY = leftY,
+            rightX = rightX,
+            rightY = rightY
+        )
+    }
+
+    fun resetHidGamepad() {
+        bluetoothHidController.resetGamepad()
+    }
+
+    fun releaseAllHidInputs() {
+        bluetoothHidController.releaseAllInputs()
+    }
+
     fun toggleTargetScreenPower(on: Boolean) {
         scrcpyClient.setScreenPowerMode(on)
         logEvent("SCRCPY", "Screen power -> ${if (on) "ON" else "OFF"}")
@@ -917,7 +1201,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleWebHub() {
         if (webHubServer.isRunning.value) {
             webHubServer.stop()
-            DockHubForegroundService.stop(app)
             logEvent("HUB", "Web Hub stopped")
         } else {
             viewModelScope.launch(Dispatchers.IO) {
@@ -925,7 +1208,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 val port = settings.value.webHubPort
                 val res = webHubServer.start(port, pin)
                 res.onSuccess { bound ->
-                    DockHubForegroundService.start(app, bound)
                     logEvent("HUB", "Web Hub listening on port $bound")
                 }.onFailure { err ->
                     logEvent("HUB", "Failed to start Web Hub: ${err.message}")
@@ -941,7 +1223,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             if (webHubServer.isRunning.value) {
                 val pin = preferences.ensureAccessPin()
                 webHubServer.start(port, pin).onSuccess { bound ->
-                    DockHubForegroundService.start(app, bound)
                     logEvent("HUB", "Web Hub rebound to port $bound")
                 }
             }
@@ -979,6 +1260,139 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 else "Auto-restore pre-connect screen on end disabled"
             )
         }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setThemeMode(mode)
+        }
+    }
+
+    fun setAccentPreset(preset: AppAccentPreset) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setAccentPreset(preset)
+        }
+    }
+
+    fun setUseDynamicColor(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setUseDynamicColor(enabled)
+        }
+    }
+
+    fun setDefaultResolutionTier(tier: ResolutionTier) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setDefaultStreamResolution(tier.id)
+            updateStreamConfig { it.withDisplayGeometry(tier = tier) }
+        }
+    }
+
+    fun setResolutionLabelStyle(style: ResolutionLabelStyle) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setResolutionLabelStyle(style)
+        }
+    }
+
+    fun setDefaultMaxFps(fps: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setDefaultMaxFps(fps)
+            updateStreamConfig { it.copy(maxFps = fps) }
+        }
+    }
+
+    fun setDefaultScrcpyPort(port: Int) {
+        val safePort = port.coerceIn(1024, 65535)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setDefaultScrcpyPort(safePort)
+            updateStreamConfig { it.copy(scrcpyPort = safePort) }
+            showBanner("Default scrcpy port set to $safePort")
+        }
+    }
+
+    fun clearSavedDisplaySnapshot() {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setPreConnectDisplaySnapshot("")
+            preferences.setDirtyDisplaySession(false)
+            _uiState.update { it.copy(preConnectDisplaySnapshot = null) }
+            showBanner("Cleared saved screen snapshot")
+        }
+    }
+
+    fun setAutoReconnectAdbOnLaunch(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setAutoReconnectAdbOnLaunch(enabled)
+        }
+    }
+
+    fun setAutoReconnectHidOnResume(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setAutoReconnectHidOnResume(enabled)
+        }
+    }
+
+    fun setTrackpadSensitivity(value: Float) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setTrackpadSensitivity(value)
+        }
+    }
+
+    fun setShowTrackpadButtons(show: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setShowTrackpadButtons(show)
+        }
+    }
+
+    fun setAmoledFullScreen(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setAmoledFullScreen(enabled)
+        }
+    }
+
+    fun setPinchCalibration(thresholdMs2: Float, gyroGate: Float) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setPinchCalibration(thresholdMs2, gyroGate)
+        }
+    }
+
+    fun resetAllSettingsToDefaults() {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.resetSettingsToDefaults()
+            val defaultRatio = _uiState.value.aspectRatioOptions.firstOrNull { it.isNative }
+                ?: AspectRatioOption.DEFAULT_16_9
+            updateStreamConfig {
+                it.withDisplayGeometry(tier = ResolutionTier.P1080, ratioOption = defaultRatio)
+                    .copy(
+                        maxFps = 60,
+                        scrcpyPort = 27183,
+                        lowLatencyDecoder = true,
+                        videoCodec = VideoCodecType.AUTO
+                    )
+            }
+            logEvent("SETTINGS", "Restored app settings to defaults")
+            showBanner("Settings restored to defaults")
+        }
+    }
+
+    private fun detectDockDisplayAspectOptions(): List<AspectRatioOption> {
+        val (w, h) = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                val bounds = wm?.maximumWindowMetrics?.bounds
+                if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                    bounds.width() to bounds.height()
+                } else {
+                    val dm = app.resources.displayMetrics
+                    dm.widthPixels to dm.heightPixels
+                }
+            } else {
+                val dm = app.resources.displayMetrics
+                dm.widthPixels to dm.heightPixels
+            }
+        }.getOrElse {
+            val dm = app.resources.displayMetrics
+            dm.widthPixels to dm.heightPixels
+        }
+        return AspectRatioOption.buildOptionsForDevice(w, h)
     }
 
     fun selectMoonlightFork(packageName: String) {
@@ -1072,11 +1486,202 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             else -> {
-                ecosystemLauncher.openSafeUrl(shortcut.launchUrl)
+                val dynamicHost = resolveHomeServerHost()
+                val resolvedUrl = if (dynamicHost.isNotBlank()) {
+                    shortcut.launchUrl.replace("{host}", dynamicHost)
+                } else {
+                    shortcut.launchUrl
+                }
+                ecosystemLauncher.openSafeUrl(resolvedUrl)
             }
         }
         logEvent("SHORTCUT", if (launched) "Launched ${shortcut.title}" else "Unable to open ${shortcut.title}")
         if (!launched) showBanner("Could not open ${shortcut.title}")
+    }
+
+    fun openExternalUrl(url: String, label: String = "link") {
+        val opened = ecosystemLauncher.openSafeUrl(url)
+        if (!opened) showBanner("Unable to open $label")
+    }
+
+    fun resolveHomeServerHost(): String {
+        val fromSetting = homeServerClient.extractHost(settings.value.homeServerUrl)
+        if (fromSetting.isNotBlank()) return fromSetting
+        val fromSnap = _homeServerState.value.homeSnapshot?.tailscaleIp.orEmpty().trim()
+        if (fromSnap.isNotBlank()) return fromSnap
+        return settings.value.sunshineHost.trim()
+    }
+
+    fun updateHomeServerUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        val normalized = if (trimmed.isBlank()) "" else homeServerClient.normalizeBaseUrl(trimmed)
+        if (trimmed.isNotBlank() && normalized.isBlank()) {
+            showBanner("Enter a valid http(s) URL or Tailscale IP")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setHomeServerUrl(normalized)
+            _homeServerState.update {
+                it.copy(homeError = null, telemetryError = null, networkError = null)
+            }
+            if (normalized.isNotBlank()) {
+                logEvent("HUB", "Home Server set to $normalized")
+                refreshHomeServerHome(normalized)
+            } else {
+                stopHomeServerPerformancePolling()
+                _homeServerState.value = HomeServerUiState()
+                logEvent("HUB", "Home Server URL cleared")
+            }
+        }
+    }
+
+    fun refreshHomeServerHome(overrideUrl: String? = null) {
+        val baseUrl = (overrideUrl ?: settings.value.homeServerUrl).trim()
+        if (baseUrl.isBlank()) {
+            _homeServerState.update {
+                it.copy(isRefreshingHome = false, homeError = "Configure your Tailscale Home Server URL to connect.")
+            }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _homeServerState.update { it.copy(isRefreshingHome = true, homeError = null) }
+            val result = homeServerClient.fetchHomeSnapshot(baseUrl)
+            result.fold(
+                onSuccess = { snap ->
+                    _homeServerState.update {
+                        it.copy(
+                            isRefreshingHome = false,
+                            homeSnapshot = snap,
+                            homeError = null,
+                            lastHomeUpdatedMs = System.currentTimeMillis(),
+                            pingStatusText = snap.ping?.let { p -> "${p.ip} · ${p.result}" } ?: it.pingStatusText
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _homeServerState.update {
+                        it.copy(
+                            isRefreshingHome = false,
+                            homeError = err.message ?: "Home Server unreachable"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun setHomeServerPerformanceExpanded(expanded: Boolean) {
+        if (!expanded) {
+            stopHomeServerPerformancePolling()
+            return
+        }
+        val baseUrl = settings.value.homeServerUrl.trim()
+        if (baseUrl.isBlank()) {
+            _homeServerState.update {
+                it.copy(telemetryError = "Configure your Home Server URL first.")
+            }
+            return
+        }
+        if (homePerfPollJob?.isActive == true) return
+        _homeServerState.update {
+            it.copy(isPollingPerformance = true, performancePaused = false, telemetryError = null)
+        }
+        homePerfPollJob = viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                if (!_homeServerState.value.performancePaused) {
+                    val url = settings.value.homeServerUrl.trim()
+                    if (url.isBlank()) break
+                    val res = homeServerClient.fetchTelemetry(url)
+                    res.fold(
+                        onSuccess = { tele ->
+                            _homeServerState.update {
+                                it.copy(telemetry = tele, telemetryError = null)
+                            }
+                        },
+                        onFailure = { err ->
+                            _homeServerState.update {
+                                it.copy(telemetryError = err.message ?: "Telemetry unavailable")
+                            }
+                        }
+                    )
+                }
+                delay(5_000L)
+            }
+        }
+    }
+
+    fun toggleHomeServerPerformancePause() {
+        _homeServerState.update { it.copy(performancePaused = !it.performancePaused) }
+    }
+
+    fun stopHomeServerPerformancePolling() {
+        homePerfPollJob?.cancel()
+        homePerfPollJob = null
+        _homeServerState.update { it.copy(isPollingPerformance = false, performancePaused = false) }
+    }
+
+    fun refreshHomeServerNetwork() {
+        val baseUrl = settings.value.homeServerUrl.trim()
+        if (baseUrl.isBlank()) {
+            _homeServerState.update {
+                it.copy(isLoadingNetwork = false, networkError = "Configure your Home Server URL first.")
+            }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _homeServerState.update { it.copy(isLoadingNetwork = true, networkError = null) }
+            val result = homeServerClient.fetchNetwork(baseUrl)
+            result.fold(
+                onSuccess = { net ->
+                    _homeServerState.update {
+                        it.copy(isLoadingNetwork = false, networkSnapshot = net, networkError = null)
+                    }
+                },
+                onFailure = { err ->
+                    _homeServerState.update {
+                        it.copy(isLoadingNetwork = false, networkError = err.message ?: "Network snapshot unavailable")
+                    }
+                }
+            )
+        }
+    }
+
+    fun pingHomeServerPeer(peer: HomeServerClient.PeerStatus) {
+        val baseUrl = settings.value.homeServerUrl.trim()
+        if (baseUrl.isBlank() || peer.ip.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _homeServerState.update {
+                it.copy(pingingPeerIp = peer.ip, pingStatusText = "Testing ${peer.name}…")
+            }
+            val result = homeServerClient.requestPeerPing(baseUrl, peer.ip)
+            result.fold(
+                onSuccess = {
+                    _homeServerState.update {
+                        it.copy(pingStatusText = "Ping requested for ${peer.name}; refreshing…")
+                    }
+                    delay(2_200L)
+                    refreshHomeServerHome(baseUrl)
+                },
+                onFailure = { err ->
+                    _homeServerState.update {
+                        it.copy(pingStatusText = "Ping failed: ${err.message ?: "error"}")
+                    }
+                }
+            )
+            _homeServerState.update { it.copy(pingingPeerIp = null) }
+        }
+    }
+
+    fun toggleHomeServerFavorite(key: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.toggleHomeServerFavorite(key)
+        }
+    }
+
+    fun setHomeServerHideInactive(hide: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setHomeServerHideInactive(hide)
+        }
     }
 
     fun probeShortcutHost(shortcut: AppShortcutEntity) {
@@ -1126,11 +1731,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        stopHomeServerPerformancePolling()
+        bluetoothHidController.stopMonitoring()
         mdnsDiscovery.stopDiscovery()
         scrcpyClient.stopSession()
         if (webHubServer.isRunning.value) {
             webHubServer.stop()
-            DockHubForegroundService.stop(app)
         }
+        DockHubForegroundService.stop(app)
     }
 }

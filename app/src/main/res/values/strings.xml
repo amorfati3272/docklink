@@ -4,6 +4,7 @@
     <string name="nav_control">Control</string>
     <string name="nav_stream">Stream</string>
     <string name="nav_web_hub">Hub</string>
+    <string name="nav_settings">Settings</string>
     <string name="nav_shortcuts">Shortcuts</string>
 
     <string name="hero_subtitle">Low-Latency ADB &amp; scrcpy Control Deck</string>
@@ -13,6 +14,7 @@
     <string name="section_adb_console">ADB Shell Console</string>
     <string name="section_web_hub_server">Local Web Hub Server</string>
     <string name="section_ecosystem_integrations">Ecosystem Integrations</string>
+    <string name="section_settings">Settings</string>
 
     <string name="mode_virtual_display">Dock Mode</string>
     <string name="mode_virtual_display_desc">Virtual display session via --new-display</string>
@@ -59,4 +61,15 @@
     <string name="cd_keyboard_input">Open remote keyboard input</string>
     <string name="cd_launch_shortcut">Launch shortcut</string>
     <string name="cd_probe_host">Check host reachability</string>
+    <string name="cd_swap_dimensions">Swap custom width and height</string>
+    <string name="cd_close_custom_display">Close custom resolution and ratio panel</string>
+    <string name="custom_res_chip">Custom</string>
+    <string name="custom_ratio_chip">Custom Ratio</string>
+    <string name="custom_res_tab">Custom Res</string>
+    <string name="custom_ratio_tab">Custom Ratio</string>
+    <string name="custom_width_label">Width (px)</string>
+    <string name="custom_height_label">Height (px)</string>
+    <string name="custom_ratio_w_label">Width</string>
+    <string name="custom_ratio_h_label">Height</string>
+    <string name="action_apply">Apply</string>
 </resources>
