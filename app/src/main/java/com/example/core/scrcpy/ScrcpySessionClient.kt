@@ -88,22 +88,55 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
 
         streamJob = scope.launch {
             try {
-                // Step 1: If Virtual Display mode is selected & ADB is connected, configure overlay virtual display
-                if (config.mode == RemoteMode.VIRTUAL_DISPLAY && adbClient.isConnected()) {
+                // Step 1: Dock Mode or Game Mode -> configure virtual display & optionally launch target app
+                if ((config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE) && adbClient.isConnected()) {
                     onLog("Configuring virtual display ${config.width}x${config.height}/${config.dpi} via ADB...")
                     adbClient.configureVirtualDisplay(config.width, config.height, config.dpi)
+                    if (config.mode == RemoteMode.GAME_MODE && config.launchAppPackage.isNotBlank()) {
+                        onLog("Launching ${config.launchAppPackage} on target...")
+                        adbClient.launchTargetApp(config.launchAppPackage)
+                    }
                 }
 
-                // Step 2: Attempt direct scrcpy server socket connection (scrcpy v2+ raw protocol)
+                // Step 2: Zero-video Input Mode -> low-bandwidth control-only session over ADB or scrcpy control socket
+                if (config.mode == RemoteMode.INPUT_MODE) {
+                    if (adbClient.isConnected()) {
+                        _telemetry.update {
+                            it.copy(
+                                isStreaming = true,
+                                transportLabel = "Input Only (${config.inputSubset.label})",
+                                codecName = config.cursorMode.label,
+                                statusDetail = "Zero-video remote input active on $host"
+                            )
+                        }
+                        onLog("Input Mode active (${config.inputSubset.label}, ${config.cursorMode.label}).")
+                        while (isActive && adbClient.isConnected()) {
+                            delay(500L)
+                        }
+                        return@launch
+                    } else {
+                        onLog("Input Mode requires an active ADB connection.")
+                        _telemetry.update {
+                            it.copy(
+                                isStreaming = false,
+                                transportLabel = "ADB Offline",
+                                statusDetail = "Connect Wireless ADB first for Input Mode"
+                            )
+                        }
+                        return@launch
+                    }
+                }
+
+                // Step 3: Attempt direct scrcpy server socket connection (scrcpy v2+ raw protocol)
                 val scrcpyConnected = tryDirectScrcpyConnection(host, config, onLog)
                 if (scrcpyConnected) return@launch
 
-                // Step 3: Fallback to ADB-tunneled raw H.264 stream when ADB is connected (for Mirror / Virt Display / Cam)
+                // Step 4: Fallback to ADB-tunneled raw H.264 stream when ADB is connected (for Dock / Mirror / Game / Camera)
                 if (adbClient.isConnected() && config.mode != RemoteMode.MIC_AUDIO) {
                     onLog("Direct scrcpy port ${config.scrcpyPort} closed; switching to ADB H.264 low-latency stream.")
                     runAdbRawH264Stream(config, onLog)
                 } else if (config.mode == RemoteMode.MIC_AUDIO) {
-                    onLog("Mic Audio mode waiting for scrcpy audio socket on $host:${config.scrcpyPort}. Run the generated scrcpy command on target or enable audio tunnel.")
+                    onLog("Audio Mode waiting for scrcpy audio socket on $host:${config.scrcpyPort}. Run the generated scrcpy command on target or enable audio tunnel.")
                     _telemetry.update {
                         it.copy(
                             isStreaming = false,

@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.docklink.v7k2mx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 2
-    versionName = "2.0"
+    versionCode = 4
+    versionName = "4.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -121,6 +121,9 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.conscrypt.android)
+  implementation(libs.bouncycastle.bcpkix)
+  implementation(libs.bouncycastle.bcprov)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)

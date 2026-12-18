@@ -21,7 +21,12 @@ data class DockSettings(
     val lowLatencyDecoder: Boolean = true,
     val keepScreenOn: Boolean = true,
     val sunshineHost: String = "192.168.1.100",
-    val sunshinePort: Int = 47990
+    val sunshinePort: Int = 47990,
+    val preferredMoonlightPackage: String = "",
+    val dirtyDisplaySession: Boolean = false,
+    val watchHubHost: String = "",
+    val watchHubPort: Int = 8765,
+    val watchHubPin: String = ""
 )
 
 class DockPreferences(private val context: Context) {
@@ -35,7 +40,12 @@ class DockPreferences(private val context: Context) {
             lowLatencyDecoder = prefs[KEY_LOW_LATENCY] ?: true,
             keepScreenOn = prefs[KEY_KEEP_SCREEN_ON] ?: true,
             sunshineHost = prefs[KEY_SUNSHINE_HOST] ?: "192.168.1.100",
-            sunshinePort = prefs[KEY_SUNSHINE_PORT] ?: 47990
+            sunshinePort = prefs[KEY_SUNSHINE_PORT] ?: 47990,
+            preferredMoonlightPackage = prefs[KEY_MOONLIGHT_PACKAGE] ?: "",
+            dirtyDisplaySession = prefs[KEY_DIRTY_DISPLAY] ?: false,
+            watchHubHost = prefs[KEY_WATCH_HUB_HOST] ?: "",
+            watchHubPort = prefs[KEY_WATCH_HUB_PORT] ?: 8765,
+            watchHubPin = prefs[KEY_WATCH_HUB_PIN] ?: ""
         )
     }
 
@@ -72,6 +82,22 @@ class DockPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setPreferredMoonlightPackage(packageName: String) {
+        context.dockDataStore.edit { it[KEY_MOONLIGHT_PACKAGE] = packageName.trim() }
+    }
+
+    suspend fun setDirtyDisplaySession(dirty: Boolean) {
+        context.dockDataStore.edit { it[KEY_DIRTY_DISPLAY] = dirty }
+    }
+
+    suspend fun setWatchHubEndpoint(host: String, port: Int, pin: String) {
+        context.dockDataStore.edit {
+            it[KEY_WATCH_HUB_HOST] = host.trim()
+            it[KEY_WATCH_HUB_PORT] = port.coerceIn(1024, 65535)
+            it[KEY_WATCH_HUB_PIN] = pin.trim()
+        }
+    }
+
     private fun generateRandomPin(): String {
         val value = 100000 + random.nextInt(900000)
         return value.toString()
@@ -84,5 +110,10 @@ class DockPreferences(private val context: Context) {
         private val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         private val KEY_SUNSHINE_HOST = stringPreferencesKey("sunshine_host")
         private val KEY_SUNSHINE_PORT = intPreferencesKey("sunshine_port")
+        private val KEY_MOONLIGHT_PACKAGE = stringPreferencesKey("preferred_moonlight_pkg")
+        private val KEY_DIRTY_DISPLAY = booleanPreferencesKey("dirty_display_session")
+        private val KEY_WATCH_HUB_HOST = stringPreferencesKey("watch_hub_host")
+        private val KEY_WATCH_HUB_PORT = intPreferencesKey("watch_hub_port")
+        private val KEY_WATCH_HUB_PIN = stringPreferencesKey("watch_hub_pin")
     }
 }

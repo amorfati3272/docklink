@@ -2,6 +2,7 @@ package com.example.core.adb
 
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceTelemetry
+import com.example.core.model.TargetAppEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,6 +21,8 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -27,11 +30,13 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLSocket
 
 /**
- * Pure-Kotlin Android Debug Bridge (ADB) TCP/IP wire protocol client.
- * Implements CNXN / AUTH (RSA PKCS#1 + RSAPUBLICKEY) / OPEN / OKAY / WRTE / CLSE packets
- * so DockLink can directly control remote Android devices over Wi-Fi or Tailscale.
+ * Pure-Kotlin Android Debug Bridge (ADB) TCP/IP & TLS 1.3 (`STLS`) client.
+ * Supports BOTH:
+ * - Android 11+ Wireless Debugging (`STLS` TLS 1.3 upgrade with paired client X.509 certificate)
+ * - Classic `adb tcpip 5555` (plaintext RSA AUTH handshake)
  */
 class AdbTcpClient(private val keyManager: AdbKeyManager) {
 
@@ -62,6 +67,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
     private class AdbStreamChannel(val localId: Int) {
         @Volatile var remoteId: Int = 0
         val openReady = Channel<Boolean>(1)
+        val writeReady = Channel<Unit>(Channel.UNLIMITED)
         val dataChannel = Channel<ByteArray>(Channel.UNLIMITED)
         @Volatile var closed: Boolean = false
     }
@@ -73,24 +79,26 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
             _lastError.value = null
 
             try {
-                val sock = Socket()
-                sock.tcpNoDelay = true
-                sock.keepAlive = true
-                sock.connect(InetSocketAddress(host, port), timeoutMs)
-                sock.soTimeout = 15_000
+                var activeSocket: Socket = Socket().apply {
+                    tcpNoDelay = true
+                    keepAlive = true
+                    connect(InetSocketAddress(host.trim(), port), timeoutMs)
+                    soTimeout = 15_000
+                }
 
-                val inStream = BufferedInputStream(sock.getInputStream(), 65536)
-                val outStream = BufferedOutputStream(sock.getOutputStream(), 65536)
+                var inStream = BufferedInputStream(activeSocket.getInputStream(), 65536)
+                var outStream = BufferedOutputStream(activeSocket.getOutputStream(), 65536)
 
-                socket = sock
+                socket = activeSocket
                 input = inStream
                 output = outStream
 
-                // Send CNXN handshake
+                // Send CNXN handshake (advertise delayed_ack/shell_v2 + TLS compatibility)
                 val hostBanner = "host::features=shell_v2,cmd,stat_v2\u0000".toByteArray(Charsets.UTF_8)
                 sendPacketRaw(outStream, A_CNXN, A_VERSION, MAX_DATA_REQUEST, hostBanner)
 
                 var sentSignature = false
+                var tlsUpgraded = false
                 var banner = ""
 
                 while (true) {
@@ -101,6 +109,31 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
                             banner = pkt.payload.toString(Charsets.UTF_8).trimEnd('\u0000')
                             break
                         }
+                        A_STLS -> {
+                            if (tlsUpgraded) {
+                                throw IllegalStateException("Duplicate STLS request from target")
+                            }
+                            // Acknowledge STLS upgrade and wrap existing TCP socket in TLS 1.3
+                            sendPacketRaw(outStream, A_STLS, STLS_VERSION, 0, EMPTY_BYTES)
+                            val sslContext = keyManager.createTls13SslContext()
+                            val sslSock = (sslContext.socketFactory.createSocket(
+                                activeSocket,
+                                host.trim(),
+                                port,
+                                true
+                            ) as SSLSocket).apply {
+                                enabledProtocols = arrayOf("TLSv1.3")
+                                soTimeout = 15_000
+                                startHandshake()
+                            }
+                            activeSocket = sslSock
+                            inStream = BufferedInputStream(sslSock.inputStream, 65536)
+                            outStream = BufferedOutputStream(sslSock.outputStream, 65536)
+                            socket = activeSocket
+                            input = inStream
+                            output = outStream
+                            tlsUpgraded = true
+                        }
                         A_AUTH -> {
                             if (pkt.arg0 == ADB_AUTH_TOKEN) {
                                 if (!sentSignature) {
@@ -108,9 +141,8 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
                                     sendPacketRaw(outStream, A_AUTH, ADB_AUTH_SIGNATURE, 0, sig)
                                     sentSignature = true
                                 } else {
-                                    // Target device does not recognize key yet -> prompt user on target device
                                     _connectionState.value = AdbConnectionState.AWAITING_AUTHORIZATION
-                                    sock.soTimeout = 45_000
+                                    activeSocket.soTimeout = 45_000
                                     val pubKey = keyManager.getAdbPublicKeyPayload()
                                     sendPacketRaw(outStream, A_AUTH, ADB_AUTH_RSAPUBLICKEY, 0, pubKey)
                                 }
@@ -122,20 +154,23 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
                     }
                 }
 
-                // Connected! Switch to non-timing-out reader loop
-                sock.soTimeout = 0
-                _connectedEndpoint.value = "$host:$port"
-                _deviceBanner.value = banner
+                activeSocket.soTimeout = 0
+                _connectedEndpoint.value = "${host.trim()}:$port"
+                _deviceBanner.value = if (tlsUpgraded) "TLS • $banner" else banner
                 _connectionState.value = AdbConnectionState.CONNECTED
                 startReaderLoop(inStream)
 
-                Result.success(banner)
+                Result.success(_deviceBanner.value ?: banner)
             } catch (e: Exception) {
-                val msg = e.message ?: "Unable to connect to $host:$port"
+                val msg = when {
+                    e.message?.contains("handshake", ignoreCase = true) == true ->
+                        "TLS handshake rejected — pair this device first with its 6-digit Wireless Debugging code."
+                    else -> e.message ?: "Unable to connect to $host:$port"
+                }
                 disconnect()
                 _lastError.value = msg
                 _connectionState.value = AdbConnectionState.ERROR
-                Result.failure(e)
+                Result.failure(IllegalStateException(msg, e))
             }
         }
 
@@ -145,6 +180,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         streams.values.forEach { ch ->
             ch.closed = true
             ch.openReady.trySend(false)
+            ch.writeReady.close()
             ch.dataChannel.close()
         }
         streams.clear()
@@ -162,9 +198,6 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
     fun isConnected(): Boolean =
         _connectionState.value == AdbConnectionState.CONNECTED && socket?.isClosed == false
 
-    /**
-     * Executes an ADB shell command and collects stdout/stderr.
-     */
     suspend fun shell(command: String, timeoutMs: Long = 10_000L): Result<String> =
         withContext(Dispatchers.IO) {
             if (!isConnected()) return@withContext Result.failure(IllegalStateException("ADB not connected"))
@@ -198,10 +231,6 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
             }
         }
 
-    /**
-     * Opens a continuous raw byte stream (e.g. `shell:screenrecord --output-format=h264 -`)
-     * and feeds incoming chunks to [onChunk] until cancelled or closed.
-     */
     suspend fun openContinuousStream(
         destination: String,
         onChunk: suspend (ByteArray) -> Unit
@@ -251,7 +280,6 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
     }
 
     suspend fun injectSafeText(rawText: String): Result<String> {
-        // Strictly sanitize text to printable ASCII safe characters to prevent shell injection
         val sanitized = rawText
             .take(120)
             .filter { it in ' '..'~' && it !in listOf(';', '&', '|', '`', '$', '"', '\'', '\\', '<', '>', '(', ')') }
@@ -267,8 +295,146 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         return shell("settings put global overlay_display_devices ${w}x${h}/$d")
     }
 
-    suspend fun clearVirtualDisplay(): Result<String> =
-        shell("settings put global overlay_display_devices none")
+    /**
+     * Dock 0.2.0 Reset Mode: restores overlay displays, size/density overrides, and wakes screen.
+     */
+    suspend fun resetTargetDisplay(): Result<String> {
+        val r1 = shell("settings put global overlay_display_devices none", 4_000L)
+        shell("wm size reset", 3_000L)
+        shell("wm density reset", 3_000L)
+        shell("input keyevent 224", 3_000L) // KEYCODE_WAKEUP
+        return r1
+    }
+
+    /**
+     * Dock 0.2.0 Game Mode App Picker: queries installed 3rd-party packages on the connected ADB target
+     * and categorizes them into Launchers/Emulators, Games, and Other apps.
+     */
+    suspend fun listTargetApps(): Result<List<TargetAppEntry>> {
+        val res = shell("pm list packages -3", 6_000L)
+        return res.map { raw ->
+            raw.lineSequence()
+                .map { it.removePrefix("package:").trim() }
+                .filter { it.isNotBlank() && it.matches(PACKAGE_REGEX) }
+                .distinct()
+                .sorted()
+                .map { pkg -> classifyPackage(pkg) }
+                .toList()
+        }
+    }
+
+    suspend fun launchTargetApp(packageName: String): Result<String> {
+        if (!packageName.matches(PACKAGE_REGEX)) {
+            return Result.failure(IllegalArgumentException("Invalid package name"))
+        }
+        return shell("monkey -p $packageName -c android.intent.category.LAUNCHER 1", 5_000L)
+    }
+
+    suspend fun launchActivity(packageName: String, activityClass: String): Result<String> {
+        if (!packageName.matches(PACKAGE_REGEX) || !activityClass.matches(PACKAGE_REGEX)) {
+            return Result.failure(IllegalArgumentException("Invalid component name"))
+        }
+        return shell("am start -n $packageName/$activityClass", 6_000L)
+    }
+
+    /**
+     * Streams one or more local APK files directly onto the connected Wireless ADB target
+     * (e.g., Wear OS smartwatch or Android TV) using Android's native `pm install-create`,
+     * binary-clean `exec:pm install-write -S`, and `pm install-commit`.
+     */
+    suspend fun installApks(
+        apkFiles: List<File>,
+        onProgress: (String) -> Unit = {}
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConnected()) return@withContext Result.failure(IllegalStateException("ADB not connected"))
+        val validFiles = apkFiles.filter { it.exists() && it.isFile && it.length() > 0L }
+        if (validFiles.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("No readable APK files found on device"))
+        }
+
+        val createOut = shell("pm install-create -r -g", 12_000L)
+            .getOrElse { return@withContext Result.failure(it) }
+        val sessionId = Regex("\\[(\\d+)]").find(createOut)?.groupValues?.getOrNull(1)
+            ?: return@withContext Result.failure(IllegalStateException("pm install-create failed: $createOut"))
+
+        onProgress("Created install session #$sessionId (${validFiles.size} APK file(s))")
+
+        try {
+            validFiles.forEachIndexed { idx, file ->
+                val size = file.length()
+                val splitName = "docklink_$idx.apk"
+                onProgress("Streaming $splitName (${size / 1024} KB)...")
+                val writeRes = execStreamInput(
+                    command = "pm install-write -S $size $sessionId $splitName -",
+                    file = file
+                )
+                writeRes.getOrElse { err ->
+                    runCatching { shell("pm install-abandon $sessionId", 4_000L) }
+                    return@withContext Result.failure(err)
+                }
+            }
+
+            onProgress("Committing install session #$sessionId...")
+            val commitOut = shell("pm install-commit $sessionId", 60_000L)
+                .getOrElse { return@withContext Result.failure(it) }
+            if (commitOut.contains("Success", ignoreCase = true)) {
+                Result.success(commitOut)
+            } else {
+                Result.failure(IllegalStateException(commitOut.ifBlank { "Install commit failed" }))
+            }
+        } catch (e: Exception) {
+            runCatching { shell("pm install-abandon $sessionId", 4_000L) }
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun execStreamInput(
+        command: String,
+        file: File,
+        timeoutMs: Long = 120_000L
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val localId = nextLocalId.getAndIncrement()
+        val stream = AdbStreamChannel(localId)
+        streams[localId] = stream
+
+        try {
+            sendPacket(A_OPEN, localId, 0, "exec:$command\u0000".toByteArray(Charsets.UTF_8))
+            val opened = withTimeout(10_000L) { stream.openReady.receive() }
+            if (!opened) return@withContext Result.failure(IllegalStateException("ADB exec stream rejected"))
+
+            val chunkSize = maxPayload.coerceIn(4096, 32 * 1024)
+            val buffer = ByteArray(chunkSize)
+            FileInputStream(file).use { fis ->
+                while (true) {
+                    val read = fis.read(buffer)
+                    if (read <= 0) break
+                    val payload = if (read == buffer.size) buffer.copyOf() else buffer.copyOfRange(0, read)
+                    sendPacket(A_WRTE, localId, stream.remoteId, payload)
+                    withTimeout(20_000L) { stream.writeReady.receive() }
+                }
+            }
+
+            val outBuf = ByteArrayOutputStream()
+            withTimeout(timeoutMs) {
+                for (chunk in stream.dataChannel) {
+                    outBuf.write(chunk)
+                }
+            }
+            val text = outBuf.toString(Charsets.UTF_8.name()).trim()
+            if (text.contains("Failure", ignoreCase = true) || text.contains("Error", ignoreCase = true)) {
+                Result.failure(IllegalStateException(text))
+            } else {
+                Result.success(text)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            streams.remove(localId)
+            if (stream.remoteId != 0 && isConnected()) {
+                runCatching { sendPacket(A_CLSE, localId, stream.remoteId, EMPTY_BYTES) }
+            }
+        }
+    }
 
     suspend fun fetchDeviceTelemetry(): DeviceTelemetry {
         if (!isConnected()) return DeviceTelemetry()
@@ -288,6 +454,19 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         )
     }
 
+    private fun classifyPackage(pkg: String): TargetAppEntry {
+        val lower = pkg.lowercase()
+        val displayName = pkg.substringAfterLast('.')
+            .replace('_', ' ')
+            .replaceFirstChar { it.uppercase() }
+        val category = when {
+            LAUNCHER_HINTS.any { lower.contains(it) } -> TargetAppEntry.Category.LAUNCHER
+            GAME_HINTS.any { lower.contains(it) } -> TargetAppEntry.Category.GAME
+            else -> TargetAppEntry.Category.OTHER
+        }
+        return TargetAppEntry(packageName = pkg, label = displayName, category = category)
+    }
+
     private fun startReaderLoop(inStream: InputStream) {
         readerJob = scope.launch {
             try {
@@ -296,9 +475,13 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
                     when (pkt.command) {
                         A_OKAY -> {
                             val stream = streams[pkt.arg1]
-                            if (stream != null && stream.remoteId == 0) {
-                                stream.remoteId = pkt.arg0
-                                stream.openReady.trySend(true)
+                            if (stream != null) {
+                                if (stream.remoteId == 0) {
+                                    stream.remoteId = pkt.arg0
+                                    stream.openReady.trySend(true)
+                                } else {
+                                    stream.writeReady.trySend(Unit)
+                                }
                             }
                         }
                         A_WRTE -> {
@@ -313,6 +496,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
                             if (stream != null) {
                                 stream.closed = true
                                 stream.openReady.trySend(false)
+                                stream.writeReady.close()
                                 stream.dataChannel.close()
                                 if (pkt.arg0 != 0) {
                                     runCatching { sendPacket(A_CLSE, pkt.arg1, pkt.arg0, EMPTY_BYTES) }
@@ -329,6 +513,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
                 streams.values.forEach {
                     it.closed = true
                     it.openReady.trySend(false)
+                    it.writeReady.close()
                     it.dataChannel.close()
                 }
                 streams.clear()
@@ -399,12 +584,14 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
     companion object {
         private const val A_CNXN = 0x4e584e43
         private const val A_AUTH = 0x48545541
+        private const val A_STLS = 0x534c5453
         private const val A_OPEN = 0x4e45504f
         private const val A_OKAY = 0x59414b4f
         private const val A_CLSE = 0x45534c43
         private const val A_WRTE = 0x45545257
 
         private const val A_VERSION = 0x01000001
+        private const val STLS_VERSION = 0x01000000
         private const val MAX_DATA_REQUEST = 256 * 1024
 
         private const val ADB_AUTH_TOKEN = 1
@@ -412,5 +599,15 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         private const val ADB_AUTH_RSAPUBLICKEY = 3
 
         private val EMPTY_BYTES = ByteArray(0)
+        private val PACKAGE_REGEX = Regex("^[a-zA-Z0-9._]+$")
+        private val LAUNCHER_HINTS = listOf(
+            "retroarch", "ppsspp", "dolphin", "aethersx", "nethersx", "yuzu", "suyu", "citra",
+            "duckstation", "drastic", "daijisho", "esde", "pegasus", "launcher", "limelight", "moonlight"
+        )
+        private val GAME_HINTS = listOf(
+            "game", "mihoyo", "hoyoverse", "supercell", "riotgames", "minecraft", "roblox",
+            "activision", "pubg", "codm", "blizzard", "valvesoftware", "ea.", "ubisoft", "playrix",
+            "epicgames", "mojang", "terraria", "stardew", "balatro", "deadcells", "genshin"
+        )
     }
 }

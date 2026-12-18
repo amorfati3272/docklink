@@ -49,6 +49,7 @@ class WebHubServer(
     interface HubActionHandler {
         fun onRemoteTap(normX: Float, normY: Float)
         fun onRemoteSwipe(x1: Float, y1: Float, x2: Float, y2: Float)
+        fun onRemoteMouse(dx: Int, dy: Int, wheel: Int, clickButton: Int)
         fun onRemoteKey(keyCode: Int)
         fun onRemoteText(text: String)
         fun onSelectMode(mode: RemoteMode)
@@ -206,6 +207,16 @@ class WebHubServer(
                     val x2 = json.optDouble("x2", 0.5).toFloat().coerceIn(0f, 1f)
                     val y2 = json.optDouble("y2", 0.3).toFloat().coerceIn(0f, 1f)
                     actionHandler.onRemoteSwipe(x1, y1, x2, y2)
+                    writeJson(socket, "200 OK", JSONObject().put("ok", true))
+                }
+
+                method == "POST" && path == "/api/input/mouse" -> {
+                    val json = JSONObject(body)
+                    val dx = json.optInt("dx", 0).coerceIn(-127, 127)
+                    val dy = json.optInt("dy", 0).coerceIn(-127, 127)
+                    val wheel = json.optInt("wheel", 0).coerceIn(-127, 127)
+                    val click = json.optInt("click", 0).coerceIn(0, 7)
+                    actionHandler.onRemoteMouse(dx, dy, wheel, click)
                     writeJson(socket, "200 OK", JSONObject().put("ok", true))
                 }
 
@@ -457,6 +468,8 @@ class WebHubServer(
       <div class="btn-row">
         <button data-mode="virtual_display">Dock Mode</button>
         <button data-mode="mirror">Mirror Mode</button>
+        <button data-mode="game_mode">Game Mode</button>
+        <button data-mode="input_mode">Input Mode</button>
         <button data-mode="mic_audio">Audio Mode</button>
         <button data-mode="remote_cam">Camera Mode</button>
       </div>

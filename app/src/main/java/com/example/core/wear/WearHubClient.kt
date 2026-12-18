@@ -1,0 +1,127 @@
+package com.example.core.wear
+
+import com.example.core.model.RemoteMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+data class WearHubSnapshot(
+    val adbState: String = "DISCONNECTED",
+    val targetModel: String = "No Target",
+    val targetBatteryPct: Int = -1,
+    val activeModeId: String = RemoteMode.VIRTUAL_DISPLAY.id,
+    val activeModeTitle: String = RemoteMode.VIRTUAL_DISPLAY.title,
+    val isStreaming: Boolean = false,
+    val fps: String = "0.0",
+    val latencyMs: String = "0.0",
+    val dockBatteryPct: Int = -1,
+    val tailscaleActive: Boolean = false
+)
+
+/**
+ * Lightweight OkHttp client used by the Wear OS Watch Remote UI to monitor and control
+ * a remote DockLink Web Hub running on a Phone, Tablet, or Android TV over Wi-Fi or Tailscale.
+ */
+class WearHubClient {
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .writeTimeout(4, TimeUnit.SECONDS)
+        .build()
+
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private fun baseUrl(host: String, port: Int): String {
+        val cleanHost = host.trim().removePrefix("http://").removePrefix("https://").substringBefore("/")
+        return "http://$cleanHost:${port.coerceIn(1024, 65535)}"
+    }
+
+    suspend fun fetchStatus(host: String, port: Int, pin: String): Result<WearHubSnapshot> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${baseUrl(host, port)}/api/status")
+                    .header("Authorization", "Bearer ${pin.trim()}")
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) error("Hub HTTP ${res.code} (check PIN)")
+                    val body = res.body?.string().orEmpty()
+                    val root = JSONObject(body)
+                    val dock = root.optJSONObject("dock")
+                    val adb = root.optJSONObject("adb")
+                    val stream = root.optJSONObject("stream")
+                    WearHubSnapshot(
+                        adbState = adb?.optString("state", "DISCONNECTED") ?: "DISCONNECTED",
+                        targetModel = adb?.optString("model", "Unknown") ?: "Unknown",
+                        targetBatteryPct = adb?.optInt("batteryPct", -1) ?: -1,
+                        activeModeId = stream?.optString("mode", RemoteMode.VIRTUAL_DISPLAY.id)
+                            ?: RemoteMode.VIRTUAL_DISPLAY.id,
+                        activeModeTitle = stream?.optString("modeTitle", RemoteMode.VIRTUAL_DISPLAY.title)
+                            ?: RemoteMode.VIRTUAL_DISPLAY.title,
+                        isStreaming = stream?.optBoolean("active", false) ?: false,
+                        fps = stream?.optString("fps", "0.0") ?: "0.0",
+                        latencyMs = stream?.optString("latencyMs", "0.0") ?: "0.0",
+                        dockBatteryPct = dock?.optInt("batteryPct", -1) ?: -1,
+                        tailscaleActive = dock?.optBoolean("tailscaleActive", false) ?: false
+                    )
+                }
+            }
+        }
+
+    suspend fun switchMode(host: String, port: Int, pin: String, mode: RemoteMode): Result<Unit> =
+        postJson(host, port, pin, "/api/mode", JSONObject().put("mode", mode.id))
+
+    suspend fun sendKey(host: String, port: Int, pin: String, keyCode: Int): Result<Unit> =
+        postJson(host, port, pin, "/api/input/key", JSONObject().put("keyCode", keyCode))
+
+    suspend fun sendTap(host: String, port: Int, pin: String, x: Float, y: Float): Result<Unit> =
+        postJson(host, port, pin, "/api/input/tap", JSONObject().put("x", x.toDouble()).put("y", y.toDouble()))
+
+    suspend fun sendMouse(
+        host: String,
+        port: Int,
+        pin: String,
+        dx: Int = 0,
+        dy: Int = 0,
+        wheel: Int = 0,
+        click: Int = 0
+    ): Result<Unit> = postJson(
+        host,
+        port,
+        pin,
+        "/api/input/mouse",
+        JSONObject()
+            .put("dx", dx)
+            .put("dy", dy)
+            .put("wheel", wheel)
+            .put("click", click)
+    )
+
+    suspend fun launchShortcut(host: String, port: Int, pin: String, shortcutId: String): Result<Unit> =
+        postJson(host, port, pin, "/api/shortcut/launch", JSONObject().put("id", shortcutId))
+
+    private suspend fun postJson(
+        host: String,
+        port: Int,
+        pin: String,
+        path: String,
+        payload: JSONObject
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${baseUrl(host, port)}$path")
+                .header("Authorization", "Bearer ${pin.trim()}")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) error("Hub HTTP ${res.code}")
+            }
+        }
+    }
+}

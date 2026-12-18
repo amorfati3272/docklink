@@ -24,17 +24,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.DeveloperMode
+import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VpnKey
@@ -77,6 +81,7 @@ import com.example.data.local.TargetDeviceEntity
 import com.example.ui.DockUiState
 import com.example.ui.components.AddDeviceDialog
 import com.example.ui.components.MachinedCard
+import com.example.ui.components.PairWirelessAdbDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
 import com.example.ui.components.tvFocusHighlight
@@ -98,20 +103,28 @@ fun DockScreen(
     isMdnsScanning: Boolean,
     discoveredServices: List<DiscoveredAdbService>,
     isWebHubRunning: Boolean,
+    dirtyDisplaySession: Boolean,
     isTv: Boolean = false,
     onSelectMode: (RemoteMode) -> Unit,
     onOpenStream: () -> Unit,
     onToggleMdnsScan: () -> Unit,
+    onPairDevice: (String, Int, String) -> Unit,
+    onClearPairingFeedback: () -> Unit,
     onAddDevice: (String, String, Int, Int) -> Unit,
     onImportDiscovered: (DiscoveredAdbService) -> Unit,
     onConnectDevice: (TargetDeviceEntity) -> Unit,
     onDisconnectAdb: () -> Unit,
     onDeleteDevice: (Long) -> Unit,
     onRunShellCommand: (String) -> Unit,
-    onResetVirtualDisplay: () -> Unit,
+    onResetTargetDisplay: () -> Unit,
+    onInstallSelfToTarget: () -> Unit,
+    onLaunchSelfOnTarget: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
+    var showPairDialog by remember { mutableStateOf(false) }
+    var pairPrefillHost by remember { mutableStateOf("") }
+    var pairPrefillPort by remember { mutableStateOf("") }
     var shellInput by remember { mutableStateOf("") }
 
     if (showAddDialog) {
@@ -121,6 +134,21 @@ fun DockScreen(
                 onAddDevice(name, host, adbPort, scrcpyPort)
                 showAddDialog = false
             }
+        )
+    }
+
+    if (showPairDialog) {
+        PairWirelessAdbDialog(
+            initialHost = pairPrefillHost,
+            initialPort = pairPrefillPort,
+            isPairing = uiState.isPairing,
+            statusMessage = uiState.pairingStatusMessage,
+            pairingSucceeded = uiState.pairingSucceeded,
+            onDismiss = {
+                showPairDialog = false
+                onClearPairingFeedback()
+            },
+            onPair = onPairDevice
         )
     }
 
@@ -142,69 +170,97 @@ fun DockScreen(
             )
         }
 
-        // 2. Remote Control Modes (Virt Display / Mirror / Mic / Cam)
+        // Recovery Journal Banner (Dock 0.2.0 Reset Mode)
+        if (dirtyDisplaySession) {
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    border = BorderStroke(1.dp, TelemetryAmber),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "RECOVERY JOURNAL ACTIVE",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TelemetryAmber
+                            )
+                            Text(
+                                text = "A virtual display session modified target settings. Run Reset Mode to restore defaults.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onResetTargetDisplay,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = TelemetryAmber,
+                                contentColor = ObsidianBg
+                            ),
+                            modifier = Modifier.testTag("recovery_reset_button")
+                        ) {
+                            Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Reset", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Dock 0.2.0 Remote Modes (Dock / Mirror / Game / Input / Audio / Camera)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(
                     title = stringResource(R.string.section_remote_modes),
                     icon = Icons.Filled.DesktopWindows
                 )
-                val modes = RemoteMode.entries
+                val modes = listOf(
+                    Triple(RemoteMode.VIRTUAL_DISPLAY, Icons.Filled.DesktopWindows, SignalCyan),
+                    Triple(RemoteMode.MIRROR, Icons.Filled.Cast, MeshEmerald),
+                    Triple(RemoteMode.GAME_MODE, Icons.Filled.SportsEsports, Color(0xFFA855F7)),
+                    Triple(RemoteMode.INPUT_MODE, Icons.Filled.Gamepad, Color(0xFF38BDF8)),
+                    Triple(RemoteMode.MIC_AUDIO, Icons.Filled.Mic, TelemetryAmber),
+                    Triple(RemoteMode.REMOTE_CAM, Icons.Filled.Videocam, AlertCoral)
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ModeTile(
-                            mode = modes[0],
-                            icon = Icons.Filled.DesktopWindows,
-                            accent = SignalCyan,
-                            selected = uiState.streamConfig.mode == modes[0],
-                            onClick = { onSelectMode(modes[0]) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ModeTile(
-                            mode = modes[1],
-                            icon = Icons.Filled.Cast,
-                            accent = MeshEmerald,
-                            selected = uiState.streamConfig.mode == modes[1],
-                            onClick = { onSelectMode(modes[1]) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ModeTile(
-                            mode = modes[2],
-                            icon = Icons.Filled.Mic,
-                            accent = TelemetryAmber,
-                            selected = uiState.streamConfig.mode == modes[2],
-                            onClick = { onSelectMode(modes[2]) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ModeTile(
-                            mode = modes[3],
-                            icon = Icons.Filled.Videocam,
-                            accent = AlertCoral,
-                            selected = uiState.streamConfig.mode == modes[3],
-                            onClick = { onSelectMode(modes[3]) },
-                            modifier = Modifier.weight(1f)
-                        )
+                    modes.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { (mode, icon, accent) ->
+                                ModeTile(
+                                    mode = mode,
+                                    icon = icon,
+                                    accent = accent,
+                                    selected = uiState.streamConfig.mode == mode,
+                                    onClick = { onSelectMode(mode) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // 3. Wireless Debugging & ADB Target Manager
+        // 3. Wireless Debugging Pairing & ADB Target Manager
         item {
             MachinedCard {
                 SectionHeader(
                     title = stringResource(R.string.section_wireless_devices),
                     icon = Icons.Filled.DeveloperMode,
                     trailing = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             IconButton(
                                 onClick = onToggleMdnsScan,
                                 modifier = Modifier.testTag("scan_mdns_button")
@@ -213,6 +269,20 @@ fun DockScreen(
                                     imageVector = Icons.Filled.Radar,
                                     contentDescription = stringResource(R.string.cd_scan_devices),
                                     tint = if (isMdnsScanning) SignalCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    pairPrefillHost = uiState.selectedDevice?.host ?: ""
+                                    pairPrefillPort = ""
+                                    showPairDialog = true
+                                },
+                                modifier = Modifier.testTag("open_pair_dialog_icon")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Pin,
+                                    contentDescription = "Pair Wireless Debugging with 6-digit code",
+                                    tint = TelemetryAmber
                                 )
                             }
                             IconButton(
@@ -229,7 +299,50 @@ fun DockScreen(
                     }
                 )
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
+
+                // Quick Wireless Debugging Action Strip: Pair with Code + Scan mDNS + Add Target
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            pairPrefillHost = uiState.selectedDevice?.host ?: ""
+                            pairPrefillPort = ""
+                            showPairDialog = true
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = TelemetryAmber,
+                            contentColor = ObsidianBg
+                        ),
+                        modifier = Modifier.testTag("pair_with_code_button")
+                    ) {
+                        Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pair Code (IP:Port)", fontWeight = FontWeight.Bold)
+                    }
+                    FilledTonalButton(
+                        onClick = onToggleMdnsScan,
+                        modifier = Modifier.testTag("quick_scan_mdns_button")
+                    ) {
+                        Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isMdnsScanning) stringResource(R.string.action_stop_scan) else stringResource(R.string.action_scan_mdns))
+                    }
+                    OutlinedButton(
+                        onClick = { showAddDialog = true },
+                        modifier = Modifier.testTag("quick_add_device_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add IP")
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
 
                 // RSA Key Fingerprint & Connection Status Strip
                 Row(
@@ -256,7 +369,7 @@ fun DockScreen(
 
                     val (adbLabel, adbDot) = when (adbState) {
                         AdbConnectionState.CONNECTED -> "ADB ONLINE" to MeshEmerald
-                        AdbConnectionState.CONNECTING -> "HANDSHAKE..." to TelemetryAmber
+                        AdbConnectionState.CONNECTING -> "TLS / HANDSHAKE" to TelemetryAmber
                         AdbConnectionState.AWAITING_AUTHORIZATION -> "APPROVE ON TARGET" to TelemetryAmber
                         AdbConnectionState.ERROR -> "ERROR" to AlertCoral
                         AdbConnectionState.DISCONNECTED -> "OFFLINE" to MaterialTheme.colorScheme.outline
@@ -271,7 +384,7 @@ fun DockScreen(
                         shape = MaterialTheme.shapes.small
                     ) {
                         Text(
-                            text = "Check target Android device screen and tap 'Allow' on the Wireless Debugging RSA authorization prompt.",
+                            text = "Check target Android device screen and tap 'Allow' on the Debugging RSA authorization prompt.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.padding(10.dp)
@@ -296,37 +409,32 @@ fun DockScreen(
                             shape = MaterialTheme.shapes.medium,
                             border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.4f))
                         ) {
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = uiState.deviceTelemetry.model,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${connectedEndpoint ?: ""} • ${uiState.deviceTelemetry.androidVersion} • ${uiState.deviceTelemetry.resolution}",
+                                        style = MonoTextStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onDisconnectAdb,
+                                    modifier = Modifier.testTag("disconnect_adb_button")
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = uiState.deviceTelemetry.model,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "${connectedEndpoint ?: ""} • ${uiState.deviceTelemetry.androidVersion} • ${uiState.deviceTelemetry.resolution}",
-                                            style = MonoTextStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = onDisconnectAdb,
-                                        modifier = Modifier.testTag("disconnect_adb_button")
-                                    ) {
-                                        Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(stringResource(R.string.action_disconnect))
-                                    }
+                                    Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.action_disconnect))
                                 }
                             }
                         }
@@ -350,14 +458,14 @@ fun DockScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (isMdnsScanning) "Scanning mDNS (_adb-tls-connect / _adb._tcp)..." else "Discovered Wireless Debugging Targets",
+                                text = if (isMdnsScanning) "Scanning mDNS (_adb-tls-pairing / _adb-tls-connect)..." else "Discovered Wireless Debugging Targets",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = SignalCyan
                             )
                         }
                         if (discoveredServices.isEmpty()) {
                             Text(
-                                text = "Enable Developer Options -> Wireless Debugging on your target phone on the same Wi-Fi network.",
+                                text = "Open Developer Options -> Wireless debugging on your target phone. Tap 'Pair device with pairing code' to advertise a pairing port.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -366,7 +474,11 @@ fun DockScreen(
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     shape = MaterialTheme.shapes.small,
-                                    border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.35f))
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (svc.isPairingService) TelemetryAmber.copy(alpha = 0.5f)
+                                        else SignalCyan.copy(alpha = 0.35f)
+                                    )
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -383,16 +495,33 @@ fun DockScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${svc.host}:${svc.port} • ${if (svc.isPairingService) "Pairing" else "Connect"}",
+                                                text = "${svc.host}:${svc.port} • ${if (svc.isPairingService) "Pairing Port" else "Connect Port"}",
                                                 style = MonoTextStyle,
-                                                color = SignalCyan
+                                                color = if (svc.isPairingService) TelemetryAmber else SignalCyan
                                             )
                                         }
-                                        FilledTonalButton(
-                                            onClick = { onImportDiscovered(svc) },
-                                            modifier = Modifier.testTag("import_mdns_${svc.port}")
-                                        ) {
-                                            Text("Import")
+                                        if (svc.isPairingService) {
+                                            Button(
+                                                onClick = {
+                                                    pairPrefillHost = svc.host
+                                                    pairPrefillPort = svc.port.toString()
+                                                    showPairDialog = true
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = TelemetryAmber,
+                                                    contentColor = ObsidianBg
+                                                ),
+                                                modifier = Modifier.testTag("pair_mdns_${svc.port}")
+                                            ) {
+                                                Text("Pair", fontWeight = FontWeight.Bold)
+                                            }
+                                        } else {
+                                            FilledTonalButton(
+                                                onClick = { onImportDiscovered(svc) },
+                                                modifier = Modifier.testTag("import_mdns_${svc.port}")
+                                            ) {
+                                                Text("Save")
+                                            }
                                         }
                                     }
                                 }
@@ -413,33 +542,15 @@ fun DockScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Text("No Wireless ADB Targets Saved", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "No Wireless ADB Devices Saved",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                text = "Tap Scan Wi-Fi ADB for mDNS auto-discovery, or add a LAN / Tailscale 100.x.y.z device manually.",
+                                text = "1) Tap 'Pair Code (IP:Port)' with the 6-digit code from Android Wireless Debugging. 2) Tap 'Scan Wi-Fi ADB' or 'Add IP' with the main Wireless Debugging port and Connect.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = onToggleMdnsScan,
-                                    modifier = Modifier.testTag("empty_scan_button")
-                                ) {
-                                    Text(if (isMdnsScanning) stringResource(R.string.action_stop_scan) else stringResource(R.string.action_scan_mdns))
-                                }
-                                Button(
-                                    onClick = { showAddDialog = true },
-                                    modifier = Modifier.testTag("empty_add_device_button")
-                                ) {
-                                    Text(stringResource(R.string.action_add_device))
-                                }
-                            }
                         }
                     }
                 } else {
@@ -458,7 +569,7 @@ fun DockScreen(
             }
         }
 
-        // 4. Pure-Kotlin ADB Shell Console
+        // 4. Pure-Kotlin ADB Shell Console + Reset Mode Chip
         item {
             MachinedCard {
                 SectionHeader(
@@ -467,13 +578,34 @@ fun DockScreen(
                 )
                 Spacer(Modifier.height(10.dp))
 
-                // Quick diagnostic chips
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    AssistChip(
+                        onClick = onInstallSelfToTarget,
+                        enabled = !uiState.isInstallingSelf,
+                        label = {
+                            Text(
+                                if (uiState.isInstallingSelf) "Installing..." else "Install DockLink (Watch/TV)",
+                                style = MonoTextStyle,
+                                color = MeshEmerald
+                            )
+                        },
+                        modifier = Modifier.testTag("chip_install_docklink")
+                    )
+                    AssistChip(
+                        onClick = onLaunchSelfOnTarget,
+                        label = { Text("Launch DockLink", style = MonoTextStyle, color = SignalCyan) },
+                        modifier = Modifier.testTag("chip_launch_docklink")
+                    )
+                    AssistChip(
+                        onClick = onResetTargetDisplay,
+                        label = { Text("Reset Mode", style = MonoTextStyle, color = TelemetryAmber) },
+                        modifier = Modifier.testTag("chip_reset_virt")
+                    )
                     AssistChip(
                         onClick = { onRunShellCommand("wm size") },
                         label = { Text("wm size", style = MonoTextStyle) },
@@ -488,11 +620,6 @@ fun DockScreen(
                         onClick = { onRunShellCommand("dumpsys display | grep mDisplayId") },
                         label = { Text("displays", style = MonoTextStyle) },
                         modifier = Modifier.testTag("chip_displays")
-                    )
-                    AssistChip(
-                        onClick = onResetVirtualDisplay,
-                        label = { Text("reset virt display", style = MonoTextStyle) },
-                        modifier = Modifier.testTag("chip_reset_virt")
                     )
                 }
 
@@ -513,7 +640,8 @@ fun DockScreen(
                                 text = line,
                                 style = MonoTextStyle,
                                 color = if (line.startsWith("$")) SignalCyan
-                                else if (line.startsWith("error:")) AlertCoral
+                                else if (line.startsWith("error:") || line.startsWith("pair error:")) AlertCoral
+                                else if (line.startsWith("Successfully paired")) MeshEmerald
                                 else MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -617,7 +745,6 @@ private fun DockHeroBanner(
                     )
                 }
 
-                // Live Telemetry Pill Row
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -669,7 +796,7 @@ private fun DockHeroBanner(
                             } else if (adbState == AdbConnectionState.CONNECTED) {
                                 "Ready on $connectedEndpoint (${uiState.streamConfig.width}x${uiState.streamConfig.height} @ ${uiState.streamConfig.maxFps}fps)"
                             } else {
-                                "Connect a wireless ADB target to launch low-latency stream"
+                                "Pair with 6-digit code & connect wireless ADB to launch"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

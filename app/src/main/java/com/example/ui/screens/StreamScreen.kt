@@ -4,6 +4,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -34,8 +35,11 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.StayCurrentLandscape
+import androidx.compose.material.icons.filled.StayCurrentPortrait
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewCarousel
@@ -73,11 +77,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.core.model.AudioCodecType
 import com.example.core.model.CameraFacing
+import com.example.core.model.CursorMode
+import com.example.core.model.DisplayAspectRatio
+import com.example.core.model.DisplayOrientation
+import com.example.core.model.InputSubset
 import com.example.core.model.RemoteMode
+import com.example.core.model.ResolutionTier
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
+import com.example.core.model.TargetAppEntry
 import com.example.core.model.VideoCodecType
 import com.example.ui.DockUiState
+import com.example.ui.components.GameModeAppPickerCard
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
@@ -100,6 +111,8 @@ fun StreamScreen(
     onStopStream: () -> Unit,
     onSelectMode: (RemoteMode) -> Unit,
     onUpdateConfig: ((StreamConfig) -> StreamConfig) -> Unit,
+    onLoadTargetApps: () -> Unit,
+    onLaunchGameApp: (TargetAppEntry) -> Unit,
     onSetLowLatency: (Boolean) -> Unit,
     onSendTouch: (Int, Float, Float) -> Unit,
     onSendKey: (Int) -> Unit,
@@ -196,6 +209,18 @@ fun StreamScreen(
                             onSetLowLatency = onSetLowLatency
                         )
                     }
+                    if (uiState.streamConfig.mode == RemoteMode.GAME_MODE) {
+                        item {
+                            GameModeAppPickerCard(
+                                targetApps = uiState.targetApps,
+                                isLoadingApps = uiState.isLoadingApps,
+                                selectedPackage = uiState.streamConfig.launchAppPackage,
+                                isAdbConnected = connectedEndpoint != null,
+                                onRefreshApps = onLoadTargetApps,
+                                onLaunchApp = onLaunchGameApp
+                            )
+                        }
+                    }
                     item {
                         HardwareCodecDiagnosticsCard(uiState = uiState)
                     }
@@ -242,6 +267,18 @@ fun StreamScreen(
                         onSetLowLatency = onSetLowLatency
                     )
                 }
+                if (uiState.streamConfig.mode == RemoteMode.GAME_MODE) {
+                    item {
+                        GameModeAppPickerCard(
+                            targetApps = uiState.targetApps,
+                            isLoadingApps = uiState.isLoadingApps,
+                            selectedPackage = uiState.streamConfig.launchAppPackage,
+                            isAdbConnected = connectedEndpoint != null,
+                            onRefreshApps = onLoadTargetApps,
+                            onLaunchApp = onLaunchGameApp
+                        )
+                    }
+                }
                 item {
                     HardwareCodecDiagnosticsCard(uiState = uiState)
                 }
@@ -271,8 +308,11 @@ private fun StreamViewportCard(
         )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
+            val isVideoMode = uiState.streamConfig.mode != RemoteMode.MIC_AUDIO &&
+                uiState.streamConfig.mode != RemoteMode.INPUT_MODE
+
             // Zero-copy Hardware SurfaceView for MediaCodec output + Direct Touch Passthrough
-            if (uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
+            if (isVideoMode) {
                 AndroidView(
                     factory = { ctx ->
                         SurfaceView(ctx).apply {
@@ -311,6 +351,71 @@ private fun StreamViewportCard(
                         .fillMaxSize()
                         .testTag("stream_surface_view")
                 )
+            } else if (uiState.streamConfig.mode == RemoteMode.INPUT_MODE) {
+                // Zero-video remote trackpad surface for Input Mode
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Mouse,
+                            contentDescription = null,
+                            tint = SignalCyan,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = if (telemetry.isStreaming) "REMOTE TRACKPAD ACTIVE" else "INPUT MODE • ZERO-VIDEO REMOTE",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SignalCyan
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "${uiState.streamConfig.inputSubset.label} • ${uiState.streamConfig.cursorMode.label}",
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (telemetry.isStreaming) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Tap or drag anywhere on this surface to steer the target cursor.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (telemetry.isStreaming) {
+                        AndroidView(
+                            factory = { ctx ->
+                                View(ctx).apply {
+                                    setOnTouchListener { v, event ->
+                                        val w = v.width.toFloat().coerceAtLeast(1f)
+                                        val h = v.height.toFloat().coerceAtLeast(1f)
+                                        val nx = (event.x / w).coerceIn(0f, 1f)
+                                        val ny = (event.y / h).coerceIn(0f, 1f)
+                                        if (event.action == MotionEvent.ACTION_DOWN ||
+                                            event.action == MotionEvent.ACTION_UP ||
+                                            event.action == MotionEvent.ACTION_MOVE
+                                        ) {
+                                            onSendTouch(event.action, nx, ny)
+                                        }
+                                        if (event.action == MotionEvent.ACTION_UP) {
+                                            v.performClick()
+                                        }
+                                        true
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("input_mode_trackpad")
+                        )
+                    }
+                }
             }
 
             // Standby or Mic Audio VU Meter Overlay
@@ -408,7 +513,7 @@ private fun StreamViewportCard(
                         label = telemetry.transportLabel,
                         dotColor = if (telemetry.isStreaming) MeshEmerald else MaterialTheme.colorScheme.outline
                     )
-                    if (telemetry.isStreaming) {
+                    if (telemetry.isStreaming && isVideoMode) {
                         TelemetryPill(
                             label = "${"%.1f".format(telemetry.fps)} FPS",
                             dotColor = SignalCyan
@@ -566,133 +671,229 @@ private fun StreamTuningCard(
 
         Spacer(Modifier.height(10.dp))
 
-        if (config.mode != RemoteMode.MIC_AUDIO) {
-            Text("Resolution & Target FPS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    "720p" to (1280 to 720),
-                    "1080p" to (1920 to 1080),
-                    "1440p" to (2560 to 1440),
-                    "21:9 Wide" to (2560 to 1080)
-                ).forEach { (label, dim) ->
-                    FilterChip(
-                        selected = config.width == dim.first && config.height == dim.second,
-                        onClick = { onUpdateConfig { it.copy(width = dim.first, height = dim.second) } },
-                        label = { Text(label, style = MonoTextStyle) }
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(30, 60, 90, 120).forEach { fps ->
-                    FilterChip(
-                        selected = config.maxFps == fps,
-                        onClick = { onUpdateConfig { it.copy(maxFps = fps) } },
-                        label = { Text("${fps}fps", style = MonoTextStyle) }
-                    )
-                }
-            }
-
-            if (config.mode == RemoteMode.VIRTUAL_DISPLAY) {
+        when (config.mode) {
+            RemoteMode.MIC_AUDIO -> {
+                Text("Audio Codec", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(160, 240, 320, 420).forEach { dpi ->
+                    AudioCodecType.entries.forEach { codec ->
                         FilterChip(
-                            selected = config.dpi == dpi,
-                            onClick = { onUpdateConfig { it.copy(dpi = dpi) } },
-                            label = { Text("${dpi} DPI", style = MonoTextStyle) }
+                            selected = config.audioCodec == codec,
+                            onClick = { onUpdateConfig { it.copy(audioCodec = codec) } },
+                            label = { Text(codec.label) }
                         )
                     }
                 }
             }
-
-            if (config.mode == RemoteMode.REMOTE_CAM) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CameraFacing.entries.forEach { facing ->
+            RemoteMode.INPUT_MODE -> {
+                Text("Input Subset (Zero-Video UHID)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    InputSubset.entries.forEach { subset ->
                         FilterChip(
-                            selected = config.cameraFacing == facing,
-                            onClick = { onUpdateConfig { it.copy(cameraFacing = facing) } },
-                            label = { Text(facing.label) }
+                            selected = config.inputSubset == subset,
+                            onClick = { onUpdateConfig { it.copy(inputSubset = subset) } },
+                            label = { Text(subset.label) },
+                            modifier = Modifier.testTag("input_subset_${subset.id}")
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Cursor Mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CursorMode.entries.forEach { cursor ->
+                        FilterChip(
+                            selected = config.cursorMode == cursor,
+                            onClick = { onUpdateConfig { it.copy(cursorMode = cursor) } },
+                            label = { Text(cursor.label) },
+                            modifier = Modifier.testTag("cursor_mode_${cursor.id}")
                         )
                     }
                 }
             }
-
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Video Bitrate", style = MaterialTheme.typography.bodyMedium)
-                Text("${config.bitrateMbps} Mbps", style = MonoTextStyle, color = SignalCyan)
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(4, 8, 12, 16, 24).forEach { mbps ->
-                    FilterChip(
-                        selected = config.bitrateMbps == mbps,
-                        onClick = { onUpdateConfig { cfg -> cfg.copy(bitrateMbps = mbps) } },
-                        label = { Text("${mbps}M", style = MonoTextStyle) },
-                        modifier = Modifier.testTag("bitrate_chip_${mbps}m")
-                    )
+            else -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Resolution, Ratio & Orientation", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${config.width}×${config.height}", style = MonoTextStyle, color = SignalCyan)
                 }
-            }
-            Slider(
-                value = config.bitrateMbps.toFloat(),
-                onValueChange = { onUpdateConfig { cfg -> cfg.copy(bitrateMbps = it.roundToInt()) } },
-                valueRange = 2f..24f,
-                steps = 21,
-                modifier = Modifier.testTag("bitrate_slider")
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                VideoCodecType.entries.forEach { codec ->
-                    FilterChip(
-                        selected = config.videoCodec == codec,
-                        onClick = { onUpdateConfig { it.copy(videoCodec = codec) } },
-                        label = { Text(codec.label) }
-                    )
+                Spacer(Modifier.height(6.dp))
+                // Base Resolution Tiers: 480p, 720p, 1080p, 1440p, 2160p 4K
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ResolutionTier.entries.forEach { tier ->
+                        FilterChip(
+                            selected = config.resolutionTier == tier,
+                            onClick = { onUpdateConfig { it.withDisplayGeometry(tier = tier) } },
+                            label = { Text(tier.label, style = MonoTextStyle) },
+                            modifier = Modifier.testTag("resolution_chip_${tier.id}")
+                        )
+                    }
                 }
-            }
-        } else {
-            Text("Audio Codec", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AudioCodecType.entries.forEach { codec ->
-                    FilterChip(
-                        selected = config.audioCodec == codec,
-                        onClick = { onUpdateConfig { it.copy(audioCodec = codec) } },
-                        label = { Text(codec.label) }
-                    )
+
+                // Aspect Ratio (16:9, 18:9, 21:9) & Orientation (Horizontal / Vertical)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DisplayAspectRatio.entries.forEach { ratio ->
+                        FilterChip(
+                            selected = config.aspectRatio == ratio,
+                            onClick = { onUpdateConfig { it.withDisplayGeometry(ratio = ratio) } },
+                            label = { Text(ratio.label, style = MonoTextStyle) },
+                            modifier = Modifier.testTag("aspect_ratio_chip_${ratio.id}")
+                        )
+                    }
+                    DisplayOrientation.entries.forEach { orient ->
+                        FilterChip(
+                            selected = config.orientation == orient,
+                            onClick = { onUpdateConfig { it.withDisplayGeometry(orient = orient) } },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (orient == DisplayOrientation.HORIZONTAL) {
+                                        Icons.Filled.StayCurrentLandscape
+                                    } else {
+                                        Icons.Filled.StayCurrentPortrait
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(orient.label) },
+                            modifier = Modifier.testTag("orientation_chip_${orient.id}")
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(30, 60, 90, 120).forEach { fps ->
+                        FilterChip(
+                            selected = config.maxFps == fps,
+                            onClick = { onUpdateConfig { it.copy(maxFps = fps) } },
+                            label = { Text("${fps}fps", style = MonoTextStyle) }
+                        )
+                    }
+                }
+
+                if (config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(160, 240, 320, 420).forEach { dpi ->
+                            FilterChip(
+                                selected = config.dpi == dpi,
+                                onClick = { onUpdateConfig { it.copy(dpi = dpi) } },
+                                label = { Text("${dpi} DPI", style = MonoTextStyle) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CursorMode.entries.forEach { cursor ->
+                            FilterChip(
+                                selected = config.cursorMode == cursor,
+                                onClick = { onUpdateConfig { it.copy(cursorMode = cursor) } },
+                                label = { Text(cursor.label) },
+                                modifier = Modifier.testTag("cursor_mode_${cursor.id}")
+                            )
+                        }
+                    }
+                }
+
+                if (config.mode == RemoteMode.REMOTE_CAM) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CameraFacing.entries.forEach { facing ->
+                            FilterChip(
+                                selected = config.cameraFacing == facing,
+                                onClick = { onUpdateConfig { it.copy(cameraFacing = facing) } },
+                                label = { Text(facing.label) }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Video Bitrate", style = MaterialTheme.typography.bodyMedium)
+                    Text("${config.bitrateMbps} Mbps", style = MonoTextStyle, color = SignalCyan)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(4, 8, 12, 16, 24, 32).forEach { mbps ->
+                        FilterChip(
+                            selected = config.bitrateMbps == mbps,
+                            onClick = { onUpdateConfig { cfg -> cfg.copy(bitrateMbps = mbps) } },
+                            label = { Text("${mbps}M", style = MonoTextStyle) },
+                            modifier = Modifier.testTag("bitrate_chip_${mbps}m")
+                        )
+                    }
+                }
+                Slider(
+                    value = config.bitrateMbps.toFloat(),
+                    onValueChange = { onUpdateConfig { cfg -> cfg.copy(bitrateMbps = it.roundToInt()) } },
+                    valueRange = 2f..32f,
+                    steps = 29,
+                    modifier = Modifier.testTag("bitrate_slider")
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VideoCodecType.entries.forEach { codec ->
+                        FilterChip(
+                            selected = config.videoCodec == codec,
+                            onClick = { onUpdateConfig { it.copy(videoCodec = codec) } },
+                            label = { Text(codec.label) }
+                        )
+                    }
                 }
             }
         }

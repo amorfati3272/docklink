@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -29,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -74,6 +81,7 @@ fun ShortcutsScreen(
     onLaunchShortcut: (AppShortcutEntity) -> Unit,
     onProbeHost: (AppShortcutEntity) -> Unit,
     onUpdateSunshineEndpoint: (String, Int) -> Unit,
+    onSelectMoonlightFork: (String) -> Unit,
     onAddCustomShortcut: (String, String, String) -> Unit,
     onDeleteCustomShortcut: (Long) -> Unit,
     onRefreshEnvironment: () -> Unit,
@@ -81,6 +89,61 @@ fun ShortcutsScreen(
 ) {
     var showAddShortcutDialog by remember { mutableStateOf(false) }
     var showEditSunshineDialog by remember { mutableStateOf(false) }
+    var showCustomMoonlightDialog by remember { mutableStateOf(false) }
+
+    if (showCustomMoonlightDialog) {
+        var customPkg by remember {
+            mutableStateOf(settings.preferredMoonlightPackage.ifBlank { uiState.installedStatus.moonlightPackage })
+        }
+        AlertDialog(
+            onDismissRequest = { showCustomMoonlightDialog = false },
+            title = { Text("Custom Moonlight Fork", style = MaterialTheme.typography.headlineSmall) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Enter the exact Android package name for your Moonlight fork (for example com.limelight.vplus, com.limelight.noir, or a custom build package ID).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = customPkg,
+                        onValueChange = { customPkg = it.trim() },
+                        label = { Text("Fork Package Name") },
+                        placeholder = { Text("com.limelight.vplus") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_moonlight_pkg_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSelectMoonlightFork(customPkg.trim())
+                        showCustomMoonlightDialog = false
+                    },
+                    enabled = customPkg.isNotBlank(),
+                    modifier = Modifier.testTag("save_custom_moonlight_button")
+                ) {
+                    Text("Use Fork")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            onSelectMoonlightFork("")
+                            showCustomMoonlightDialog = false
+                        }
+                    ) {
+                        Text("Auto")
+                    }
+                    TextButton(onClick = { showCustomMoonlightDialog = false }) { Text("Cancel") }
+                }
+            }
+        )
+    }
 
     if (showEditSunshineDialog) {
         var host by remember { mutableStateOf(settings.sunshineHost) }
@@ -255,12 +318,19 @@ fun ShortcutsScreen(
 
         builtIn.forEach { item ->
             item(key = "builtin_${item.id}") {
+                val activeMoonlightPkg = settings.preferredMoonlightPackage
+                    .ifBlank { uiState.installedStatus.moonlightPackage }
+                val activeMoonlightFork = uiState.installedStatus.moonlightForks
+                    .firstOrNull { it.packageName == activeMoonlightPkg }
+                val isSelectedMoonlightInstalled = activeMoonlightFork?.isInstalled
+                    ?: uiState.installedStatus.moonlightInstalled
+
                 val (icon, accent, statusText, statusColor) = when (item.category) {
                     "MOONLIGHT" -> Quad(
                         Icons.Filled.SportsEsports,
                         SignalCyan,
-                        if (uiState.installedStatus.moonlightInstalled) "INSTALLED" else "GET APP",
-                        if (uiState.installedStatus.moonlightInstalled) MeshEmerald else TelemetryAmber
+                        if (isSelectedMoonlightInstalled) "INSTALLED" else "GET APP",
+                        if (isSelectedMoonlightInstalled) MeshEmerald else TelemetryAmber
                     )
                     "SUNSHINE" -> {
                         val rtt = uiState.probeLatenciesMs[item.id]
@@ -317,9 +387,20 @@ fun ShortcutsScreen(
                                 )
                             }
                             Column {
-                                Text(item.title, style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = item.subtitle,
+                                    text = if (item.category == "MOONLIGHT" && activeMoonlightFork != null) {
+                                        activeMoonlightFork.name
+                                    } else {
+                                        item.title
+                                    },
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = if (item.category == "MOONLIGHT") {
+                                        "$activeMoonlightPkg • ${item.subtitle}"
+                                    } else {
+                                        item.subtitle
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
@@ -328,6 +409,58 @@ fun ShortcutsScreen(
                             }
                         }
                         TelemetryPill(label = statusText, dotColor = statusColor)
+                    }
+
+                    if (item.category == "MOONLIGHT" && uiState.installedStatus.moonlightForks.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Moonlight Fork (green dot = installed)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            IconButton(
+                                onClick = { showCustomMoonlightDialog = true },
+                                modifier = Modifier.testTag("edit_moonlight_fork_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = "Set custom Moonlight fork package",
+                                    tint = SignalCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            uiState.installedStatus.moonlightForks.forEach { fork ->
+                                FilterChip(
+                                    selected = fork.packageName == activeMoonlightPkg,
+                                    onClick = { onSelectMoonlightFork(fork.packageName) },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (fork.isInstalled) MeshEmerald
+                                                    else MaterialTheme.colorScheme.outlineVariant
+                                                )
+                                        )
+                                    },
+                                    label = { Text(fork.name) },
+                                    modifier = Modifier.testTag("moonlight_fork_${fork.id}")
+                                )
+                            }
+                        }
                     }
 
                     Spacer(Modifier.height(12.dp))
@@ -352,7 +485,10 @@ fun ShortcutsScreen(
                             Text(
                                 text = when (item.category) {
                                     "SUNSHINE" -> "Open Web UI"
-                                    "MOONLIGHT" -> if (uiState.installedStatus.moonlightInstalled) "Launch Moonlight" else "Install Moonlight"
+                                    "MOONLIGHT" -> {
+                                        val forkName = activeMoonlightFork?.name ?: "Moonlight"
+                                        if (isSelectedMoonlightInstalled) "Launch $forkName" else "Install $forkName"
+                                    }
                                     else -> if (uiState.installedStatus.tailscaleInstalled) "Open Tailscale" else "Install Tailscale"
                                 },
                                 fontWeight = FontWeight.Bold

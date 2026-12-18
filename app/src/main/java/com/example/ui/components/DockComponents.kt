@@ -65,6 +65,17 @@ fun rememberIsAndroidTv(): Boolean {
     }
 }
 
+@Composable
+fun rememberIsWearOs(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isWatchMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_WATCH
+        val hasWatchFeature = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+        isWatchMode || hasWatchFeature
+    }
+}
+
 /**
  * Adds a vivid 10-foot Android TV D-pad / keyboard focus ring and subtle scale elevation
  * so remote navigation is unmistakable on television screens.
@@ -260,6 +271,98 @@ fun AddDeviceDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun PairWirelessAdbDialog(
+    initialHost: String = "",
+    initialPort: String = "",
+    isPairing: Boolean,
+    statusMessage: String?,
+    pairingSucceeded: Boolean,
+    onDismiss: () -> Unit,
+    onPair: (host: String, port: Int, code: String) -> Unit
+) {
+    var host by remember(initialHost) { mutableStateOf(initialHost) }
+    var port by remember(initialPort) { mutableStateOf(initialPort) }
+    var code by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = { if (!isPairing) onDismiss() },
+        title = { Text("Pair Wireless Debugging", style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "On the target phone, open Developer Options -> Wireless debugging -> Pair device with pairing code, then enter the IP, pairing port, and 6-digit code.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it },
+                    label = { Text("Target IP Address") },
+                    placeholder = { Text("192.168.1.42") },
+                    singleLine = true,
+                    enabled = !isPairing,
+                    modifier = Modifier.fillMaxWidth().testTag("pair_host_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = port,
+                        onValueChange = { port = it.filter(Char::isDigit).take(5) },
+                        label = { Text("Pairing Port") },
+                        placeholder = { Text("37421") },
+                        singleLine = true,
+                        enabled = !isPairing,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f).testTag("pair_port_input")
+                    )
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { code = it.filter(Char::isDigit).take(6) },
+                        label = { Text("6-Digit Code") },
+                        placeholder = { Text("482910") },
+                        singleLine = true,
+                        enabled = !isPairing,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f).testTag("pair_code_input")
+                    )
+                }
+
+                if (!statusMessage.isNullOrBlank()) {
+                    Surface(
+                        color = if (pairingSucceeded) MaterialTheme.colorScheme.secondaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.small
+                    ) {
+                        Text(
+                            text = statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (pairingSucceeded) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onPair(host.trim(), port.toIntOrNull() ?: 0, code)
+                },
+                enabled = !isPairing && host.isNotBlank() && (port.toIntOrNull() ?: 0) in 1..65535 && code.length == 6,
+                modifier = Modifier.testTag("confirm_pair_device_button")
+            ) {
+                Text(if (isPairing) "Pairing..." else "Pair Device")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isPairing) {
+                Text(if (pairingSucceeded) "Done" else "Close")
             }
         }
     )

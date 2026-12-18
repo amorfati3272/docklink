@@ -1,8 +1,9 @@
 <resources>
     <string name="app_name">DockLink</string>
     <string name="nav_dock">Dock</string>
+    <string name="nav_control">Control</string>
     <string name="nav_stream">Stream</string>
-    <string name="nav_web_hub">Web Hub</string>
+    <string name="nav_web_hub">Hub</string>
     <string name="nav_shortcuts">Shortcuts</string>
 
     <string name="hero_subtitle">Low-Latency ADB &amp; scrcpy Control Deck</string>

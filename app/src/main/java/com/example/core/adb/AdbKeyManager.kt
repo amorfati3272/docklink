@@ -2,29 +2,48 @@ package com.example.core.adb
 
 import android.content.Context
 import android.util.Base64
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import org.conscrypt.Conscrypt
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.math.BigInteger
+import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.Principal
+import java.security.PrivateKey
+import java.security.SecureRandom
 import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
+import java.util.Date
+import javax.net.ssl.KeyManager
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509ExtendedKeyManager
+import javax.net.ssl.X509TrustManager
 
 /**
- * Manages the dock's persistent 2048-bit RSA identity for authentic ADB TCP/IP handshakes.
- * Formats the public key into Android adbd's RSAPublicKey binary struct and signs AUTH tokens.
+ * Manages DockLink's persistent 2048-bit RSA keypair and self-signed X.509 v3 certificate
+ * for both classic ADB TCP RSA auth and Android 11+ Wireless Debugging TLS 1.3 (STLS + Pairing).
  */
 class AdbKeyManager(context: Context) {
 
     private val privateKeyFile = File(context.filesDir, "docklink_adb_private.der")
     private val publicKeyFile = File(context.filesDir, "docklink_adb_public.der")
+    private val certificateFile = File(context.filesDir, "docklink_adb_cert.der")
 
-    @Volatile
-    private var cachedKeyPair: KeyPair? = null
+    @Volatile private var cachedKeyPair: KeyPair? = null
+    @Volatile private var cachedCert: X509Certificate? = null
 
     @Synchronized
     fun getOrCreateKeyPair(): KeyPair {
@@ -46,8 +65,80 @@ class AdbKeyManager(context: Context) {
         val newPair = generator.generateKeyPair()
         privateKeyFile.writeBytes(newPair.private.encoded)
         publicKeyFile.writeBytes(newPair.public.encoded)
+        // Regenerate matching certificate whenever keypair is recreated
+        certificateFile.delete()
+        cachedCert = null
         cachedKeyPair = newPair
         return newPair
+    }
+
+    @Synchronized
+    fun getOrCreateCertificate(): X509Certificate {
+        cachedCert?.let { return it }
+        val keyPair = getOrCreateKeyPair()
+
+        if (certificateFile.exists()) {
+            runCatching {
+                val cf = CertificateFactory.getInstance("X.509")
+                val cert = cf.generateCertificate(ByteArrayInputStream(certificateFile.readBytes())) as X509Certificate
+                cachedCert = cert
+                return cert
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val notBefore = Date(now - 86_400_000L) // -1 day for clock skew tolerance
+        val notAfter = Date(now + 10L * 365L * 86_400_000L) // 10 years
+        val serial = BigInteger(64, SecureRandom())
+        val subject = X500Name("CN=DockLink, O=DockLink, C=US")
+
+        val builder = JcaX509v3CertificateBuilder(
+            subject,
+            serial,
+            notBefore,
+            notAfter,
+            subject,
+            keyPair.public
+        )
+        val signer = JcaContentSignerBuilder("SHA256withRSA").build(keyPair.private)
+        val certHolder = builder.build(signer)
+        val cert = JcaX509CertificateConverter().getCertificate(certHolder)
+        certificateFile.writeBytes(cert.encoded)
+        cachedCert = cert
+        return cert
+    }
+
+    /**
+     * Builds a Conscrypt-backed TLS 1.3 SSLContext presenting DockLink's persistent X.509
+     * client certificate for Android 11+ Wireless Debugging pairing and STLS connections.
+     */
+    fun createTls13SslContext(): SSLContext {
+        val kp = getOrCreateKeyPair()
+        val cert = getOrCreateCertificate()
+        val certChain = arrayOf(cert)
+
+        val keyManager: KeyManager = object : X509ExtendedKeyManager() {
+            private val alias = "docklink_adb"
+            override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> = arrayOf(alias)
+            override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?): String = alias
+            override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? = null
+            override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? = null
+            override fun getCertificateChain(alias: String?): Array<X509Certificate> = certChain
+            override fun getPrivateKey(alias: String?): PrivateKey = kp.private
+        }
+
+        // ADB Wireless Debugging uses self-signed ephemeral certificates on the target device;
+        // authenticity is verified cryptographically via SPAKE2 pairing / trusted host key.
+        val trustManager: TrustManager = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+
+        val provider = Conscrypt.newProvider()
+        val sslContext = SSLContext.getInstance("TLSv1.3", provider)
+        sslContext.init(arrayOf(keyManager), arrayOf(trustManager), SecureRandom())
+        return sslContext
     }
 
     /**
@@ -71,7 +162,7 @@ class AdbKeyManager(context: Context) {
     }
 
     /**
-     * Returns the ADB-formatted public key bytes (null-terminated) for AUTH_RSAPUBLICKEY.
+     * Returns the ADB-formatted public key bytes (null-terminated) for AUTH_RSAPUBLICKEY & PeerInfo.
      */
     fun getAdbPublicKeyPayload(userHost: String = "docklink@android"): ByteArray {
         val rsaPub = getOrCreateKeyPair().public as RSAPublicKey

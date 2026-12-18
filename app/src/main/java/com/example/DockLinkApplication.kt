@@ -2,8 +2,10 @@ package com.example
 
 import android.app.Application
 import com.example.core.adb.AdbKeyManager
+import com.example.core.adb.AdbPairingClient
 import com.example.core.adb.AdbTcpClient
 import com.example.core.adb.MdnsDeviceDiscovery
+import com.example.core.hid.BluetoothHidController
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.network.NetworkInspector
 import com.example.core.scrcpy.ScrcpySessionClient
@@ -13,7 +15,7 @@ import com.example.data.local.DockDatabase
 
 /**
  * Application container holding persistent hardware/network engine singletons so active
- * ADB sessions, scrcpy decoders, and Web Hub servers survive Activity recreation.
+ * ADB sessions, Bluetooth HID peripherals, scrcpy decoders, and Web Hub servers survive recreation.
  */
 class DockLinkApplication : Application() {
 
@@ -25,6 +27,8 @@ class DockLinkApplication : Application() {
         private set
     lateinit var adbKeyManager: AdbKeyManager
         private set
+    lateinit var adbPairingClient: AdbPairingClient
+        private set
     lateinit var adbClient: AdbTcpClient
         private set
     lateinit var mdnsDiscovery: MdnsDeviceDiscovery
@@ -34,6 +38,8 @@ class DockLinkApplication : Application() {
     lateinit var networkInspector: NetworkInspector
         private set
     lateinit var ecosystemLauncher: EcosystemLauncher
+        private set
+    lateinit var bluetoothHidController: BluetoothHidController
         private set
 
     override fun onCreate() {
@@ -46,10 +52,12 @@ class DockLinkApplication : Application() {
         )
         preferences = DockPreferences(this)
         adbKeyManager = AdbKeyManager(this)
+        adbPairingClient = AdbPairingClient(adbKeyManager)
         adbClient = AdbTcpClient(adbKeyManager)
         mdnsDiscovery = MdnsDeviceDiscovery(this)
         scrcpyClient = ScrcpySessionClient(adbClient)
         networkInspector = NetworkInspector(this)
         ecosystemLauncher = EcosystemLauncher(this)
+        bluetoothHidController = BluetoothHidController(this)
     }
 }

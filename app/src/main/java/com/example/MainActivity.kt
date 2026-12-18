@@ -1,9 +1,15 @@
 package com.example
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,10 +28,12 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -40,11 +48,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -57,13 +68,15 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.DockViewModel
 import com.example.ui.components.rememberIsAndroidTv
+import com.example.ui.components.rememberIsWearOs
+import com.example.ui.screens.ControlScreen
 import com.example.ui.screens.DockScreen
-import com.example.ui.screens.ShortcutsScreen
+import com.example.ui.screens.HubScreen
 import com.example.ui.screens.StreamScreen
-import com.example.ui.screens.WebHubScreen
 import com.example.ui.theme.DockLinkTheme
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SignalCyan
+import com.example.ui.wear.WearRemoteScreen
 
 private enum class DockDestination(
     val route: String,
@@ -72,9 +85,9 @@ private enum class DockDestination(
     val unselectedIcon: ImageVector
 ) {
     DOCK("dock", R.string.nav_dock, Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    CONTROL("control", R.string.nav_control, Icons.Filled.TouchApp, Icons.Outlined.TouchApp),
     STREAM("stream", R.string.nav_stream, Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
-    WEB_HUB("web_hub", R.string.nav_web_hub, Icons.Filled.Hub, Icons.Outlined.Hub),
-    SHORTCUTS("shortcuts", R.string.nav_shortcuts, Icons.Filled.Apps, Icons.Outlined.Apps)
+    WEB_HUB("web_hub", R.string.nav_web_hub, Icons.Filled.Hub, Icons.Outlined.Hub)
 }
 
 class MainActivity : ComponentActivity() {
@@ -93,6 +106,21 @@ class MainActivity : ComponentActivity() {
                         } else {
                             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         }
+                    },
+                    onFullScreenLandscapeChanged = { fullScreen, landscape ->
+                        requestedOrientation = if (fullScreen && landscape) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        }
+                        val controller = WindowCompat.getInsetsController(window, window.decorView)
+                        if (fullScreen) {
+                            controller.systemBarsBehavior =
+                                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                            controller.hide(WindowInsetsCompat.Type.systemBars())
+                        } else {
+                            controller.show(WindowInsetsCompat.Type.systemBars())
+                        }
                     }
                 )
             }
@@ -103,6 +131,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun DockLinkApp(
     onKeepScreenOnChanged: (Boolean) -> Unit,
+    onFullScreenLandscapeChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit,
     viewModel: DockViewModel = viewModel()
 ) {
     val navController = rememberNavController()
@@ -124,7 +153,9 @@ private fun DockLinkApp(
     val webHubActivePort by viewModel.webHubActivePort.collectAsStateWithLifecycle()
     val webHubClientCount by viewModel.webHubClientCount.collectAsStateWithLifecycle()
     val webHubLastError by viewModel.webHubLastError.collectAsStateWithLifecycle()
+    val hidState by viewModel.hidState.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Runtime notification permission request for Android 13+ Foreground Service notification
@@ -132,6 +163,35 @@ private fun DockLinkApp(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
         viewModel.toggleWebHub()
+    }
+
+    // Runtime Bluetooth permissions (Android 12+ zero-location BLUETOOTH_CONNECT & BLUETOOTH_ADVERTISE)
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        viewModel.enableBluetoothHid()
+    }
+
+    fun requestEnableBluetoothHid() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            btPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.BLUETOOTH_ADVERTISE
+                )
+            )
+        } else {
+            viewModel.enableBluetoothHid()
+        }
+    }
+
+    fun requestBluetoothDiscoverable() {
+        runCatching {
+            val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
+                putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120)
+            }
+            context.startActivity(intent)
+        }
     }
 
     LaunchedEffect(settings.keepScreenOn) {
@@ -157,6 +217,39 @@ private fun DockLinkApp(
     }
 
     val isTv = rememberIsAndroidTv()
+    val isWearOs = rememberIsWearOs()
+    var showWearPreview by remember { mutableStateOf(false) }
+    var isControlFullScreen by remember { mutableStateOf(false) }
+
+    if (isWearOs) {
+        WearRemoteScreen(
+            uiState = uiState,
+            settings = settings,
+            adbState = adbState,
+            streamTelemetry = streamTelemetry,
+            hidState = hidState,
+            isPreviewMode = false,
+            onEnableHid = ::requestEnableBluetoothHid,
+            onMakeDiscoverable = ::requestBluetoothDiscoverable,
+            onConnectHidHost = viewModel::connectBluetoothHost,
+            onDisconnectHid = viewModel::disconnectBluetoothHost,
+            onHidMouseMove = viewModel::sendHidMouseMove,
+            onSetHidMouseButton = viewModel::setHidMouseButton,
+            onHidMouseClick = viewModel::sendHidMouseClick,
+            onHidConsumerKey = viewModel::sendHidConsumerKey,
+            onSelectLocalMode = viewModel::selectRemoteMode,
+            onStartLocalStream = viewModel::startStreamSession,
+            onStopLocalStream = viewModel::stopStreamSession,
+            onSendLocalKey = viewModel::sendRemoteKey,
+            onSendLocalTap = { x, y ->
+                viewModel.sendRemoteTouch(android.view.MotionEvent.ACTION_DOWN, x, y)
+                viewModel.sendRemoteTouch(android.view.MotionEvent.ACTION_UP, x, y)
+            },
+            onLaunchLocalShortcut = viewModel::launchShortcutBySlug,
+            onSaveWatchHubEndpoint = viewModel::saveWatchHubEndpoint
+        )
+        return
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = isTv || maxWidth >= 600.dp
@@ -164,10 +257,10 @@ private fun DockLinkApp(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = if (isControlFullScreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                if (!useNavRail) {
+                if (!useNavRail && !isControlFullScreen) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 2.dp
@@ -201,7 +294,7 @@ private fun DockLinkApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavRail) {
+                if (useNavRail && !isControlFullScreen) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface
                     ) {
@@ -248,16 +341,52 @@ private fun DockLinkApp(
                                 discoveredServices = discoveredServices,
                                 isWebHubRunning = isWebHubRunning,
                                 isTv = isTv,
+                                dirtyDisplaySession = settings.dirtyDisplaySession,
                                 onSelectMode = viewModel::selectRemoteMode,
                                 onOpenStream = { navigateTo(DockDestination.STREAM.route) },
                                 onToggleMdnsScan = viewModel::toggleMdnsDiscovery,
                                 onAddDevice = viewModel::addOrUpdateDevice,
+                                onPairDevice = viewModel::pairWirelessDevice,
+                                onClearPairingFeedback = viewModel::clearPairingFeedback,
                                 onImportDiscovered = viewModel::importDiscoveredService,
                                 onConnectDevice = viewModel::connectAdb,
                                 onDisconnectAdb = viewModel::disconnectAdb,
                                 onDeleteDevice = viewModel::deleteDevice,
                                 onRunShellCommand = viewModel::runAdbShellCommand,
-                                onResetVirtualDisplay = viewModel::resetVirtualDisplay
+                                onResetTargetDisplay = viewModel::resetTargetDisplay,
+                                onInstallSelfToTarget = viewModel::installSelfOnConnectedTarget,
+                                onLaunchSelfOnTarget = viewModel::launchSelfOnConnectedTarget
+                            )
+                        }
+
+                        composable(DockDestination.CONTROL.route) {
+                            ControlScreen(
+                                hidState = hidState,
+                                adbState = adbState,
+                                connectedEndpoint = connectedEndpoint,
+                                onEnableHid = ::requestEnableBluetoothHid,
+                                onMakeDiscoverable = ::requestBluetoothDiscoverable,
+                                onRefreshHosts = viewModel::refreshBluetoothHosts,
+                                onConnectHost = viewModel::connectBluetoothHost,
+                                onDisconnectHost = viewModel::disconnectBluetoothHost,
+                                onHidMouseMove = viewModel::sendHidMouseMove,
+                                onSetHidMouseButton = viewModel::setHidMouseButton,
+                                onHidMouseClick = viewModel::sendHidMouseClick,
+                                onHidKeyTap = viewModel::sendHidKeyTap,
+                                onHidText = viewModel::sendHidText,
+                                onHidConsumerKey = viewModel::sendHidConsumerKey,
+                                onAdbTap = { x, y ->
+                                    viewModel.sendRemoteTouch(android.view.MotionEvent.ACTION_DOWN, x, y)
+                                    viewModel.sendRemoteTouch(android.view.MotionEvent.ACTION_UP, x, y)
+                                },
+                                onAdbSwipe = viewModel::sendRemoteSwipe,
+                                onAdbKey = viewModel::sendRemoteKey,
+                                onAdbText = viewModel::sendRemoteText,
+                                isFullScreen = isControlFullScreen,
+                                onFullScreenChanged = { fullScreen, landscape ->
+                                    isControlFullScreen = fullScreen
+                                    onFullScreenLandscapeChanged(fullScreen, landscape)
+                                }
                             )
                         }
 
@@ -272,6 +401,8 @@ private fun DockLinkApp(
                                 onStopStream = viewModel::stopStreamSession,
                                 onSelectMode = viewModel::selectRemoteMode,
                                 onUpdateConfig = viewModel::updateStreamConfig,
+                                onLoadTargetApps = viewModel::loadTargetApps,
+                                onLaunchGameApp = viewModel::launchGameApp,
                                 onSetLowLatency = viewModel::setLowLatencyDecoder,
                                 onSendTouch = viewModel::sendRemoteTouch,
                                 onSendKey = viewModel::sendRemoteKey,
@@ -281,14 +412,16 @@ private fun DockLinkApp(
                         }
 
                         composable(DockDestination.WEB_HUB.route) {
-                            WebHubScreen(
+                            HubScreen(
                                 uiState = uiState,
                                 settings = settings,
+                                adbState = adbState,
                                 isRunning = isWebHubRunning,
                                 activePort = webHubActivePort,
                                 clientCount = webHubClientCount,
                                 lastError = webHubLastError,
                                 sessionLogs = sessionLogs,
+                                shortcuts = shortcuts,
                                 onToggleHub = {
                                     if (!isWebHubRunning && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -299,18 +432,14 @@ private fun DockLinkApp(
                                 onUpdatePort = viewModel::updateWebHubPort,
                                 onRotatePin = viewModel::rotateWebHubPin,
                                 onSetKeepScreenOn = viewModel::setKeepScreenOn,
-                                onClearLogs = viewModel::clearLogs
-                            )
-                        }
-
-                        composable(DockDestination.SHORTCUTS.route) {
-                            ShortcutsScreen(
-                                uiState = uiState,
-                                settings = settings,
-                                shortcuts = shortcuts,
+                                onClearLogs = viewModel::clearLogs,
+                                onOpenWearPreview = { showWearPreview = true },
+                                onInstallSelfToTarget = viewModel::installSelfOnConnectedTarget,
+                                onLaunchSelfOnTarget = viewModel::launchSelfOnConnectedTarget,
                                 onLaunchShortcut = viewModel::launchShortcut,
                                 onProbeHost = viewModel::probeShortcutHost,
                                 onUpdateSunshineEndpoint = viewModel::updateSunshineEndpoint,
+                                onSelectMoonlightFork = viewModel::selectMoonlightFork,
                                 onAddCustomShortcut = viewModel::addCustomShortcut,
                                 onDeleteCustomShortcut = viewModel::deleteCustomShortcut,
                                 onRefreshEnvironment = viewModel::refreshEnvironment
@@ -319,6 +448,36 @@ private fun DockLinkApp(
                     }
                 }
             }
+        }
+
+        if (showWearPreview) {
+            WearRemoteScreen(
+                uiState = uiState,
+                settings = settings,
+                adbState = adbState,
+                streamTelemetry = streamTelemetry,
+                hidState = hidState,
+                isPreviewMode = true,
+                onEnableHid = ::requestEnableBluetoothHid,
+                onMakeDiscoverable = ::requestBluetoothDiscoverable,
+                onConnectHidHost = viewModel::connectBluetoothHost,
+                onDisconnectHid = viewModel::disconnectBluetoothHost,
+                onHidMouseMove = viewModel::sendHidMouseMove,
+                onSetHidMouseButton = viewModel::setHidMouseButton,
+                onHidMouseClick = viewModel::sendHidMouseClick,
+                onHidConsumerKey = viewModel::sendHidConsumerKey,
+                onSelectLocalMode = viewModel::selectRemoteMode,
+                onStartLocalStream = viewModel::startStreamSession,
+                onStopLocalStream = viewModel::stopStreamSession,
+                onSendLocalKey = viewModel::sendRemoteKey,
+                onSendLocalTap = { x, y ->
+                    viewModel.sendRemoteTouch(android.view.MotionEvent.ACTION_DOWN, x, y)
+                    viewModel.sendRemoteTouch(android.view.MotionEvent.ACTION_UP, x, y)
+                },
+                onLaunchLocalShortcut = viewModel::launchShortcutBySlug,
+                onSaveWatchHubEndpoint = viewModel::saveWatchHubEndpoint,
+                onExitPreview = { showWearPreview = false }
+            )
         }
     }
 }

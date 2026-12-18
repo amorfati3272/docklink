@@ -17,15 +17,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonitorHeart
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +55,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.model.AdbConnectionState
 import com.example.data.DockSettings
 import com.example.data.local.SessionLogEntity
 import com.example.ui.DockUiState
@@ -72,6 +77,7 @@ import java.util.Locale
 fun WebHubScreen(
     uiState: DockUiState,
     settings: DockSettings,
+    adbState: AdbConnectionState,
     isRunning: Boolean,
     activePort: Int,
     clientCount: Int,
@@ -82,6 +88,9 @@ fun WebHubScreen(
     onRotatePin: () -> Unit,
     onSetKeepScreenOn: (Boolean) -> Unit,
     onClearLogs: () -> Unit,
+    onOpenWearPreview: () -> Unit,
+    onInstallSelfToTarget: () -> Unit,
+    onLaunchSelfOnTarget: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -338,6 +347,71 @@ fun WebHubScreen(
                         accent = SignalCyan,
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+
+        // 3b. Wear OS Watch Remote Companion Card
+        item {
+            MachinedCard(borderColor = SignalCyan.copy(alpha = 0.4f)) {
+                SectionHeader(
+                    title = "Wear OS Watch Remote",
+                    icon = Icons.Filled.Watch,
+                    trailing = {
+                        TelemetryPill(label = "STANDALONE", dotColor = MeshEmerald)
+                    }
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Pair & connect your Wear OS watch via Wireless ADB on the Dock tab, then install or launch DockLink directly from this phone—even if your watch launcher hides sideloaded icons.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onInstallSelfToTarget,
+                        enabled = adbState == AdbConnectionState.CONNECTED && !uiState.isInstallingSelf,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MeshEmerald,
+                            contentColor = ObsidianBg
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("hub_install_watch_adb_button")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (uiState.isInstallingSelf) "Installing..." else "Install (ADB)",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onLaunchSelfOnTarget,
+                        enabled = adbState == AdbConnectionState.CONNECTED,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("hub_launch_watch_adb_button")
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Launch Watch")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                FilledTonalButton(
+                    onClick = onOpenWearPreview,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_wear_preview_button")
+                ) {
+                    Icon(Icons.Filled.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Preview & Test Wear OS Watch UI")
                 }
             }
         }
