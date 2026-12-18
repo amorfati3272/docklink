@@ -107,7 +107,8 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     fun startSession(
         host: String,
         config: StreamConfig,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        onSessionEnded: (() -> Unit)? = null
     ) {
         stopSession()
         activeConfig = config
@@ -126,6 +127,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         startTelemetryPoller()
 
         streamJob = scope.launch {
+            var endedNaturally = false
             try {
                 // Step 1: Dock Mode or Game Mode -> configure virtual display & optionally launch target app
                 if ((config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE) && adbClient.isConnected()) {
@@ -139,12 +141,16 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
 
                 // Step 2: Attempt direct scrcpy server socket connection (scrcpy v2+ raw protocol)
                 val scrcpyConnected = tryDirectScrcpyConnection(host, config, onLog)
-                if (scrcpyConnected) return@launch
+                if (scrcpyConnected) {
+                    endedNaturally = true
+                    return@launch
+                }
 
                 // Step 4: Fallback to ADB-tunneled raw H.264 stream when ADB is connected (for Dock / Mirror / Game / Camera)
                 if (adbClient.isConnected() && config.mode != RemoteMode.MIC_AUDIO) {
                     onLog("Direct scrcpy port ${config.scrcpyPort} closed; switching to ADB H.264 low-latency stream.")
                     runAdbRawH264Stream(config, onLog)
+                    endedNaturally = true
                 } else if (config.mode == RemoteMode.MIC_AUDIO) {
                     onLog("Audio Mode waiting for scrcpy audio socket on $host:${config.scrcpyPort}. Run the generated scrcpy command on target or enable audio tunnel.")
                     _telemetry.update {
@@ -164,7 +170,10 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                         )
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
+                endedNaturally = true
                 onLog("Stream session ended: ${e.message ?: "disconnected"}")
                 _telemetry.update {
                     it.copy(
@@ -172,6 +181,11 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                         transportLabel = "Stopped",
                         statusDetail = e.message ?: "Stream stopped"
                     )
+                }
+            } finally {
+                if (endedNaturally) {
+                    _telemetry.update { it.copy(isStreaming = false) }
+                    onSessionEnded?.invoke()
                 }
             }
         }

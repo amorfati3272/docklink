@@ -24,6 +24,8 @@ data class DockSettings(
     val sunshinePort: Int = 47990,
     val preferredMoonlightPackage: String = "",
     val dirtyDisplaySession: Boolean = false,
+    val autoRestoreDisplayOnEnd: Boolean = true,
+    val preConnectDisplaySnapshotRaw: String = "",
     val watchHubHost: String = "",
     val watchHubPort: Int = 8765,
     val watchHubPin: String = ""
@@ -43,6 +45,8 @@ class DockPreferences(private val context: Context) {
             sunshinePort = prefs[KEY_SUNSHINE_PORT] ?: 47990,
             preferredMoonlightPackage = prefs[KEY_MOONLIGHT_PACKAGE] ?: "",
             dirtyDisplaySession = prefs[KEY_DIRTY_DISPLAY] ?: false,
+            autoRestoreDisplayOnEnd = prefs[KEY_AUTO_RESTORE_DISPLAY] ?: true,
+            preConnectDisplaySnapshotRaw = prefs[KEY_PRE_CONNECT_DISPLAY_SNAPSHOT] ?: "",
             watchHubHost = prefs[KEY_WATCH_HUB_HOST] ?: "",
             watchHubPort = prefs[KEY_WATCH_HUB_PORT] ?: 8765,
             watchHubPin = prefs[KEY_WATCH_HUB_PIN] ?: ""
@@ -90,6 +94,14 @@ class DockPreferences(private val context: Context) {
         context.dockDataStore.edit { it[KEY_DIRTY_DISPLAY] = dirty }
     }
 
+    suspend fun setAutoRestoreDisplayOnEnd(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_AUTO_RESTORE_DISPLAY] = enabled }
+    }
+
+    suspend fun setPreConnectDisplaySnapshot(raw: String) {
+        context.dockDataStore.edit { it[KEY_PRE_CONNECT_DISPLAY_SNAPSHOT] = raw }
+    }
+
     suspend fun setWatchHubEndpoint(host: String, port: Int, pin: String) {
         context.dockDataStore.edit {
             it[KEY_WATCH_HUB_HOST] = host.trim()
@@ -112,6 +124,8 @@ class DockPreferences(private val context: Context) {
         private val KEY_SUNSHINE_PORT = intPreferencesKey("sunshine_port")
         private val KEY_MOONLIGHT_PACKAGE = stringPreferencesKey("preferred_moonlight_pkg")
         private val KEY_DIRTY_DISPLAY = booleanPreferencesKey("dirty_display_session")
+        private val KEY_AUTO_RESTORE_DISPLAY = booleanPreferencesKey("auto_restore_display_on_end")
+        private val KEY_PRE_CONNECT_DISPLAY_SNAPSHOT = stringPreferencesKey("pre_connect_display_snapshot")
         private val KEY_WATCH_HUB_HOST = stringPreferencesKey("watch_hub_host")
         private val KEY_WATCH_HUB_PORT = intPreferencesKey("watch_hub_port")
         private val KEY_WATCH_HUB_PIN = stringPreferencesKey("watch_hub_pin")

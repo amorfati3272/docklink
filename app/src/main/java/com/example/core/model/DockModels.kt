@@ -239,6 +239,64 @@ data class DeviceTelemetry(
     val displayCount: Int = 1
 )
 
+/**
+ * Snapshot of a target device's screen & display settings captured right after ADB connects
+ * (before DockLink applies any virtual display or screen overrides), used to restore the exact
+ * pre-connection state manually or automatically when a stream/connection ends.
+ */
+data class TargetDisplaySnapshot(
+    val endpoint: String = "",
+    val capturedAtMs: Long = 0L,
+    val physicalSize: String? = null,
+    val overrideSize: String? = null,
+    val physicalDensity: Int? = null,
+    val overrideDensity: Int? = null,
+    val overlayDisplayDevices: String? = null,
+    val accelerometerRotation: Int? = null,
+    val userRotation: Int? = null
+) {
+    fun summaryLabel(): String {
+        val size = overrideSize ?: physicalSize ?: "Default size"
+        val dpi = overrideDensity ?: physicalDensity
+        val dpiPart = if (dpi != null) " • ${dpi} DPI" else ""
+        val overlayPart = if (!overlayDisplayDevices.isNullOrBlank()) " • overlay" else ""
+        return "$size$dpiPart$overlayPart"
+    }
+
+    fun serialize(): String = listOf(
+        endpoint.replace("|", ""),
+        capturedAtMs.toString(),
+        physicalSize.orEmpty(),
+        overrideSize.orEmpty(),
+        physicalDensity?.toString().orEmpty(),
+        overrideDensity?.toString().orEmpty(),
+        overlayDisplayDevices.orEmpty().replace("|", ""),
+        accelerometerRotation?.toString().orEmpty(),
+        userRotation?.toString().orEmpty()
+    ).joinToString("|")
+
+    companion object {
+        fun deserialize(raw: String): TargetDisplaySnapshot? {
+            if (raw.isBlank()) return null
+            val parts = raw.split("|")
+            if (parts.size < 9) return null
+            val ep = parts[0].trim()
+            if (ep.isBlank()) return null
+            return TargetDisplaySnapshot(
+                endpoint = ep,
+                capturedAtMs = parts[1].toLongOrNull() ?: 0L,
+                physicalSize = parts[2].ifBlank { null },
+                overrideSize = parts[3].ifBlank { null },
+                physicalDensity = parts[4].toIntOrNull(),
+                overrideDensity = parts[5].toIntOrNull(),
+                overlayDisplayDevices = parts[6].ifBlank { null },
+                accelerometerRotation = parts[7].toIntOrNull(),
+                userRotation = parts[8].toIntOrNull()
+            )
+        }
+    }
+}
+
 data class StreamTelemetry(
     val isStreaming: Boolean = false,
     val transportLabel: String = "Idle",

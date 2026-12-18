@@ -21,6 +21,7 @@ import com.example.core.model.RemoteMode
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
 import com.example.core.model.TargetAppEntry
+import com.example.core.model.TargetDisplaySnapshot
 import com.example.core.model.VideoCodecType
 import com.example.core.scrcpy.LowLatencyVideoDecoder
 import com.example.core.webhub.DockHubForegroundService
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class DockUiState(
     val streamConfig: StreamConfig = StreamConfig(),
@@ -64,6 +66,8 @@ data class DockUiState(
     val probeLatenciesMs: Map<Long, Long?> = emptyMap(),
     val probingShortcutIds: Set<Long> = emptySet(),
     val isInstallingSelf: Boolean = false,
+    val preConnectDisplaySnapshot: TargetDisplaySnapshot? = null,
+    val isResettingDisplay: Boolean = false,
     val statusBanner: String? = null
 )
 
@@ -82,6 +86,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(DockUiState())
     val uiState: StateFlow<DockUiState> = _uiState.asStateFlow()
+
+    @Volatile
+    private var displayModifiedInCurrentSession: Boolean = false
 
     val savedDevices: StateFlow<List<TargetDeviceEntity>> = repository.devices
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -160,14 +167,55 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 logEvent("HUB", "Remote keyevent $keyCode")
             }
 
+            override fun onRemoteMedia(consumerCode: Int, adbKeyCode: Int) {
+                if (bluetoothHidController.isConnected() && consumerCode != 0) {
+                    bluetoothHidController.sendConsumerKey(consumerCode)
+                    logEvent("HUB", "HID media key sent (0x${consumerCode.toString(16)})")
+                } else {
+                    scrcpyClient.sendKeyEvent(adbKeyCode)
+                    logEvent("HUB", "ADB media keyevent $adbKeyCode")
+                }
+            }
+
             override fun onRemoteText(text: String) {
-                scrcpyClient.sendText(text)
-                logEvent("HUB", "Remote keyboard text sent (${text.length} chars)")
+                if (bluetoothHidController.isConnected()) {
+                    bluetoothHidController.sendText(text)
+                    logEvent("HUB", "HID keyboard text sent (${text.length} chars)")
+                } else {
+                    scrcpyClient.sendText(text)
+                    logEvent("HUB", "ADB keyboard text sent (${text.length} chars)")
+                }
             }
 
             override fun onSelectMode(mode: RemoteMode) {
                 selectRemoteMode(mode)
                 logEvent("HUB", "Mode switched to ${mode.title} via Web Hub")
+            }
+
+            override fun onToggleStream() {
+                if (scrcpyClient.telemetry.value.isStreaming) {
+                    stopStreamSession()
+                } else {
+                    startStreamSession()
+                }
+            }
+
+            override fun onResetDisplay() {
+                resetTargetDisplay()
+            }
+
+            override suspend fun onRunAdbShell(command: String): String {
+                if (!adbClient.isConnected()) return "ADB not connected. Connect a target on the Dock tab first."
+                val res = adbClient.shell(command, 8_000L)
+                return res.fold(
+                    onSuccess = { out ->
+                        logEvent("HUB", "Remote shell: $command")
+                        out.ifBlank { "(ok)" }
+                    },
+                    onFailure = { err ->
+                        "Error: ${err.message ?: "command failed"}"
+                    }
+                )
             }
 
             override fun onLaunchShortcut(shortcutId: String) {
@@ -200,12 +248,14 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             val codecs = LowLatencyVideoDecoder.queryHardwareDecoders()
             val installed = ecosystemLauncher.queryInstalledStatus(savedSettings.preferredMoonlightPackage)
             val net = networkInspector.readSnapshot()
+            val savedSnap = TargetDisplaySnapshot.deserialize(savedSettings.preConnectDisplaySnapshotRaw)
             _uiState.update {
                 it.copy(
                     adbKeyFingerprint = fingerprint,
                     hardwareDecoders = codecs,
                     installedStatus = installed,
-                    networkSnapshot = net
+                    networkSnapshot = net,
+                    preConnectDisplaySnapshot = savedSnap
                 )
             }
         }
@@ -403,11 +453,29 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             appendShellOutput("$ adb connect ${device.host}:${device.adbPort}")
             val result = adbClient.connect(device.host, device.adbPort)
             result.onSuccess { banner ->
+                val endpoint = "${device.host}:${device.adbPort}"
                 repository.markDeviceConnected(device.id)
-                logEvent("ADB", "Connected to ${device.host}:${device.adbPort}")
-                appendShellOutput("connected to ${device.host}:${device.adbPort} ($banner)")
+                logEvent("ADB", "Connected to $endpoint")
+                appendShellOutput("connected to $endpoint ($banner)")
                 val telemetry = adbClient.fetchDeviceTelemetry()
                 _uiState.update { it.copy(deviceTelemetry = telemetry) }
+
+                // Capture pre-connection display settings unless a dirty session snapshot for this
+                // exact target is still awaiting restore (prevents overwriting original settings).
+                val currentSettings = preferences.settingsFlow.first()
+                val existingSnap = TargetDisplaySnapshot.deserialize(currentSettings.preConnectDisplaySnapshotRaw)
+                if (currentSettings.dirtyDisplaySession && existingSnap?.endpoint == endpoint) {
+                    _uiState.update { it.copy(preConnectDisplaySnapshot = existingSnap) }
+                    appendShellOutput("Kept saved pre-connect display snapshot (${existingSnap.summaryLabel()})")
+                } else {
+                    adbClient.captureDisplaySnapshot(endpoint).onSuccess { snap ->
+                        _uiState.update { it.copy(preConnectDisplaySnapshot = snap) }
+                        preferences.setPreConnectDisplaySnapshot(snap.serialize())
+                        logEvent("ADB", "Saved pre-connect screen settings (${snap.summaryLabel()})")
+                        appendShellOutput("Saved pre-connect display: ${snap.summaryLabel()}")
+                    }
+                }
+
                 if (_uiState.value.streamConfig.mode == RemoteMode.GAME_MODE) {
                     loadTargetApps()
                 }
@@ -421,10 +489,33 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnectAdb() {
         scrcpyClient.stopSession()
-        adbClient.disconnect()
-        _uiState.update { it.copy(deviceTelemetry = DeviceTelemetry(), targetApps = emptyList()) }
-        logEvent("ADB", "Disconnected active ADB session")
-        appendShellOutput("disconnected.")
+        viewModelScope.launch(Dispatchers.IO) {
+            val shouldRestore = settings.value.autoRestoreDisplayOnEnd &&
+                adbClient.isConnected() &&
+                (displayModifiedInCurrentSession || settings.value.dirtyDisplaySession || _uiState.value.preConnectDisplaySnapshot != null)
+
+            if (shouldRestore) {
+                appendShellOutput("Restoring target screen settings before disconnect...")
+                withTimeoutOrNull(4_500L) {
+                    restoreDisplayToPreConnectInternal(
+                        reason = "ADB disconnect",
+                        refreshTelemetryAfter = false,
+                        showUserBanner = true
+                    )
+                }
+            }
+
+            adbClient.disconnect()
+            displayModifiedInCurrentSession = false
+            _uiState.update {
+                it.copy(
+                    deviceTelemetry = DeviceTelemetry(),
+                    targetApps = emptyList()
+                )
+            }
+            logEvent("ADB", "Disconnected active ADB session")
+            appendShellOutput("disconnected.")
+        }
     }
 
     fun loadTargetApps() {
@@ -487,6 +578,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isInstallingSelf = true) }
+            val targetAbi = adbClient.getTargetAbi()
+            if (targetAbi.isNotBlank()) {
+                appendShellOutput("Target CPU ABI: $targetAbi")
+            }
+
             val appInfo = app.applicationInfo
             val baseApk = java.io.File(appInfo.publicSourceDir ?: appInfo.sourceDir)
             val splitApks = (appInfo.splitPublicSourceDirs ?: appInfo.splitSourceDirs)
@@ -495,7 +591,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             val allApks = listOf(baseApk) + splitApks
 
             appendShellOutput("$ adb install-multiple DockLink (${allApks.size} file(s))")
-            logEvent("ADB", "Installing DockLink (${allApks.size} APK file(s)) to target...")
+            logEvent("ADB", "Installing DockLink (${allApks.size} APK file(s)) to target ($targetAbi)...")
 
             var result = adbClient.installApks(allApks) { progress ->
                 appendShellOutput(progress)
@@ -508,7 +604,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     errMsg.contains("SPLIT", ignoreCase = true) ||
                     errMsg.contains("INVALID", ignoreCase = true)
                 ) {
-                    appendShellOutput("Retrying with base APK only for target compatibility...")
+                    appendShellOutput("Split mismatch on $targetAbi; retrying base APK...")
                     result = adbClient.installApks(listOf(baseApk)) { progress ->
                         appendShellOutput(progress)
                     }
@@ -519,14 +615,80 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 appendShellOutput("Installed DockLink: $out")
                 logEvent("ADB", "DockLink installed on target successfully")
                 showBanner("DockLink installed! Launching on target...")
+                kotlinx.coroutines.delay(1_000L)
                 launchSelfInternal()
             }.onFailure { err ->
-                val msg = err.message ?: "APK install failed"
-                appendShellOutput("error: $msg")
-                logEvent("ADB", "Self-install failed: $msg")
-                showBanner(msg)
+                val raw = err.message ?: "APK install failed"
+                val hint = if (raw.contains("ABI", ignoreCase = true) || raw.contains("MISSING_SPLIT", ignoreCase = true)) {
+                    "$raw — Tip: Play Store phone splits may not match watch CPU ($targetAbi). Use 'Push .APK (ADB)' with a standalone APK or open Web Hub /watch."
+                } else {
+                    raw
+                }
+                appendShellOutput("error: $hint")
+                logEvent("ADB", "Self-install failed: $raw")
+                showBanner(hint)
             }
             _uiState.update { it.copy(isInstallingSelf = false) }
+        }
+    }
+
+    /**
+     * Streams any user-selected standalone `.apk` (such as a lightweight Wear OS APK)
+     * from Android's zero-permission system file picker straight onto the connected ADB Watch/TV.
+     */
+    fun installCustomApkUriOnTarget(uri: android.net.Uri) {
+        if (!adbClient.isConnected()) {
+            showBanner("Pair & connect your Watch or TV via Wireless ADB first")
+            return
+        }
+        if (_uiState.value.isInstallingSelf) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isInstallingSelf = true) }
+            val tempApk = java.io.File(app.cacheDir, "adb_push_${System.currentTimeMillis()}.apk")
+            try {
+                appendShellOutput("Staging selected APK for Wireless ADB push...")
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    tempApk.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("Could not read selected APK file")
+
+                val parsedPkg = runCatching {
+                    @Suppress("DEPRECATION")
+                    app.packageManager.getPackageArchiveInfo(tempApk.absolutePath, 0)?.packageName
+                }.getOrNull()
+
+                val sizeKb = (tempApk.length() / 1024L).coerceAtLeast(1L)
+                appendShellOutput("$ adb install selected.apk ($sizeKb KB${parsedPkg?.let { ", $it" }.orEmpty()})")
+                logEvent("ADB", "Pushing custom APK ($sizeKb KB) to target...")
+
+                val result = adbClient.installApks(listOf(tempApk)) { progress ->
+                    appendShellOutput(progress)
+                }
+
+                result.onSuccess { out ->
+                    appendShellOutput("Installed APK: $out")
+                    logEvent("ADB", "Custom APK installed on target: ${parsedPkg ?: "unknown"}")
+                    showBanner("APK installed on target!")
+                    if (!parsedPkg.isNullOrBlank()) {
+                        kotlinx.coroutines.delay(1_000L)
+                        adbClient.verifyAndLaunchPackage(parsedPkg)
+                            .onSuccess { appendShellOutput("Launched $parsedPkg on target") }
+                            .onFailure { appendShellOutput("Installed $parsedPkg (open from watch launcher)") }
+                    }
+                }.onFailure { err ->
+                    val msg = err.message ?: "APK push failed"
+                    appendShellOutput("error: $msg")
+                    logEvent("ADB", "Custom APK install failed: $msg")
+                    showBanner(msg)
+                }
+            } catch (e: Exception) {
+                val msg = e.message ?: "Failed to stage selected APK"
+                appendShellOutput("error: $msg")
+                showBanner(msg)
+            } finally {
+                runCatching { tempApk.delete() }
+                _uiState.update { it.copy(isInstallingSelf = false) }
+            }
         }
     }
 
@@ -545,31 +707,76 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun launchSelfInternal() {
         val pkg = app.packageName
-        val cmd = "am start -n $pkg/com.example.MainActivity"
-        appendShellOutput("$ adb shell $cmd")
-        adbClient.launchActivity(pkg, "com.example.MainActivity")
+        appendShellOutput("$ adb shell am start -n $pkg/com.example.MainActivity")
+        adbClient.verifyAndLaunchPackage(pkg, "com.example.MainActivity")
             .onSuccess { out ->
                 appendShellOutput(out.ifBlank { "Launched DockLink on target" })
                 showBanner("Launched DockLink on target")
             }
             .onFailure { err ->
                 appendShellOutput("error: ${err.message ?: "launch failed"}")
+                showBanner(err.message ?: "DockLink not found on target yet")
             }
     }
 
     /**
-     * Dock 0.2.0 Reset Mode / Recovery action: clears virtual displays, restores wm size/density, wakes screen.
+     * Restores the connected target's screen settings (size, density, overlay display, rotation)
+     * back to the snapshot captured before the connection, or stock defaults if no snapshot exists.
      */
     fun resetTargetDisplay() {
+        if (!adbClient.isConnected()) {
+            showBanner("Connect Wireless ADB first to reset target display")
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            val res = adbClient.resetTargetDisplay()
+            restoreDisplayToPreConnectInternal(
+                reason = "Manual reset",
+                refreshTelemetryAfter = true,
+                showUserBanner = true
+            )
+        }
+    }
+
+    private suspend fun restoreDisplayToPreConnectInternal(
+        reason: String,
+        refreshTelemetryAfter: Boolean,
+        showUserBanner: Boolean
+    ) {
+        if (!adbClient.isConnected()) return
+        val endpoint = adbClient.connectedEndpoint.value
+        val activeSnapshot = _uiState.value.preConnectDisplaySnapshot
+            ?.takeIf { endpoint == null || it.endpoint == endpoint }
+
+        _uiState.update { it.copy(isResettingDisplay = true) }
+        try {
+            val res = adbClient.restoreDisplaySnapshot(activeSnapshot)
             res.onSuccess {
+                displayModifiedInCurrentSession = false
                 preferences.setDirtyDisplaySession(false)
-                logEvent("ADB", "Reset Mode complete: target display & density restored")
-                showBanner("Target display restored (Reset Mode)")
-            }.onFailure {
-                showBanner("Connect ADB first to run Reset Mode")
+                val summary = activeSnapshot?.summaryLabel()
+                val msg = if (summary != null) {
+                    "Screen restored to pre-connect ($summary)"
+                } else {
+                    "Target screen reset to defaults"
+                }
+                logEvent("ADB", "$reason: $msg")
+                appendShellOutput("$reason -> $msg")
+                if (showUserBanner) {
+                    showBanner(msg)
+                }
+                if (refreshTelemetryAfter && adbClient.isConnected()) {
+                    val telemetry = adbClient.fetchDeviceTelemetry()
+                    _uiState.update { it.copy(deviceTelemetry = telemetry) }
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Unable to reset target display"
+                appendShellOutput("reset error: $msg")
+                if (showUserBanner) {
+                    showBanner("Reset failed: $msg")
+                }
             }
+        } finally {
+            _uiState.update { it.copy(isResettingDisplay = false) }
         }
     }
 
@@ -588,17 +795,49 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         val cfg = _uiState.value.streamConfig.copy(
             lowLatencyDecoder = settings.value.lowLatencyDecoder
         )
-        if (cfg.mode == RemoteMode.VIRTUAL_DISPLAY || cfg.mode == RemoteMode.GAME_MODE) {
+        val modifiesDisplay = cfg.mode == RemoteMode.VIRTUAL_DISPLAY ||
+            cfg.mode == RemoteMode.GAME_MODE ||
+            (cfg.mode == RemoteMode.MIRROR && cfg.turnScreenOff)
+        if (modifiesDisplay) {
+            displayModifiedInCurrentSession = true
             viewModelScope.launch(Dispatchers.IO) { preferences.setDirtyDisplaySession(true) }
         }
-        scrcpyClient.startSession(targetHost, cfg) { msg ->
-            logEvent("SCRCPY", msg)
-        }
+        scrcpyClient.startSession(
+            host = targetHost,
+            config = cfg,
+            onLog = { msg -> logEvent("SCRCPY", msg) },
+            onSessionEnded = {
+                if (settings.value.autoRestoreDisplayOnEnd &&
+                    displayModifiedInCurrentSession &&
+                    adbClient.isConnected()
+                ) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        restoreDisplayToPreConnectInternal(
+                            reason = "Stream ended",
+                            refreshTelemetryAfter = true,
+                            showUserBanner = true
+                        )
+                    }
+                }
+            }
+        )
     }
 
     fun stopStreamSession() {
+        val shouldAutoRestore = settings.value.autoRestoreDisplayOnEnd &&
+            (displayModifiedInCurrentSession || settings.value.dirtyDisplaySession) &&
+            adbClient.isConnected()
         scrcpyClient.stopSession()
         logEvent("SCRCPY", "Stream stopped")
+        if (shouldAutoRestore) {
+            viewModelScope.launch(Dispatchers.IO) {
+                restoreDisplayToPreConnectInternal(
+                    reason = "Stream stopped",
+                    refreshTelemetryAfter = true,
+                    showUserBanner = true
+                )
+            }
+        }
     }
 
     fun sendRemoteTouch(action: Int, normX: Float, normY: Float) {
@@ -728,6 +967,17 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun setKeepScreenOn(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setKeepScreenOn(enabled)
+        }
+    }
+
+    fun setAutoRestoreDisplayOnEnd(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setAutoRestoreDisplayOnEnd(enabled)
+            logEvent(
+                "ADB",
+                if (enabled) "Auto-restore pre-connect screen on end enabled"
+                else "Auto-restore pre-connect screen on end disabled"
+            )
         }
     }
 

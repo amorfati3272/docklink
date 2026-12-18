@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.DeveloperMode
-import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Mic
@@ -47,12 +46,14 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -103,9 +104,10 @@ fun DockScreen(
     isMdnsScanning: Boolean,
     discoveredServices: List<DiscoveredAdbService>,
     dirtyDisplaySession: Boolean,
+    autoRestoreDisplayOnEnd: Boolean,
     isTv: Boolean = false,
     onSelectMode: (RemoteMode) -> Unit,
-    onOpenShareInput: () -> Unit,
+    onSetAutoRestoreDisplayOnEnd: (Boolean) -> Unit,
     onOpenStream: () -> Unit,
     onToggleMdnsScan: () -> Unit,
     onPairDevice: (String, Int, String) -> Unit,
@@ -186,13 +188,18 @@ fun DockScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            val snapSummary = uiState.preConnectDisplaySnapshot?.summaryLabel()
                             Text(
                                 text = "RECOVERY JOURNAL ACTIVE",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TelemetryAmber
                             )
                             Text(
-                                text = "A virtual display session modified target settings. Run Reset Mode to restore defaults.",
+                                text = if (snapSummary != null) {
+                                    "Display was modified. Tap Reset to restore pre-connect settings ($snapSummary)."
+                                } else {
+                                    "A virtual display session modified target settings. Tap Reset to restore defaults."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
@@ -215,14 +222,15 @@ fun DockScreen(
             }
         }
 
-        // 2. Remote Modes (Dock / Mirror / Game / Share Input / Audio / Camera)
+        // 2. Remote Modes (Dock / Mirror / Game / Reset Display / Audio / Camera)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(
                     title = stringResource(R.string.section_remote_modes),
                     icon = Icons.Filled.DesktopWindows
                 )
-                val isUhidSharing = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share")
+                val activeSnapshot = uiState.preConnectDisplaySnapshot
+                    ?.takeIf { connectedEndpoint == null || it.endpoint == connectedEndpoint }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -263,13 +271,22 @@ fun DockScreen(
                         modifier = Modifier.weight(1f)
                     )
                     ModeTile(
-                        tileId = "share_input",
-                        title = "Share Input",
-                        description = "Forward USB/BT controllers, mouse & keyboard to target",
-                        icon = Icons.Filled.Gamepad,
-                        accent = Color(0xFF38BDF8),
-                        selected = isUhidSharing,
-                        onClick = onOpenShareInput,
+                        tileId = "reset_display",
+                        title = if (uiState.isResettingDisplay) "Resetting..." else "Reset Display",
+                        description = if (activeSnapshot != null) {
+                            "Restore pre-connect (${activeSnapshot.summaryLabel()})"
+                        } else {
+                            "Restore size, DPI, rotation & clear virtual display"
+                        },
+                        icon = Icons.Filled.RestartAlt,
+                        accent = TelemetryAmber,
+                        selected = dirtyDisplaySession || uiState.isResettingDisplay,
+                        badgeLabel = when {
+                            uiState.isResettingDisplay -> "RESETTING"
+                            dirtyDisplaySession -> "RESTORE"
+                            else -> null
+                        },
+                        onClick = onResetTargetDisplay,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -457,32 +474,70 @@ fun DockScreen(
                             shape = MaterialTheme.shapes.medium,
                             border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.4f))
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = uiState.deviceTelemetry.model,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${connectedEndpoint ?: ""} • ${uiState.deviceTelemetry.androidVersion} • ${uiState.deviceTelemetry.resolution}",
-                                        style = MonoTextStyle,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = onDisconnectAdb,
-                                    modifier = Modifier.testTag("disconnect_adb_button")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.action_disconnect))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = uiState.deviceTelemetry.model,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${connectedEndpoint ?: ""} • ${uiState.deviceTelemetry.androidVersion} • ${uiState.deviceTelemetry.resolution}",
+                                            style = MonoTextStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onDisconnectAdb,
+                                        modifier = Modifier.testTag("disconnect_adb_button")
+                                    ) {
+                                        Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(R.string.action_disconnect))
+                                    }
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                val savedSnap = uiState.preConnectDisplaySnapshot
+                                    ?.takeIf { connectedEndpoint == null || it.endpoint == connectedEndpoint }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Reset screen on disconnect",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (savedSnap != null) {
+                                                "Saved pre-connect: ${savedSnap.summaryLabel()}"
+                                            } else {
+                                                "Restores size, DPI & virtual display when session ends"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Switch(
+                                        checked = autoRestoreDisplayOnEnd,
+                                        onCheckedChange = onSetAutoRestoreDisplayOnEnd,
+                                        modifier = Modifier.testTag("dock_auto_restore_display_switch")
+                                    )
                                 }
                             }
                         }
@@ -872,6 +927,7 @@ private fun ModeTile(
     icon: ImageVector,
     accent: Color,
     selected: Boolean,
+    badgeLabel: String? = if (selected) "ACTIVE" else null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -918,9 +974,9 @@ private fun ModeTile(
                             .size(20.dp)
                     )
                 }
-                if (selected) {
+                if (!badgeLabel.isNullOrBlank()) {
                     Text(
-                        text = "ACTIVE",
+                        text = badgeLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = accent
                     )

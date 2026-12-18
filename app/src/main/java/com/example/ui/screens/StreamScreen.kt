@@ -103,6 +103,7 @@ fun StreamScreen(
     streamTelemetry: StreamTelemetry,
     connectedEndpoint: String?,
     lowLatencyDecoder: Boolean,
+    autoRestoreDisplayOnEnd: Boolean,
     onAttachSurface: (Surface?) -> Unit,
     onStartStream: () -> Unit,
     onStopStream: () -> Unit,
@@ -111,6 +112,7 @@ fun StreamScreen(
     onLoadTargetApps: () -> Unit,
     onLaunchGameApp: (TargetAppEntry) -> Unit,
     onSetLowLatency: (Boolean) -> Unit,
+    onSetAutoRestoreDisplayOnEnd: (Boolean) -> Unit,
     onSendTouch: (Int, Float, Float) -> Unit,
     onSendKey: (Int) -> Unit,
     onSendText: (String) -> Unit,
@@ -200,10 +202,15 @@ fun StreamScreen(
                         StreamTuningCard(
                             config = uiState.streamConfig,
                             lowLatencyDecoder = lowLatencyDecoder,
+                            autoRestoreDisplayOnEnd = autoRestoreDisplayOnEnd,
+                            preConnectSummary = uiState.preConnectDisplaySnapshot
+                                ?.takeIf { connectedEndpoint == null || it.endpoint == connectedEndpoint }
+                                ?.summaryLabel(),
                             serial = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" } ?: "192.168.1.42:5555",
                             onSelectMode = onSelectMode,
                             onUpdateConfig = onUpdateConfig,
-                            onSetLowLatency = onSetLowLatency
+                            onSetLowLatency = onSetLowLatency,
+                            onSetAutoRestoreDisplayOnEnd = onSetAutoRestoreDisplayOnEnd
                         )
                     }
                     if (uiState.streamConfig.mode == RemoteMode.GAME_MODE) {
@@ -258,10 +265,15 @@ fun StreamScreen(
                     StreamTuningCard(
                         config = uiState.streamConfig,
                         lowLatencyDecoder = lowLatencyDecoder,
+                        autoRestoreDisplayOnEnd = autoRestoreDisplayOnEnd,
+                        preConnectSummary = uiState.preConnectDisplaySnapshot
+                            ?.takeIf { connectedEndpoint == null || it.endpoint == connectedEndpoint }
+                            ?.summaryLabel(),
                         serial = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" } ?: "192.168.1.42:5555",
                         onSelectMode = onSelectMode,
                         onUpdateConfig = onUpdateConfig,
-                        onSetLowLatency = onSetLowLatency
+                        onSetLowLatency = onSetLowLatency,
+                        onSetAutoRestoreDisplayOnEnd = onSetAutoRestoreDisplayOnEnd
                     )
                 }
                 if (uiState.streamConfig.mode == RemoteMode.GAME_MODE) {
@@ -568,10 +580,13 @@ private fun RemoteControlBar(
 private fun StreamTuningCard(
     config: StreamConfig,
     lowLatencyDecoder: Boolean,
+    autoRestoreDisplayOnEnd: Boolean,
+    preConnectSummary: String?,
     serial: String,
     onSelectMode: (RemoteMode) -> Unit,
     onUpdateConfig: ((StreamConfig) -> StreamConfig) -> Unit,
-    onSetLowLatency: (Boolean) -> Unit
+    onSetLowLatency: (Boolean) -> Unit,
+    onSetAutoRestoreDisplayOnEnd: (Boolean) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     val cmd = remember(config, serial) { config.buildScrcpyCommand(serial) }
@@ -810,6 +825,31 @@ private fun StreamTuningCard(
                 checked = lowLatencyDecoder,
                 onCheckedChange = onSetLowLatency,
                 modifier = Modifier.testTag("low_latency_switch")
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Reset Screen on Disconnect", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = if (preConnectSummary != null) {
+                        "Auto-restores pre-connect ($preConnectSummary) when stream or ADB ends"
+                    } else {
+                        "Auto-restores pre-connect size, DPI & display when stream or ADB ends"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = autoRestoreDisplayOnEnd,
+                onCheckedChange = onSetAutoRestoreDisplayOnEnd,
+                modifier = Modifier.testTag("stream_auto_restore_display_switch")
             )
         }
 

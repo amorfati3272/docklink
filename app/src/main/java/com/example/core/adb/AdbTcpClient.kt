@@ -3,6 +3,7 @@ package com.example.core.adb
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceTelemetry
 import com.example.core.model.TargetAppEntry
+import com.example.core.model.TargetDisplaySnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -296,15 +297,82 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
     }
 
     /**
-     * Dock 0.2.0 Reset Mode: restores overlay displays, size/density overrides, and wakes screen.
+     * Captures the target device's current screen & display settings (size, density,
+     * overlay_display_devices, rotation) right when ADB connects so they can be restored
+     * when the connection or stream ends.
      */
-    suspend fun resetTargetDisplay(): Result<String> {
-        val r1 = shell("settings put global overlay_display_devices none", 4_000L)
-        shell("wm size reset", 3_000L)
-        shell("wm density reset", 3_000L)
-        shell("input keyevent 224", 3_000L) // KEYCODE_WAKEUP
+    suspend fun captureDisplaySnapshot(endpoint: String): Result<TargetDisplaySnapshot> {
+        if (!isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
+        val wmSize = shell("wm size", 3_000L).getOrDefault("")
+        val wmDensity = shell("wm density", 3_000L).getOrDefault("")
+        val overlayRaw = shell("settings get global overlay_display_devices", 3_000L).getOrDefault("").trim()
+        val accelRotRaw = shell("settings get system accelerometer_rotation", 3_000L).getOrDefault("").trim()
+        val userRotRaw = shell("settings get system user_rotation", 3_000L).getOrDefault("").trim()
+
+        val physicalSize = Regex("Physical size:\\s*(\\d+x\\d+)").find(wmSize)?.groupValues?.getOrNull(1)
+        val overrideSize = Regex("Override size:\\s*(\\d+x\\d+)").find(wmSize)?.groupValues?.getOrNull(1)
+        val physicalDensity = Regex("Physical density:\\s*(\\d+)").find(wmDensity)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val overrideDensity = Regex("Override density:\\s*(\\d+)").find(wmDensity)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val overlayValue = overlayRaw
+            .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
+            ?.takeIf { SAFE_OVERLAY_REGEX.matches(it) }
+
+        return Result.success(
+            TargetDisplaySnapshot(
+                endpoint = endpoint,
+                capturedAtMs = System.currentTimeMillis(),
+                physicalSize = physicalSize,
+                overrideSize = overrideSize,
+                physicalDensity = physicalDensity,
+                overrideDensity = overrideDensity,
+                overlayDisplayDevices = overlayValue,
+                accelerometerRotation = accelRotRaw.toIntOrNull()?.takeIf { it in 0..1 },
+                userRotation = userRotRaw.toIntOrNull()?.takeIf { it in 0..3 }
+            )
+        )
+    }
+
+    /**
+     * Restores the target device's display settings back to a captured pre-connection snapshot.
+     * If no snapshot is available, restores stock defaults (`overlay_display_devices none`,
+     * `wm size reset`, `wm density reset`) and wakes the screen.
+     */
+    suspend fun restoreDisplaySnapshot(snapshot: TargetDisplaySnapshot?): Result<String> {
+        if (!isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
+
+        val overlayCmd = snapshot?.overlayDisplayDevices
+            ?.takeIf { SAFE_OVERLAY_REGEX.matches(it) }
+            ?.let { "settings put global overlay_display_devices $it" }
+            ?: "settings put global overlay_display_devices none"
+        val r1 = shell(overlayCmd, 3_500L)
+
+        val sizeCmd = snapshot?.overrideSize
+            ?.takeIf { SAFE_SIZE_REGEX.matches(it) }
+            ?.let { "wm size $it" }
+            ?: "wm size reset"
+        shell(sizeCmd, 3_000L)
+
+        val densityCmd = snapshot?.overrideDensity
+            ?.takeIf { it in 100..800 }
+            ?.let { "wm density $it" }
+            ?: "wm density reset"
+        shell(densityCmd, 3_000L)
+
+        snapshot?.accelerometerRotation?.takeIf { it in 0..1 }?.let { rot ->
+            shell("settings put system accelerometer_rotation $rot", 2_500L)
+        }
+        snapshot?.userRotation?.takeIf { it in 0..3 }?.let { uRot ->
+            shell("settings put system user_rotation $uRot", 2_500L)
+        }
+
+        shell("input keyevent 224", 2_500L) // KEYCODE_WAKEUP
         return r1
     }
+
+    /**
+     * Dock Reset Mode: restores overlay displays, size/density overrides, and wakes screen.
+     */
+    suspend fun resetTargetDisplay(): Result<String> = restoreDisplaySnapshot(null)
 
     /**
      * Dock 0.2.0 Game Mode App Picker: queries installed 3rd-party packages on the connected ADB target
@@ -337,6 +405,35 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         return shell("am start -n $packageName/$activityClass", 6_000L)
     }
 
+    suspend fun getTargetAbi(): String {
+        return shell("getprop ro.product.cpu.abi", 3_000L).getOrNull()?.trim().orEmpty()
+    }
+
+    /**
+     * Verifies a package exists on the target via `pm path`, then launches via `am start`
+     * with automatic fallback to `monkey -c LAUNCHER` (important on Wear OS watches).
+     */
+    suspend fun verifyAndLaunchPackage(
+        packageName: String,
+        preferredActivity: String? = null
+    ): Result<String> {
+        if (!packageName.matches(PACKAGE_REGEX)) {
+            return Result.failure(IllegalArgumentException("Invalid package name"))
+        }
+        val pathOut = shell("pm path $packageName", 5_000L).getOrNull().orEmpty()
+        if (!pathOut.contains("package:", ignoreCase = true)) {
+            return Result.failure(IllegalStateException("Package $packageName not found on target"))
+        }
+        if (!preferredActivity.isNullOrBlank() && preferredActivity.matches(PACKAGE_REGEX)) {
+            val amRes = shell("am start -n $packageName/$preferredActivity", 6_000L)
+            val amOut = amRes.getOrNull().orEmpty()
+            if (amRes.isSuccess && !amOut.contains("Error", ignoreCase = true) && !amOut.contains("Exception", ignoreCase = true)) {
+                return Result.success(amOut.ifBlank { "Launched $packageName/$preferredActivity" })
+            }
+        }
+        return shell("monkey -p $packageName -c android.intent.category.LAUNCHER 1", 6_000L)
+    }
+
     /**
      * Streams one or more local APK files directly onto the connected Wireless ADB target
      * (e.g., Wear OS smartwatch or Android TV) using Android's native `pm install-create`,
@@ -352,10 +449,15 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
             return@withContext Result.failure(IllegalStateException("No readable APK files found on device"))
         }
 
-        val createOut = shell("pm install-create -r -g", 12_000L)
-            .getOrElse { return@withContext Result.failure(it) }
-        val sessionId = Regex("\\[(\\d+)]").find(createOut)?.groupValues?.getOrNull(1)
-            ?: return@withContext Result.failure(IllegalStateException("pm install-create failed: $createOut"))
+        // Try granting permissions (-r -g), then fall back to plain replace (-r) if Wear OS rejects -g
+        var createOut = shell("pm install-create -r -g", 12_000L).getOrElse { "" }
+        var sessionId = Regex("\\[(\\d+)]").find(createOut)?.groupValues?.getOrNull(1)
+        if (sessionId == null) {
+            createOut = shell("pm install-create -r", 12_000L)
+                .getOrElse { return@withContext Result.failure(it) }
+            sessionId = Regex("\\[(\\d+)]").find(createOut)?.groupValues?.getOrNull(1)
+                ?: return@withContext Result.failure(IllegalStateException("pm install-create failed: $createOut"))
+        }
 
         onProgress("Created install session #$sessionId (${validFiles.size} APK file(s))")
 
@@ -600,6 +702,8 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
 
         private val EMPTY_BYTES = ByteArray(0)
         private val PACKAGE_REGEX = Regex("^[a-zA-Z0-9._]+$")
+        private val SAFE_SIZE_REGEX = Regex("^\\d{3,4}x\\d{3,4}$")
+        private val SAFE_OVERLAY_REGEX = Regex("^[a-zA-Z0-9x/,.;_-]+$")
         private val LAUNCHER_HINTS = listOf(
             "retroarch", "ppsspp", "dolphin", "aethersx", "nethersx", "yuzu", "suyu", "citra",
             "duckstation", "drastic", "daijisho", "esde", "pegasus", "launcher", "limelight", "moonlight"
