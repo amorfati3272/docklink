@@ -244,35 +244,23 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Dock 0.2.0 One-Shot Alternate Presets (Shift+<Key> equivalents).
      */
-    fun applyAltPreset(presetId: String) {
-        when (presetId) {
-            "game_720p" -> updateStreamConfig {
-                it.withDisplayGeometry(
-                    tier = com.example.core.model.ResolutionTier.P720,
-                    ratio = com.example.core.model.DisplayAspectRatio.RATIO_16_9,
-                    orient = com.example.core.model.DisplayOrientation.HORIZONTAL
-                ).copy(mode = RemoteMode.GAME_MODE, maxFps = 60, bitrateMbps = 8, dpi = 240)
-            }
-            "dock_1080p60" -> updateStreamConfig {
-                it.withDisplayGeometry(
-                    tier = com.example.core.model.ResolutionTier.P1080,
-                    ratio = com.example.core.model.DisplayAspectRatio.RATIO_16_9,
-                    orient = com.example.core.model.DisplayOrientation.HORIZONTAL
-                ).copy(mode = RemoteMode.VIRTUAL_DISPLAY, maxFps = 60, bitrateMbps = 12, dpi = 240)
-            }
-            "front_cam" -> updateStreamConfig {
-                it.withDisplayGeometry(
-                    tier = com.example.core.model.ResolutionTier.P720,
-                    ratio = com.example.core.model.DisplayAspectRatio.RATIO_16_9,
-                    orient = com.example.core.model.DisplayOrientation.HORIZONTAL
-                ).copy(mode = RemoteMode.REMOTE_CAM, cameraFacing = CameraFacing.FRONT, maxFps = 30)
-            }
-            "uhid_keys" -> updateStreamConfig {
-                it.copy(mode = RemoteMode.INPUT_MODE, inputSubset = InputSubset.KEYBOARD, cursorMode = CursorMode.ANDROID_UHID)
-            }
+    fun startInputPassthrough() {
+        val targetHost = _uiState.value.selectedDevice?.host
+            ?: adbClient.connectedEndpoint.value?.substringBefore(":")
+            ?: ""
+        if (targetHost.isBlank() || !adbClient.isConnected()) {
+            showBanner("Connect Wireless ADB target on Dock tab first")
+            return
         }
-        logEvent("SCRCPY", "Applied alternate preset: $presetId")
-        showBanner("Preset applied")
+        val cfg = _uiState.value.streamConfig
+        scrcpyClient.startInputPassthrough(
+            host = targetHost,
+            subset = cfg.inputSubset,
+            cursorMode = cfg.cursorMode
+        ) { msg ->
+            logEvent("SCRCPY", msg)
+        }
+        showBanner("Sharing ${cfg.inputSubset.label} to $targetHost")
     }
 
     fun toggleMdnsDiscovery() {

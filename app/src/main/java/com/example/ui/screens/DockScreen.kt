@@ -102,10 +102,10 @@ fun DockScreen(
     streamTelemetry: StreamTelemetry,
     isMdnsScanning: Boolean,
     discoveredServices: List<DiscoveredAdbService>,
-    isWebHubRunning: Boolean,
     dirtyDisplaySession: Boolean,
     isTv: Boolean = false,
     onSelectMode: (RemoteMode) -> Unit,
+    onOpenShareInput: () -> Unit,
     onOpenStream: () -> Unit,
     onToggleMdnsScan: () -> Unit,
     onPairDevice: (String, Int, String) -> Unit,
@@ -163,7 +163,6 @@ fun DockScreen(
                 uiState = uiState,
                 adbState = adbState,
                 connectedEndpoint = connectedEndpoint,
-                isWebHubRunning = isWebHubRunning,
                 isTv = isTv,
                 streamTelemetry = streamTelemetry,
                 onLaunchStream = onOpenStream
@@ -216,39 +215,88 @@ fun DockScreen(
             }
         }
 
-        // 2. Dock 0.2.0 Remote Modes (Dock / Mirror / Game / Input / Audio / Camera)
+        // 2. Remote Modes (Dock / Mirror / Game / Share Input / Audio / Camera)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(
                     title = stringResource(R.string.section_remote_modes),
                     icon = Icons.Filled.DesktopWindows
                 )
-                val modes = listOf(
-                    Triple(RemoteMode.VIRTUAL_DISPLAY, Icons.Filled.DesktopWindows, SignalCyan),
-                    Triple(RemoteMode.MIRROR, Icons.Filled.Cast, MeshEmerald),
-                    Triple(RemoteMode.GAME_MODE, Icons.Filled.SportsEsports, Color(0xFFA855F7)),
-                    Triple(RemoteMode.INPUT_MODE, Icons.Filled.Gamepad, Color(0xFF38BDF8)),
-                    Triple(RemoteMode.MIC_AUDIO, Icons.Filled.Mic, TelemetryAmber),
-                    Triple(RemoteMode.REMOTE_CAM, Icons.Filled.Videocam, AlertCoral)
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    modes.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            pair.forEach { (mode, icon, accent) ->
-                                ModeTile(
-                                    mode = mode,
-                                    icon = icon,
-                                    accent = accent,
-                                    selected = uiState.streamConfig.mode == mode,
-                                    onClick = { onSelectMode(mode) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
+                val isUhidSharing = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModeTile(
+                        tileId = RemoteMode.VIRTUAL_DISPLAY.id,
+                        title = RemoteMode.VIRTUAL_DISPLAY.title,
+                        description = RemoteMode.VIRTUAL_DISPLAY.description,
+                        icon = Icons.Filled.DesktopWindows,
+                        accent = SignalCyan,
+                        selected = uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY,
+                        onClick = { onSelectMode(RemoteMode.VIRTUAL_DISPLAY) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ModeTile(
+                        tileId = RemoteMode.MIRROR.id,
+                        title = RemoteMode.MIRROR.title,
+                        description = RemoteMode.MIRROR.description,
+                        icon = Icons.Filled.Cast,
+                        accent = MeshEmerald,
+                        selected = uiState.streamConfig.mode == RemoteMode.MIRROR,
+                        onClick = { onSelectMode(RemoteMode.MIRROR) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModeTile(
+                        tileId = RemoteMode.GAME_MODE.id,
+                        title = RemoteMode.GAME_MODE.title,
+                        description = RemoteMode.GAME_MODE.description,
+                        icon = Icons.Filled.SportsEsports,
+                        accent = Color(0xFFA855F7),
+                        selected = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
+                        onClick = { onSelectMode(RemoteMode.GAME_MODE) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ModeTile(
+                        tileId = "share_input",
+                        title = "Share Input",
+                        description = "Forward USB/BT controllers, mouse & keyboard to target",
+                        icon = Icons.Filled.Gamepad,
+                        accent = Color(0xFF38BDF8),
+                        selected = isUhidSharing,
+                        onClick = onOpenShareInput,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModeTile(
+                        tileId = RemoteMode.MIC_AUDIO.id,
+                        title = RemoteMode.MIC_AUDIO.title,
+                        description = RemoteMode.MIC_AUDIO.description,
+                        icon = Icons.Filled.Mic,
+                        accent = TelemetryAmber,
+                        selected = uiState.streamConfig.mode == RemoteMode.MIC_AUDIO,
+                        onClick = { onSelectMode(RemoteMode.MIC_AUDIO) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ModeTile(
+                        tileId = RemoteMode.REMOTE_CAM.id,
+                        title = RemoteMode.REMOTE_CAM.title,
+                        description = RemoteMode.REMOTE_CAM.description,
+                        icon = Icons.Filled.Videocam,
+                        accent = AlertCoral,
+                        selected = uiState.streamConfig.mode == RemoteMode.REMOTE_CAM,
+                        onClick = { onSelectMode(RemoteMode.REMOTE_CAM) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -687,7 +735,6 @@ private fun DockHeroBanner(
     uiState: DockUiState,
     adbState: AdbConnectionState,
     connectedEndpoint: String?,
-    isWebHubRunning: Boolean,
     isTv: Boolean,
     streamTelemetry: StreamTelemetry,
     onLaunchStream: () -> Unit
@@ -761,10 +808,6 @@ private fun DockHeroBanner(
                             dotColor = MeshEmerald
                         )
                     }
-                    TelemetryPill(
-                        label = if (isWebHubRunning) "HUB LIVE" else "HUB IDLE",
-                        dotColor = if (isWebHubRunning) MeshEmerald else MaterialTheme.colorScheme.outline
-                    )
                     if (isTv) {
                         TelemetryPill(
                             label = "TV D-PAD",
@@ -823,7 +866,9 @@ private fun DockHeroBanner(
 
 @Composable
 private fun ModeTile(
-    mode: RemoteMode,
+    tileId: String,
+    title: String,
+    description: String,
     icon: ImageVector,
     accent: Color,
     selected: Boolean,
@@ -846,7 +891,7 @@ private fun ModeTile(
             .tvFocusHighlight(shape = MaterialTheme.shapes.large, focusColor = accent)
             .clip(MaterialTheme.shapes.large)
             .clickable(onClick = onClick)
-            .testTag("mode_tile_${mode.id}"),
+            .testTag("mode_tile_$tileId"),
         shape = MaterialTheme.shapes.large,
         color = bgColor,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
@@ -882,14 +927,14 @@ private fun ModeTile(
                 }
             }
             Text(
-                text = mode.title,
+                text = title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = mode.description,
+                text = description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,

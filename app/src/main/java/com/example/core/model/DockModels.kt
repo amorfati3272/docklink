@@ -24,12 +24,6 @@ enum class RemoteMode(
         shortLabel = "Game",
         description = "Launch target games/emulators in low-latency stream"
     ),
-    INPUT_MODE(
-        id = "input_mode",
-        title = "Input Mode",
-        shortLabel = "Input",
-        description = "Zero-video UHID mouse, keyboard & gamepad remote"
-    ),
     MIC_AUDIO(
         id = "mic_audio",
         title = "Audio Mode",
@@ -194,20 +188,6 @@ data class StreamConfig(
                 parts += "--gamepad=uhid"
                 if (launchAppPackage.isNotBlank()) parts += "--start-app=$launchAppPackage"
             }
-            RemoteMode.INPUT_MODE -> {
-                parts += "--no-video"
-                parts += "--no-audio"
-                when (inputSubset) {
-                    InputSubset.ALL -> {
-                        parts += "--mouse=${cursorMode.scrcpyMouseArg}"
-                        parts += "--keyboard=uhid"
-                        parts += "--gamepad=uhid"
-                    }
-                    InputSubset.MOUSE -> parts += "--mouse=${cursorMode.scrcpyMouseArg}"
-                    InputSubset.KEYBOARD -> parts += "--keyboard=uhid"
-                    InputSubset.CONTROLLER -> parts += "--gamepad=uhid"
-                }
-            }
             RemoteMode.MIC_AUDIO -> {
                 parts += "--no-video"
                 parts += "--audio-source=mic"
@@ -222,6 +202,21 @@ data class StreamConfig(
                 parts += "--video-codec=${videoCodec.scrcpyArg}"
                 parts += "--video-bit-rate=${bitrateMbps}M"
             }
+        }
+        return parts.joinToString(" ")
+    }
+
+    fun buildUhidShareCommand(serial: String): String {
+        val parts = mutableListOf("scrcpy", "-s", serial, "--no-video", "--no-audio")
+        when (inputSubset) {
+            InputSubset.ALL -> {
+                parts += "--mouse=${cursorMode.scrcpyMouseArg}"
+                parts += "--keyboard=uhid"
+                parts += "--gamepad=uhid"
+            }
+            InputSubset.MOUSE -> parts += "--mouse=${cursorMode.scrcpyMouseArg}"
+            InputSubset.KEYBOARD -> parts += "--keyboard=uhid"
+            InputSubset.CONTROLLER -> parts += "--gamepad=uhid"
         }
         return parts.joinToString(" ")
     }

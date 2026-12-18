@@ -4,7 +4,6 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
-import android.view.View
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -35,7 +34,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.StayCurrentLandscape
@@ -80,7 +78,6 @@ import com.example.core.model.CameraFacing
 import com.example.core.model.CursorMode
 import com.example.core.model.DisplayAspectRatio
 import com.example.core.model.DisplayOrientation
-import com.example.core.model.InputSubset
 import com.example.core.model.RemoteMode
 import com.example.core.model.ResolutionTier
 import com.example.core.model.StreamConfig
@@ -308,8 +305,7 @@ private fun StreamViewportCard(
         )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            val isVideoMode = uiState.streamConfig.mode != RemoteMode.MIC_AUDIO &&
-                uiState.streamConfig.mode != RemoteMode.INPUT_MODE
+            val isVideoMode = uiState.streamConfig.mode != RemoteMode.MIC_AUDIO
 
             // Zero-copy Hardware SurfaceView for MediaCodec output + Direct Touch Passthrough
             if (isVideoMode) {
@@ -351,71 +347,6 @@ private fun StreamViewportCard(
                         .fillMaxSize()
                         .testTag("stream_surface_view")
                 )
-            } else if (uiState.streamConfig.mode == RemoteMode.INPUT_MODE) {
-                // Zero-video remote trackpad surface for Input Mode
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Mouse,
-                            contentDescription = null,
-                            tint = SignalCyan,
-                            modifier = Modifier.size(34.dp)
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = if (telemetry.isStreaming) "REMOTE TRACKPAD ACTIVE" else "INPUT MODE • ZERO-VIDEO REMOTE",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = SignalCyan
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "${uiState.streamConfig.inputSubset.label} • ${uiState.streamConfig.cursorMode.label}",
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (telemetry.isStreaming) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "Tap or drag anywhere on this surface to steer the target cursor.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (telemetry.isStreaming) {
-                        AndroidView(
-                            factory = { ctx ->
-                                View(ctx).apply {
-                                    setOnTouchListener { v, event ->
-                                        val w = v.width.toFloat().coerceAtLeast(1f)
-                                        val h = v.height.toFloat().coerceAtLeast(1f)
-                                        val nx = (event.x / w).coerceIn(0f, 1f)
-                                        val ny = (event.y / h).coerceIn(0f, 1f)
-                                        if (event.action == MotionEvent.ACTION_DOWN ||
-                                            event.action == MotionEvent.ACTION_UP ||
-                                            event.action == MotionEvent.ACTION_MOVE
-                                        ) {
-                                            onSendTouch(event.action, nx, ny)
-                                        }
-                                        if (event.action == MotionEvent.ACTION_UP) {
-                                            v.performClick()
-                                        }
-                                        true
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("input_mode_trackpad")
-                        )
-                    }
-                }
             }
 
             // Standby or Mic Audio VU Meter Overlay
@@ -686,43 +617,6 @@ private fun StreamTuningCard(
                             selected = config.audioCodec == codec,
                             onClick = { onUpdateConfig { it.copy(audioCodec = codec) } },
                             label = { Text(codec.label) }
-                        )
-                    }
-                }
-            }
-            RemoteMode.INPUT_MODE -> {
-                Text("Input Subset (Zero-Video UHID)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    InputSubset.entries.forEach { subset ->
-                        FilterChip(
-                            selected = config.inputSubset == subset,
-                            onClick = { onUpdateConfig { it.copy(inputSubset = subset) } },
-                            label = { Text(subset.label) },
-                            modifier = Modifier.testTag("input_subset_${subset.id}")
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("Cursor Mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CursorMode.entries.forEach { cursor ->
-                        FilterChip(
-                            selected = config.cursorMode == cursor,
-                            onClick = { onUpdateConfig { it.copy(cursorMode = cursor) } },
-                            label = { Text(cursor.label) },
-                            modifier = Modifier.testTag("cursor_mode_${cursor.id}")
                         )
                     }
                 }

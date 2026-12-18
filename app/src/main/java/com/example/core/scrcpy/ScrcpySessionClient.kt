@@ -7,6 +7,8 @@ import android.os.Build
 import android.view.MotionEvent
 import android.view.Surface
 import com.example.core.adb.AdbTcpClient
+import com.example.core.model.CursorMode
+import com.example.core.model.InputSubset
 import com.example.core.model.RemoteMode
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
@@ -65,6 +67,43 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         attachedSurface = surface
     }
 
+    fun startInputPassthrough(
+        host: String,
+        subset: InputSubset,
+        cursorMode: CursorMode,
+        onLog: (String) -> Unit
+    ) {
+        stopSession()
+        streamJob = scope.launch {
+            if (!adbClient.isConnected()) {
+                onLog("Device pass-through requires an active Wireless ADB connection.")
+                _telemetry.update {
+                    it.copy(
+                        isStreaming = false,
+                        transportLabel = "ADB Offline",
+                        statusDetail = "Connect Wireless ADB first to share input devices"
+                    )
+                }
+                return@launch
+            }
+            _telemetry.update {
+                it.copy(
+                    isStreaming = true,
+                    transportLabel = "UHID Share (${subset.label})",
+                    codecName = cursorMode.label,
+                    statusDetail = "Forwarding ${subset.label} to $host"
+                )
+            }
+            onLog("Input pass-through active (${subset.label}, ${cursorMode.label}) -> $host")
+            while (isActive && adbClient.isConnected()) {
+                delay(500L)
+            }
+            _telemetry.update {
+                it.copy(isStreaming = false, transportLabel = "Idle", statusDetail = "Pass-through stopped")
+            }
+        }
+    }
+
     fun startSession(
         host: String,
         config: StreamConfig,
@@ -98,36 +137,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                     }
                 }
 
-                // Step 2: Zero-video Input Mode -> low-bandwidth control-only session over ADB or scrcpy control socket
-                if (config.mode == RemoteMode.INPUT_MODE) {
-                    if (adbClient.isConnected()) {
-                        _telemetry.update {
-                            it.copy(
-                                isStreaming = true,
-                                transportLabel = "Input Only (${config.inputSubset.label})",
-                                codecName = config.cursorMode.label,
-                                statusDetail = "Zero-video remote input active on $host"
-                            )
-                        }
-                        onLog("Input Mode active (${config.inputSubset.label}, ${config.cursorMode.label}).")
-                        while (isActive && adbClient.isConnected()) {
-                            delay(500L)
-                        }
-                        return@launch
-                    } else {
-                        onLog("Input Mode requires an active ADB connection.")
-                        _telemetry.update {
-                            it.copy(
-                                isStreaming = false,
-                                transportLabel = "ADB Offline",
-                                statusDetail = "Connect Wireless ADB first for Input Mode"
-                            )
-                        }
-                        return@launch
-                    }
-                }
-
-                // Step 3: Attempt direct scrcpy server socket connection (scrcpy v2+ raw protocol)
+                // Step 2: Attempt direct scrcpy server socket connection (scrcpy v2+ raw protocol)
                 val scrcpyConnected = tryDirectScrcpyConnection(host, config, onLog)
                 if (scrcpyConnected) return@launch
 

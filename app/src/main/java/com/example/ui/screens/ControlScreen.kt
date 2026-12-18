@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import androidx.activity.compose.BackHandler
@@ -41,8 +42,10 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Wifi
@@ -90,8 +94,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,6 +106,10 @@ import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
 import com.example.core.hid.HidKeyMap
 import com.example.core.model.AdbConnectionState
+import com.example.core.model.CursorMode
+import com.example.core.model.InputSubset
+import com.example.core.model.StreamConfig
+import com.example.core.model.StreamTelemetry
 import com.example.core.wear.AirMouseSensorController
 import com.example.core.wear.PinchGestureMode
 import com.example.core.wear.SensorTelemetrySample
@@ -123,19 +133,25 @@ private enum class ControlPane(val label: String, val icon: ImageVector) {
     TRACKPAD("Trackpad", Icons.Filled.Mouse),
     KEYBOARD("Keyboard", Icons.Filled.Keyboard),
     MEDIA("Media & TV", Icons.Filled.Tv),
+    PASSTHROUGH("Share Input", Icons.Filled.Gamepad),
     SENSORS("Sensors", Icons.Filled.Sensors)
 }
 
 /**
  * Bluke-inspired Wireless Controller Screen turning the phone into a Bluetooth HID
- * Mouse, Multi-Touch Trackpad, Keyboard with sticky modifiers, and Media/TV Presenter Remote
- * (with optional Wireless ADB routing when targeting an Android device over Wi-Fi/Tailscale).
+ * Mouse, Multi-Touch Trackpad, Keyboard with sticky modifiers, Media/TV Presenter Remote,
+ * and USB/Bluetooth UHID Input Pass-Through to share connected peripherals with an ADB target.
  */
 @Composable
 fun ControlScreen(
     hidState: BluetoothHidState,
     adbState: AdbConnectionState,
     connectedEndpoint: String?,
+    streamConfig: StreamConfig,
+    streamTelemetry: StreamTelemetry,
+    onUpdateStreamConfig: ((StreamConfig) -> StreamConfig) -> Unit,
+    onStartInputPassthrough: () -> Unit,
+    onStopInputPassthrough: () -> Unit,
     onEnableHid: () -> Unit,
     onMakeDiscoverable: () -> Unit,
     onRefreshHosts: () -> Unit,
@@ -151,14 +167,24 @@ fun ControlScreen(
     onAdbSwipe: (Float, Float, Float, Float) -> Unit,
     onAdbKey: (Int) -> Unit,
     onAdbText: (String) -> Unit,
+    openSharePaneInitially: Boolean = false,
+    onConsumedInitialPane: () -> Unit = {},
     isFullScreen: Boolean = false,
     onFullScreenChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit = { _, _ -> }
 ) {
     var transport by remember { mutableStateOf(ControlTransport.BLUETOOTH_HID) }
-    var activePane by remember { mutableStateOf(ControlPane.TRACKPAD) }
+    var activePane by remember { mutableStateOf(if (openSharePaneInitially) ControlPane.PASSTHROUGH else ControlPane.TRACKPAD) }
     var sensitivity by remember { mutableFloatStateOf(1.4f) }
     var dragLocked by remember { mutableStateOf(false) }
+    var showPhysicalButtons by remember { mutableStateOf(true) }
     var amoledBlack by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openSharePaneInitially) {
+        if (openSharePaneInitially) {
+            activePane = ControlPane.PASSTHROUGH
+            onConsumedInitialPane()
+        }
+    }
 
     // Ensure full-screen / landscape lock resets when leaving ControlScreen
     DisposableEffect(Unit) {
@@ -282,6 +308,7 @@ fun ControlScreen(
             sensitivity = sensitivity,
             dragLocked = dragLocked,
             amoledBlack = amoledBlack,
+            onToggleAmoled = { amoledBlack = !amoledBlack },
             onExitFullScreen = { onFullScreenChanged(false, false) },
             onHidMove = onHidMouseMove,
             onHidClick = onHidMouseClick,
@@ -479,16 +506,16 @@ fun ControlScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             FilterChip(
-                                selected = amoledBlack,
-                                onClick = { amoledBlack = !amoledBlack },
-                                label = { Text("AMOLED Black") },
+                                selected = showPhysicalButtons,
+                                onClick = { showPhysicalButtons = !showPhysicalButtons },
+                                label = { Text(if (showPhysicalButtons) "Buttons: On" else "Buttons: Off") },
                                 leadingIcon = {
-                                    Icon(Icons.Filled.DarkMode, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.Mouse, contentDescription = null, modifier = Modifier.size(18.dp))
                                 },
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
-                                    .testTag("control_amoled_toggle")
+                                    .testTag("control_buttons_toggle")
                             )
                             Button(
                                 onClick = {
@@ -515,7 +542,10 @@ fun ControlScreen(
                             isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
                             sensitivity = sensitivity,
                             dragLocked = dragLocked,
-                            amoledBlack = amoledBlack,
+                            amoledBlack = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (showPhysicalButtons) 270.dp else 336.dp),
                             onHidMove = onHidMouseMove,
                             onHidClick = onHidMouseClick,
                             onAdbTap = onAdbTap,
@@ -523,59 +553,61 @@ fun ControlScreen(
                         )
                     }
 
-                    // Physical Mouse Buttons + Drag Lock
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    if (transport == ControlTransport.BLUETOOTH_HID) {
-                                        onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
-                                    } else {
-                                        onAdbTap(0.5f, 0.5f)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1.3f)
-                                    .heightIn(min = 52.dp)
-                                    .testTag("control_left_click_btn")
+                    // Physical Mouse Buttons (toggled via Buttons chip above)
+                    if (showPhysicalButtons) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("Left Click", fontWeight = FontWeight.SemiBold)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    if (transport == ControlTransport.BLUETOOTH_HID) {
-                                        onHidMouseClick(BluetoothHidController.MOUSE_MIDDLE)
-                                    }
-                                },
-                                enabled = transport == ControlTransport.BLUETOOTH_HID,
-                                modifier = Modifier
-                                    .weight(0.8f)
-                                    .heightIn(min = 52.dp)
-                                    .testTag("control_middle_click_btn")
-                            ) {
-                                Text("Mid")
-                            }
-                            Button(
-                                onClick = {
-                                    if (transport == ControlTransport.BLUETOOTH_HID) {
-                                        onHidMouseClick(BluetoothHidController.MOUSE_RIGHT)
-                                    } else {
-                                        onAdbKey(4)
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                modifier = Modifier
-                                    .weight(1.3f)
-                                    .heightIn(min = 52.dp)
-                                    .testTag("control_right_click_btn")
-                            ) {
-                                Text("Right Click", fontWeight = FontWeight.SemiBold)
+                                Button(
+                                    onClick = {
+                                        if (transport == ControlTransport.BLUETOOTH_HID) {
+                                            onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
+                                        } else {
+                                            onAdbTap(0.5f, 0.5f)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .heightIn(min = 52.dp)
+                                        .testTag("control_left_click_btn")
+                                ) {
+                                    Text("Left Click", fontWeight = FontWeight.SemiBold)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (transport == ControlTransport.BLUETOOTH_HID) {
+                                            onHidMouseClick(BluetoothHidController.MOUSE_MIDDLE)
+                                        }
+                                    },
+                                    enabled = transport == ControlTransport.BLUETOOTH_HID,
+                                    modifier = Modifier
+                                        .weight(0.8f)
+                                        .heightIn(min = 52.dp)
+                                        .testTag("control_middle_click_btn")
+                                ) {
+                                    Text("Mid")
+                                }
+                                Button(
+                                    onClick = {
+                                        if (transport == ControlTransport.BLUETOOTH_HID) {
+                                            onHidMouseClick(BluetoothHidController.MOUSE_RIGHT)
+                                        } else {
+                                            onAdbKey(4)
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .heightIn(min = 52.dp)
+                                        .testTag("control_right_click_btn")
+                                ) {
+                                    Text("Right Click", fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
@@ -937,6 +969,20 @@ fun ControlScreen(
                     }
                 }
 
+                ControlPane.PASSTHROUGH -> {
+                    item {
+                        InputDeviceShareCard(
+                            adbState = adbState,
+                            connectedEndpoint = connectedEndpoint,
+                            streamConfig = streamConfig,
+                            streamTelemetry = streamTelemetry,
+                            onUpdateStreamConfig = onUpdateStreamConfig,
+                            onStartPassthrough = onStartInputPassthrough,
+                            onStopPassthrough = onStopInputPassthrough
+                        )
+                    }
+                }
+
                 ControlPane.SENSORS -> {
                     item {
                         SensorLabPanel(
@@ -1106,24 +1152,233 @@ private fun BluetoothHidConnectionCard(
 }
 
 @Composable
+private fun InputDeviceShareCard(
+    adbState: AdbConnectionState,
+    connectedEndpoint: String?,
+    streamConfig: StreamConfig,
+    streamTelemetry: StreamTelemetry,
+    onUpdateStreamConfig: ((StreamConfig) -> StreamConfig) -> Unit,
+    onStartPassthrough: () -> Unit,
+    onStopPassthrough: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    var scanNonce by remember { mutableIntStateOf(0) }
+    val attachedPeripherals = remember(scanNonce) {
+        InputDevice.getDeviceIds().toList().mapNotNull { id ->
+            val dev = InputDevice.getDevice(id) ?: return@mapNotNull null
+            if (dev.isVirtual) return@mapNotNull null
+            val sources = dev.sources
+            val isGamepad = (sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                (sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+            val isMouse = (sources and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+            val isKeyboard = (sources and InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD &&
+                dev.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
+            if (isGamepad || isMouse || isKeyboard) {
+                val tag = when {
+                    isGamepad -> "Controller"
+                    isMouse -> "Mouse"
+                    else -> "Keyboard"
+                }
+                "${dev.name} ($tag)"
+            } else {
+                null
+            }
+        }.distinct()
+    }
+    val serial = connectedEndpoint ?: "192.168.1.42:5555"
+    val uhidCommand = remember(streamConfig, serial) { streamConfig.buildUhidShareCommand(serial) }
+    val isSharingActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share")
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, if (isSharingActive) MeshEmerald else MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "SHARE CONNECTED INPUT DEVICES",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SignalCyan
+                    )
+                    Text(
+                        text = "Forward USB or Bluetooth controllers, mice, and keyboards attached to this phone to your Wireless ADB target over UHID.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = { scanNonce += 1 },
+                    modifier = Modifier.testTag("refresh_attached_inputs_btn")
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Rescan attached input devices")
+                }
+            }
+
+            // Live detected hardware peripherals
+            Surface(
+                color = ObsidianBg,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "ATTACHED CONTROLLERS / KEYBOARDS / MICE (${attachedPeripherals.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (attachedPeripherals.isNotEmpty()) MeshEmerald else TelemetryAmber
+                    )
+                    if (attachedPeripherals.isEmpty()) {
+                        Text(
+                            text = "No external USB/BT controller, mouse, or keyboard detected yet. Plug in or pair one and tap refresh.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        attachedPeripherals.forEach { label ->
+                            Text(
+                                text = "• $label",
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "Input Subset (Zero-Video UHID)",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                InputSubset.entries.forEach { subset ->
+                    FilterChip(
+                        selected = streamConfig.inputSubset == subset,
+                        onClick = { onUpdateStreamConfig { it.copy(inputSubset = subset) } },
+                        label = { Text(subset.label) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("control_input_subset_${subset.id}")
+                    )
+                }
+            }
+
+            Text(
+                text = "Pointer Mode",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CursorMode.entries.forEach { cursor ->
+                    FilterChip(
+                        selected = streamConfig.cursorMode == cursor,
+                        onClick = { onUpdateStreamConfig { it.copy(cursorMode = cursor) } },
+                        label = { Text(cursor.label) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("control_cursor_mode_${cursor.id}")
+                    )
+                }
+            }
+
+            // Generated scrcpy UHID pass-through command
+            Surface(
+                color = ObsidianBg,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = uhidCommand,
+                        style = MonoTextStyle,
+                        color = SignalCyan,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { clipboard.setText(AnnotatedString(uhidCommand)) },
+                        modifier = Modifier.testTag("copy_uhid_command_btn")
+                    ) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy UHID scrcpy command")
+                    }
+                }
+            }
+
+            Button(
+                onClick = { if (isSharingActive) onStopPassthrough() else onStartPassthrough() },
+                enabled = isSharingActive || adbState == AdbConnectionState.CONNECTED,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isSharingActive) AlertCoral else MeshEmerald,
+                    contentColor = if (isSharingActive) Color.White else ObsidianBg
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .testTag("toggle_input_passthrough_btn")
+            ) {
+                Icon(
+                    imageVector = if (isSharingActive) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = when {
+                        isSharingActive -> "Stop Sharing Input"
+                        adbState == AdbConnectionState.CONNECTED -> "Share to ${connectedEndpoint ?: "Target"}"
+                        else -> "Connect Wireless ADB Target First"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun FullScreenMousePad(
     isBluetoothHid: Boolean,
     sensitivity: Float,
     dragLocked: Boolean,
     amoledBlack: Boolean,
+    onToggleAmoled: () -> Unit,
     onExitFullScreen: () -> Unit,
     onHidMove: (dx: Int, dy: Int, wheel: Int) -> Unit,
     onHidClick: (buttonBit: Int) -> Unit,
     onAdbTap: (Float, Float) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit
 ) {
-    var showCornerExit by remember { mutableStateOf(true) }
+    var showCornerControls by remember { mutableStateOf(true) }
     var showInitialHint by remember { mutableStateOf(true) }
 
-    LaunchedEffect(showCornerExit) {
-        if (showCornerExit) {
-            delay(3200L)
-            showCornerExit = false
+    LaunchedEffect(showCornerControls, amoledBlack) {
+        if (showCornerControls) {
+            delay(3400L)
+            showCornerControls = false
             showInitialHint = false
         }
     }
@@ -1143,7 +1398,7 @@ private fun FullScreenMousePad(
             modifier = Modifier.fillMaxSize(),
             onTripleTap = {
                 showInitialHint = false
-                showCornerExit = !showCornerExit
+                showCornerControls = !showCornerControls
             },
             onHidMove = onHidMove,
             onHidClick = onHidClick,
@@ -1160,14 +1415,14 @@ private fun FullScreenMousePad(
                 .padding(bottom = 24.dp)
         ) {
             Text(
-                text = "Triple-tap anywhere to show X",
+                text = "Triple-tap anywhere for AMOLED & X",
                 style = MonoTextStyle,
                 color = if (amoledBlack) Color(0xFF4A4A4A) else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         AnimatedVisibility(
-            visible = showCornerExit,
+            visible = showCornerControls,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -1175,22 +1430,37 @@ private fun FullScreenMousePad(
                 .padding(16.dp)
         ) {
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(28.dp),
                 color = if (amoledBlack) Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
                 border = BorderStroke(
                     1.dp,
                     if (amoledBlack) Color(0xFF2E2E2E) else MaterialTheme.colorScheme.outlineVariant
                 )
             ) {
-                IconButton(
-                    onClick = onExitFullScreen,
-                    modifier = Modifier.testTag("fullscreen_exit_btn")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Exit Full Screen",
-                        tint = if (amoledBlack) Color(0xFFB5B5B5) else Color.White
-                    )
+                    IconButton(
+                        onClick = onToggleAmoled,
+                        modifier = Modifier.testTag("fullscreen_amoled_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DarkMode,
+                            contentDescription = "Toggle AMOLED Black mode",
+                            tint = if (amoledBlack) TelemetryAmber else Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = onExitFullScreen,
+                        modifier = Modifier.testTag("fullscreen_exit_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Exit Full Screen",
+                            tint = if (amoledBlack) Color(0xFFB5B5B5) else Color.White
+                        )
+                    }
                 }
             }
         }

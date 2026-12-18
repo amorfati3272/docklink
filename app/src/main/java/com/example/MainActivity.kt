@@ -26,12 +26,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.Icon
@@ -71,7 +69,7 @@ import com.example.ui.components.rememberIsAndroidTv
 import com.example.ui.components.rememberIsWearOs
 import com.example.ui.screens.ControlScreen
 import com.example.ui.screens.DockScreen
-import com.example.ui.screens.HubScreen
+import com.example.ui.screens.ShortcutsScreen
 import com.example.ui.screens.StreamScreen
 import com.example.ui.theme.DockLinkTheme
 import com.example.ui.theme.ObsidianBg
@@ -87,7 +85,7 @@ private enum class DockDestination(
     DOCK("dock", R.string.nav_dock, Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
     CONTROL("control", R.string.nav_control, Icons.Filled.TouchApp, Icons.Outlined.TouchApp),
     STREAM("stream", R.string.nav_stream, Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
-    WEB_HUB("web_hub", R.string.nav_web_hub, Icons.Filled.Hub, Icons.Outlined.Hub)
+    SHORTCUTS("shortcuts", R.string.nav_shortcuts, Icons.Filled.Apps, Icons.Outlined.Apps)
 }
 
 class MainActivity : ComponentActivity() {
@@ -141,7 +139,6 @@ private fun DockLinkApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val savedDevices by viewModel.savedDevices.collectAsStateWithLifecycle()
     val shortcuts by viewModel.shortcuts.collectAsStateWithLifecycle()
-    val sessionLogs by viewModel.sessionLogs.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val adbState by viewModel.adbConnectionState.collectAsStateWithLifecycle()
     val connectedEndpoint by viewModel.connectedEndpoint.collectAsStateWithLifecycle()
@@ -149,21 +146,11 @@ private fun DockLinkApp(
     val streamTelemetry by viewModel.streamTelemetry.collectAsStateWithLifecycle()
     val isMdnsScanning by viewModel.isMdnsScanning.collectAsStateWithLifecycle()
     val discoveredServices by viewModel.discoveredServices.collectAsStateWithLifecycle()
-    val isWebHubRunning by viewModel.isWebHubRunning.collectAsStateWithLifecycle()
-    val webHubActivePort by viewModel.webHubActivePort.collectAsStateWithLifecycle()
-    val webHubClientCount by viewModel.webHubClientCount.collectAsStateWithLifecycle()
-    val webHubLastError by viewModel.webHubLastError.collectAsStateWithLifecycle()
     val hidState by viewModel.hidState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-
-    // Runtime notification permission request for Android 13+ Foreground Service notification
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { _ ->
-        viewModel.toggleWebHub()
-    }
+    var openControlSharePane by remember { mutableStateOf(false) }
 
     // Runtime Bluetooth permissions (Android 12+ zero-location BLUETOOTH_CONNECT & BLUETOOTH_ADVERTISE)
     val btPermissionLauncher = rememberLauncherForActivityResult(
@@ -339,10 +326,13 @@ private fun DockLinkApp(
                                 streamTelemetry = streamTelemetry,
                                 isMdnsScanning = isMdnsScanning,
                                 discoveredServices = discoveredServices,
-                                isWebHubRunning = isWebHubRunning,
                                 isTv = isTv,
                                 dirtyDisplaySession = settings.dirtyDisplaySession,
                                 onSelectMode = viewModel::selectRemoteMode,
+                                onOpenShareInput = {
+                                    openControlSharePane = true
+                                    navigateTo(DockDestination.CONTROL.route)
+                                },
                                 onOpenStream = { navigateTo(DockDestination.STREAM.route) },
                                 onToggleMdnsScan = viewModel::toggleMdnsDiscovery,
                                 onAddDevice = viewModel::addOrUpdateDevice,
@@ -364,6 +354,11 @@ private fun DockLinkApp(
                                 hidState = hidState,
                                 adbState = adbState,
                                 connectedEndpoint = connectedEndpoint,
+                                streamConfig = uiState.streamConfig,
+                                streamTelemetry = streamTelemetry,
+                                onUpdateStreamConfig = viewModel::updateStreamConfig,
+                                onStartInputPassthrough = viewModel::startInputPassthrough,
+                                onStopInputPassthrough = viewModel::stopStreamSession,
                                 onEnableHid = ::requestEnableBluetoothHid,
                                 onMakeDiscoverable = ::requestBluetoothDiscoverable,
                                 onRefreshHosts = viewModel::refreshBluetoothHosts,
@@ -382,6 +377,8 @@ private fun DockLinkApp(
                                 onAdbSwipe = viewModel::sendRemoteSwipe,
                                 onAdbKey = viewModel::sendRemoteKey,
                                 onAdbText = viewModel::sendRemoteText,
+                                openSharePaneInitially = openControlSharePane,
+                                onConsumedInitialPane = { openControlSharePane = false },
                                 isFullScreen = isControlFullScreen,
                                 onFullScreenChanged = { fullScreen, landscape ->
                                     isControlFullScreen = fullScreen
@@ -411,38 +408,23 @@ private fun DockLinkApp(
                             )
                         }
 
-                        composable(DockDestination.WEB_HUB.route) {
-                            HubScreen(
+                        composable(DockDestination.SHORTCUTS.route) {
+                            ShortcutsScreen(
                                 uiState = uiState,
                                 settings = settings,
                                 adbState = adbState,
-                                isRunning = isWebHubRunning,
-                                activePort = webHubActivePort,
-                                clientCount = webHubClientCount,
-                                lastError = webHubLastError,
-                                sessionLogs = sessionLogs,
                                 shortcuts = shortcuts,
-                                onToggleHub = {
-                                    if (!isWebHubRunning && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        viewModel.toggleWebHub()
-                                    }
-                                },
-                                onUpdatePort = viewModel::updateWebHubPort,
-                                onRotatePin = viewModel::rotateWebHubPin,
-                                onSetKeepScreenOn = viewModel::setKeepScreenOn,
-                                onClearLogs = viewModel::clearLogs,
-                                onOpenWearPreview = { showWearPreview = true },
-                                onInstallSelfToTarget = viewModel::installSelfOnConnectedTarget,
-                                onLaunchSelfOnTarget = viewModel::launchSelfOnConnectedTarget,
                                 onLaunchShortcut = viewModel::launchShortcut,
                                 onProbeHost = viewModel::probeShortcutHost,
                                 onUpdateSunshineEndpoint = viewModel::updateSunshineEndpoint,
                                 onSelectMoonlightFork = viewModel::selectMoonlightFork,
                                 onAddCustomShortcut = viewModel::addCustomShortcut,
                                 onDeleteCustomShortcut = viewModel::deleteCustomShortcut,
-                                onRefreshEnvironment = viewModel::refreshEnvironment
+                                onRefreshEnvironment = viewModel::refreshEnvironment,
+                                onSetKeepScreenOn = viewModel::setKeepScreenOn,
+                                onOpenWearPreview = { showWearPreview = true },
+                                onInstallSelfToTarget = viewModel::installSelfOnConnectedTarget,
+                                onLaunchSelfOnTarget = viewModel::launchSelfOnConnectedTarget
                             )
                         }
                     }

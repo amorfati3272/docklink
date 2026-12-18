@@ -24,10 +24,13 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.NetworkPing
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -41,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +64,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.model.AdbConnectionState
 import com.example.data.DockSettings
 import com.example.data.local.AppShortcutEntity
 import com.example.ui.DockUiState
@@ -77,6 +82,7 @@ import com.example.ui.theme.TelemetryAmber
 fun ShortcutsScreen(
     uiState: DockUiState,
     settings: DockSettings,
+    adbState: AdbConnectionState,
     shortcuts: List<AppShortcutEntity>,
     onLaunchShortcut: (AppShortcutEntity) -> Unit,
     onProbeHost: (AppShortcutEntity) -> Unit,
@@ -85,6 +91,10 @@ fun ShortcutsScreen(
     onAddCustomShortcut: (String, String, String) -> Unit,
     onDeleteCustomShortcut: (Long) -> Unit,
     onRefreshEnvironment: () -> Unit,
+    onSetKeepScreenOn: (Boolean) -> Unit,
+    onOpenWearPreview: () -> Unit,
+    onInstallSelfToTarget: () -> Unit,
+    onLaunchSelfOnTarget: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showAddShortcutDialog by remember { mutableStateOf(false) }
@@ -593,6 +603,91 @@ fun ShortcutsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // 4. Wear OS Watch Companion & Dock Display Settings
+        item {
+            MachinedCard(borderColor = SignalCyan.copy(alpha = 0.4f)) {
+                SectionHeader(
+                    title = "Wear OS Watch & Display",
+                    icon = Icons.Filled.Watch,
+                    trailing = {
+                        TelemetryPill(label = "WATCH APP", dotColor = MeshEmerald)
+                    }
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Connect your Wear OS watch via Wireless ADB on the Dock tab to push or launch DockLink directly.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onInstallSelfToTarget,
+                        enabled = adbState == AdbConnectionState.CONNECTED && !uiState.isInstallingSelf,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MeshEmerald,
+                            contentColor = ObsidianBg
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("shortcuts_install_watch_adb_button")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (uiState.isInstallingSelf) "Installing..." else "Install (ADB)",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onLaunchSelfOnTarget,
+                        enabled = adbState == AdbConnectionState.CONNECTED,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("shortcuts_launch_watch_adb_button")
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Launch Watch")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                FilledTonalButton(
+                    onClick = onOpenWearPreview,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_wear_preview_button")
+                ) {
+                    Icon(Icons.Filled.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Preview & Test Wear OS Watch UI")
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Keep Dock Display Awake", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Prevents screen sleep while using DockLink",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.keepScreenOn,
+                        onCheckedChange = onSetKeepScreenOn,
+                        modifier = Modifier.testTag("keep_screen_on_switch")
+                    )
                 }
             }
         }
