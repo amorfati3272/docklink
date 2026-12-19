@@ -48,12 +48,14 @@ Localized `strings.xml` resources are included for:
 The workflow at `.github/workflows/android-build.yml` automatically:
 
 1. Runs unit tests (`:app:testDebugUnitTest`) on every push and pull request to `main` or `master`
-2. Builds the APK and uploads it as the **`docklink-apk`** artifact only on **version tags** (e.g. `git tag v10.0 && git push origin v10.0`) or manual **Run workflow** dispatch
-3. Publishes a **GitHub Release** when a `v*` tag is pushed
+2. On **version tags** (e.g. `git tag v11.0 && git push origin v11.0`) or manual **Run workflow** dispatch, builds **two separate APKs** without modifying the repo's Play Store package ID:
+   - **`docklink-phone-*.apk`** — `com.dock.link` (Phone / Tablet / Android TV)
+   - **`docklink-wear-*.apk`** — `com.dock.link.wear` (Standalone Wear OS build labeled `DockLink Wear`)
+3. Uploads both APKs as the **`docklink-apks`** artifact, and attaches both to a **GitHub Release** on `v*` tags
 
 ### Optional Release Signing Secrets
 
-To publish a properly signed release APK on GitHub tags, add these repository secrets under **Settings → Secrets and variables → Actions**:
+To publish properly signed release APKs on GitHub tags, add these repository secrets under **Settings → Secrets and variables → Actions**:
 
 | Secret | Description |
 | :--- | :--- |
@@ -61,25 +63,19 @@ To publish a properly signed release APK on GitHub tags, add these repository se
 | `STORE_PASSWORD` | Keystore password |
 | `KEY_PASSWORD` | Key alias (`upload`) password |
 
-If these secrets are not set, tagged releases fall back to uploading the debug APK so the workflow still succeeds.
+If these secrets are not set, tagged releases fall back to debug-signed APKs so the workflow still succeeds.
 
-## Using a Different Package Name on GitHub vs. Google Play
+## Package Names (Play Store vs. GitHub)
 
-Yes — you can give your GitHub / sideloaded builds a different `applicationId` than the Google Play release so both apps can even be installed **side-by-side** on the same device without signature conflicts.
+| Build | Package Name (`applicationId`) |
+| :--- | :--- |
+| Google Play (repo default) | `com.aistudio.docklink.v7k2mx` |
+| GitHub Phone / Tablet / TV | `com.dock.link` |
+| GitHub Wear OS (standalone) | `com.dock.link.wear` |
 
-To do that in your GitHub repository:
+The repo's `app/build.gradle.kts` always stays on `com.aistudio.docklink.v7k2mx` so Google Play publishing never breaks. GitHub Actions swaps the `applicationId` (and adds the standalone Wear OS manifest tags) temporarily during each CI build, so all three builds can even coexist without signature conflicts.
 
-1. Open `app/build.gradle.kts` in your GitHub branch.
-2. Change `applicationId` inside `defaultConfig`:
-   ```kotlin
-   defaultConfig {
-     applicationId = "com.yourname.docklink.github" // different from Play Store ID
-     ...
-   }
-   ```
-3. Optional: update `app_name` in `app/src/main/res/values/strings.xml` (e.g. `DockLink Dev` or `DockLink GH`) so you can tell the two icons apart on your home screen.
-
-`ShizukuProvider` already uses `${applicationId}.shizuku` in `AndroidManifest.xml`, so it adapts automatically. Only if you later add Firebase would you need a matching `google-services.json` entry for the new package name.
+`ShizukuProvider` uses `${applicationId}.shizuku` in `AndroidManifest.xml`, so it adapts automatically to every build.
 
 ## Local Build
 
