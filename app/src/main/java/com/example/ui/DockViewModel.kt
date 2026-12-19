@@ -270,8 +270,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
             override fun onLaunchShortcut(shortcutId: String) {
                 viewModelScope.launch {
-                    val match = shortcuts.value.firstOrNull { it.slug == shortcutId }
-                    if (match != null) launchShortcut(match)
+                    launchShortcutBySlug(shortcutId)
                 }
             }
 
@@ -1779,7 +1778,48 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openWebHubInBrowser() {
+        val currentSettings = settings.value
+        val remoteHost = currentSettings.watchHubHost.trim()
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .substringBefore("/")
+        if (remoteHost.isNotBlank()) {
+            val url = "http://$remoteHost:${currentSettings.watchHubPort.coerceIn(1024, 65535)}"
+            openExternalUrl(url, "Web Hub")
+            logEvent("SHORTCUT", "Opened remote Web Hub in browser: $url")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val boundPort = if (webHubServer.isRunning.value) {
+                webHubServer.activePort.value
+            } else {
+                val pin = preferences.ensureAccessPin()
+                val port = currentSettings.webHubPort
+                webHubServer.start(port, pin).getOrElse { port }
+            }
+            val host = _uiState.value.networkSnapshot.lanIp?.takeIf { it.isNotBlank() }
+                ?: _uiState.value.networkSnapshot.tailscaleIp?.takeIf { it.isNotBlank() }
+                ?: "127.0.0.1"
+            val url = "http://$host:$boundPort"
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                openExternalUrl(url, "Web Hub")
+            }
+            logEvent("SHORTCUT", "Opened Web Hub in browser: $url")
+        }
+    }
+
     fun launchShortcutBySlug(slug: String) {
+        when (slug) {
+            "web_hub" -> {
+                openWebHubInBrowser()
+                return
+            }
+            "wake_pc" -> {
+                wakeHomePc()
+                return
+            }
+        }
         val match = shortcuts.value.firstOrNull { it.slug == slug } ?: return
         launchShortcut(match)
     }

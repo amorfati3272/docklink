@@ -77,6 +77,9 @@ class WearHubClient {
     suspend fun switchMode(host: String, port: Int, pin: String, mode: RemoteMode): Result<Unit> =
         postJson(host, port, pin, "/api/mode", JSONObject().put("mode", mode.id))
 
+    suspend fun toggleStream(host: String, port: Int, pin: String): Result<Unit> =
+        postJson(host, port, pin, "/api/stream/toggle", JSONObject())
+
     suspend fun sendKey(host: String, port: Int, pin: String, keyCode: Int): Result<Unit> =
         postJson(host, port, pin, "/api/input/key", JSONObject().put("keyCode", keyCode))
 

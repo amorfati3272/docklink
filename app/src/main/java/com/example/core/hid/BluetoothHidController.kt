@@ -990,6 +990,8 @@ object HidKeyMap {
     const val KEY_F5: Byte = 0x3E
     const val KEY_F11: Byte = 0x44
     const val KEY_B: Byte = 0x05
+    const val KEY_D: Byte = 0x07
+    const val KEY_L: Byte = 0x0F
 
     private val SHIFT = BluetoothHidController.MOD_SHIFT
 

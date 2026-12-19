@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,15 +47,19 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.MyLocation
@@ -70,6 +75,7 @@ import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
@@ -154,7 +160,7 @@ import kotlin.math.roundToInt
 
 private enum class WearTab(val label: String, val icon: ImageVector) {
     MOUSE("Mouse", Icons.Filled.Mouse),
-    MODES("Modes", Icons.Filled.Tune),
+    MODES("Shortcuts", Icons.Filled.Bolt),
     SETUP("Link", Icons.Filled.Settings)
 }
 
@@ -551,7 +557,7 @@ fun WearRemoteScreen(
             hasRemoteHub && hubConnected -> "HUB LIVE"
             hasRemoteHub -> "HUB OFF"
             adbState == AdbConnectionState.CONNECTED -> "ADB"
-            else -> "WEARMOUSE"
+            else -> "DOCKLINK"
         }
         val statusColor = if (!feedbackText.isNullOrBlank()) {
             SignalCyan
@@ -671,19 +677,23 @@ fun WearRemoteScreen(
                 }
         ) {
             val diameter = minOf(maxWidth, maxHeight)
-            val topPad = if (isRoundDisplay) (diameter * 0.06f).coerceIn(12.dp, 20.dp) else 8.dp
-            val bottomPad = if (isRoundDisplay) (diameter * 0.065f).coerceIn(12.dp, 20.dp) else 8.dp
-            val headerMaxWidth = if (isRoundDisplay) (diameter * 0.62f) else maxWidth - 20.dp
-            val bodyMaxWidth = if (isRoundDisplay) (diameter * 0.80f) else maxWidth - 20.dp
-            val dockMaxWidth = if (isRoundDisplay) (diameter * 0.66f).coerceIn(150.dp, 212.dp) else maxWidth - 20.dp
-            val showBezelText = dockMaxWidth >= 186.dp
-            val middlePadV = if (diameter < 260.dp) 2.dp else 6.dp
-            val estMiddleH = (maxHeight - topPad - bottomPad - 18.dp - 48.dp - middlePadV * 2).coerceAtLeast(100.dp)
-            val isTightWatch = estMiddleH < 130.dp
-            val bodyGap = if (isTightWatch) 4.dp else 8.dp
-            val pickerTileHeight = if (isTightWatch) 48.dp else 62.dp
-            val touchpadHeight = (estMiddleH - 54.dp).coerceIn(58.dp, 128.dp)
-            val primaryCircleSize = if (isTightWatch) 48.dp else 54.dp
+            val topPad = if (isRoundDisplay) (diameter * 0.045f).coerceIn(8.dp, 16.dp) else 6.dp
+            val bottomPad = if (isRoundDisplay) (diameter * 0.032f).coerceIn(6.dp, 12.dp) else 6.dp
+            val arcLift = if (isRoundDisplay) {
+                if (diameter < 240.dp) 16.dp else 12.dp
+            } else {
+                0.dp
+            }
+            val dockHeight = 48.dp + arcLift
+            val dockSideOffset = if (isRoundDisplay) (diameter * 0.238f).coerceIn(46.dp, 62.dp) else 56.dp
+            val headerMaxWidth = if (isRoundDisplay) (diameter * 0.56f) else maxWidth - 20.dp
+            val bodyMaxWidth = if (isRoundDisplay) (diameter * 0.78f) else maxWidth - 20.dp
+            val middlePadV = if (diameter < 240.dp) 2.dp else 4.dp
+            val estMiddleH = (maxHeight - topPad - bottomPad - 16.dp - dockHeight - middlePadV * 2).coerceAtLeast(94.dp)
+            val isTightWatch = estMiddleH < 120.dp
+            val bodyGap = if (estMiddleH < 110.dp) 2.dp else if (isTightWatch) 4.dp else 6.dp
+            val pickerTileHeight = if (isTightWatch) 48.dp else 58.dp
+            val primaryCircleSize = if (isTightWatch) 48.dp else 52.dp
 
             Column(
                 modifier = Modifier
@@ -701,7 +711,7 @@ fun WearRemoteScreen(
                     Text(
                         text = clockText,
                         style = MonoTextStyle,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = 1,
@@ -709,7 +719,7 @@ fun WearRemoteScreen(
                     )
                     Box(
                         modifier = Modifier
-                            .size(6.dp)
+                            .size(5.dp)
                             .clip(CircleShape)
                             .background(
                                 when {
@@ -724,6 +734,7 @@ fun WearRemoteScreen(
                     Text(
                         text = statusLabel,
                         style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
                         color = statusColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -731,7 +742,7 @@ fun WearRemoteScreen(
                     )
                 }
 
-                // 2. Center Safe Zone: vertically centered & chord-constrained so nothing clips
+                // 2. Center Safe Zone: strictly between top arc & curved bottom dock
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -839,7 +850,7 @@ fun WearRemoteScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 8.dp, vertical = if (isTightWatch) 2.dp else 6.dp),
+                                                .padding(horizontal = 6.dp, vertical = if (isTightWatch) 0.dp else 4.dp),
                                             horizontalArrangement = Arrangement.SpaceEvenly,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -935,7 +946,7 @@ fun WearRemoteScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 6.dp, vertical = if (isTightWatch) 2.dp else 6.dp),
+                                                .padding(horizontal = 4.dp, vertical = if (isTightWatch) 0.dp else 4.dp),
                                             horizontalArrangement = Arrangement.SpaceEvenly,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -1017,46 +1028,26 @@ fun WearRemoteScreen(
 
                             WearMouseSurface.TOUCHPAD -> {
                                 Column(
-                                    modifier = Modifier.widthIn(max = bodyMaxWidth),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                                    modifier = Modifier
+                                        .widthIn(max = bodyMaxWidth)
+                                        .fillMaxHeight(),
+                                    verticalArrangement = Arrangement.spacedBy(bodyGap, Alignment.CenterVertically),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
+                                    WearTouchpadMini(
+                                        onMove = { dx, dy -> dispatchPointerMove(dx, dy, 0) },
+                                        onScroll = { wheel -> dispatchPointerMove(0, 0, wheel) },
+                                        onTapClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            dispatchMouseClick(BluetoothHidController.MOUSE_LEFT, "Tap L-Click")
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                    )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        WearTouchpadMini(
-                                            onMove = { dx, dy -> dispatchPointerMove(dx, dy, 0) },
-                                            onTapClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                dispatchMouseClick(BluetoothHidController.MOUSE_LEFT, "Tap L-Click")
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(touchpadHeight)
-                                        )
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            WearCircleKeyButton(
-                                                icon = Icons.Filled.KeyboardArrowUp,
-                                                label = "Scroll Up",
-                                                onClick = { dispatchPointerMove(0, 0, 2) },
-                                                testTag = "wear_mouse_scroll_up"
-                                            )
-                                            WearCircleKeyButton(
-                                                icon = Icons.Filled.KeyboardArrowDown,
-                                                label = "Scroll Down",
-                                                onClick = { dispatchPointerMove(0, 0, -2) },
-                                                testTag = "wear_mouse_scroll_down"
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Surface(
                                             onClick = { dispatchMouseClick(BluetoothHidController.MOUSE_LEFT, "Left Click") },
@@ -1112,6 +1103,41 @@ fun WearRemoteScreen(
                                             },
                                             testTag = "wear_air_mouse_toggle"
                                         )
+                                    }
+
+                                    item {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                onClick = { dispatchMouseClick(BluetoothHidController.MOUSE_LEFT, "Left Click") },
+                                                shape = RoundedCornerShape(99.dp),
+                                                color = SignalCyan,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("wear_mouse_left_click")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text("L Click", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = ObsidianBg, maxLines = 1)
+                                                }
+                                            }
+                                            Surface(
+                                                onClick = { dispatchMouseClick(BluetoothHidController.MOUSE_RIGHT, "Right Click") },
+                                                shape = RoundedCornerShape(99.dp),
+                                                color = Color(0xFF252830),
+                                                border = BorderStroke(1.dp, Color(0xFF3E424D)),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("wear_mouse_right_click")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text("R Click", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                                                }
+                                            }
+                                        }
                                     }
 
                                     item {
@@ -1174,41 +1200,6 @@ fun WearRemoteScreen(
                                                     Icon(Icons.Filled.MyLocation, contentDescription = null, tint = MeshEmerald, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
                                                     Text("Center", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    item {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Surface(
-                                                onClick = { dispatchMouseClick(BluetoothHidController.MOUSE_LEFT, "Left Click") },
-                                                shape = RoundedCornerShape(99.dp),
-                                                color = SignalCyan,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("wear_mouse_left_click")
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text("L Click", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = ObsidianBg, maxLines = 1)
-                                                }
-                                            }
-                                            Surface(
-                                                onClick = { dispatchMouseClick(BluetoothHidController.MOUSE_RIGHT, "Right Click") },
-                                                shape = RoundedCornerShape(99.dp),
-                                                color = Color(0xFF252830),
-                                                border = BorderStroke(1.dp, Color(0xFF3E424D)),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("wear_mouse_right_click")
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text("R Click", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
                                                 }
                                             }
                                         }
@@ -1375,33 +1366,13 @@ fun WearRemoteScreen(
                         WearTab.MODES -> {
                             Column(
                                 modifier = Modifier.widthIn(max = bodyMaxWidth),
-                                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                                verticalArrangement = Arrangement.spacedBy(bodyGap, Alignment.CenterVertically),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(bodyGap)
                                 ) {
-                                    WearCompactModeTile(
-                                        title = if (effectiveIsStreaming) "Stop Mirror" else "Mirror",
-                                        icon = if (effectiveIsStreaming) Icons.Filled.Stop else Icons.Filled.Cast,
-                                        accentColor = if (effectiveIsStreaming) AlertCoral else MeshEmerald,
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            if (hasRemoteHub) {
-                                                sendMode(RemoteMode.MIRROR)
-                                            } else if (effectiveIsStreaming) {
-                                                onStopLocalStream()
-                                                feedbackText = "Mirror stopped"
-                                            } else {
-                                                onSelectLocalMode(RemoteMode.MIRROR)
-                                                onStartLocalStream()
-                                                feedbackText = "Mirror started"
-                                            }
-                                        },
-                                        testTag = "wear_stream_toggle_btn",
-                                        modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight + 6.dp)
-                                    )
                                     WearCompactModeTile(
                                         title = "Moonlight",
                                         icon = Icons.Filled.SportsEsports,
@@ -1411,103 +1382,128 @@ fun WearRemoteScreen(
                                             launchApp("moonlight", "Moonlight")
                                         },
                                         testTag = "wear_shortcut_moonlight",
-                                        modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight + 6.dp)
+                                        modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                    )
+                                    WearCompactModeTile(
+                                        title = "Web Hub",
+                                        icon = Icons.Filled.Language,
+                                        accentColor = MeshEmerald,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onLaunchLocalShortcut("web_hub")
+                                            feedbackText = "Opened Web Hub"
+                                        },
+                                        testTag = "wear_shortcut_web_hub",
+                                        modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
                                     )
                                 }
-                                Text(
-                                    text = effectivePerf,
-                                    style = MonoTextStyle,
-                                    fontSize = 11.sp,
-                                    color = if (effectiveIsStreaming) MeshEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                ) {
+                                    WearCompactModeTile(
+                                        title = "Sunshine",
+                                        icon = Icons.Filled.WbSunny,
+                                        accentColor = TelemetryAmber,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            launchApp("sunshine", "Sunshine")
+                                        },
+                                        testTag = "wear_shortcut_sunshine",
+                                        modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                    )
+                                    WearCompactModeTile(
+                                        title = "Tailscale",
+                                        icon = Icons.Filled.VpnLock,
+                                        accentColor = Color(0xFFF8A8BC),
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            launchApp("tailscale", "Tailscale")
+                                        },
+                                        testTag = "wear_shortcut_tailscale",
+                                        modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                    )
+                                }
                             }
                         }
 
                         WearTab.SETUP -> {
-                            Column(
+                            LazyColumn(
+                                state = setupListState,
                                 modifier = Modifier
                                     .widthIn(max = bodyMaxWidth)
                                     .fillMaxHeight(),
-                                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Surface(
-                                        onClick = { setupShowHub = false },
-                                        shape = RoundedCornerShape(99.dp),
-                                        color = if (!setupShowHub) MeshEmerald else Color(0xFF1C1E23),
-                                        border = BorderStroke(1.dp, if (!setupShowHub) MeshEmerald else Color(0xFF363943)),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("wear_setup_tab_bt")
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
+                                        Surface(
+                                            onClick = { setupShowHub = false },
+                                            shape = RoundedCornerShape(99.dp),
+                                            color = if (!setupShowHub) MeshEmerald else Color(0xFF1C1E23),
+                                            border = BorderStroke(1.dp, if (!setupShowHub) MeshEmerald else Color(0xFF363943)),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("wear_setup_tab_bt")
                                         ) {
-                                            Icon(
-                                                Icons.Filled.Bluetooth,
-                                                contentDescription = null,
-                                                tint = if (!setupShowHub) ObsidianBg else MeshEmerald,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                "BT",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (!setupShowHub) ObsidianBg else Color.White,
-                                                maxLines = 1
-                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Bluetooth,
+                                                    contentDescription = null,
+                                                    tint = if (!setupShowHub) ObsidianBg else MeshEmerald,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    "BT",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (!setupShowHub) ObsidianBg else Color.White,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
-                                    }
-                                    Surface(
-                                        onClick = { setupShowHub = true },
-                                        shape = RoundedCornerShape(99.dp),
-                                        color = if (setupShowHub) SignalCyan else Color(0xFF1C1E23),
-                                        border = BorderStroke(1.dp, if (setupShowHub) SignalCyan else Color(0xFF363943)),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("wear_setup_tab_hub")
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
+                                        Surface(
+                                            onClick = { setupShowHub = true },
+                                            shape = RoundedCornerShape(99.dp),
+                                            color = if (setupShowHub) SignalCyan else Color(0xFF1C1E23),
+                                            border = BorderStroke(1.dp, if (setupShowHub) SignalCyan else Color(0xFF363943)),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("wear_setup_tab_hub")
                                         ) {
-                                            Icon(
-                                                Icons.Filled.Hub,
-                                                contentDescription = null,
-                                                tint = if (setupShowHub) ObsidianBg else SignalCyan,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                "Hub",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (setupShowHub) ObsidianBg else Color.White,
-                                                maxLines = 1
-                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Hub,
+                                                    contentDescription = null,
+                                                    tint = if (setupShowHub) ObsidianBg else SignalCyan,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    "Hub",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (setupShowHub) ObsidianBg else Color.White,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }
-
-                                LazyColumn(
-                                    state = setupListState,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
-                                    contentPadding = PaddingValues(vertical = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
                                     if (!setupShowHub) {
                                         item {
                                             Text(
@@ -1644,20 +1640,29 @@ fun WearRemoteScreen(
                                         }
                                     }
                                 }
-                            }
                         }
                     }
                 }
 
-                // 3. Bottom Dock: 3-Tab Bar on top-level screens, Back + Bezel + Switch on sub-screens
+                // 3. Curved Bezel-Hugging Bottom Dock (follows circular watch glass with zero clipping)
                 if (!isMouseSubScreen) {
-                    Row(
-                        modifier = Modifier.widthIn(max = dockMaxWidth).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
+                    val tabs = WearTab.entries
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(dockHeight)
                     ) {
-                        WearTab.entries.forEach { tab ->
+                        tabs.forEachIndexed { idx, tab ->
                             val selected = activeTab == tab
+                            val slotModifier = when (idx) {
+                                0 -> Modifier
+                                    .align(Alignment.TopCenter)
+                                    .offset(x = -dockSideOffset)
+                                1 -> Modifier.align(Alignment.BottomCenter)
+                                else -> Modifier
+                                    .align(Alignment.TopCenter)
+                                    .offset(x = dockSideOffset)
+                            }
                             Surface(
                                 onClick = {
                                     if (tab != WearTab.MOUSE) {
@@ -1671,7 +1676,7 @@ fun WearRemoteScreen(
                                     1.dp,
                                     if (selected) SignalCyan else Color(0xFF363943)
                                 ),
-                                modifier = Modifier
+                                modifier = slotModifier
                                     .size(48.dp)
                                     .testTag("wear_tab_${tab.name.lowercase()}")
                             ) {
@@ -1730,103 +1735,81 @@ fun WearRemoteScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.widthIn(max = dockMaxWidth).fillMaxWidth(),
-                        horizontalArrangement = if (showBezelText) Arrangement.spacedBy(6.dp) else Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(dockHeight)
                     ) {
-                        WearCircleKeyButton(
-                            icon = Icons.AutoMirrored.Filled.ArrowBack,
-                            label = "Back to selector",
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                airMouseActive = false
-                                mouseSurface = WearMouseSurface.PICKER
-                                feedbackText = null
-                            },
-                            testTag = "wear_mouse_back_to_picker"
-                        )
-                        if (showBezelText) {
-                            Surface(
-                                onClick = toggleBezel,
-                                shape = RoundedCornerShape(99.dp),
-                                color = if (bezelActive) bezelAccent.copy(alpha = 0.18f) else Color(0xFF1C1E23),
-                                border = BorderStroke(1.dp, if (bezelActive) bezelAccent else Color(0xFF3E424D)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag(bezelTestTag)
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = bezelIcon,
-                                        contentDescription = "Bezel mode: $bezelLabel",
-                                        tint = if (bezelActive) bezelAccent else Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = bezelLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (bezelActive) bezelAccent else Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        } else {
-                            Surface(
-                                onClick = toggleBezel,
-                                shape = CircleShape,
-                                color = if (bezelActive) bezelAccent.copy(alpha = 0.18f) else Color(0xFF1C1E23),
-                                border = BorderStroke(1.dp, if (bezelActive) bezelAccent else Color(0xFF3E424D)),
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag(bezelTestTag)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = bezelIcon,
-                                        contentDescription = "Bezel mode: $bezelLabel",
-                                        tint = if (bezelActive) bezelAccent else Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .offset(x = -dockSideOffset)
+                        ) {
+                            WearCircleKeyButton(
+                                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                label = "Back to selector",
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    airMouseActive = false
+                                    mouseSurface = WearMouseSurface.PICKER
+                                    feedbackText = null
+                                },
+                                testTag = "wear_mouse_back_to_picker"
+                            )
+                        }
+                        Surface(
+                            onClick = toggleBezel,
+                            shape = CircleShape,
+                            color = if (bezelActive) bezelAccent.copy(alpha = 0.22f) else Color(0xFF1C1E23),
+                            border = BorderStroke(1.2.dp, if (bezelActive) bezelAccent else Color(0xFF3E424D)),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .size(48.dp)
+                                .testTag(bezelTestTag)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = bezelIcon,
+                                    contentDescription = "Bezel mode: $bezelLabel",
+                                    tint = if (bezelActive) bezelAccent else Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
-                        when (mouseSurface) {
-                            WearMouseSurface.TOUCHPAD, WearMouseSurface.SLIDES -> {
-                                WearCircleKeyButton(
-                                    icon = Icons.Filled.ScreenRotation,
-                                    label = "Switch to Air Mouse",
-                                    tint = MeshEmerald,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        airMouseActive = true
-                                        mouseSurface = WearMouseSurface.AIR_MOUSE
-                                        feedbackText = "Tilt wrist to aim"
-                                    },
-                                    testTag = if (mouseSurface == WearMouseSurface.SLIDES) "wear_slides_switch_air_mouse" else "wear_switch_to_air_mouse"
-                                )
-                            }
-                            else -> {
-                                WearCircleKeyButton(
-                                    icon = Icons.Filled.TouchApp,
-                                    label = "Switch to Touchpad",
-                                    tint = SignalCyan,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        airMouseActive = false
-                                        mouseSurface = WearMouseSurface.TOUCHPAD
-                                        feedbackText = null
-                                    },
-                                    testTag = if (mouseSurface == WearMouseSurface.MEDIA) "wear_media_switch_touchpad" else "wear_switch_to_touchpad"
-                                )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .offset(x = dockSideOffset)
+                        ) {
+                            when (mouseSurface) {
+                                WearMouseSurface.TOUCHPAD, WearMouseSurface.SLIDES -> {
+                                    WearCircleKeyButton(
+                                        icon = Icons.Filled.ScreenRotation,
+                                        label = "Switch to Air Mouse",
+                                        tint = MeshEmerald,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            airMouseActive = true
+                                            mouseSurface = WearMouseSurface.AIR_MOUSE
+                                            feedbackText = "Tilt wrist to aim"
+                                        },
+                                        testTag = if (mouseSurface == WearMouseSurface.SLIDES) "wear_slides_switch_air_mouse" else "wear_switch_to_air_mouse"
+                                    )
+                                }
+                                else -> {
+                                    WearCircleKeyButton(
+                                        icon = Icons.Filled.TouchApp,
+                                        label = "Switch to Touchpad",
+                                        tint = SignalCyan,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            airMouseActive = false
+                                            mouseSurface = WearMouseSurface.TOUCHPAD
+                                            feedbackText = null
+                                        },
+                                        testTag = if (mouseSurface == WearMouseSurface.MEDIA) "wear_media_switch_touchpad" else "wear_switch_to_touchpad"
+                                    )
+                                }
                             }
                         }
                     }
@@ -1904,7 +1887,7 @@ fun WearRemoteScreen(
                 ) {
                     Icon(Icons.Filled.Watch, contentDescription = null, tint = SignalCyan)
                     Text(
-                        text = "Wear OS WearMouse Preview",
+                        text = "Wear OS Remote Preview",
                         style = MaterialTheme.typography.titleMedium,
                         color = Color.White
                     )
@@ -1935,7 +1918,7 @@ fun WearRemoteScreen(
                 }
 
                 Text(
-                    text = "WearMouse Bluetooth HID + Air Mouse Gyro + Double-Touch Fingertips Left-Click.",
+                    text = "Bluetooth HID + Air Mouse Gyro + Double-Touch Fingertips Left-Click.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -1951,32 +1934,65 @@ fun WearRemoteScreen(
 @Composable
 private fun WearTouchpadMini(
     onMove: (dx: Int, dy: Int) -> Unit,
+    onScroll: (wheel: Int) -> Unit,
     onTapClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val latestMove by rememberUpdatedState(onMove)
+    val latestScroll by rememberUpdatedState(onScroll)
     val latestTap by rememberUpdatedState(onTapClick)
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = Color(0xFF141519),
         border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.55f)),
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(22.dp))
             .testTag("wear_touchpad_surface")
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Subtle center guide (left 78% pointer zone)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(end = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Icon(
                     imageVector = Icons.Filled.TouchApp,
                     contentDescription = null,
                     tint = SignalCyan.copy(alpha = 0.55f),
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "WATCH TOUCHPAD",
+                    text = "TOUCHPAD",
                     style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            // Subtle right-edge scroll indicator strip (right 22% scroll zone)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(24.dp)
+                    .background(SignalCyan.copy(alpha = 0.08f))
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowUp,
+                    contentDescription = null,
+                    tint = SignalCyan.copy(alpha = 0.65f),
+                    modifier = Modifier.size(14.dp)
+                )
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = SignalCyan.copy(alpha = 0.65f),
+                    modifier = Modifier.size(14.dp)
                 )
             }
             AndroidView(
@@ -1986,6 +2002,8 @@ private fun WearTouchpadMini(
                         var lastY = 0f
                         var remX = 0f
                         var remY = 0f
+                        var scrollRemY = 0f
+                        var isEdgeScroll = false
                         var downTime = 0L
                         var totalTravelSq = 0f
                         val tapSlopSq = 18f * 18f
@@ -1997,6 +2015,8 @@ private fun WearTouchpadMini(
                                     lastY = event.y
                                     remX = 0f
                                     remY = 0f
+                                    scrollRemY = 0f
+                                    isEdgeScroll = v.width > 0 && event.x >= v.width * 0.78f
                                     downTime = event.eventTime
                                     totalTravelSq = 0f
                                 }
@@ -2006,23 +2026,35 @@ private fun WearTouchpadMini(
                                     totalTravelSq += dxRaw * dxRaw + dyRaw * dyRaw
                                     lastX = event.x
                                     lastY = event.y
-                                    remX += dxRaw * 1.6f
-                                    remY += dyRaw * 1.6f
-                                    val dx = remX.roundToInt().coerceIn(-127, 127)
-                                    val dy = remY.roundToInt().coerceIn(-127, 127)
-                                    if (dx != 0 || dy != 0) {
-                                        remX -= dx
-                                        remY -= dy
-                                        latestMove(dx, dy)
+                                    if (isEdgeScroll) {
+                                        scrollRemY += dyRaw
+                                        val stepPx = 18f
+                                        val ticks = (scrollRemY / stepPx).toInt()
+                                        if (ticks != 0) {
+                                            scrollRemY -= ticks * stepPx
+                                            latestScroll((-ticks).coerceIn(-6, 6))
+                                        }
+                                    } else {
+                                        remX += dxRaw * 1.6f
+                                        remY += dyRaw * 1.6f
+                                        val dx = remX.roundToInt().coerceIn(-127, 127)
+                                        val dy = remY.roundToInt().coerceIn(-127, 127)
+                                        if (dx != 0 || dy != 0) {
+                                            remX -= dx
+                                            remY -= dy
+                                            latestMove(dx, dy)
+                                        }
                                     }
                                 }
                                 MotionEvent.ACTION_UP -> {
-                                    if (event.eventTime - downTime < 220L && totalTravelSq < tapSlopSq) {
+                                    if (!isEdgeScroll && event.eventTime - downTime < 220L && totalTravelSq < tapSlopSq) {
                                         latestTap()
                                     }
+                                    isEdgeScroll = false
                                     v.parent?.requestDisallowInterceptTouchEvent(false)
                                 }
                                 MotionEvent.ACTION_CANCEL -> {
+                                    isEdgeScroll = false
                                     v.parent?.requestDisallowInterceptTouchEvent(false)
                                 }
                             }

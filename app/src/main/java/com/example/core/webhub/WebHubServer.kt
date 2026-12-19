@@ -438,7 +438,7 @@ class WebHubServer(
     companion object {
         private const val MAX_BODY_BYTES = 8192
         private val ALLOWED_KEYCODES = setOf(3, 4, 24, 25, 26, 66, 67, 85, 87, 88, 164, 187)
-        private val ALLOWED_SHORTCUTS = setOf("moonlight", "sunshine", "tailscale")
+        private val ALLOWED_SHORTCUTS = setOf("moonlight", "sunshine", "tailscale", "web_hub", "wake_pc")
 
         // Self-contained responsive dark Web Hub UI using strictly textContent (zero innerHTML) and in-memory token auth
         private val WEB_HUB_HTML = """
