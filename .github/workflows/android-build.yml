@@ -50,7 +50,7 @@ jobs:
     needs: test
     permissions:
       contents: write
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+    if: startsWith(github.ref, 'refs/tags/v')
 
     env:
       PHONE_APP_ID: com.dock.link
