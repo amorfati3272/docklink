@@ -984,7 +984,7 @@ private fun ControlDeckBanner(
                 .background(
                     Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFF0E1D1B),
+                            Color(0xFF172220),
                             ObsidianBg.copy(alpha = 0.96f)
                         )
                     )

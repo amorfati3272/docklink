@@ -24,9 +24,9 @@ import java.security.SecureRandom
 private val Context.dockDataStore: DataStore<Preferences> by preferencesDataStore(name = "docklink_prefs")
 
 enum class AppThemeMode(val id: String, val label: String) {
-    DARK("dark", "Obsidian Dark"),
+    DARK("dark", "Charcoal Dark"),
     AMOLED("amoled", "AMOLED Black"),
-    LIGHT("light", "Light"),
+    LIGHT("light", "Cream Light"),
     SYSTEM("system", "System");
 
     companion object {
@@ -35,14 +35,14 @@ enum class AppThemeMode(val id: String, val label: String) {
 }
 
 enum class AppAccentPreset(val id: String, val label: String) {
-    CYAN("cyan", "Cyan"),
-    EMERALD("emerald", "Emerald"),
-    AMBER("amber", "Amber"),
-    VIOLET("violet", "Violet"),
-    CORAL("coral", "Coral");
+    DUCKLING("duckling", "Duckling"),
+    CORAL("coral", "Blush"),
+    AMBER("amber", "Apricot"),
+    EMERALD("emerald", "Mint"),
+    VIOLET("violet", "Periwinkle");
 
     companion object {
-        fun fromId(id: String?): AppAccentPreset = entries.firstOrNull { it.id == id } ?: CYAN
+        fun fromId(id: String?): AppAccentPreset = entries.firstOrNull { it.id == id } ?: DUCKLING
     }
 }
 
@@ -72,7 +72,7 @@ data class DockSettings(
     val watchHubPort: Int = 8765,
     val watchHubPin: String = "",
     val themeMode: AppThemeMode = AppThemeMode.DARK,
-    val accentPreset: AppAccentPreset = AppAccentPreset.CYAN,
+    val accentPreset: AppAccentPreset = AppAccentPreset.DUCKLING,
     val useDynamicColor: Boolean = false,
     val defaultResolutionTierId: String = "1080p",
     val defaultMaxFps: Int = 60,
@@ -452,7 +452,7 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_KEEP_SCREEN_ON] = true
             prefs[KEY_AUTO_RESTORE_DISPLAY] = true
             prefs[KEY_THEME_MODE] = AppThemeMode.DARK.id
-            prefs[KEY_ACCENT_PRESET] = AppAccentPreset.CYAN.id
+            prefs[KEY_ACCENT_PRESET] = AppAccentPreset.DUCKLING.id
             prefs[KEY_USE_DYNAMIC_COLOR] = false
             prefs[KEY_DEFAULT_RES_TIER] = "1080p"
             prefs[KEY_DEFAULT_MAX_FPS] = 60

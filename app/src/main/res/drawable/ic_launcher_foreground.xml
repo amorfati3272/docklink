@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_docklink_icon_fg_1797562390155"
+        android:drawable="@drawable/ic_duckling_icon_fg"
         android:gravity="center" />
 </layer-list>

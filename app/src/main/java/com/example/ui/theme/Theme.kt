@@ -28,58 +28,58 @@ private data class AccentPalette(
 )
 
 fun accentPreviewColor(preset: AppAccentPreset): Color = when (preset) {
-    AppAccentPreset.CYAN -> SignalCyan
-    AppAccentPreset.EMERALD -> MeshEmerald
+    AppAccentPreset.DUCKLING -> SignalCyan
+    AppAccentPreset.CORAL -> DucklingBlush
     AppAccentPreset.AMBER -> TelemetryAmber
-    AppAccentPreset.VIOLET -> Color(0xFFA855F7)
-    AppAccentPreset.CORAL -> AlertCoral
+    AppAccentPreset.EMERALD -> MeshEmerald
+    AppAccentPreset.VIOLET -> DucklingPeriwinkle
 }
 
 private fun paletteFor(preset: AppAccentPreset): AccentPalette = when (preset) {
-    AppAccentPreset.CYAN -> AccentPalette(
+    AppAccentPreset.DUCKLING -> AccentPalette(
         darkPrimary = SignalCyan,
-        darkOnPrimary = ObsidianBg,
+        darkOnPrimary = DucklingInk,
         darkContainer = SignalCyanContainer,
         darkOnContainer = OnSignalCyanContainer,
         lightPrimary = LightCyanPrimary,
-        lightContainer = Color(0xFFE0F2FE),
-        lightOnContainer = Color(0xFF0C4A6E)
+        lightContainer = Color(0xFFFFF2B2),
+        lightOnContainer = Color(0xFF3B2800)
     )
-    AppAccentPreset.EMERALD -> AccentPalette(
-        darkPrimary = MeshEmerald,
-        darkOnPrimary = ObsidianBg,
-        darkContainer = MeshEmeraldContainer,
-        darkOnContainer = OnMeshEmeraldContainer,
-        lightPrimary = Color(0xFF059669),
-        lightContainer = Color(0xFFD1FAE5),
-        lightOnContainer = Color(0xFF064E3B)
+    AppAccentPreset.CORAL -> AccentPalette(
+        darkPrimary = DucklingBlush,
+        darkOnPrimary = DucklingInk,
+        darkContainer = Color(0xFF3E222B),
+        darkOnContainer = Color(0xFFFFE4EC),
+        lightPrimary = Color(0xFFC94A6D),
+        lightContainer = Color(0xFFFFE4EC),
+        lightOnContainer = Color(0xFF5E172B)
     )
     AppAccentPreset.AMBER -> AccentPalette(
         darkPrimary = TelemetryAmber,
-        darkOnPrimary = ObsidianBg,
+        darkOnPrimary = DucklingInk,
         darkContainer = TelemetryAmberContainer,
         darkOnContainer = OnTelemetryAmberContainer,
-        lightPrimary = Color(0xFFD97706),
-        lightContainer = Color(0xFFFEF3C7),
-        lightOnContainer = Color(0xFF78350F)
+        lightPrimary = Color(0xFFC86D1F),
+        lightContainer = Color(0xFFFFECD6),
+        lightOnContainer = Color(0xFF5A2B06)
+    )
+    AppAccentPreset.EMERALD -> AccentPalette(
+        darkPrimary = MeshEmerald,
+        darkOnPrimary = DucklingInk,
+        darkContainer = MeshEmeraldContainer,
+        darkOnContainer = OnMeshEmeraldContainer,
+        lightPrimary = Color(0xFF158A65),
+        lightContainer = Color(0xFFD6FCEE),
+        lightOnContainer = Color(0xFF0A4735)
     )
     AppAccentPreset.VIOLET -> AccentPalette(
-        darkPrimary = Color(0xFFA855F7),
-        darkOnPrimary = Color.White,
-        darkContainer = Color(0xFF3B1A63),
-        darkOnContainer = Color(0xFFE9D5FF),
-        lightPrimary = Color(0xFF7C3AED),
-        lightContainer = Color(0xFFEDE9FE),
-        lightOnContainer = Color(0xFF4C1D95)
-    )
-    AppAccentPreset.CORAL -> AccentPalette(
-        darkPrimary = AlertCoral,
-        darkOnPrimary = Color.White,
-        darkContainer = AlertCoralContainer,
-        darkOnContainer = OnAlertCoralContainer,
-        lightPrimary = Color(0xFFE11D48),
-        lightContainer = Color(0xFFFFE4E6),
-        lightOnContainer = Color(0xFF881337)
+        darkPrimary = DucklingPeriwinkle,
+        darkOnPrimary = DucklingInk,
+        darkContainer = Color(0xFF1E2D4A),
+        darkOnContainer = Color(0xFFDBE9FF),
+        lightPrimary = Color(0xFF3B6FD4),
+        lightContainer = Color(0xFFDBE9FF),
+        lightOnContainer = Color(0xFF142D61)
     )
 }
 
@@ -89,29 +89,29 @@ private fun buildDarkColorScheme(accent: AccentPalette, amoledBlack: Boolean): C
     primaryContainer = accent.darkContainer,
     onPrimaryContainer = accent.darkOnContainer,
     secondary = MeshEmerald,
-    onSecondary = ObsidianBg,
+    onSecondary = DucklingInk,
     secondaryContainer = MeshEmeraldContainer,
     onSecondaryContainer = OnMeshEmeraldContainer,
     tertiary = TelemetryAmber,
-    onTertiary = ObsidianBg,
+    onTertiary = DucklingInk,
     tertiaryContainer = TelemetryAmberContainer,
     onTertiaryContainer = OnTelemetryAmberContainer,
     error = AlertCoral,
-    onError = Color.White,
+    onError = DucklingInk,
     errorContainer = AlertCoralContainer,
     onErrorContainer = OnAlertCoralContainer,
     background = if (amoledBlack) Color.Black else ObsidianBg,
     onBackground = TextPrimaryDark,
-    surface = if (amoledBlack) Color(0xFF050507) else ObsidianSurface,
+    surface = if (amoledBlack) Color(0xFF070709) else ObsidianSurface,
     onSurface = TextPrimaryDark,
-    surfaceVariant = if (amoledBlack) Color(0xFF101116) else ObsidianSurfaceHigh,
+    surfaceVariant = if (amoledBlack) Color(0xFF141518) else ObsidianSurfaceHigh,
     onSurfaceVariant = TextSecondaryDark,
     surfaceContainerLowest = if (amoledBlack) Color.Black else ObsidianBg,
-    surfaceContainerLow = if (amoledBlack) Color(0xFF06070A) else ObsidianSurface,
-    surfaceContainer = if (amoledBlack) Color(0xFF0A0C10) else ObsidianSurfaceContainer,
-    surfaceContainerHigh = if (amoledBlack) Color(0xFF12151C) else ObsidianSurfaceHigh,
-    outline = if (amoledBlack) Color(0xFF262A34) else ObsidianOutline,
-    outlineVariant = if (amoledBlack) Color(0xFF181C24) else ObsidianOutlineVariant
+    surfaceContainerLow = if (amoledBlack) Color(0xFF0B0C0E) else ObsidianSurface,
+    surfaceContainer = if (amoledBlack) Color(0xFF111215) else ObsidianSurfaceContainer,
+    surfaceContainerHigh = if (amoledBlack) Color(0xFF191B20) else ObsidianSurfaceHigh,
+    outline = if (amoledBlack) Color(0xFF2E3038) else ObsidianOutline,
+    outlineVariant = if (amoledBlack) Color(0xFF202228) else ObsidianOutlineVariant
 )
 
 private fun buildLightColorScheme(accent: AccentPalette): ColorScheme = lightColorScheme(
@@ -119,43 +119,43 @@ private fun buildLightColorScheme(accent: AccentPalette): ColorScheme = lightCol
     onPrimary = Color.White,
     primaryContainer = accent.lightContainer,
     onPrimaryContainer = accent.lightOnContainer,
-    secondary = Color(0xFF059669),
+    secondary = Color(0xFF158A65),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD1FAE5),
-    onSecondaryContainer = Color(0xFF064E3B),
-    tertiary = Color(0xFFD97706),
+    secondaryContainer = Color(0xFFD6FCEE),
+    onSecondaryContainer = Color(0xFF0A4735),
+    tertiary = Color(0xFFC86D1F),
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFEF3C7),
-    onTertiaryContainer = Color(0xFF78350F),
-    error = Color(0xFFE11D48),
+    tertiaryContainer = Color(0xFFFFECD6),
+    onTertiaryContainer = Color(0xFF5A2B06),
+    error = Color(0xFFD43B54),
     onError = Color.White,
-    errorContainer = Color(0xFFFFE4E6),
-    onErrorContainer = Color(0xFF881337),
+    errorContainer = Color(0xFFFFDFE4),
+    onErrorContainer = Color(0xFF691423),
     background = LightBg,
     onBackground = LightTextPrimary,
     surface = LightSurface,
     onSurface = LightTextPrimary,
     surfaceVariant = LightSurfaceContainer,
     onSurfaceVariant = LightTextSecondary,
-    surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF8FAFC),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFAF7EE),
     surfaceContainer = LightSurface,
     surfaceContainerHigh = LightSurfaceContainer,
-    outline = Color(0xFFCBD5E1),
-    outlineVariant = Color(0xFFE2E8F0)
+    outline = Color(0xFFDDD5C3),
+    outlineVariant = Color(0xFFEDE7D8)
 )
 
 private val DockShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
 fun DockLinkTheme(
     themeMode: AppThemeMode = AppThemeMode.DARK,
-    accentPreset: AppAccentPreset = AppAccentPreset.CYAN,
+    accentPreset: AppAccentPreset = AppAccentPreset.DUCKLING,
     useDynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {

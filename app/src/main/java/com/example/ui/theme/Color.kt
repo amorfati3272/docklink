@@ -2,38 +2,47 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Precision Industrial Obsidian & Signal Cyan Telemetry Palette
-val ObsidianBg = Color(0xFF0B0E14)
-val ObsidianSurface = Color(0xFF10151F)
-val ObsidianSurfaceContainer = Color(0xFF151C29)
-val ObsidianSurfaceHigh = Color(0xFF1C2536)
-val ObsidianOutline = Color(0xFF2B384F)
-val ObsidianOutlineVariant = Color(0xFF1F2A3D)
+// Pastel Duckling Palette — Clean Neutral Charcoal, Butter-Lemon Yellow, Cheek Blush & Apricot
+val ObsidianBg = Color(0xFF111214)
+val ObsidianSurface = Color(0xFF18191D)
+val ObsidianSurfaceContainer = Color(0xFF202227)
+val ObsidianSurfaceHigh = Color(0xFF292B32)
+val ObsidianOutline = Color(0xFF383B45)
+val ObsidianOutlineVariant = Color(0xFF282B33)
 
-val SignalCyan = Color(0xFF22D3EE)
-val SignalCyanDark = Color(0xFF00363F)
-val SignalCyanContainer = Color(0xFF0E3A47)
-val OnSignalCyanContainer = Color(0xFFA5F3FC)
+// Primary Pastel Duckling Yellow (kept as SignalCyan symbol for drop-in theme-wide adoption)
+val SignalCyan = Color(0xFFFFE46B)
+val SignalCyanDark = Color(0xFF231D0A)
+val SignalCyanContainer = Color(0xFF352F1A)
+val OnSignalCyanContainer = Color(0xFFFFF5C2)
 
-val MeshEmerald = Color(0xFF10B981)
-val MeshEmeraldContainer = Color(0xFF0B3529)
-val OnMeshEmeraldContainer = Color(0xFFA7F3D0)
+// Fresh Pond Mint (connected / active)
+val MeshEmerald = Color(0xFF6EE0B8)
+val MeshEmeraldContainer = Color(0xFF16352C)
+val OnMeshEmeraldContainer = Color(0xFFD6FCEE)
 
-val TelemetryAmber = Color(0xFFF59E0B)
-val TelemetryAmberContainer = Color(0xFF3E2B0A)
-val OnTelemetryAmberContainer = Color(0xFFFDE68A)
+// Soft Duckling Beak Apricot (media / highlight / warning)
+val TelemetryAmber = Color(0xFFF6AE65)
+val TelemetryAmberContainer = Color(0xFF3A2817)
+val OnTelemetryAmberContainer = Color(0xFFFFECD6)
 
-val AlertCoral = Color(0xFFF43F5E)
-val AlertCoralContainer = Color(0xFF42121D)
-val OnAlertCoralContainer = Color(0xFFFECDD3)
+// Soft Strawberry Coral (stop / alert / error)
+val AlertCoral = Color(0xFFF47B8A)
+val AlertCoralContainer = Color(0xFF3E1C22)
+val OnAlertCoralContainer = Color(0xFFFFDFE4)
 
-val TextPrimaryDark = Color(0xFFF1F5F9)
-val TextSecondaryDark = Color(0xFF94A3B8)
+// Duckling Cheek Blush, Pond Periwinkle & Deep Ink accents
+val DucklingBlush = Color(0xFFF8A8BC)
+val DucklingPeriwinkle = Color(0xFF8AB4F8)
+val DucklingInk = Color(0xFF1A1612)
 
-// Light fallback palette (crisp industrial aluminum)
-val LightBg = Color(0xFFF3F6FA)
+val TextPrimaryDark = Color(0xFFF7F6F2)
+val TextSecondaryDark = Color(0xFFA5A7B0)
+
+// Airy Cream Light palette — crisp ivory-white cards with soft butter accents
+val LightBg = Color(0xFFFFFDF7)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceContainer = Color(0xFFE9EFF6)
-val LightCyanPrimary = Color(0xFF0284C7)
-val LightTextPrimary = Color(0xFF0F172A)
-val LightTextSecondary = Color(0xFF475569)
+val LightSurfaceContainer = Color(0xFFF5F0E1)
+val LightCyanPrimary = Color(0xFFC48200)
+val LightTextPrimary = Color(0xFF2A1F18)
+val LightTextSecondary = Color(0xFF6B5D52)

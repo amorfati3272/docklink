@@ -152,7 +152,7 @@ fun TrackpadSurface(
                         amoledBlack -> Modifier.background(Color.Black)
                         else -> Modifier.background(
                             Brush.radialGradient(
-                                colors = listOf(Color(0xFF152033), Color(0xFF0A0F18))
+                                colors = listOf(Color(0xFF1F2127), Color(0xFF111214))
                             )
                         )
                     }
@@ -162,7 +162,7 @@ fun TrackpadSurface(
             if (!amoledBlack && !translucentOverlay) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val step = 36.dp.toPx()
-                    val dotColor = Color(0xFF23324B)
+                    val dotColor = Color(0xFF333640)
                     var x = step
                     while (x < size.width) {
                         var y = step

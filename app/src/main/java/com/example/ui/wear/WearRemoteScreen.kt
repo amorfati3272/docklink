@@ -798,7 +798,7 @@ fun WearRemoteScreen(
                                         WearCompactModeTile(
                                             title = "Slides",
                                             icon = Icons.Filled.Slideshow,
-                                            accentColor = Color(0xFFA78BFA),
+                                            accentColor = Color(0xFFF8A8BC),
                                             onClick = {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 airMouseActive = false
@@ -813,7 +813,7 @@ fun WearRemoteScreen(
                             }
 
                             WearMouseSurface.SLIDES -> {
-                                val slidesAccent = Color(0xFFA78BFA)
+                                val slidesAccent = Color(0xFFF8A8BC)
                                 fun sendSlideKey(hidUsage: Byte, androidKeyCode: Int, label: String) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (isHidConnected) {
@@ -830,7 +830,7 @@ fun WearRemoteScreen(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(28.dp),
-                                        color = Color(0xFF111824),
+                                        color = Color(0xFF17181C),
                                         border = BorderStroke(1.dp, slidesAccent.copy(alpha = 0.5f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -875,7 +875,7 @@ fun WearRemoteScreen(
                                         Surface(
                                             onClick = { sendSlideKey(HidKeyMap.KEY_F5, 135, "Start Show") },
                                             shape = RoundedCornerShape(99.dp),
-                                            color = Color(0xFF141B27),
+                                            color = Color(0xFF1C1E23),
                                             border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.55f)),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -889,7 +889,7 @@ fun WearRemoteScreen(
                                         Surface(
                                             onClick = { sendSlideKey(HidKeyMap.KEY_ESC, 111, "Exit Show") },
                                             shape = RoundedCornerShape(99.dp),
-                                            color = Color(0xFF141B27),
+                                            color = Color(0xFF1C1E23),
                                             border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.55f)),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -903,8 +903,8 @@ fun WearRemoteScreen(
                                         Surface(
                                             onClick = { sendSlideKey(HidKeyMap.KEY_B, 30, "Blank Screen") },
                                             shape = RoundedCornerShape(99.dp),
-                                            color = Color(0xFF141B27),
-                                            border = BorderStroke(1.dp, Color(0xFF2D3C55)),
+                                            color = Color(0xFF1C1E23),
+                                            border = BorderStroke(1.dp, Color(0xFF3E424D)),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 48.dp)
@@ -926,7 +926,7 @@ fun WearRemoteScreen(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(28.dp),
-                                        color = Color(0xFF111824),
+                                        color = Color(0xFF17181C),
                                         border = BorderStroke(1.dp, TelemetryAmber.copy(alpha = 0.5f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1074,8 +1074,8 @@ fun WearRemoteScreen(
                                         Surface(
                                             onClick = { dispatchMouseClick(BluetoothHidController.MOUSE_RIGHT, "Right Click") },
                                             shape = RoundedCornerShape(99.dp),
-                                            color = Color(0xFF1A2232),
-                                            border = BorderStroke(1.dp, Color(0xFF2D3C55)),
+                                            color = Color(0xFF252830),
+                                            border = BorderStroke(1.dp, Color(0xFF3E424D)),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 48.dp)
@@ -1103,7 +1103,7 @@ fun WearRemoteScreen(
                                         WearPillButton(
                                             label = if (airMouseActive) "Air Mouse: ON" else "Air Mouse: PAUSED",
                                             icon = Icons.Filled.ScreenRotation,
-                                            containerColor = if (airMouseActive) MeshEmerald else Color(0xFF141B27),
+                                            containerColor = if (airMouseActive) MeshEmerald else Color(0xFF1C1E23),
                                             contentColor = if (airMouseActive) ObsidianBg else Color.White,
                                             onClick = {
                                                 airMouseActive = !airMouseActive
@@ -1135,7 +1135,7 @@ fun WearRemoteScreen(
                                                     }
                                                 },
                                                 shape = RoundedCornerShape(99.dp),
-                                                color = Color(0xFF141B27),
+                                                color = Color(0xFF1C1E23),
                                                 border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.55f)),
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -1159,7 +1159,7 @@ fun WearRemoteScreen(
                                                     feedbackText = "Gyro centered"
                                                 },
                                                 shape = RoundedCornerShape(99.dp),
-                                                color = Color(0xFF141B27),
+                                                color = Color(0xFF1C1E23),
                                                 border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.55f)),
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -1200,8 +1200,8 @@ fun WearRemoteScreen(
                                             Surface(
                                                 onClick = { dispatchMouseClick(BluetoothHidController.MOUSE_RIGHT, "Right Click") },
                                                 shape = RoundedCornerShape(99.dp),
-                                                color = Color(0xFF1A2232),
-                                                border = BorderStroke(1.dp, Color(0xFF2D3C55)),
+                                                color = Color(0xFF252830),
+                                                border = BorderStroke(1.dp, Color(0xFF3E424D)),
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .heightIn(min = 48.dp)
@@ -1222,8 +1222,8 @@ fun WearRemoteScreen(
                                             Surface(
                                                 onClick = { dispatchPointerMove(0, 0, 2) },
                                                 shape = RoundedCornerShape(99.dp),
-                                                color = Color(0xFF1A2232),
-                                                border = BorderStroke(1.dp, Color(0xFF2D3C55)),
+                                                color = Color(0xFF252830),
+                                                border = BorderStroke(1.dp, Color(0xFF3E424D)),
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .heightIn(min = 48.dp)
@@ -1236,8 +1236,8 @@ fun WearRemoteScreen(
                                             Surface(
                                                 onClick = { dispatchPointerMove(0, 0, -2) },
                                                 shape = RoundedCornerShape(99.dp),
-                                                color = Color(0xFF1A2232),
-                                                border = BorderStroke(1.dp, Color(0xFF2D3C55)),
+                                                color = Color(0xFF252830),
+                                                border = BorderStroke(1.dp, Color(0xFF3E424D)),
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .heightIn(min = 48.dp)
@@ -1253,13 +1253,13 @@ fun WearRemoteScreen(
                                     item {
                                         Surface(
                                             shape = RoundedCornerShape(20.dp),
-                                            color = Color(0xFF111824),
+                                            color = Color(0xFF17181C),
                                             border = BorderStroke(
                                                 1.dp,
                                                 when {
                                                     isPinchHeld -> MeshEmerald
                                                     pinchClickEnabled -> SignalCyan.copy(alpha = 0.7f)
-                                                    else -> Color(0xFF263248)
+                                                    else -> Color(0xFF32353E)
                                                 }
                                             ),
                                             modifier = Modifier.fillMaxWidth()
@@ -1279,7 +1279,7 @@ fun WearRemoteScreen(
                                                     containerColor = when {
                                                         isPinchHeld -> MeshEmerald
                                                         pinchClickEnabled -> SignalCyan
-                                                        else -> Color(0xFF1A2232)
+                                                        else -> Color(0xFF252830)
                                                     },
                                                     contentColor = if (isPinchHeld || pinchClickEnabled) ObsidianBg else Color.White,
                                                     onClick = {
@@ -1317,7 +1317,7 @@ fun WearRemoteScreen(
                                                                         feedbackText = mode.label
                                                                     },
                                                                     shape = RoundedCornerShape(99.dp),
-                                                                    color = if (selected) TelemetryAmber else Color(0xFF1A2232),
+                                                                    color = if (selected) TelemetryAmber else Color(0xFF252830),
                                                                     modifier = Modifier
                                                                         .weight(1f)
                                                                         .heightIn(min = 48.dp)
@@ -1349,7 +1349,7 @@ fun WearRemoteScreen(
                                         WearPillButton(
                                             label = if (showRawSensors) "Hide Raw Sensors" else "Live Raw Sensors",
                                             icon = Icons.Filled.Sensors,
-                                            containerColor = if (showRawSensors) TelemetryAmber else Color(0xFF141B27),
+                                            containerColor = if (showRawSensors) TelemetryAmber else Color(0xFF1C1E23),
                                             contentColor = if (showRawSensors) ObsidianBg else Color.White,
                                             onClick = { showRawSensors = !showRawSensors },
                                             testTag = "wear_raw_sensors_toggle"
@@ -1440,8 +1440,8 @@ fun WearRemoteScreen(
                                     Surface(
                                         onClick = { setupShowHub = false },
                                         shape = RoundedCornerShape(99.dp),
-                                        color = if (!setupShowHub) MeshEmerald else Color(0xFF141B27),
-                                        border = BorderStroke(1.dp, if (!setupShowHub) MeshEmerald else Color(0xFF283449)),
+                                        color = if (!setupShowHub) MeshEmerald else Color(0xFF1C1E23),
+                                        border = BorderStroke(1.dp, if (!setupShowHub) MeshEmerald else Color(0xFF363943)),
                                         modifier = Modifier
                                             .weight(1f)
                                             .heightIn(min = 48.dp)
@@ -1470,8 +1470,8 @@ fun WearRemoteScreen(
                                     Surface(
                                         onClick = { setupShowHub = true },
                                         shape = RoundedCornerShape(99.dp),
-                                        color = if (setupShowHub) SignalCyan else Color(0xFF141B27),
-                                        border = BorderStroke(1.dp, if (setupShowHub) SignalCyan else Color(0xFF283449)),
+                                        color = if (setupShowHub) SignalCyan else Color(0xFF1C1E23),
+                                        border = BorderStroke(1.dp, if (setupShowHub) SignalCyan else Color(0xFF363943)),
                                         modifier = Modifier
                                             .weight(1f)
                                             .heightIn(min = 48.dp)
@@ -1547,7 +1547,7 @@ fun WearRemoteScreen(
                                             WearPillButton(
                                                 label = "Pair Host",
                                                 icon = Icons.Filled.BluetoothConnected,
-                                                containerColor = Color(0xFF1A2232),
+                                                containerColor = Color(0xFF252830),
                                                 contentColor = SignalCyan,
                                                 onClick = onMakeDiscoverable,
                                                 testTag = "wear_discoverable_btn"
@@ -1559,7 +1559,7 @@ fun WearRemoteScreen(
                                                 WearPillButton(
                                                     label = host.name,
                                                     icon = Icons.Filled.Bluetooth,
-                                                    containerColor = if (connected) MeshEmerald else Color(0xFF141B27),
+                                                    containerColor = if (connected) MeshEmerald else Color(0xFF1C1E23),
                                                     contentColor = if (connected) ObsidianBg else Color.White,
                                                     onClick = {
                                                         if (connected) onDisconnectHid() else onConnectHidHost(host.address)
@@ -1666,10 +1666,10 @@ fun WearRemoteScreen(
                                     activeTab = tab
                                 },
                                 shape = CircleShape,
-                                color = if (selected) SignalCyan else Color(0xFF151C28),
+                                color = if (selected) SignalCyan else Color(0xFF1F2127),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (selected) SignalCyan else Color(0xFF283449)
+                                    if (selected) SignalCyan else Color(0xFF363943)
                                 ),
                                 modifier = Modifier
                                     .size(48.dp)
@@ -1703,7 +1703,7 @@ fun WearRemoteScreen(
                         else -> if (bezelActive) "Wheel" else if (mouseSurface == WearMouseSurface.AIR_MOUSE) "Page" else "Tabs"
                     }
                     val bezelAccent = when (mouseSurface) {
-                        WearMouseSurface.SLIDES -> Color(0xFFA78BFA)
+                        WearMouseSurface.SLIDES -> Color(0xFFF8A8BC)
                         else -> SignalCyan
                     }
                     val bezelTestTag = when (mouseSurface) {
@@ -1750,8 +1750,8 @@ fun WearRemoteScreen(
                             Surface(
                                 onClick = toggleBezel,
                                 shape = RoundedCornerShape(99.dp),
-                                color = if (bezelActive) bezelAccent.copy(alpha = 0.18f) else Color(0xFF141B27),
-                                border = BorderStroke(1.dp, if (bezelActive) bezelAccent else Color(0xFF2D3C55)),
+                                color = if (bezelActive) bezelAccent.copy(alpha = 0.18f) else Color(0xFF1C1E23),
+                                border = BorderStroke(1.dp, if (bezelActive) bezelAccent else Color(0xFF3E424D)),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
@@ -1783,8 +1783,8 @@ fun WearRemoteScreen(
                             Surface(
                                 onClick = toggleBezel,
                                 shape = CircleShape,
-                                color = if (bezelActive) bezelAccent.copy(alpha = 0.18f) else Color(0xFF141B27),
-                                border = BorderStroke(1.dp, if (bezelActive) bezelAccent else Color(0xFF2D3C55)),
+                                color = if (bezelActive) bezelAccent.copy(alpha = 0.18f) else Color(0xFF1C1E23),
+                                border = BorderStroke(1.dp, if (bezelActive) bezelAccent else Color(0xFF3E424D)),
                                 modifier = Modifier
                                     .size(48.dp)
                                     .testTag(bezelTestTag)
@@ -1925,7 +1925,7 @@ fun WearRemoteScreen(
                 Surface(
                     shape = CircleShape,
                     color = Color.Black,
-                    border = BorderStroke(4.dp, Color(0xFF2B374D)),
+                    border = BorderStroke(4.dp, Color(0xFF3B3E48)),
                     shadowElevation = 12.dp,
                     modifier = Modifier
                         .size(watchDiameter)
@@ -1959,7 +1959,7 @@ private fun WearTouchpadMini(
 
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = Color(0xFF0E1522),
+        color = Color(0xFF141519),
         border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.55f)),
         modifier = modifier
             .clip(RoundedCornerShape(24.dp))
@@ -2080,8 +2080,8 @@ private fun WearCircleKeyButton(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = Color(0xFF1A2232),
-        border = BorderStroke(1.dp, Color(0xFF2D3C55)),
+        color = Color(0xFF252830),
+        border = BorderStroke(1.dp, Color(0xFF3E424D)),
         modifier = Modifier
             .size(48.dp)
             .testTag(testTag)
@@ -2109,7 +2109,7 @@ private fun WearSurfaceSelectCard(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(22.dp),
-        color = Color(0xFF111824),
+        color = Color(0xFF17181C),
         border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.65f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -2173,7 +2173,7 @@ private fun WearCompactModeTile(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        color = Color(0xFF111824),
+        color = Color(0xFF17181C),
         border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.65f)),
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -2212,7 +2212,7 @@ private fun WearImpulseMeter(levelProvider: () -> Float) {
             .fillMaxWidth()
             .height(6.dp)
             .clip(RoundedCornerShape(99.dp))
-            .background(Color(0xFF1E293B))
+            .background(Color(0xFF2E313B))
     ) {
         Box(
             modifier = Modifier
