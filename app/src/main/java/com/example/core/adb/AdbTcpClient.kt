@@ -414,6 +414,15 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         return shell("getprop ro.product.cpu.abi", 3_000L).getOrNull()?.trim().orEmpty()
     }
 
+    suspend fun getTargetAbis(): List<String> {
+        val listOut = shell("getprop ro.product.cpu.abilist", 3_000L).getOrNull()?.trim().orEmpty()
+        if (listOut.isNotBlank()) {
+            return listOut.split(',').map { it.trim() }.filter { it.isNotBlank() }
+        }
+        val single = getTargetAbi()
+        return if (single.isNotBlank()) listOf(single) else emptyList()
+    }
+
     /**
      * Reads the connected target device's current display/camera rotation (0, 90, 180, or 270°)
      * so DockLink's Camera Mode viewport can auto-rotate when the remote camera device turns.
@@ -461,35 +470,62 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         onProgress: (String) -> Unit = {}
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!isConnected()) return@withContext Result.failure(IllegalStateException("ADB not connected"))
-        val validFiles = apkFiles.filter { it.exists() && it.isFile && it.length() > 0L }
+        val validFiles = apkFiles
+            .distinctBy { it.absolutePath }
+            .filter { it.exists() && it.isFile && it.canRead() && it.length() > 0L }
         if (validFiles.isEmpty()) {
             return@withContext Result.failure(IllegalStateException("No readable APK files found on device"))
         }
 
-        // Try granting permissions (-r -g), then fall back to plain replace (-r) if Wear OS rejects -g
-        var createOut = shell("pm install-create -r -g", 12_000L).getOrElse { "" }
-        var sessionId = Regex("\\[(\\d+)]").find(createOut)?.groupValues?.getOrNull(1)
-        if (sessionId == null) {
-            createOut = shell("pm install-create -r", 12_000L)
-                .getOrElse { return@withContext Result.failure(it) }
+        val totalSize = validFiles.sumOf { it.length() }
+        // Try granting permissions with total session size, then plain replace (-r -S), then bare (-r)
+        val createCommands = listOf(
+            "pm install-create -r -g -S $totalSize",
+            "pm install-create -r -S $totalSize",
+            "pm install-create -r"
+        )
+        var createOut = ""
+        var sessionId: String? = null
+        for (cmd in createCommands) {
+            val res = shell(cmd, 12_000L)
+            createOut = res.getOrElse { it.message.orEmpty() }
             sessionId = Regex("\\[(\\d+)]").find(createOut)?.groupValues?.getOrNull(1)
-                ?: return@withContext Result.failure(IllegalStateException("pm install-create failed: $createOut"))
+            if (sessionId != null) break
+        }
+        if (sessionId == null) {
+            return@withContext Result.failure(IllegalStateException("pm install-create failed: $createOut"))
         }
 
-        onProgress("Created install session #$sessionId (${validFiles.size} APK file(s))")
+        onProgress("Created install session #$sessionId (${validFiles.size} APK file(s), ${totalSize / 1024} KB)")
 
         try {
+            val usedNames = HashSet<String>()
             validFiles.forEachIndexed { idx, file ->
                 val size = file.length()
-                val splitName = "docklink_$idx.apk"
+                val rawName = file.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                var splitName = when {
+                    idx == 0 && rawName.equals("base.apk", ignoreCase = true) -> "base.apk"
+                    rawName.endsWith(".apk", ignoreCase = true) && rawName.length >= 5 -> rawName
+                    idx == 0 -> "base.apk"
+                    else -> "split_$idx.apk"
+                }
+                if (!usedNames.add(splitName)) {
+                    splitName = "split_${idx}_${rawName.take(24)}"
+                    if (!splitName.endsWith(".apk", ignoreCase = true)) splitName += ".apk"
+                    usedNames.add(splitName)
+                }
                 onProgress("Streaming $splitName (${size / 1024} KB)...")
                 val writeRes = execStreamInput(
                     command = "pm install-write -S $size $sessionId $splitName -",
                     file = file
                 )
-                writeRes.getOrElse { err ->
+                val writeOut = writeRes.getOrElse { err ->
                     runCatching { shell("pm install-abandon $sessionId", 4_000L) }
                     return@withContext Result.failure(err)
+                }
+                if (writeOut.contains("Failure", ignoreCase = true) || writeOut.contains("Error", ignoreCase = true)) {
+                    runCatching { shell("pm install-abandon $sessionId", 4_000L) }
+                    return@withContext Result.failure(IllegalStateException(writeOut))
                 }
             }
 

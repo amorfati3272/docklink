@@ -58,6 +58,8 @@ class DockRepository(
     suspend fun markDeviceConnected(id: Long) =
         deviceDao.touchLastConnected(id, System.currentTimeMillis())
 
+    suspend fun renameDevice(id: Long, name: String) = deviceDao.renameDevice(id, name)
+
     suspend fun deleteDevice(id: Long) = deviceDao.deleteDeviceById(id)
 
     suspend fun addShortcut(shortcut: AppShortcutEntity): Long = shortcutDao.insertShortcut(shortcut)

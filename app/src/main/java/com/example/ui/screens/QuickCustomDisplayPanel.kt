@@ -95,8 +95,8 @@ fun QuickCustomDisplayPanel(
     val parsedW = widthInput.trim().toIntOrNull()
     val parsedH = heightInput.trim().toIntOrNull()
     val validRes = parsedW != null && parsedH != null && parsedW >= 200 && parsedH >= 200
-    val alignedPreviewW = parsedW?.let { StreamConfig.alignToMacroblock(it) }
-    val alignedPreviewH = parsedH?.let { StreamConfig.alignToMacroblock(it) }
+    val alignedPreviewW = parsedW?.let { StreamConfig.alignToEven(it) }
+    val alignedPreviewH = parsedH?.let { StreamConfig.alignToEven(it) }
 
     val parsedRatioW = ratioWInput.trim().replace(',', '.').toFloatOrNull()
     val parsedRatioH = ratioHInput.trim().replace(',', '.').toFloatOrNull()
@@ -262,7 +262,12 @@ fun QuickCustomDisplayPanel(
                     ) {
                         val hintText = if (alignedPreviewW != null && alignedPreviewH != null) {
                             val ratioLabel = AspectRatioOption.fromDimensions(alignedPreviewW, alignedPreviewH).label
-                            "8px aligned: ${alignedPreviewW}×${alignedPreviewH} ($ratioLabel)"
+                            val wasAdjusted = alignedPreviewW != parsedW || alignedPreviewH != parsedH
+                            if (wasAdjusted) {
+                                "Even-aligned: ${alignedPreviewW}×${alignedPreviewH} ($ratioLabel)"
+                            } else {
+                                "Exact: ${alignedPreviewW}×${alignedPreviewH} ($ratioLabel)"
+                            }
                         } else {
                             "Enter ${StreamConfig.MIN_STREAM_EDGE}–${StreamConfig.MAX_STREAM_EDGE} px"
                         }

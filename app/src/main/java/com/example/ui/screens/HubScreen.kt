@@ -572,12 +572,12 @@ fun HubScreen(
             }
         }
 
-        // 5. Local Web Hub & Wear OS Watch Companion
+        // 5. Local Web Hub & ADB Remote Install
         if (activeFilter == HubFilter.ALL || activeFilter == HubFilter.WEB_WATCH) {
             item(key = "hub_local_web_and_watch") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(
-                        title = "Local Web Hub & Watch",
+                        title = "Local Web Hub & Remote",
                         icon = Icons.Filled.Hub
                     )
 
@@ -750,11 +750,11 @@ fun HubScreen(
                         }
                     }
 
-                    // Wear OS Watch Companion Card
+                    // ADB Remote Install Card
                     MachinedCard(borderColor = SignalCyan.copy(alpha = 0.35f)) {
                         SectionHeader(
-                            title = "Wear OS Watch Companion",
-                            icon = Icons.Filled.Watch,
+                            title = "ADB Remote Install",
+                            icon = Icons.Filled.Download,
                             trailing = {
                                 TelemetryPill(
                                     label = if (adbState == AdbConnectionState.CONNECTED) "ADB READY" else "CONNECT ADB",
@@ -778,7 +778,7 @@ fun HubScreen(
                             ) {
                                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (uiState.isInstallingSelf) "Installing..." else "Install Watch", fontWeight = FontWeight.Bold)
+                                Text(if (uiState.isInstallingSelf) "Installing..." else "Install DockLink", fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = onLaunchSelfOnTarget,

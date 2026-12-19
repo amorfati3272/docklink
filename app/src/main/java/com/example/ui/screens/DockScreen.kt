@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.DeveloperMode
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Link
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +65,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -131,7 +135,8 @@ fun DockScreen(
     onPairDevice: (String, Int, String) -> Unit,
     onClearPairingFeedback: () -> Unit,
     onAddDevice: (String, String, Int, Int) -> Unit,
-    onImportDiscovered: (DiscoveredAdbService) -> Unit,
+    onImportDiscovered: (DiscoveredAdbService, String?) -> Unit,
+    onRenameDevice: (Long, String) -> Unit = { _, _ -> },
     onConnectDevice: (TargetDeviceEntity) -> Unit,
     onDisconnectAdb: () -> Unit,
     onDeleteDevice: (Long) -> Unit,
@@ -152,6 +157,8 @@ fun DockScreen(
     var pairPrefillPort by remember { mutableStateOf("") }
     var shellInput by remember { mutableStateOf("") }
     var shellExpanded by remember { mutableStateOf(false) }
+    var pendingMdnsSave by remember { mutableStateOf<DiscoveredAdbService?>(null) }
+    var renamingDevice by remember { mutableStateOf<TargetDeviceEntity?>(null) }
 
     if (showAddDialog) {
         AddDeviceDialog(
@@ -178,12 +185,40 @@ fun DockScreen(
         )
     }
 
+    pendingMdnsSave?.let { svc ->
+        FriendlyDeviceNameDialog(
+            title = "Save Wireless Target",
+            subtitle = "${svc.host}:${svc.port} • ${svc.serviceName}",
+            initialName = suggestFriendlyMdnsName(svc),
+            confirmLabel = "Save",
+            onDismiss = { pendingMdnsSave = null },
+            onConfirm = { name ->
+                onImportDiscovered(svc, name)
+                pendingMdnsSave = null
+            }
+        )
+    }
+
+    renamingDevice?.let { device ->
+        FriendlyDeviceNameDialog(
+            title = "Rename Saved Target",
+            subtitle = "${device.host}:${device.adbPort}",
+            initialName = device.name,
+            confirmLabel = "Save Name",
+            onDismiss = { renamingDevice = null },
+            onConfirm = { name ->
+                onRenameDevice(device.id, name)
+                renamingDevice = null
+            }
+        )
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Atmospheric Dock Deck Hero Card (tap mode area to cycle, Stream starts immediately)
+        // 1. Atmospheric Dock Deck Hero Card
         item {
             DockHeroBanner(
                 uiState = uiState,
@@ -201,7 +236,7 @@ fun DockScreen(
             )
         }
 
-        // 1b. Matching Control Deck Card (tap input area to cycle, Control opens straight to it)
+        // 1b. Matching Control Deck Card
         item {
             ControlDeckBanner(
                 activeInputModeId = activeControlInputMode,
@@ -497,7 +532,7 @@ fun DockScreen(
                                             }
                                         } else {
                                             FilledTonalButton(
-                                                onClick = { onImportDiscovered(svc) },
+                                                onClick = { pendingMdnsSave = svc },
                                                 modifier = Modifier.testTag("import_mdns_${svc.port}")
                                             ) {
                                                 Text("Save")
@@ -544,6 +579,7 @@ fun DockScreen(
                                 isConnected = isActive,
                                 hasSavedProfile = hasProfile,
                                 onConnect = { onConnectDevice(device) },
+                                onRename = { renamingDevice = device },
                                 onResetProfile = { onResetDeviceProfile(epKey) },
                                 onDelete = { onDeleteDevice(device.id) }
                             )
@@ -783,7 +819,6 @@ private fun DockHeroBanner(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Single tap cycles active stream mode directly
                     Surface(
                         onClick = onCycleMode,
                         shape = RoundedCornerShape(14.dp),
@@ -791,44 +826,29 @@ private fun DockHeroBanner(
                         border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 52.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("hero_cycle_stream_mode")
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "Active Mode: ${uiState.streamConfig.mode.title}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.SwapHoriz,
-                                    contentDescription = "Tap to cycle stream mode",
-                                    tint = SignalCyan,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
                             Text(
-                                text = if (streamTelemetry.isStreaming) {
-                                    "${streamTelemetry.transportLabel} • ${"%.1f".format(streamTelemetry.fps)} fps"
-                                } else if (adbState == AdbConnectionState.CONNECTED) {
-                                    "Tap to switch • ${uiState.streamConfig.width}x${uiState.streamConfig.height} @ ${uiState.streamConfig.maxFps}fps"
-                                } else {
-                                    "Tap to switch • ${uiState.streamConfig.width}x${uiState.streamConfig.height} @ ${uiState.streamConfig.maxFps}fps"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = uiState.streamConfig.mode.shortLabel,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Filled.SwapHoriz,
+                                contentDescription = "Switch mode",
+                                tint = SignalCyan,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -840,7 +860,7 @@ private fun DockHeroBanner(
                             contentColor = ObsidianBg
                         ),
                         modifier = Modifier
-                            .heightIn(min = 52.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("hero_open_stream_button")
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -853,86 +873,6 @@ private fun DockHeroBanner(
     }
 }
 
-@Composable
-private fun ModeTile(
-    tileId: String,
-    title: String,
-    description: String,
-    icon: ImageVector,
-    accent: Color,
-    selected: Boolean,
-    badgeLabel: String? = if (selected) "ACTIVE" else null,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) accent else MaterialTheme.colorScheme.outlineVariant,
-        animationSpec = spring(),
-        label = "modeBorder"
-    )
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
-        animationSpec = spring(),
-        label = "modeBg"
-    )
-
-    Surface(
-        modifier = modifier
-            .tvFocusHighlight(shape = MaterialTheme.shapes.large, focusColor = accent)
-            .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onClick)
-            .testTag("mode_tile_$tileId"),
-        shape = MaterialTheme.shapes.large,
-        color = bgColor,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = accent.copy(alpha = 0.18f)
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier
-                            .padding(8.dp)
-                            .size(20.dp)
-                    )
-                }
-                if (!badgeLabel.isNullOrBlank()) {
-                    Text(
-                        text = badgeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent
-                    )
-                }
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
 @Composable
 private fun SavedDeviceRow(
@@ -940,6 +880,7 @@ private fun SavedDeviceRow(
     isConnected: Boolean,
     hasSavedProfile: Boolean,
     onConnect: () -> Unit,
+    onRename: () -> Unit,
     onResetProfile: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -992,6 +933,17 @@ private fun SavedDeviceRow(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onRename,
+                    modifier = Modifier.testTag("rename_device_${device.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = "Rename device",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 if (hasSavedProfile) {
                     IconButton(
                         onClick = onResetProfile,
@@ -1027,6 +979,65 @@ private fun SavedDeviceRow(
             }
         }
     }
+}
+
+private fun suggestFriendlyMdnsName(service: DiscoveredAdbService): String {
+    val raw = service.serviceName.trim()
+    val cleaned = raw
+        .substringBefore("._adb-tls-")
+        .removePrefix("adb-")
+        .trim()
+    return if (cleaned.isNotBlank() && cleaned != raw) cleaned else raw.ifBlank { "Wi-Fi ADB" }
+}
+
+@Composable
+private fun FriendlyDeviceNameDialog(
+    title: String,
+    subtitle: String,
+    initialName: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var nameInput by remember(initialName) { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = subtitle,
+                    style = MonoTextStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text("Friendly name") },
+                    placeholder = { Text("e.g. Living Room TV, Galaxy Watch") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("friendly_device_name_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(nameInput.trim().ifBlank { initialName }) },
+                modifier = Modifier.testTag("friendly_device_name_save_btn")
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 private enum class ControlLaunchOption(
@@ -1109,7 +1120,6 @@ private fun ControlDeckBanner(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Single tap cycles input mode directly (Mouse merges Trackpad & Air Mouse)
                     Surface(
                         onClick = {
                             val entries = ControlLaunchOption.entries
@@ -1121,44 +1131,40 @@ private fun ControlDeckBanner(
                         border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 52.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("control_deck_cycle_mode")
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
                                     imageVector = activeOption.icon,
                                     contentDescription = null,
                                     tint = MeshEmerald,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "Input: ${activeOption.label}",
+                                    text = activeOption.label,
                                     style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = Color.White,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.SwapHoriz,
-                                    contentDescription = "Tap to cycle input mode",
-                                    tint = MeshEmerald,
-                                    modifier = Modifier.size(16.dp)
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Text(
-                                text = "Tap to switch • ${activeOption.description}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Filled.SwapHoriz,
+                                contentDescription = "Switch input",
+                                tint = MeshEmerald,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -1170,7 +1176,7 @@ private fun ControlDeckBanner(
                             contentColor = ObsidianBg
                         ),
                         modifier = Modifier
-                            .heightIn(min = 52.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("control_deck_open_button")
                     ) {
                         Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(18.dp))

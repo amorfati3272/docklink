@@ -6,6 +6,7 @@ import android.graphics.SurfaceTexture
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -41,9 +42,12 @@ import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
@@ -54,6 +58,7 @@ import androidx.compose.material.icons.filled.StayCurrentLandscape
 import androidx.compose.material.icons.filled.StayCurrentPortrait
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
@@ -73,9 +78,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +97,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -116,13 +127,18 @@ import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
 import com.example.core.model.TargetAppEntry
 import com.example.core.model.VideoCodecType
+import com.example.core.model.GamepadComboMacro
 import com.example.ui.DockUiState
 import com.example.ui.components.GameModeAppPickerCard
+import com.example.ui.components.GamepadCustomizeDialog
 import com.example.ui.components.LocalCameraPreview
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.RemoteKeyboardDeck
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
+import com.example.ui.components.TrackpadSurface
+import com.example.ui.components.VirtualControllerPanel
+import com.example.ui.components.rememberVirtualGamepadState
 import com.example.ui.theme.AlertCoral
 import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
@@ -130,6 +146,13 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SignalCyan
 import com.example.ui.theme.TelemetryAmber
 import kotlin.math.roundToInt
+
+private enum class StreamInputMode(val label: String) {
+    TOUCH("Touch"),
+    TOUCHPAD("Touchpad"),
+    KEYBOARD("Keyboard"),
+    GAMEPAD("Gamepad")
+}
 
 @Composable
 fun StreamScreen(
@@ -161,13 +184,59 @@ fun StreamScreen(
     onTogglePower: (Boolean) -> Unit,
     showKeyboardModifiers: Boolean = true,
     onSetShowKeyboardModifiers: (Boolean) -> Unit = {},
+    trackpadSensitivity: Float = 1.4f,
+    gamepadScale: Float = 1.0f,
+    gamepadOpacity: Float = 1.0f,
+    gamepadHapticsEnabled: Boolean = true,
+    gamepadMacros: List<GamepadComboMacro> = emptyList(),
+    onSetGamepadAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit = { _, _, _ -> },
+    onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>) -> Unit = { _, _, _ -> },
+    onDeleteGamepadMacro: (String) -> Unit = {},
+    onResetGamepadCustomization: () -> Unit = {},
+    isFullScreen: Boolean = false,
+    onFullScreenChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit = { _, _ -> },
     autoStartOnOpen: Boolean = false,
     onConsumedAutoStart: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var keyboardOpen by remember { mutableStateOf(false) }
+    var activeInput by remember { mutableStateOf(StreamInputMode.TOUCH) }
+    val keyboardOpen = activeInput == StreamInputMode.KEYBOARD
+    var fullScreenTouchpad by remember { mutableStateOf(false) }
+    var showGamepadCustomize by remember { mutableStateOf(false) }
+    var virtualCursorX by remember { mutableFloatStateOf(0.5f) }
+    var virtualCursorY by remember { mutableFloatStateOf(0.5f) }
+    var virtualDragHeld by remember { mutableStateOf(false) }
     var targetScreenOn by remember { mutableStateOf(true) }
+
+    if (showGamepadCustomize) {
+        GamepadCustomizeDialog(
+            initialScale = gamepadScale,
+            initialOpacity = gamepadOpacity,
+            initialHaptics = gamepadHapticsEnabled,
+            macros = gamepadMacros,
+            onSaveAppearance = onSetGamepadAppearance,
+            onAddMacro = onAddGamepadMacro,
+            onDeleteMacro = onDeleteGamepadMacro,
+            onResetAll = onResetGamepadCustomization,
+            onDismiss = { showGamepadCustomize = false }
+        )
+    }
+
+    val gamepadState = rememberVirtualGamepadState(
+        isBluetoothHid = false,
+        onSendHidGamepad = { _, _, _, _, _, _ -> },
+        onResetHidGamepad = {},
+        onSendAdbKey = onSendKey
+    )
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (isFullScreen) {
+                onFullScreenChanged(false, false)
+            }
+        }
+    }
 
     LaunchedEffect(autoStartOnOpen) {
         if (autoStartOnOpen) {
@@ -175,6 +244,32 @@ fun StreamScreen(
             onConsumedAutoStart()
         }
     }
+
+    fun moveVirtualCursor(dxPx: Float, dyPx: Float) {
+        val nextX = (virtualCursorX + dxPx / 900f).coerceIn(0f, 1f)
+        val nextY = (virtualCursorY + dyPx / 650f).coerceIn(0f, 1f)
+        virtualCursorX = nextX
+        virtualCursorY = nextY
+        if (virtualDragHeld) {
+            onSendTouch(MotionEvent.ACTION_MOVE, nextX, nextY)
+        }
+    }
+
+    fun tapAtVirtualCursor() {
+        onSendTouch(MotionEvent.ACTION_DOWN, virtualCursorX, virtualCursorY)
+        onSendTouch(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
+    }
+
+    fun setVirtualDragHeld(held: Boolean) {
+        if (held == virtualDragHeld) return
+        virtualDragHeld = held
+        if (held) {
+            onSendTouch(MotionEvent.ACTION_DOWN, virtualCursorX, virtualCursorY)
+        } else {
+            onSendTouch(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
+        }
+    }
+
     var cameraPreviewEnabled by remember { mutableStateOf(false) }
     var autoRotateCamera by remember { mutableStateOf(true) }
     var manualRotationOffsetDeg by remember { mutableIntStateOf(0) }
@@ -223,11 +318,136 @@ fun StreamScreen(
         onUpdateConfig { it.copy(cameraFacing = nextFacing) }
     }
 
+    // Edge-to-edge Fullscreen Stream Mode with Touch or Touchpad overlay
+    if (isFullScreen) {
+        BackHandler {
+            setVirtualDragHeld(false)
+            onFullScreenChanged(false, false)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianBg)
+                .testTag("stream_fullscreen_container")
+        ) {
+            StreamViewportCard(
+                uiState = uiState,
+                telemetry = streamTelemetry,
+                connectedEndpoint = connectedEndpoint,
+                resolutionLabelStyle = resolutionLabelStyle,
+                targetScreenOn = targetScreenOn,
+                cameraPreviewEnabled = cameraPreviewEnabled,
+                hasCameraPermission = hasCameraPermission,
+                autoRotateCamera = autoRotateCamera,
+                manualRotationOffsetDeg = manualRotationOffsetDeg,
+                liveLocalCameraRotationDeg = liveLocalCameraRotationDeg,
+                cameraPreviewError = cameraPreviewError,
+                onLocalCameraRotationChanged = { liveLocalCameraRotationDeg = it },
+                onCameraPreviewError = { cameraPreviewError = it },
+                onToggleCameraPreview = ::toggleCameraPreview,
+                onRequestCameraPermission = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                onRotateCamera90 = ::rotateCamera90,
+                onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
+                onFlipCameraLens = ::flipCameraLens,
+                onAttachSurface = onAttachSurface,
+                onStartStream = onStartStream,
+                onStopStream = onStopStream,
+                onReconnectStream = onReconnectStream,
+                onApplyLiveConfigChange = onApplyLiveConfigChange,
+                onTogglePower = {
+                    targetScreenOn = !targetScreenOn
+                    onTogglePower(targetScreenOn)
+                },
+                onSendTouch = onSendTouch,
+                isFullScreen = true,
+                showVirtualCursor = fullScreenTouchpad,
+                cursorX = virtualCursorX,
+                cursorY = virtualCursorY,
+                cursorHeld = virtualDragHeld,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (fullScreenTouchpad) {
+                TrackpadSurface(
+                    isBluetoothHid = false,
+                    sensitivity = trackpadSensitivity,
+                    dragLocked = virtualDragHeld,
+                    translucentOverlay = true,
+                    testTagName = "stream_fullscreen_touchpad_overlay",
+                    modifier = Modifier.fillMaxSize(),
+                    onRelativeMove = ::moveVirtualCursor,
+                    onRelativeTap = ::tapAtVirtualCursor,
+                    onRelativeLongPressChanged = ::setVirtualDragHeld
+                )
+            }
+
+            // Sleek floating top-right pill: Touch / Touchpad + Exit Fullscreen
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = ObsidianBg.copy(alpha = 0.82f),
+                border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .testTag("stream_fullscreen_controls_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = !fullScreenTouchpad,
+                        onClick = {
+                            setVirtualDragHeld(false)
+                            fullScreenTouchpad = false
+                        },
+                        label = { Text("Touch") },
+                        leadingIcon = {
+                            Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_fs_touch_chip")
+                    )
+                    FilterChip(
+                        selected = fullScreenTouchpad,
+                        onClick = { fullScreenTouchpad = true },
+                        label = { Text("Touchpad") },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Mouse, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_fs_touchpad_chip")
+                    )
+                    IconButton(
+                        onClick = {
+                            setVirtualDragHeld(false)
+                            onFullScreenChanged(false, false)
+                        },
+                        modifier = Modifier.testTag("stream_fs_exit_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Exit Fullscreen",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    val isConnectedStreaming = streamTelemetry.isStreaming
+    val showPipeline = !isConnectedStreaming && !keyboardOpen
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWide = maxWidth >= 760.dp
 
         if (isWide) {
-            // Side-by-side Landscape / Tablet Dock Layout: Viewport Left, Tuning & Diagnostics Right
+            // Side-by-side Landscape / Tablet Dock Layout
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -269,17 +489,40 @@ fun StreamScreen(
                             onTogglePower(targetScreenOn)
                         },
                         onSendTouch = onSendTouch,
+                        showVirtualCursor = isConnectedStreaming && activeInput == StreamInputMode.TOUCHPAD,
+                        cursorX = virtualCursorX,
+                        cursorY = virtualCursorY,
+                        cursorHeld = virtualDragHeld,
+                        onEnterFullScreen = {
+                            fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
+                            onFullScreenChanged(true, true)
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     RemoteControlBar(
                         keyboardActive = keyboardOpen,
                         onSendKey = onSendKey,
-                        onOpenKeyboard = { keyboardOpen = !keyboardOpen },
+                        onOpenKeyboard = {
+                            activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
+                        },
                         onTogglePower = {
                             targetScreenOn = !targetScreenOn
                             onTogglePower(targetScreenOn)
                         }
                     )
+                    if (isConnectedStreaming) {
+                        StreamInputModeStrip(
+                            activeInput = activeInput,
+                            onSelectInput = { mode ->
+                                setVirtualDragHeld(false)
+                                activeInput = mode
+                            },
+                            onEnterFullScreen = {
+                                fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
+                                onFullScreenChanged(true, true)
+                            }
+                        )
+                    }
                 }
 
                 LazyColumn(
@@ -288,7 +531,34 @@ fun StreamScreen(
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    if (keyboardOpen) {
+                    if (isConnectedStreaming) {
+                        item {
+                            StreamActiveInputDeck(
+                                activeInput = activeInput,
+                                trackpadSensitivity = trackpadSensitivity,
+                                virtualDragHeld = virtualDragHeld,
+                                showKeyboardModifiers = showKeyboardModifiers,
+                                onToggleShowModifiers = onSetShowKeyboardModifiers,
+                                gamepadState = gamepadState,
+                                gamepadScale = gamepadScale,
+                                gamepadOpacity = gamepadOpacity,
+                                gamepadHapticsEnabled = gamepadHapticsEnabled,
+                                gamepadMacros = gamepadMacros,
+                                onRelativeMove = ::moveVirtualCursor,
+                                onRelativeTap = ::tapAtVirtualCursor,
+                                onRelativeLongPressChanged = ::setVirtualDragHeld,
+                                onSendKey = onSendKey,
+                                onSendText = onSendText,
+                                onCloseKeyboard = { activeInput = StreamInputMode.TOUCH },
+                                onOpenGamepadCustomize = { showGamepadCustomize = true },
+                                onEnterFullScreen = {
+                                    fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
+                                    onFullScreenChanged(true, true)
+                                },
+                                padHeightDp = 300
+                            )
+                        }
+                    } else if (keyboardOpen) {
                         item {
                             RemoteKeyboardDeck(
                                 isBluetoothHid = false,
@@ -299,10 +569,11 @@ fun StreamScreen(
                                     if (adbKey != null) onSendKey(adbKey)
                                 },
                                 autoFocus = true,
-                                onClose = { keyboardOpen = false }
+                                onClose = { activeInput = StreamInputMode.TOUCH }
                             )
                         }
-                    } else {
+                    }
+                    if (showPipeline) {
                         item {
                             StreamTuningCard(
                                 config = uiState.streamConfig,
@@ -327,7 +598,7 @@ fun StreamScreen(
                             )
                         }
                     }
-                    if (!keyboardOpen && uiState.streamConfig.mode == RemoteMode.GAME_MODE) {
+                    if (showPipeline && uiState.streamConfig.mode == RemoteMode.GAME_MODE) {
                         item {
                             GameModeAppPickerCard(
                                 targetApps = uiState.targetApps,
@@ -348,7 +619,7 @@ fun StreamScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
                     StreamViewportCard(
@@ -380,6 +651,14 @@ fun StreamScreen(
                             onTogglePower(targetScreenOn)
                         },
                         onSendTouch = onSendTouch,
+                        showVirtualCursor = isConnectedStreaming && activeInput == StreamInputMode.TOUCHPAD,
+                        cursorX = virtualCursorX,
+                        cursorY = virtualCursorY,
+                        cursorHeld = virtualDragHeld,
+                        onEnterFullScreen = {
+                            fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
+                            onFullScreenChanged(true, true)
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 10f)
@@ -389,14 +668,56 @@ fun StreamScreen(
                     RemoteControlBar(
                         keyboardActive = keyboardOpen,
                         onSendKey = onSendKey,
-                        onOpenKeyboard = { keyboardOpen = !keyboardOpen },
+                        onOpenKeyboard = {
+                            activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
+                        },
                         onTogglePower = {
                             targetScreenOn = !targetScreenOn
                             onTogglePower(targetScreenOn)
                         }
                     )
                 }
-                if (keyboardOpen) {
+                if (isConnectedStreaming) {
+                    item {
+                        StreamInputModeStrip(
+                            activeInput = activeInput,
+                            onSelectInput = { mode ->
+                                setVirtualDragHeld(false)
+                                activeInput = mode
+                            },
+                            onEnterFullScreen = {
+                                fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
+                                onFullScreenChanged(true, true)
+                            }
+                        )
+                    }
+                    item {
+                        StreamActiveInputDeck(
+                            activeInput = activeInput,
+                            trackpadSensitivity = trackpadSensitivity,
+                            virtualDragHeld = virtualDragHeld,
+                            showKeyboardModifiers = showKeyboardModifiers,
+                            onToggleShowModifiers = onSetShowKeyboardModifiers,
+                            gamepadState = gamepadState,
+                            gamepadScale = gamepadScale,
+                            gamepadOpacity = gamepadOpacity,
+                            gamepadHapticsEnabled = gamepadHapticsEnabled,
+                            gamepadMacros = gamepadMacros,
+                            onRelativeMove = ::moveVirtualCursor,
+                            onRelativeTap = ::tapAtVirtualCursor,
+                            onRelativeLongPressChanged = ::setVirtualDragHeld,
+                            onSendKey = onSendKey,
+                            onSendText = onSendText,
+                            onCloseKeyboard = { activeInput = StreamInputMode.TOUCH },
+                            onOpenGamepadCustomize = { showGamepadCustomize = true },
+                            onEnterFullScreen = {
+                                fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
+                                onFullScreenChanged(true, true)
+                            },
+                            padHeightDp = 240
+                        )
+                    }
+                } else if (keyboardOpen) {
                     item {
                         RemoteKeyboardDeck(
                             isBluetoothHid = false,
@@ -407,10 +728,11 @@ fun StreamScreen(
                                 if (adbKey != null) onSendKey(adbKey)
                             },
                             autoFocus = true,
-                            onClose = { keyboardOpen = false }
+                            onClose = { activeInput = StreamInputMode.TOUCH }
                         )
                     }
-                } else {
+                }
+                if (showPipeline) {
                     item {
                         StreamTuningCard(
                             config = uiState.streamConfig,
@@ -435,7 +757,7 @@ fun StreamScreen(
                         )
                     }
                 }
-                if (!keyboardOpen && uiState.streamConfig.mode == RemoteMode.GAME_MODE) {
+                if (showPipeline && uiState.streamConfig.mode == RemoteMode.GAME_MODE) {
                     item {
                         GameModeAppPickerCard(
                             targetApps = uiState.targetApps,
@@ -449,6 +771,175 @@ fun StreamScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamInputModeStrip(
+    activeInput: StreamInputMode,
+    onSelectInput: (StreamInputMode) -> Unit,
+    onEnterFullScreen: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        StreamInputMode.entries.forEach { mode ->
+            val icon = when (mode) {
+                StreamInputMode.TOUCH -> Icons.Filled.TouchApp
+                StreamInputMode.TOUCHPAD -> Icons.Filled.Mouse
+                StreamInputMode.KEYBOARD -> Icons.Filled.Keyboard
+                StreamInputMode.GAMEPAD -> Icons.Filled.Gamepad
+            }
+            FilterChip(
+                selected = activeInput == mode,
+                onClick = { onSelectInput(mode) },
+                leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = { Text(mode.label, maxLines = 1) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("stream_input_${mode.name.lowercase()}")
+            )
+        }
+        Button(
+            onClick = onEnterFullScreen,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = SignalCyan,
+                contentColor = ObsidianBg
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("stream_fullscreen_btn")
+        ) {
+            Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Full", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun StreamActiveInputDeck(
+    activeInput: StreamInputMode,
+    trackpadSensitivity: Float,
+    virtualDragHeld: Boolean,
+    showKeyboardModifiers: Boolean,
+    onToggleShowModifiers: (Boolean) -> Unit,
+    gamepadState: com.example.ui.components.VirtualGamepadControllerState,
+    gamepadScale: Float,
+    gamepadOpacity: Float,
+    gamepadHapticsEnabled: Boolean,
+    gamepadMacros: List<GamepadComboMacro>,
+    onRelativeMove: (Float, Float) -> Unit,
+    onRelativeTap: () -> Unit,
+    onRelativeLongPressChanged: (Boolean) -> Unit,
+    onSendKey: (Int) -> Unit,
+    onSendText: (String) -> Unit,
+    onCloseKeyboard: () -> Unit,
+    onOpenGamepadCustomize: () -> Unit,
+    onEnterFullScreen: () -> Unit,
+    padHeightDp: Int
+) {
+    when (activeInput) {
+        StreamInputMode.TOUCH -> {
+            MachinedCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.TouchApp,
+                        contentDescription = null,
+                        tint = SignalCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Direct touch is active on the video feed above. Switch to Touchpad, Keyboard, Gamepad, or tap Full for landscape fullscreen.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        StreamInputMode.TOUCHPAD -> {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TrackpadSurface(
+                    isBluetoothHid = false,
+                    sensitivity = trackpadSensitivity,
+                    dragLocked = virtualDragHeld,
+                    hintTitle = if (virtualDragHeld) "DRAGGING CURSOR" else "STREAM TOUCHPAD",
+                    hintSubtitle = "Drag to move cursor • Tap to click • Long-press to hold & drag",
+                    testTagName = "stream_inline_touchpad",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(padHeightDp.dp),
+                    onRelativeMove = onRelativeMove,
+                    onRelativeTap = onRelativeTap,
+                    onRelativeLongPressChanged = onRelativeLongPressChanged
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onRelativeTap,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .testTag("stream_touchpad_click_btn")
+                    ) {
+                        Text("Click", fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = { onSendKey(4) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .testTag("stream_touchpad_back_btn")
+                    ) {
+                        Text("Back / Right")
+                    }
+                }
+            }
+        }
+        StreamInputMode.KEYBOARD -> {
+            RemoteKeyboardDeck(
+                isBluetoothHid = false,
+                showModifiers = showKeyboardModifiers,
+                onToggleShowModifiers = onToggleShowModifiers,
+                onSendText = onSendText,
+                onSendKey = { _, _, adbKey ->
+                    if (adbKey != null) onSendKey(adbKey)
+                },
+                autoFocus = true,
+                onClose = onCloseKeyboard
+            )
+        }
+        StreamInputMode.GAMEPAD -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height((padHeightDp + 50).dp)
+            ) {
+                VirtualControllerPanel(
+                    gamepadState = gamepadState,
+                    isBluetoothHid = false,
+                    controlScale = gamepadScale,
+                    controlOpacity = gamepadOpacity,
+                    hapticsEnabled = gamepadHapticsEnabled,
+                    macros = gamepadMacros,
+                    onOpenCustomize = onOpenGamepadCustomize,
+                    onEnterFullScreenLandscape = onEnterFullScreen,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
     }
@@ -481,6 +972,12 @@ private fun StreamViewportCard(
     onApplyLiveConfigChange: ((StreamConfig) -> StreamConfig) -> Unit,
     onTogglePower: () -> Unit,
     onSendTouch: (Int, Float, Float) -> Unit,
+    isFullScreen: Boolean = false,
+    showVirtualCursor: Boolean = false,
+    cursorX: Float = 0.5f,
+    cursorY: Float = 0.5f,
+    cursorHeld: Boolean = false,
+    onEnterFullScreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var quickOverlayOpen by remember { mutableStateOf(false) }
@@ -534,16 +1031,20 @@ private fun StreamViewportCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = if (isFullScreen) RectangleShape else MaterialTheme.shapes.extraLarge,
         color = ObsidianBg,
-        border = BorderStroke(
-            1.5.dp,
-            when {
-                telemetry.isStreaming -> SignalCyan
-                cameraPreviewEnabled -> MeshEmerald
-                else -> MaterialTheme.colorScheme.outlineVariant
-            }
-        )
+        border = if (isFullScreen) {
+            null
+        } else {
+            BorderStroke(
+                1.5.dp,
+                when {
+                    telemetry.isStreaming -> SignalCyan
+                    cameraPreviewEnabled -> MeshEmerald
+                    else -> MaterialTheme.colorScheme.outlineVariant
+                }
+            )
+        }
     ) {
         Box(
             modifier = Modifier
@@ -895,7 +1396,33 @@ private fun StreamViewportCard(
                 }
             }
 
-            // Top HUD Telemetry Overlay
+            // Glowing virtual cursor reticle when Stream Touchpad mode is active
+            if (showVirtualCursor && isVideoMode) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = cursorX.coerceIn(0f, 1f) * size.width
+                    val cy = cursorY.coerceIn(0f, 1f) * size.height
+                    val tint = if (cursorHeld) TelemetryAmber else SignalCyan
+                    drawCircle(
+                        color = tint.copy(alpha = 0.25f),
+                        radius = (if (cursorHeld) 22.dp else 18.dp).toPx(),
+                        center = Offset(cx, cy)
+                    )
+                    drawCircle(
+                        color = tint,
+                        radius = (if (cursorHeld) 11.dp else 9.dp).toPx(),
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = 3.dp.toPx(),
+                        center = Offset(cx, cy)
+                    )
+                }
+            }
+
+            // Top HUD Telemetry Overlay (hidden in fullscreen so floating Touch/Touchpad/X pill has full focus)
+            if (!isFullScreen) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -943,6 +1470,18 @@ private fun StreamViewportCard(
 
                 if (telemetry.isStreaming && uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onEnterFullScreen != null) {
+                            IconButton(
+                                onClick = onEnterFullScreen,
+                                modifier = Modifier.testTag("hud_fullscreen_stream_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Fullscreen,
+                                    contentDescription = "Fullscreen stream",
+                                    tint = Color.White
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = onToggleCameraPreview,
                             modifier = Modifier.testTag("hud_camera_preview_toggle")
@@ -975,6 +1514,7 @@ private fun StreamViewportCard(
                         }
                     }
                 }
+            }
             }
 
             // Floating Stream Quick-Overlay Pill (Cam Preview, Auto-Rotate, Rotate 90°, Flip, Quick Res, Power, Reconnect)
@@ -1300,13 +1840,14 @@ private fun StreamTuningCard(
                 }
             }
             else -> {
+                val isMirrorMode = config.mode == RemoteMode.MIRROR
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Display & Ratio",
+                        text = if (isMirrorMode) "Max Resolution" else "Display & Ratio",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1314,42 +1855,59 @@ private fun StreamTuningCard(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Surface(
-                        color = if (customPanelTab != null || config.isCustomResolution || config.aspectRatioOption.isCustom) {
-                            SignalCyan.copy(alpha = 0.16f)
-                        } else {
-                            Color.Transparent
-                        },
-                        shape = MaterialTheme.shapes.small,
-                        border = BorderStroke(
-                            1.dp,
-                            if (customPanelTab != null) SignalCyan else SignalCyan.copy(alpha = 0.35f)
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clickable {
-                                customPanelTab = if (customPanelTab == null) CustomDisplayTab.RESOLUTION else null
-                            }
-                            .testTag("resolution_readout_quick_edit")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    if (isMirrorMode) {
+                        Surface(
+                            color = SignalCyan.copy(alpha = 0.12f),
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.35f))
                         ) {
                             Text(
-                                text = "${config.width}×${config.height}",
+                                text = "Native • ${maxOf(config.width, config.height)}px max",
                                 style = MonoTextStyle,
                                 color = SignalCyan,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = stringResource(R.string.custom_res_tab),
-                                tint = SignalCyan,
-                                modifier = Modifier.size(14.dp)
-                            )
+                        }
+                    } else {
+                        Surface(
+                            color = if (customPanelTab != null || config.isCustomResolution || config.aspectRatioOption.isCustom) {
+                                SignalCyan.copy(alpha = 0.16f)
+                            } else {
+                                Color.Transparent
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(
+                                1.dp,
+                                if (customPanelTab != null) SignalCyan else SignalCyan.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    customPanelTab = if (customPanelTab == null) CustomDisplayTab.RESOLUTION else null
+                                }
+                                .testTag("resolution_readout_quick_edit")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "${config.width}×${config.height}",
+                                    style = MonoTextStyle,
+                                    color = SignalCyan,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = stringResource(R.string.custom_res_tab),
+                                    tint = SignalCyan,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1371,66 +1929,75 @@ private fun StreamTuningCard(
                     }
                 }
 
-                // Aspect Ratio (Device Native merged if matching preset + 16:9, 18:9, 21:9) & Orientation
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    aspectRatioOptions.forEach { ratioOpt ->
-                        FilterChip(
-                            selected = config.aspectRatioOption.id == ratioOpt.id,
-                            onClick = { onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) } },
-                            label = { Text(ratioOpt.label, style = MonoTextStyle) },
-                            modifier = Modifier.testTag("aspect_ratio_chip_${ratioOpt.id}")
-                        )
+                if (isMirrorMode) {
+                    Text(
+                        text = "Mirrors the target device's native aspect ratio and rotation.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+                    )
+                } else {
+                    // Aspect Ratio (Device Native merged if matching preset + 16:9, 18:9, 21:9) & Orientation
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        aspectRatioOptions.forEach { ratioOpt ->
+                            FilterChip(
+                                selected = config.aspectRatioOption.id == ratioOpt.id,
+                                onClick = { onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) } },
+                                label = { Text(ratioOpt.label, style = MonoTextStyle) },
+                                modifier = Modifier.testTag("aspect_ratio_chip_${ratioOpt.id}")
+                            )
+                        }
+                        DisplayOrientation.entries.forEach { orient ->
+                            FilterChip(
+                                selected = config.orientation == orient,
+                                onClick = { onUpdateConfig { it.withOrientation(orient) } },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (orient == DisplayOrientation.HORIZONTAL) {
+                                            Icons.Filled.StayCurrentLandscape
+                                        } else {
+                                            Icons.Filled.StayCurrentPortrait
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text(orient.label) },
+                                modifier = Modifier.testTag("orientation_chip_${orient.id}")
+                            )
+                        }
                     }
-                    DisplayOrientation.entries.forEach { orient ->
-                        FilterChip(
-                            selected = config.orientation == orient,
-                            onClick = { onUpdateConfig { it.withOrientation(orient) } },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (orient == DisplayOrientation.HORIZONTAL) {
-                                        Icons.Filled.StayCurrentLandscape
-                                    } else {
-                                        Icons.Filled.StayCurrentPortrait
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text(orient.label) },
-                            modifier = Modifier.testTag("orientation_chip_${orient.id}")
-                        )
-                    }
-                }
 
-                AnimatedVisibility(visible = customPanelTab != null) {
-                    val activeTab = customPanelTab ?: CustomDisplayTab.RESOLUTION
-                    Column {
-                        Spacer(Modifier.height(6.dp))
-                        QuickCustomDisplayPanel(
-                            config = config,
-                            activeTab = activeTab,
-                            onSelectTab = { customPanelTab = it },
-                            onApplyCustomResolution = { w, h ->
-                                onUpdateConfig { it.withCustomResolution(w, h) }
-                            },
-                            onApplyCustomRatio = { wPart, hPart ->
-                                onUpdateConfig { it.withCustomAspectRatio(wPart, hPart) }
-                            },
-                            onApplyPresetRatio = { ratioOpt ->
-                                onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) }
-                            },
-                            onClose = { customPanelTab = null },
-                            lastCustomWidth = lastCustomWidth,
-                            lastCustomHeight = lastCustomHeight,
-                            lastCustomRatioW = lastCustomRatioW,
-                            lastCustomRatioH = lastCustomRatioH
-                        )
-                        Spacer(Modifier.height(6.dp))
+                    AnimatedVisibility(visible = customPanelTab != null) {
+                        val activeTab = customPanelTab ?: CustomDisplayTab.RESOLUTION
+                        Column {
+                            Spacer(Modifier.height(6.dp))
+                            QuickCustomDisplayPanel(
+                                config = config,
+                                activeTab = activeTab,
+                                onSelectTab = { customPanelTab = it },
+                                onApplyCustomResolution = { w, h ->
+                                    onUpdateConfig { it.withCustomResolution(w, h) }
+                                },
+                                onApplyCustomRatio = { wPart, hPart ->
+                                    onUpdateConfig { it.withCustomAspectRatio(wPart, hPart) }
+                                },
+                                onApplyPresetRatio = { ratioOpt ->
+                                    onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) }
+                                },
+                                onClose = { customPanelTab = null },
+                                lastCustomWidth = lastCustomWidth,
+                                lastCustomHeight = lastCustomHeight,
+                                lastCustomRatioW = lastCustomRatioW,
+                                lastCustomRatioH = lastCustomRatioH
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
                     }
                 }
 
@@ -1585,19 +2152,18 @@ private fun StreamTuningCard(
             }
         }
 
-        if (config.mode == RemoteMode.MIRROR) {
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Turn Target Screen Off", style = MaterialTheme.typography.bodyMedium)
-                Switch(
-                    checked = config.turnScreenOff,
-                    onCheckedChange = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = it) } }
-                )
-            }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Turn Target Screen Off", style = MaterialTheme.typography.bodyMedium)
+            Switch(
+                checked = config.turnScreenOff,
+                onCheckedChange = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = it) } },
+                modifier = Modifier.testTag("turn_target_screen_off_switch")
+            )
         }
 
         Spacer(Modifier.height(6.dp))

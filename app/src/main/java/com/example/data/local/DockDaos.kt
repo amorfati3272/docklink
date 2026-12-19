@@ -18,6 +18,9 @@ interface TargetDeviceDao {
     @Query("UPDATE target_devices SET lastConnectedAt = :timestamp WHERE id = :id")
     suspend fun touchLastConnected(id: Long, timestamp: Long)
 
+    @Query("UPDATE target_devices SET name = :name WHERE id = :id")
+    suspend fun renameDevice(id: Long, name: String)
+
     @Query("DELETE FROM target_devices WHERE id = :id")
     suspend fun deleteDeviceById(id: Long)
 }

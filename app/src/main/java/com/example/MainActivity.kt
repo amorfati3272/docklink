@@ -99,19 +99,25 @@ private enum class DockDestination(
 }
 
 class MainActivity : ComponentActivity() {
-    private var volumeMouseHandler: ((Int) -> Boolean)? = null
+    private var volumeMouseHandler: ((keyCode: Int, isDown: Boolean) -> Boolean)? = null
     private val suppressedVolumeKeyCodes = mutableSetOf<Int>()
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (event.action == KeyEvent.ACTION_DOWN) {
-                val handled = volumeMouseHandler?.invoke(code) == true
-                if (handled) {
-                    suppressedVolumeKeyCodes.add(code)
+                if (event.repeatCount > 0 && code in suppressedVolumeKeyCodes) {
                     return true
                 }
+                if (event.repeatCount == 0) {
+                    val handled = volumeMouseHandler?.invoke(code, true) == true
+                    if (handled) {
+                        suppressedVolumeKeyCodes.add(code)
+                        return true
+                    }
+                }
             } else if (event.action == KeyEvent.ACTION_UP && suppressedVolumeKeyCodes.remove(code)) {
+                volumeMouseHandler?.invoke(code, false)
                 return true
             }
         }
@@ -175,7 +181,7 @@ private fun DockLinkApp(
     onSystemBarThemeChanged: (darkTheme: Boolean, amoled: Boolean) -> Unit,
     onKeepScreenOnChanged: (Boolean) -> Unit,
     onFullScreenLandscapeChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit,
-    onVolumeMouseHandlerChanged: (((Int) -> Boolean)?) -> Unit,
+    onVolumeMouseHandlerChanged: (((keyCode: Int, isDown: Boolean) -> Boolean)?) -> Unit,
     viewModel: DockViewModel = viewModel()
 ) {
     val navController = rememberNavController()
@@ -320,9 +326,10 @@ private fun DockLinkApp(
     val isWearOs = rememberIsWearOs()
     var showWearPreview by remember { mutableStateOf(false) }
     var isControlFullScreen by remember { mutableStateOf(false) }
+    var isStreamFullScreen by remember { mutableStateOf(false) }
     var pendingAutoStartStream by remember { mutableStateOf(false) }
     var pendingControlMode by remember { mutableStateOf<String?>(null) }
-    val hideChrome = isControlFullScreen || currentRoute == ROUTE_SETTINGS
+    val hideChrome = isControlFullScreen || isStreamFullScreen || currentRoute == ROUTE_SETTINGS
 
     DockLinkTheme(
         themeMode = settings.themeMode,
@@ -366,7 +373,7 @@ private fun DockLinkApp(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = if (isControlFullScreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
+            contentWindowInsets = if (isControlFullScreen || isStreamFullScreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useNavRail && !hideChrome) {
@@ -471,6 +478,7 @@ private fun DockLinkApp(
                                 onPairDevice = viewModel::pairWirelessDevice,
                                 onClearPairingFeedback = viewModel::clearPairingFeedback,
                                 onImportDiscovered = viewModel::importDiscoveredService,
+                                onRenameDevice = viewModel::renameDevice,
                                 onConnectDevice = viewModel::connectAdb,
                                 onDisconnectAdb = viewModel::disconnectAdb,
                                 onDeleteDevice = viewModel::deleteDevice,
@@ -608,6 +616,20 @@ private fun DockLinkApp(
                                 onTogglePower = viewModel::toggleTargetScreenPower,
                                 showKeyboardModifiers = settings.showKeyboardModifiers,
                                 onSetShowKeyboardModifiers = viewModel::setShowKeyboardModifiers,
+                                trackpadSensitivity = settings.trackpadSensitivity,
+                                gamepadScale = settings.gamepadScale,
+                                gamepadOpacity = settings.gamepadOpacity,
+                                gamepadHapticsEnabled = settings.gamepadHapticsEnabled,
+                                gamepadMacros = settings.gamepadMacros,
+                                onSetGamepadAppearance = viewModel::setGamepadAppearance,
+                                onAddGamepadMacro = viewModel::addGamepadMacro,
+                                onDeleteGamepadMacro = viewModel::deleteGamepadMacro,
+                                onResetGamepadCustomization = viewModel::resetGamepadCustomization,
+                                isFullScreen = isStreamFullScreen,
+                                onFullScreenChanged = { fullScreen, landscape ->
+                                    isStreamFullScreen = fullScreen
+                                    onFullScreenLandscapeChanged(fullScreen, landscape)
+                                },
                                 autoStartOnOpen = pendingAutoStartStream,
                                 onConsumedAutoStart = { pendingAutoStartStream = false }
                             )

@@ -45,20 +45,25 @@ class StreamConfigGeometryTest {
     }
 
     @Test
-    fun customResolutionAlignsToMacroblockAndFlipsOrientationCleanly() {
+    fun customResolutionAlignsToEvenAndFlipsOrientationCleanly() {
         val base = StreamConfig()
 
-        val custom = base.withCustomResolution(1923, 1202)
-        assertEquals(true, custom.isCustomResolution)
-        assertEquals(1920, custom.width)
-        assertEquals(1200, custom.height)
-        assertEquals(DisplayOrientation.HORIZONTAL, custom.orientation)
-        assertEquals("16:10", custom.aspectRatioOption.label)
+        val exactEven = base.withCustomResolution(1340, 800)
+        assertEquals(true, exactEven.isCustomResolution)
+        assertEquals(1340, exactEven.width)
+        assertEquals(800, exactEven.height)
+        assertEquals(DisplayOrientation.HORIZONTAL, exactEven.orientation)
 
-        val flipped = custom.withOrientation(DisplayOrientation.VERTICAL)
+        val oddAdjusted = base.withCustomResolution(1923, 1202)
+        assertEquals(true, oddAdjusted.isCustomResolution)
+        assertEquals(1922, oddAdjusted.width)
+        assertEquals(1202, oddAdjusted.height)
+        assertEquals(DisplayOrientation.HORIZONTAL, oddAdjusted.orientation)
+
+        val flipped = oddAdjusted.withOrientation(DisplayOrientation.VERTICAL)
         assertEquals(true, flipped.isCustomResolution)
-        assertEquals(1200, flipped.width)
-        assertEquals(1920, flipped.height)
+        assertEquals(1202, flipped.width)
+        assertEquals(1922, flipped.height)
         assertEquals(DisplayOrientation.VERTICAL, flipped.orientation)
     }
 

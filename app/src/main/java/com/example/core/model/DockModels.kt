@@ -400,8 +400,8 @@ data class StreamConfig(
     }
 
     fun withCustomResolution(rawWidth: Int, rawHeight: Int): StreamConfig {
-        val w = alignToMacroblock(rawWidth, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
-        val h = alignToMacroblock(rawHeight, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
+        val w = alignToEven(rawWidth, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
+        val h = alignToEven(rawHeight, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
         val orient = if (w >= h) DisplayOrientation.HORIZONTAL else DisplayOrientation.VERTICAL
         val derivedRatio = AspectRatioOption.fromDimensions(w, h)
         val matchingEnum = DisplayAspectRatio.entries.firstOrNull { it.id == derivedRatio.id } ?: aspectRatio
@@ -425,6 +425,11 @@ data class StreamConfig(
         const val MIN_STREAM_EDGE = 320
         const val MAX_STREAM_EDGE = 5120
 
+        fun alignToEven(value: Int, min: Int = MIN_STREAM_EDGE, max: Int = MAX_STREAM_EDGE): Int {
+            val clamped = value.coerceIn(min, max)
+            return if (clamped % 2 == 0) clamped else (clamped - 1).coerceAtLeast(min)
+        }
+
         fun alignToMacroblock(value: Int, min: Int = MIN_STREAM_EDGE, max: Int = MAX_STREAM_EDGE): Int {
             val clamped = value.coerceIn(min, max)
             return (((clamped + 4) / 8) * 8).coerceIn(min, max)
@@ -442,6 +447,7 @@ data class StreamConfig(
                 parts += "--video-bit-rate=${bitrateMbps}M"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 parts += "--audio-codec=${audioCodec.scrcpyArg}"
+                if (turnScreenOff) parts += "--turn-screen-off"
             }
             RemoteMode.MIRROR -> {
                 if (codecArg != null) parts += "--video-codec=$codecArg"
@@ -459,12 +465,14 @@ data class StreamConfig(
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 parts += "--gamepad=uhid"
                 if (launchAppPackage.isNotBlank()) parts += "--start-app=$launchAppPackage"
+                if (turnScreenOff) parts += "--turn-screen-off"
             }
             RemoteMode.MIC_AUDIO -> {
                 parts += "--no-video"
                 parts += "--audio-source=${audioSource.scrcpyArg}"
                 parts += "--audio-codec=${audioCodec.scrcpyArg}"
                 parts += "--audio-buffer=20"
+                if (turnScreenOff) parts += "--turn-screen-off"
             }
             RemoteMode.REMOTE_CAM -> {
                 parts += "--video-source=camera"
@@ -473,6 +481,7 @@ data class StreamConfig(
                 parts += "--camera-fps=$maxFps"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 parts += "--video-bit-rate=${bitrateMbps}M"
+                if (turnScreenOff) parts += "--turn-screen-off"
             }
         }
         return parts.joinToString(" ")

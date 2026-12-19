@@ -844,13 +844,31 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importDiscoveredService(service: DiscoveredAdbService) {
+    fun importDiscoveredService(service: DiscoveredAdbService, friendlyName: String? = null) {
+        val chosenName = friendlyName?.trim()?.takeIf { it.isNotBlank() }
+            ?: service.serviceName.ifBlank { "Wi-Fi ADB (${service.host})" }
         addOrUpdateDevice(
-            name = service.serviceName.ifBlank { "Wi-Fi ADB (${service.host})" },
+            name = chosenName,
             host = service.host,
             adbPort = service.port,
             scrcpyPort = _uiState.value.streamConfig.scrcpyPort
         )
+    }
+
+    fun renameDevice(id: Long, newName: String) {
+        val cleanName = newName.trim()
+        if (cleanName.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.renameDevice(id, cleanName)
+            _uiState.update { state ->
+                if (state.selectedDevice?.id == id) {
+                    state.copy(selectedDevice = state.selectedDevice.copy(name = cleanName))
+                } else {
+                    state
+                }
+            }
+            logEvent("ADB", "Renamed device #$id to $cleanName")
+        }
     }
 
     fun deleteDevice(id: Long) {
@@ -1097,44 +1115,54 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun installSelfOnConnectedTarget() {
         if (!adbClient.isConnected()) {
-            showBanner("Pair & connect your Watch or TV via Wireless ADB first")
+            showBanner("Pair & connect a target device via Wireless ADB first")
             return
         }
         if (_uiState.value.isInstallingSelf) return
 
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isInstallingSelf = true) }
-            val targetAbi = adbClient.getTargetAbi()
-            if (targetAbi.isNotBlank()) {
-                appendShellOutput("Target CPU ABI: $targetAbi")
-            }
+            val targetAbis = adbClient.getTargetAbis()
+            val abiLabel = targetAbis.joinToString(", ").ifBlank { "unknown" }
+            appendShellOutput("Target CPU ABIs: $abiLabel")
 
-            val appInfo = app.applicationInfo
-            val baseApk = java.io.File(appInfo.publicSourceDir ?: appInfo.sourceDir)
-            val splitApks = (appInfo.splitPublicSourceDirs ?: appInfo.splitSourceDirs)
-                .orEmpty()
+            val freshAppInfo = runCatching {
+                app.packageManager.getApplicationInfo(app.packageName, 0)
+            }.getOrDefault(app.applicationInfo)
+
+            val baseApk = listOfNotNull(
+                freshAppInfo.publicSourceDir,
+                freshAppInfo.sourceDir,
+                app.applicationInfo.publicSourceDir,
+                app.applicationInfo.sourceDir
+            )
                 .map { java.io.File(it) }
-            val allApks = listOf(baseApk) + splitApks
+                .firstOrNull { it.exists() && it.isFile && it.canRead() && it.length() > 0L }
 
-            appendShellOutput("$ adb install-multiple DockLink (${allApks.size} file(s))")
-            logEvent("ADB", "Installing DockLink (${allApks.size} APK file(s)) to target ($targetAbi)...")
-
-            var result = adbClient.installApks(allApks) { progress ->
-                appendShellOutput(progress)
+            if (baseApk == null) {
+                val msg = "Could not locate readable base.apk for DockLink on this device."
+                appendShellOutput("error: $msg")
+                showBanner(msg)
+                _uiState.update { it.copy(isInstallingSelf = false) }
+                return@launch
             }
 
-            // If split APK ABI/density mismatch on a Watch/TV, retry with base.apk alone
-            if (result.isFailure && splitApks.isNotEmpty()) {
-                val errMsg = result.exceptionOrNull()?.message.orEmpty()
-                if (errMsg.contains("ABI", ignoreCase = true) ||
-                    errMsg.contains("SPLIT", ignoreCase = true) ||
-                    errMsg.contains("INVALID", ignoreCase = true)
-                ) {
-                    appendShellOutput("Split mismatch on $targetAbi; retrying base APK...")
-                    result = adbClient.installApks(listOf(baseApk)) { progress ->
-                        appendShellOutput(progress)
-                    }
-                }
+            val splitApks = (
+                freshAppInfo.splitPublicSourceDirs.orEmpty().toList() +
+                    freshAppInfo.splitSourceDirs.orEmpty().toList() +
+                    app.applicationInfo.splitPublicSourceDirs.orEmpty().toList() +
+                    app.applicationInfo.splitSourceDirs.orEmpty().toList()
+                )
+                .distinct()
+                .map { java.io.File(it) }
+                .filter { it.exists() && it.isFile && it.canRead() && it.length() > 0L && it.absolutePath != baseApk.absolutePath }
+
+            val allApks = listOf(baseApk) + splitApks
+            appendShellOutput("APK files (${allApks.size}): ${allApks.joinToString { "${it.name} (${it.length() / 1024} KB)" }}")
+            logEvent("ADB", "Installing DockLink (${allApks.size} APK file(s)) to target ($abiLabel)...")
+
+            val result = adbClient.installApks(allApks) { progress ->
+                appendShellOutput(progress)
             }
 
             result.onSuccess { out ->
@@ -1145,13 +1173,18 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 launchSelfInternal()
             }.onFailure { err ->
                 val raw = err.message ?: "APK install failed"
-                val hint = if (raw.contains("ABI", ignoreCase = true) || raw.contains("MISSING_SPLIT", ignoreCase = true)) {
-                    "$raw — Tip: Play Store phone splits may not match watch CPU ($targetAbi). Use 'Push .APK (ADB)' with a standalone APK or open Web Hub /watch."
-                } else {
-                    raw
+                val hint = when {
+                    raw.contains("MISSING_SPLIT", ignoreCase = true) ->
+                        "This phone's DockLink build is a split App Bundle (${allApks.size} file(s)). Android rejected it because a required split is missing for target ($abiLabel). Use 'Push .APK' with a single standalone/universal APK instead."
+                    raw.contains("NO_MATCHING_ABIS", ignoreCase = true) || raw.contains("ABI", ignoreCase = true) ->
+                        "CPU mismatch: this phone's split APK does not include native libraries for target ($abiLabel). Use 'Push .APK' with a matching or universal APK."
+                    raw.contains("UPDATE_INCOMPATIBLE", ignoreCase = true) ->
+                        "A copy of DockLink signed with a different key is already installed on the target. Uninstall it on the target first, then retry."
+                    else -> raw
                 }
-                appendShellOutput("error: $hint")
-                logEvent("ADB", "Self-install failed: $raw")
+                appendShellOutput("error: $raw")
+                if (hint != raw) appendShellOutput("tip: $hint")
+                logEvent("ADB", "ADB remote install failed: $raw")
                 showBanner(hint)
             }
             _uiState.update { it.copy(isInstallingSelf = false) }
@@ -1323,7 +1356,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         )
         val modifiesDisplay = cfg.mode == RemoteMode.VIRTUAL_DISPLAY ||
             cfg.mode == RemoteMode.GAME_MODE ||
-            (cfg.mode == RemoteMode.MIRROR && cfg.turnScreenOff)
+            cfg.turnScreenOff
         if (modifiesDisplay) {
             displayModifiedInCurrentSession = true
             viewModelScope.launch(Dispatchers.IO) { preferences.setDirtyDisplaySession(true) }
