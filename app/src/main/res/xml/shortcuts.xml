@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
-        android:shortcutId="wear_touchpad"
+        android:shortcutId="docklink_touchpad"
         android:enabled="true"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@drawable/ic_shortcut_touchpad"
         android:shortcutShortLabel="@string/shortcut_touchpad_short"
         android:shortcutLongLabel="@string/shortcut_touchpad_long">
         <intent
@@ -14,9 +14,9 @@
         </intent>
     </shortcut>
     <shortcut
-        android:shortcutId="wear_air_mouse"
+        android:shortcutId="docklink_air_mouse"
         android:enabled="true"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@drawable/ic_shortcut_air_mouse"
         android:shortcutShortLabel="@string/shortcut_airmouse_short"
         android:shortcutLongLabel="@string/shortcut_airmouse_long">
         <intent
@@ -27,29 +27,29 @@
         </intent>
     </shortcut>
     <shortcut
-        android:shortcutId="wear_media"
+        android:shortcutId="docklink_dock"
         android:enabled="true"
-        android:icon="@mipmap/ic_launcher"
-        android:shortcutShortLabel="@string/shortcut_media_short"
-        android:shortcutLongLabel="@string/shortcut_media_long">
+        android:icon="@drawable/ic_shortcut_dock"
+        android:shortcutShortLabel="@string/shortcut_dock_short"
+        android:shortcutLongLabel="@string/shortcut_dock_long">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.aistudio.docklink.v7k2mx"
             android:targetClass="com.example.MainActivity">
-            <extra android:name="wear_surface" android:value="media" />
+            <extra android:name="wear_surface" android:value="dock" />
         </intent>
     </shortcut>
     <shortcut
-        android:shortcutId="wear_slides"
+        android:shortcutId="docklink_mirror"
         android:enabled="true"
-        android:icon="@mipmap/ic_launcher"
-        android:shortcutShortLabel="@string/shortcut_slides_short"
-        android:shortcutLongLabel="@string/shortcut_slides_long">
+        android:icon="@drawable/ic_shortcut_mirror"
+        android:shortcutShortLabel="@string/shortcut_mirror_short"
+        android:shortcutLongLabel="@string/shortcut_mirror_long">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.aistudio.docklink.v7k2mx"
             android:targetClass="com.example.MainActivity">
-            <extra android:name="wear_surface" android:value="slides" />
+            <extra android:name="wear_surface" android:value="mirror" />
         </intent>
     </shortcut>
 </shortcuts>

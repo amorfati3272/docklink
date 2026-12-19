@@ -76,6 +76,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
@@ -206,6 +207,7 @@ fun WearRemoteScreen(
     onSendLocalTap: (Float, Float) -> Unit,
     onLaunchLocalShortcut: (String) -> Unit,
     onSaveWatchHubEndpoint: (String, Int, String) -> Unit,
+    onApplyWatchSync: (com.example.core.wear.WatchSyncPayload) -> Unit = {},
     onExitPreview: (() -> Unit)? = null
 ) {
     if (isPreviewMode && onExitPreview != null) {
@@ -228,10 +230,17 @@ fun WearRemoteScreen(
         }
     }
 
+    val initialTab = remember(initialMouseSurface) {
+        when (initialMouseSurface?.lowercase()) {
+            "dock", "mirror" -> WearTab.MODES
+            else -> WearTab.MOUSE
+        }
+    }
+
     var remoteSnapshot by remember { mutableStateOf<WearHubSnapshot?>(null) }
     var hubConnected by remember { mutableStateOf(false) }
     var feedbackText by remember { mutableStateOf<String?>(null) }
-    var activeTab by remember { mutableStateOf(WearTab.MOUSE) }
+    var activeTab by remember { mutableStateOf(initialTab) }
     var mouseSurface by remember { mutableStateOf(initialSurface) }
 
     // WearMouse Air Mouse + Double-Touch / Pinch & Hold + Raw Sensor Lab state
@@ -702,21 +711,35 @@ fun WearRemoteScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // 1. Top Arc: compact Clock + Link/Feedback status
+                // 1. Top Arc: compact Clock + Battery% + Link/Feedback status
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                     modifier = Modifier.widthIn(max = headerMaxWidth)
                 ) {
-                    Text(
-                        text = clockText,
-                        style = MonoTextStyle,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.testTag("wear_clock_text")
-                    )
+                    if (settings.wearShowClockHeader) {
+                        Text(
+                            text = clockText,
+                            style = MonoTextStyle,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("wear_clock_text")
+                        )
+                        val battPct = remoteSnapshot?.dockBatteryPct?.takeIf { it in 0..100 }
+                            ?: uiState.networkSnapshot.dockBatteryPct.takeIf { it in 0..100 }
+                        if (battPct != null) {
+                            Text(
+                                text = "$battPct%",
+                                style = MonoTextStyle,
+                                fontSize = 10.sp,
+                                color = if (battPct <= 20) AlertCoral else MeshEmerald,
+                                maxLines = 1,
+                                modifier = Modifier.testTag("wear_battery_text")
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .size(5.dp)
@@ -1364,65 +1387,141 @@ fun WearRemoteScreen(
                         }
 
                         WearTab.MODES -> {
-                            Column(
-                                modifier = Modifier.widthIn(max = bodyMaxWidth),
-                                verticalArrangement = Arrangement.spacedBy(bodyGap, Alignment.CenterVertically),
+                            LazyColumn(
+                                modifier = Modifier
+                                    .widthIn(max = bodyMaxWidth)
+                                    .fillMaxHeight(),
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(bodyGap),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(bodyGap)
-                                ) {
-                                    WearCompactModeTile(
-                                        title = "Moonlight",
-                                        icon = Icons.Filled.SportsEsports,
-                                        accentColor = SignalCyan,
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            launchApp("moonlight", "Moonlight")
-                                        },
-                                        testTag = "wear_shortcut_moonlight",
-                                        modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                    )
-                                    WearCompactModeTile(
-                                        title = "Web Hub",
-                                        icon = Icons.Filled.Language,
-                                        accentColor = MeshEmerald,
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onLaunchLocalShortcut("web_hub")
-                                            feedbackText = "Opened Web Hub"
-                                        },
-                                        testTag = "wear_shortcut_web_hub",
-                                        modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                    )
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                    ) {
+                                        WearCompactModeTile(
+                                            title = "Moonlight",
+                                            icon = Icons.Filled.SportsEsports,
+                                            accentColor = SignalCyan,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                launchApp("moonlight", "Moonlight")
+                                            },
+                                            testTag = "wear_shortcut_moonlight",
+                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                        )
+                                        WearCompactModeTile(
+                                            title = "Web Hub",
+                                            icon = Icons.Filled.Language,
+                                            accentColor = MeshEmerald,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onLaunchLocalShortcut("web_hub")
+                                                feedbackText = "Opened Web Hub"
+                                            },
+                                            testTag = "wear_shortcut_web_hub",
+                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                        )
+                                    }
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(bodyGap)
-                                ) {
-                                    WearCompactModeTile(
-                                        title = "Sunshine",
-                                        icon = Icons.Filled.WbSunny,
-                                        accentColor = TelemetryAmber,
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            launchApp("sunshine", "Sunshine")
-                                        },
-                                        testTag = "wear_shortcut_sunshine",
-                                        modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                    )
-                                    WearCompactModeTile(
-                                        title = "Tailscale",
-                                        icon = Icons.Filled.VpnLock,
-                                        accentColor = Color(0xFFF8A8BC),
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            launchApp("tailscale", "Tailscale")
-                                        },
-                                        testTag = "wear_shortcut_tailscale",
-                                        modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                    )
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                    ) {
+                                        WearCompactModeTile(
+                                            title = "Sunshine",
+                                            icon = Icons.Filled.WbSunny,
+                                            accentColor = TelemetryAmber,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                launchApp("sunshine", "Sunshine")
+                                            },
+                                            testTag = "wear_shortcut_sunshine",
+                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                        )
+                                        WearCompactModeTile(
+                                            title = "Tailscale",
+                                            icon = Icons.Filled.VpnLock,
+                                            accentColor = Color(0xFFF8A8BC),
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                launchApp("tailscale", "Tailscale")
+                                            },
+                                            testTag = "wear_shortcut_tailscale",
+                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                        )
+                                    }
+                                }
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                    ) {
+                                        WearCompactModeTile(
+                                            title = "Wake PC",
+                                            icon = Icons.Filled.PowerSettingsNew,
+                                            accentColor = Color(0xFF8AB4F8),
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                launchApp("wake_pc", "Wake PC")
+                                            },
+                                            testTag = "wear_shortcut_wake_pc",
+                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                        )
+                                        WearCompactModeTile(
+                                            title = if (hasRemoteHub) "Ping Phone" else "Stream",
+                                            icon = if (hasRemoteHub) Icons.Filled.TouchApp else Icons.Filled.PlayArrow,
+                                            accentColor = if (hasRemoteHub) TelemetryAmber else MeshEmerald,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (hasRemoteHub) {
+                                                    scope.launch {
+                                                        val res = wearHubClient.pingDevice(
+                                                            settings.watchHubHost,
+                                                            settings.watchHubPort,
+                                                            settings.watchHubPin
+                                                        )
+                                                        feedbackText = if (res.isSuccess) "Pinged Phone" else "Hub offline"
+                                                    }
+                                                } else {
+                                                    if (streamTelemetry.isStreaming) onStopLocalStream() else onStartLocalStream()
+                                                    feedbackText = if (streamTelemetry.isStreaming) "Stopping" else "Starting"
+                                                }
+                                            },
+                                            testTag = "wear_shortcut_wear_action",
+                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                        )
+                                    }
+                                }
+                                val syncedCustom = settings.syncedWatchShortcuts
+                                if (syncedCustom.isNotEmpty()) {
+                                    val rows = syncedCustom.chunked(2)
+                                    items(rows.size) { rowIndex ->
+                                        val pair = rows[rowIndex]
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                        ) {
+                                            pair.forEach { custom ->
+                                                WearCompactModeTile(
+                                                    title = custom.title,
+                                                    icon = Icons.Filled.Hub,
+                                                    accentColor = SignalCyan,
+                                                    onClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        launchApp(custom.slug, custom.title)
+                                                    },
+                                                    testTag = "wear_shortcut_synced_${custom.slug}",
+                                                    modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                                )
+                                            }
+                                            if (pair.size == 1) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1622,6 +1721,28 @@ fun WearRemoteScreen(
                                                     testTag = "wear_save_hub_btn"
                                                 )
                                                 if (hasRemoteHub) {
+                                                    WearPillButton(
+                                                        label = "Sync from Hub",
+                                                        icon = Icons.Filled.Sync,
+                                                        containerColor = MeshEmerald,
+                                                        contentColor = ObsidianBg,
+                                                        onClick = {
+                                                            scope.launch {
+                                                                val res = wearHubClient.fetchWatchSync(
+                                                                    settings.watchHubHost,
+                                                                    settings.watchHubPort,
+                                                                    settings.watchHubPin
+                                                                )
+                                                                res.onSuccess { payload ->
+                                                                    onApplyWatchSync(payload)
+                                                                    feedbackText = "Synced (${payload.shortcuts.size} links)"
+                                                                }.onFailure {
+                                                                    feedbackText = "Sync failed"
+                                                                }
+                                                            }
+                                                        },
+                                                        testTag = "wear_sync_hub_btn"
+                                                    )
                                                     OutlinedButton(
                                                         onClick = {
                                                             onSaveWatchHubEndpoint("", 8765, "")

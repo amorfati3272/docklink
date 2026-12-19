@@ -118,6 +118,10 @@ fun DockScreen(
     savedProfileKeys: Set<String> = emptySet(),
     isTv: Boolean = false,
     activeControlInputMode: String = "mouse",
+    customStreamPresets: List<com.example.data.StreamPreset> = emptyList(),
+    onApplyStreamPreset: (com.example.data.StreamPreset) -> Unit = {},
+    onSaveStreamPreset: (String) -> Unit = {},
+    onDeleteStreamPreset: (String) -> Unit = {},
     onSelectControlInputMode: (String) -> Unit = {},
     onSelectMode: (RemoteMode) -> Unit,
     onOpenStream: () -> Unit,
@@ -146,6 +150,54 @@ fun DockScreen(
     var pairPrefillPort by remember { mutableStateOf("") }
     var pendingMdnsSave by remember { mutableStateOf<DiscoveredAdbService?>(null) }
     var renamingDevice by remember { mutableStateOf<TargetDeviceEntity?>(null) }
+    var showSavePresetDialog by remember { mutableStateOf(false) }
+
+    if (showSavePresetDialog) {
+        var presetLabelDraft by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showSavePresetDialog = false },
+            title = { Text("Save Stream Profile") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${uiState.streamConfig.mode.title} • ${uiState.streamConfig.width}×${uiState.streamConfig.height} • ${uiState.streamConfig.maxFps}fps • ${com.example.core.model.StreamConfig.formatBitrateLabel(uiState.streamConfig.bitrateMbps)}",
+                        style = MonoTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = presetLabelDraft,
+                        onValueChange = { presetLabelDraft = it.take(24) },
+                        label = { Text("Profile Name") },
+                        placeholder = { Text("e.g. Couch TV 60") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("save_preset_name_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val name = presetLabelDraft.trim()
+                        if (name.isNotBlank()) {
+                            onSaveStreamPreset(name)
+                            showSavePresetDialog = false
+                        }
+                    },
+                    enabled = presetLabelDraft.trim().isNotBlank(),
+                    modifier = Modifier.testTag("confirm_save_preset_button")
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePresetDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     if (showAddDialog) {
         AddDeviceDialog(
@@ -232,6 +284,95 @@ fun DockScreen(
             )
         }
 
+        // 1c. One-Tap Stream Profiles Strip
+        item {
+            val allPresets = remember(customStreamPresets) {
+                com.example.data.StreamPreset.BUILT_IN_PRESETS + customStreamPresets
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "One-Tap Stream Profiles",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(
+                        onClick = { showSavePresetDialog = true },
+                        modifier = Modifier.testTag("dock_save_preset_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Save Current")
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    allPresets.forEach { preset ->
+                        val active = uiState.streamConfig.mode.id == preset.modeId &&
+                            uiState.streamConfig.maxFps == preset.maxFps &&
+                            uiState.streamConfig.width == preset.width &&
+                            uiState.streamConfig.height == preset.height
+                        Surface(
+                            onClick = { onApplyStreamPreset(preset) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (active) SignalCyan.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) SignalCyan else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("stream_preset_${preset.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Column {
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (active) SignalCyan else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "${preset.maxFps}fps • ${if (preset.bitrateMbps <= 0) "Auto" else "${preset.bitrateMbps}M"}",
+                                        style = MonoTextStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (!preset.isBuiltIn) {
+                                    IconButton(
+                                        onClick = { onDeleteStreamPreset(preset.id) },
+                                        modifier = Modifier.testTag("delete_preset_${preset.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Delete,
+                                            contentDescription = "Delete ${preset.label}",
+                                            tint = AlertCoral,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Recovery Journal Banner (Dock 0.2.0 Reset Mode)
         if (dirtyDisplaySession) {
             item {
@@ -297,9 +438,19 @@ fun DockScreen(
         // 3. Wireless Debugging Pairing & ADB Target Manager
         item {
             MachinedCard {
+                val (adbLabel, adbDot) = when (adbState) {
+                    AdbConnectionState.CONNECTED -> "ADB ONLINE" to MeshEmerald
+                    AdbConnectionState.CONNECTING -> "TLS / HANDSHAKE" to TelemetryAmber
+                    AdbConnectionState.AWAITING_AUTHORIZATION -> "APPROVE" to TelemetryAmber
+                    AdbConnectionState.ERROR -> "ERROR" to AlertCoral
+                    AdbConnectionState.DISCONNECTED -> "OFFLINE" to MaterialTheme.colorScheme.outline
+                }
                 SectionHeader(
                     title = stringResource(R.string.section_wireless_devices),
-                    icon = Icons.Filled.DeveloperMode
+                    icon = Icons.Filled.DeveloperMode,
+                    trailing = {
+                        TelemetryPill(label = adbLabel, dotColor = adbDot)
+                    }
                 )
 
                 Spacer(Modifier.height(10.dp))
@@ -327,7 +478,13 @@ fun DockScreen(
                     ) {
                         Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Pair", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text(
+                            text = "Pair",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     FilledTonalButton(
                         onClick = onToggleMdnsScan,
@@ -342,7 +499,8 @@ fun DockScreen(
                         Text(
                             text = if (isMdnsScanning) "Stop" else "Scan",
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     OutlinedButton(
@@ -355,43 +513,37 @@ fun DockScreen(
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Add IP", maxLines = 1, softWrap = false)
+                        Text(
+                            text = "Add IP",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
 
-                // RSA Key Fingerprint & Connection Status Strip
+                // RSA Key Fingerprint Strip (full card width so it never crowds the status pill)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.VpnKey,
-                            contentDescription = null,
-                            tint = TelemetryAmber,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "RSA ${uiState.adbKeyFingerprint.ifBlank { "Generating..." }}",
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    val (adbLabel, adbDot) = when (adbState) {
-                        AdbConnectionState.CONNECTED -> "ADB ONLINE" to MeshEmerald
-                        AdbConnectionState.CONNECTING -> "TLS / HANDSHAKE" to TelemetryAmber
-                        AdbConnectionState.AWAITING_AUTHORIZATION -> "APPROVE ON TARGET" to TelemetryAmber
-                        AdbConnectionState.ERROR -> "ERROR" to AlertCoral
-                        AdbConnectionState.DISCONNECTED -> "OFFLINE" to MaterialTheme.colorScheme.outline
-                    }
-                    TelemetryPill(label = adbLabel, dotColor = adbDot)
+                    Icon(
+                        imageVector = Icons.Filled.VpnKey,
+                        contentDescription = null,
+                        tint = TelemetryAmber,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "RSA ${uiState.adbKeyFingerprint.ifBlank { "Generating..." }}",
+                        style = MonoTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 if (adbState == AdbConnectionState.AWAITING_AUTHORIZATION) {
@@ -499,11 +651,14 @@ fun DockScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
                                             Text(
                                                 text = svc.serviceName,
                                                 style = MaterialTheme.typography.titleSmall,
@@ -511,9 +666,17 @@ fun DockScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${svc.host}:${svc.port} • ${if (svc.isPairingService) "Pairing Port" else "Connect Port"}",
+                                                text = "${svc.host}:${svc.port}",
                                                 style = MonoTextStyle,
-                                                color = if (svc.isPairingService) TelemetryAmber else SignalCyan
+                                                color = if (svc.isPairingService) TelemetryAmber else SignalCyan,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (svc.isPairingService) "Pairing Port" else "Connect Port",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
                                             )
                                         }
                                         if (svc.isPairingService) {
@@ -523,20 +686,26 @@ fun DockScreen(
                                                     pairPrefillPort = svc.port.toString()
                                                     showPairDialog = true
                                                 },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                                 colors = ButtonDefaults.buttonColors(
                                                     containerColor = TelemetryAmber,
                                                     contentColor = ObsidianBg
                                                 ),
-                                                modifier = Modifier.testTag("pair_mdns_${svc.port}")
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("pair_mdns_${svc.port}")
                                             ) {
-                                                Text("Pair", fontWeight = FontWeight.Bold)
+                                                Text("Pair", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                             }
                                         } else {
                                             FilledTonalButton(
                                                 onClick = { pendingMdnsSave = svc },
-                                                modifier = Modifier.testTag("import_mdns_${svc.port}")
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("import_mdns_${svc.port}")
                                             ) {
-                                                Text("Save")
+                                                Text("Save", maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
@@ -797,47 +966,79 @@ private fun SavedDeviceRow(
             if (isConnected) MeshEmerald else MaterialTheme.colorScheme.outlineVariant
         )
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = device.name,
                         style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (device.isTailscale) {
                         Text(
                             text = "TAILSCALE",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MeshEmerald
+                            color = MeshEmerald,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     if (hasSavedProfile) {
                         Text(
                             text = "PROFILE",
                             style = MaterialTheme.typography.labelSmall,
-                            color = SignalCyan
+                            color = SignalCyan,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
                 Text(
                     text = "${device.host}:${device.adbPort} • scrcpy:${device.scrcpyPort}",
                     style = MonoTextStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onConnect,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("connect_device_${device.id}")
+                ) {
+                    Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isConnected) "Reconnect" else stringResource(R.string.action_connect),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 IconButton(
                     onClick = onRename,
                     modifier = Modifier.testTag("rename_device_${device.id}")
@@ -861,14 +1062,6 @@ private fun SavedDeviceRow(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                }
-                FilledTonalButton(
-                    onClick = onConnect,
-                    modifier = Modifier.testTag("connect_device_${device.id}")
-                ) {
-                    Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (isConnected) "Reconnect" else stringResource(R.string.action_connect))
                 }
                 IconButton(
                     onClick = onDelete,

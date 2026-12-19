@@ -76,6 +76,7 @@ import com.example.core.model.ResolutionTier
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
 import com.example.data.DockSettings
+import com.example.data.TrackpadAccelCurve
 import com.example.data.VolumeKeyClickMode
 import com.example.data.local.SessionLogEntity
 import com.example.ui.DockUiState
@@ -121,6 +122,8 @@ fun SettingsScreen(
     onResetAllSettings: () -> Unit,
     onSetShowKeyboardModifiers: (Boolean) -> Unit = {},
     onSetVolumeKeyClickMode: (VolumeKeyClickMode) -> Unit = {},
+    onSetTrackpadAccelCurve: (TrackpadAccelCurve) -> Unit = {},
+    onSetWearShowClockHeader: (Boolean) -> Unit = {},
     shizukuStatus: ShizukuStatus = ShizukuStatus(),
     onRequestShizukuPermission: () -> Unit = {},
     onRefreshShizukuStatus: () -> Unit = {},
@@ -462,6 +465,44 @@ fun SettingsScreen(
                         text = "Runs in-app while Trackpad or Air Mouse is open (no Accessibility Service used). Held clicks auto-release when leaving the screen.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(10.dp))
+
+                    Text(
+                        text = "Trackpad Acceleration Curve",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TrackpadAccelCurve.entries.forEach { curve ->
+                            FilterChip(
+                                selected = settings.trackpadAccelCurve == curve,
+                                onClick = { onSetTrackpadAccelCurve(curve) },
+                                label = { Text(curve.label, maxLines = 1, softWrap = false) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_accel_${curve.id}")
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(10.dp))
+                    SettingsSwitchRow(
+                        title = "Wear Clock Glance Header",
+                        subtitle = "Show a compact watch-style time & battery pill at the top of Wear Remote",
+                        checked = settings.wearShowClockHeader,
+                        onCheckedChange = onSetWearShowClockHeader,
+                        testTag = "settings_wear_clock_switch"
                     )
 
                     Spacer(Modifier.height(12.dp))

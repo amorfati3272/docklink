@@ -1449,12 +1449,12 @@ private fun StreamTuningCard(
 ) {
     val clipboard = LocalClipboardManager.current
     val cmd = remember(config, serial) { config.buildScrcpyCommand(serial) }
-    var customPanelTab by remember { mutableStateOf<CustomDisplayTab?>(null) }
-    var showScrcpyCommand by remember { mutableStateOf(false) }
+    var showCustomDisplayPanel by remember { mutableStateOf(false) }
+    var showScrcpyCommand by remember { mutableStateOf(true) }
 
     LaunchedEffect(config.mode) {
         if (config.mode == RemoteMode.MIRROR || config.mode == RemoteMode.MIC_AUDIO) {
-            customPanelTab = null
+            showCustomDisplayPanel = false
         }
     }
 
@@ -1621,7 +1621,7 @@ private fun StreamTuningCard(
                         }
                     } else {
                         Surface(
-                            color = if (customPanelTab != null || config.isCustomResolution || config.aspectRatioOption.isCustom) {
+                            color = if (showCustomDisplayPanel || config.isCustomResolution || config.aspectRatioOption.isCustom) {
                                 SignalCyan.copy(alpha = 0.16f)
                             } else {
                                 Color.Transparent
@@ -1629,12 +1629,12 @@ private fun StreamTuningCard(
                             shape = MaterialTheme.shapes.small,
                             border = BorderStroke(
                                 1.dp,
-                                if (customPanelTab != null) SignalCyan else SignalCyan.copy(alpha = 0.35f)
+                                if (showCustomDisplayPanel) SignalCyan else SignalCyan.copy(alpha = 0.35f)
                             ),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clickable {
-                                    customPanelTab = if (customPanelTab == null) CustomDisplayTab.RESOLUTION else null
+                                    showCustomDisplayPanel = !showCustomDisplayPanel
                                 }
                                 .testTag("resolution_readout_quick_edit")
                         ) {
@@ -1652,7 +1652,7 @@ private fun StreamTuningCard(
                                 )
                                 Icon(
                                     imageVector = Icons.Filled.Edit,
-                                    contentDescription = stringResource(R.string.custom_res_tab),
+                                    contentDescription = stringResource(R.string.custom_display_merged_title),
                                     tint = SignalCyan,
                                     modifier = Modifier.size(14.dp)
                                 )
@@ -1724,24 +1724,34 @@ private fun StreamTuningCard(
                 }
 
                 if (!isMirrorMode) {
-                    AnimatedVisibility(visible = customPanelTab != null) {
-                        val activeTab = customPanelTab ?: CustomDisplayTab.RESOLUTION
+                    AnimatedVisibility(visible = showCustomDisplayPanel) {
                         Column {
                             Spacer(Modifier.height(6.dp))
                             QuickCustomDisplayPanel(
                                 config = config,
-                                activeTab = activeTab,
-                                onSelectTab = { customPanelTab = it },
-                                onApplyCustomResolution = { w, h ->
-                                    onUpdateConfig { it.withCustomResolution(w, h) }
+                                onApplyCustomResolution = { w, h, alignStep ->
+                                    onUpdateConfig { it.withCustomResolution(w, h, alignStep) }
                                 },
-                                onApplyCustomRatio = { wPart, hPart ->
-                                    onUpdateConfig { it.withCustomAspectRatio(wPart, hPart) }
+                                onApplyCustomRatio = { wPart, hPart, alignStep ->
+                                    onUpdateConfig { it.withCustomAspectRatio(wPart, hPart, alignStep) }
                                 },
                                 onApplyPresetRatio = { ratioOpt ->
                                     onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) }
                                 },
-                                onClose = { customPanelTab = null },
+                                onSetDpi = { dpi ->
+                                    onUpdateConfig { it.copy(dpi = dpi) }
+                                },
+                                onSetMaxFps = { fps ->
+                                    onUpdateConfig { it.copy(maxFps = fps) }
+                                },
+                                onResetToStandard = {
+                                    onUpdateConfig {
+                                        it.withDisplayGeometry(
+                                            ratioOption = AspectRatioOption.DEFAULT_16_9
+                                        ).copy(maxFps = 60, dpi = 0)
+                                    }
+                                },
+                                onClose = { showCustomDisplayPanel = false },
                                 lastCustomWidth = lastCustomWidth,
                                 lastCustomHeight = lastCustomHeight,
                                 lastCustomRatioW = lastCustomRatioW,
@@ -1785,6 +1795,12 @@ private fun StreamTuningCard(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    FilterChip(
+                        selected = config.bitrateMbps <= 0f,
+                        onClick = { onUpdateConfig { cfg -> cfg.copy(bitrateMbps = 0f) } },
+                        label = { Text("Auto", style = MonoTextStyle) },
+                        modifier = Modifier.testTag("bitrate_chip_auto")
+                    )
                     listOf(4f, 8f, 12f, 16f, 24f, 32f).forEach { mbps ->
                         FilterChip(
                             selected = config.bitrateMbps == mbps,
@@ -1833,20 +1849,46 @@ private fun StreamTuningCard(
                         .heightIn(min = 96.dp),
                     verticalArrangement = Arrangement.Top
                 ) {
-                    if (config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE) {
+                            FilterChip(
+                                selected = config.dpi <= 0,
+                                onClick = { onUpdateConfig { it.copy(dpi = 0) } },
+                                label = { Text("Auto DPI", style = MonoTextStyle) },
+                                modifier = Modifier.testTag("dpi_chip_auto")
+                            )
                             listOf(160, 240, 320, 420).forEach { dpi ->
                                 FilterChip(
                                     selected = config.dpi == dpi,
                                     onClick = { onUpdateConfig { it.copy(dpi = dpi) } },
-                                    label = { Text("${dpi} DPI", style = MonoTextStyle) }
+                                    label = { Text("${dpi} DPI", style = MonoTextStyle) },
+                                    modifier = Modifier.testTag("dpi_chip_$dpi")
                                 )
                             }
+                        } else {
+                            FilterChip(
+                                selected = false,
+                                onClick = {},
+                                enabled = false,
+                                label = {
+                                    Text(
+                                        text = when (config.mode) {
+                                            RemoteMode.MIRROR -> "Target DPI (no custom DPI)"
+                                            RemoteMode.MIC_AUDIO -> "No DPI (audio only)"
+                                            RemoteMode.REMOTE_CAM -> "No DPI (camera sensor)"
+                                            else -> "Target DPI"
+                                        },
+                                        style = MonoTextStyle
+                                    )
+                                },
+                                modifier = Modifier.testTag("dpi_target_chip")
+                            )
                         }
                     }
 
@@ -1907,43 +1949,43 @@ private fun StreamTuningCard(
                             )
                         }
                     }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = !config.turnScreenOff,
+                            onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = false) } },
+                            label = { Text("Keep Screen On") },
+                            modifier = Modifier.testTag("target_screen_keep_on_chip")
+                        )
+                        FilterChip(
+                            selected = config.turnScreenOff,
+                            onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = true) } },
+                            label = { Text("Turn Screen Off") },
+                            modifier = Modifier.testTag("turn_target_screen_off_chip")
+                        )
+                        FilterChip(
+                            selected = showScrcpyCommand,
+                            onClick = { showScrcpyCommand = !showScrcpyCommand },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Terminal,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(if (showScrcpyCommand) "Hide Command" else "Command") },
+                            modifier = Modifier.testTag("toggle_scrcpy_cmd_chip")
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Turn Target Screen Off", style = MaterialTheme.typography.bodyMedium)
-            Switch(
-                checked = config.turnScreenOff,
-                onCheckedChange = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = it) } },
-                modifier = Modifier.testTag("turn_target_screen_off_switch")
-            )
-        }
-
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
-        ) {
-            FilterChip(
-                selected = showScrcpyCommand,
-                onClick = { showScrcpyCommand = !showScrcpyCommand },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Terminal,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = { Text(if (showScrcpyCommand) "Hide Command" else "Command") },
-                modifier = Modifier.testTag("toggle_scrcpy_cmd_chip")
-            )
-        }
         AnimatedVisibility(visible = showScrcpyCommand) {
             Surface(
                 color = ObsidianBg,

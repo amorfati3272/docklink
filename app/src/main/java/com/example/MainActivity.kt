@@ -101,6 +101,8 @@ private enum class DockDestination(
 class MainActivity : ComponentActivity() {
     private var volumeMouseHandler: ((keyCode: Int, isDown: Boolean) -> Boolean)? = null
     private val suppressedVolumeKeyCodes = mutableSetOf<Int>()
+    private val pendingShortcutSurface = mutableStateOf<String?>(null)
+    private val shortcutRequestNonce = mutableStateOf(0)
 
     private fun releaseSuppressedVolumeKeys() {
         if (suppressedVolumeKeyCodes.isEmpty()) return
@@ -152,10 +154,20 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(ObsidianBg.toArgb()),
             navigationBarStyle = SystemBarStyle.dark(ObsidianBg.toArgb())
         )
-        val initialWearSurface = intent?.getStringExtra("wear_surface")
+        pendingShortcutSurface.value = intent?.getStringExtra("wear_surface")
+        if (pendingShortcutSurface.value != null) {
+            shortcutRequestNonce.value += 1
+        }
         setContent {
+            val activeShortcutSurface by pendingShortcutSurface
+            val activeShortcutNonce by shortcutRequestNonce
             DockLinkApp(
-                initialWearSurface = initialWearSurface,
+                initialWearSurface = activeShortcutSurface,
+                shortcutNonce = activeShortcutNonce,
+                onConsumedShortcut = {
+                    pendingShortcutSurface.value = null
+                    intent?.removeExtra("wear_surface")
+                },
                 onSystemBarThemeChanged = { darkTheme, amoled ->
                     val barColor = when {
                         amoled -> Color.Black.toArgb()
@@ -200,6 +212,15 @@ class MainActivity : ComponentActivity() {
             )
         }
     }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val surface = intent.getStringExtra("wear_surface")
+        if (!surface.isNullOrBlank()) {
+            pendingShortcutSurface.value = surface
+            shortcutRequestNonce.value += 1
+        }
+    }
 }
 
 @Composable
@@ -209,6 +230,8 @@ private fun DockLinkApp(
     onFullScreenLandscapeChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit,
     onVolumeMouseHandlerChanged: (((keyCode: Int, isDown: Boolean) -> Boolean)?) -> Unit,
     initialWearSurface: String? = null,
+    shortcutNonce: Int = 0,
+    onConsumedShortcut: () -> Unit = {},
     viewModel: DockViewModel = viewModel()
 ) {
     val navController = rememberNavController()
@@ -331,6 +354,16 @@ private fun DockLinkApp(
         onKeepScreenOnChanged(settings.keepScreenOn)
     }
 
+    LaunchedEffect(
+        isWebHubRunning,
+        webHubActivePort,
+        streamTelemetry.isStreaming,
+        hidState.connectedHostAddress,
+        uiState.streamConfig.mode
+    ) {
+        viewModel.syncWidgetRuntimeStatus()
+    }
+
     LaunchedEffect(uiState.statusBanner) {
         val msg = uiState.statusBanner
         if (!msg.isNullOrBlank()) {
@@ -357,6 +390,34 @@ private fun DockLinkApp(
     var pendingAutoStartStream by remember { mutableStateOf(false) }
     var pendingControlMode by remember { mutableStateOf<String?>(null) }
     val hideChrome = isControlFullScreen || isStreamFullScreen || currentRoute == ROUTE_SETTINGS
+    LaunchedEffect(initialWearSurface, shortcutNonce, isWearOs) {
+        if (!isWearOs && !initialWearSurface.isNullOrBlank()) {
+            when (initialWearSurface.lowercase()) {
+                "touchpad" -> {
+                    viewModel.setLastControlInputMode("trackpad")
+                    pendingControlMode = "trackpad"
+                    navigateTo(DockDestination.CONTROL.route)
+                }
+                "air_mouse" -> {
+                    viewModel.setLastControlInputMode("air_mouse")
+                    pendingControlMode = "air_mouse"
+                    navigateTo(DockDestination.CONTROL.route)
+                }
+                "dock" -> {
+                    viewModel.selectRemoteMode(com.example.core.model.RemoteMode.VIRTUAL_DISPLAY)
+                    navigateTo(DockDestination.DOCK.route)
+                }
+                "mirror" -> {
+                    viewModel.selectRemoteMode(com.example.core.model.RemoteMode.MIRROR)
+                    navigateTo(DockDestination.STREAM.route)
+                }
+                "web_hub" -> {
+                    navigateTo(DockDestination.WEB_HUB.route)
+                }
+            }
+            onConsumedShortcut()
+        }
+    }
 
     DockLinkTheme(
         themeMode = settings.themeMode,
@@ -391,7 +452,8 @@ private fun DockLinkApp(
                 viewModel.sendRemoteTouch(android.view.MotionEvent.ACTION_UP, x, y)
             },
             onLaunchLocalShortcut = viewModel::launchShortcutBySlug,
-            onSaveWatchHubEndpoint = viewModel::saveWatchHubEndpoint
+            onSaveWatchHubEndpoint = viewModel::saveWatchHubEndpoint,
+            onApplyWatchSync = viewModel::applyWatchSync
         )
         return@DockLinkTheme
     }
@@ -489,6 +551,10 @@ private fun DockLinkApp(
                                 pinnedRemoteApps = settings.pinnedRemoteApps,
                                 savedProfileKeys = settings.deviceStreamProfiles.keys,
                                 activeControlInputMode = settings.lastControlInputMode,
+                                customStreamPresets = settings.customStreamPresets,
+                                onApplyStreamPreset = viewModel::applyStreamPreset,
+                                onSaveStreamPreset = viewModel::saveCurrentAsStreamPreset,
+                                onDeleteStreamPreset = viewModel::deleteStreamPreset,
                                 onSelectControlInputMode = viewModel::setLastControlInputMode,
                                 onSelectMode = viewModel::selectRemoteMode,
                                 onOpenStream = { navigateTo(DockDestination.STREAM.route) },
@@ -553,6 +619,8 @@ private fun DockLinkApp(
                                 onResetAllSettings = viewModel::resetAllSettingsToDefaults,
                                 onSetShowKeyboardModifiers = viewModel::setShowKeyboardModifiers,
                                 onSetVolumeKeyClickMode = viewModel::setVolumeKeyClickMode,
+                                onSetTrackpadAccelCurve = viewModel::setTrackpadAccelCurve,
+                                onSetWearShowClockHeader = viewModel::setWearShowClockHeader,
                                 shizukuStatus = shizukuStatus,
                                 onRequestShizukuPermission = viewModel::requestShizukuPermission,
                                 onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
@@ -585,6 +653,7 @@ private fun DockLinkApp(
                                 onHidMouseMove = viewModel::sendHidMouseMove,
                                 onSetHidMouseButton = viewModel::setHidMouseButton,
                                 onHidMouseClick = viewModel::sendHidMouseClick,
+                                onHidZoomWheel = viewModel::sendHidZoomWheel,
                                 onHidKeyTap = viewModel::sendHidKeyTap,
                                 onHidText = viewModel::sendHidText,
                                 onHidConsumerKey = viewModel::sendHidConsumerKey,
@@ -747,6 +816,7 @@ private fun DockLinkApp(
                 },
                 onLaunchLocalShortcut = viewModel::launchShortcutBySlug,
                 onSaveWatchHubEndpoint = viewModel::saveWatchHubEndpoint,
+                onApplyWatchSync = viewModel::applyWatchSync,
                 onExitPreview = { showWearPreview = false }
             )
         }

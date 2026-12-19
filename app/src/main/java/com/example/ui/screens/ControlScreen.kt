@@ -5,6 +5,8 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import com.example.ui.components.TrackpadSurface
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -88,6 +90,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,6 +100,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -137,7 +141,9 @@ import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SignalCyan
 import com.example.ui.theme.TelemetryAmber
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -184,6 +190,7 @@ fun ControlScreen(
     onHidMouseMove: (dx: Int, dy: Int, wheel: Int) -> Unit,
     onSetHidMouseButton: (buttonBit: Int, pressed: Boolean) -> Unit,
     onHidMouseClick: (buttonBit: Int) -> Unit,
+    onHidZoomWheel: (Int) -> Unit = {},
     onHidKeyTap: (usage: Byte, modifiers: Byte) -> Unit,
     onHidText: (String) -> Unit,
     onHidConsumerKey: (Int) -> Unit,
@@ -210,7 +217,13 @@ fun ControlScreen(
     var activePane by remember { mutableStateOf(if (openSharePaneInitially) ControlPane.PASSTHROUGH else ControlPane.TRACKPAD) }
     var airMouseMode by remember { mutableStateOf(false) }
     var longPressHeld by remember { mutableStateOf(false) }
+    var touchpadLeftHeld by remember { mutableStateOf(false) }
     var airMouseLeftHeld by remember { mutableStateOf(false) }
+    var volumeLeftPressed by remember { mutableStateOf(false) }
+    var volumeRightPressed by remember { mutableStateOf(false) }
+    var volumeLeftHoldActive by remember { mutableStateOf(false) }
+    val controlScope = rememberCoroutineScope()
+    var volumeLeftHoldJob by remember { mutableStateOf<Job?>(null) }
     var trackpadSensitivity by remember { mutableFloatStateOf(settings.trackpadSensitivity) }
     var airMouseSensitivity by remember { mutableFloatStateOf(settings.airMouseSensitivity) }
     var dragLocked by remember { mutableStateOf(false) }
@@ -376,7 +389,13 @@ fun ControlScreen(
     DisposableEffect(activePane, airMouseMode) {
         dragLocked = false
         longPressHeld = false
+        touchpadLeftHeld = false
         airMouseLeftHeld = false
+        volumeLeftPressed = false
+        volumeRightPressed = false
+        volumeLeftHoldActive = false
+        volumeLeftHoldJob?.cancel()
+        volumeLeftHoldJob = null
         onReleaseAllHidInputs()
         if (activePane == ControlPane.TRACKPAD && airMouseMode) {
             sensorController.start()
@@ -385,13 +404,19 @@ fun ControlScreen(
         }
         onDispose {
             sensorController.stop()
+            volumeLeftHoldJob?.cancel()
+            volumeLeftHoldJob = null
             longPressHeld = false
+            touchpadLeftHeld = false
             airMouseLeftHeld = false
+            volumeLeftPressed = false
+            volumeRightPressed = false
+            volumeLeftHoldActive = false
             onReleaseAllHidInputs()
         }
     }
 
-    // Hardware volume button clicks while on Trackpad / Air Mouse (Left Click supports press-and-hold drag)
+    // Hardware volume button clicks while on Trackpad / Air Mouse (quick tap clicks; hold >= 280ms drags)
     DisposableEffect(activePane, settings.volumeKeyClickMode) {
         val handler: ((keyCode: Int, isDown: Boolean) -> Boolean)? =
             if (activePane == ControlPane.TRACKPAD && settings.volumeKeyClickMode != VolumeKeyClickMode.OFF) {
@@ -403,15 +428,35 @@ fun ControlScreen(
                         (mode == VolumeKeyClickMode.UP_RIGHT_DOWN_LEFT && keyCode == KeyEvent.KEYCODE_VOLUME_UP)
                     when {
                         triggerLeft -> {
+                            volumeLeftPressed = isDown
                             if (latestTransport == ControlTransport.BLUETOOTH_HID) {
-                                airMouseLeftHeld = isDown
-                                latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, isDown)
+                                if (isDown) {
+                                    volumeLeftHoldJob?.cancel()
+                                    volumeLeftHoldActive = false
+                                    volumeLeftHoldJob = controlScope.launch {
+                                        delay(LEFT_CLICK_HOLD_DELAY_MS)
+                                        volumeLeftHoldActive = true
+                                        airMouseLeftHeld = true
+                                        latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, true)
+                                    }
+                                } else {
+                                    volumeLeftHoldJob?.cancel()
+                                    volumeLeftHoldJob = null
+                                    if (volumeLeftHoldActive) {
+                                        volumeLeftHoldActive = false
+                                        airMouseLeftHeld = false
+                                        latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
+                                    } else {
+                                        latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
+                                    }
+                                }
                             } else if (isDown) {
                                 latestOnAdbTap(0.5f, 0.5f)
                             }
                             true
                         }
                         triggerRight -> {
+                            volumeRightPressed = isDown
                             if (isDown) {
                                 if (latestTransport == ControlTransport.BLUETOOTH_HID) {
                                     latestOnHidClick(BluetoothHidController.MOUSE_RIGHT)
@@ -429,12 +474,17 @@ fun ControlScreen(
             }
         onVolumeMouseHandlerChanged(handler)
         onDispose {
-            if (airMouseLeftHeld) {
+            volumeLeftHoldJob?.cancel()
+            volumeLeftHoldJob = null
+            if (volumeLeftHoldActive || airMouseLeftHeld) {
+                volumeLeftHoldActive = false
                 airMouseLeftHeld = false
                 if (latestTransport == ControlTransport.BLUETOOTH_HID) {
                     latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
                 }
             }
+            volumeLeftPressed = false
+            volumeRightPressed = false
             onVolumeMouseHandlerChanged(null)
         }
     }
@@ -540,6 +590,8 @@ fun ControlScreen(
                 onHidMove = onHidMouseMove,
                 onHidClick = onHidMouseClick,
                 onSetHidButton = onSetHidMouseButton,
+                onPinchZoom = onHidZoomWheel,
+                accelCurve = settings.trackpadAccelCurve,
                 onAdbTap = onAdbTap,
                 onAdbSwipe = onAdbSwipe
             )
@@ -991,53 +1043,38 @@ fun ControlScreen(
                                     }
                                 }
 
-                                // Two bottom buttons for Air Mouse (Left Click supports press-and-hold drag & Right Click)
+                                // Two bottom buttons for Air Mouse (tap clicks; hold >= 280ms drags; volume keys mirror pressed state)
+                                val rightScale by animateFloatAsState(
+                                    targetValue = if (volumeRightPressed) 0.95f else 1f,
+                                    label = "air_mouse_right_scale"
+                                )
+                                val rightContainerColor by animateColorAsState(
+                                    targetValue = if (volumeRightPressed) SignalCyan else MaterialTheme.colorScheme.surfaceVariant,
+                                    label = "air_mouse_right_bg"
+                                )
+                                val rightContentColor by animateColorAsState(
+                                    targetValue = if (volumeRightPressed) ObsidianBg else MaterialTheme.colorScheme.onSurface,
+                                    label = "air_mouse_right_fg"
+                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(32.dp),
-                                        color = if (airMouseLeftHeld) TelemetryAmber else MaterialTheme.colorScheme.primary,
-                                        contentColor = if (airMouseLeftHeld) ObsidianBg else MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 64.dp)
-                                            .clip(RoundedCornerShape(32.dp))
-                                            .pointerInput(Unit) {
-                                                awaitEachGesture {
-                                                    awaitFirstDown(requireUnconsumed = false)
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    airMouseLeftHeld = true
-                                                    if (latestTransport == ControlTransport.BLUETOOTH_HID) {
-                                                        latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, true)
-                                                    }
-                                                    val released = try {
-                                                        waitForUpOrCancellation() != null
-                                                    } finally {
-                                                        if (latestTransport == ControlTransport.BLUETOOTH_HID) {
-                                                            latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
-                                                        }
-                                                        airMouseLeftHeld = false
-                                                    }
-                                                    if (released && latestTransport != ControlTransport.BLUETOOTH_HID) {
-                                                        latestOnAdbTap(0.5f, 0.5f)
-                                                    }
-                                                }
-                                            }
-                                            .testTag("air_mouse_left_click_btn")
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                                        ) {
-                                            Text(
-                                                text = if (airMouseLeftHeld) "Holding Left…" else "Left Click",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
+                                    HoldableLeftClickButton(
+                                        isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                                        dragLocked = dragLocked,
+                                        isExternallyPressed = volumeLeftPressed,
+                                        isExternallyHeld = dragLocked || airMouseLeftHeld,
+                                        cornerRadiusDp = 32,
+                                        minHeightDp = 64,
+                                        testTagName = "air_mouse_left_click_btn",
+                                        onHeldChanged = { airMouseLeftHeld = it },
+                                        onUnlockDrag = { dragLocked = false },
+                                        onHidClick = onHidMouseClick,
+                                        onSetHidButton = onSetHidMouseButton,
+                                        onAdbTap = onAdbTap,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                     Button(
                                         onClick = {
                                             if (transport == ControlTransport.BLUETOOTH_HID) {
@@ -1047,15 +1084,24 @@ fun ControlScreen(
                                             }
                                         },
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                            contentColor = MaterialTheme.colorScheme.onSurface
+                                            containerColor = rightContainerColor,
+                                            contentColor = rightContentColor
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
                                             .heightIn(min = 64.dp)
+                                            .graphicsLayer {
+                                                scaleX = rightScale
+                                                scaleY = rightScale
+                                            }
                                             .testTag("air_mouse_right_click_btn")
                                     ) {
-                                        Text("Right Click", fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (volumeRightPressed) "Right • Pressed" else "Right Click",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                             } else {
@@ -1063,13 +1109,15 @@ fun ControlScreen(
                                 TrackpadSurface(
                                     isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
                                     sensitivity = trackpadSensitivity,
-                                    dragLocked = dragLocked || longPressHeld,
+                                    dragLocked = dragLocked || longPressHeld || touchpadLeftHeld,
                                     amoledBlack = false,
+                                    accelCurve = settings.trackpadAccelCurve,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f),
                                     onHidMove = onHidMouseMove,
                                     onHidClick = onHidMouseClick,
+                                    onPinchZoom = onHidZoomWheel,
                                     onSetHidButton = { bit, pressed ->
                                         if (bit == BluetoothHidController.MOUSE_LEFT) {
                                             longPressHeld = pressed
@@ -1086,21 +1134,24 @@ fun ControlScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Button(
-                                            onClick = {
-                                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                    onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
-                                                } else {
-                                                    onAdbTap(0.5f, 0.5f)
-                                                }
+                                        HoldableLeftClickButton(
+                                            isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                                            dragLocked = dragLocked || longPressHeld,
+                                            isExternallyPressed = false,
+                                            isExternallyHeld = dragLocked || longPressHeld || touchpadLeftHeld,
+                                            cornerRadiusDp = 26,
+                                            minHeightDp = 52,
+                                            testTagName = "control_left_click_btn",
+                                            onHeldChanged = { touchpadLeftHeld = it },
+                                            onUnlockDrag = {
+                                                dragLocked = false
+                                                longPressHeld = false
                                             },
-                                            modifier = Modifier
-                                                .weight(1.3f)
-                                                .heightIn(min = 52.dp)
-                                                .testTag("control_left_click_btn")
-                                        ) {
-                                            Text("Left Click", fontWeight = FontWeight.SemiBold)
-                                        }
+                                            onHidClick = onHidMouseClick,
+                                            onSetHidButton = onSetHidMouseButton,
+                                            onAdbTap = onAdbTap,
+                                            modifier = Modifier.weight(1.3f)
+                                        )
                                         OutlinedButton(
                                             onClick = {
                                                 if (transport == ControlTransport.BLUETOOTH_HID) {
@@ -1726,6 +1777,172 @@ private fun InputDeviceShareCard(
     }
 }
 
+private const val LEFT_CLICK_HOLD_DELAY_MS = 280L
+
+@Composable
+private fun HoldableLeftClickButton(
+    isBluetoothHid: Boolean,
+    dragLocked: Boolean,
+    isExternallyPressed: Boolean,
+    isExternallyHeld: Boolean,
+    cornerRadiusDp: Int,
+    minHeightDp: Int,
+    testTagName: String,
+    onHeldChanged: (Boolean) -> Unit,
+    onUnlockDrag: () -> Unit,
+    onHidClick: (buttonBit: Int) -> Unit,
+    onSetHidButton: (buttonBit: Int, pressed: Boolean) -> Unit,
+    onAdbTap: (Float, Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val latestIsHid by rememberUpdatedState(isBluetoothHid)
+    val latestDragLocked by rememberUpdatedState(dragLocked)
+    val latestOnHeldChanged by rememberUpdatedState(onHeldChanged)
+    val latestOnUnlockDrag by rememberUpdatedState(onUnlockDrag)
+    val latestOnHidClick by rememberUpdatedState(onHidClick)
+    val latestOnSetHidBtn by rememberUpdatedState(onSetHidButton)
+    val latestOnAdbTap by rememberUpdatedState(onAdbTap)
+
+    var isPressed by remember { mutableStateOf(false) }
+    var isHolding by remember { mutableStateOf(false) }
+    var holdTimerJob by remember { mutableStateOf<Job?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            holdTimerJob?.cancel()
+            holdTimerJob = null
+            if (isHolding) {
+                isHolding = false
+                latestOnHeldChanged(false)
+                if (latestIsHid) {
+                    latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
+                }
+            }
+            isPressed = false
+        }
+    }
+
+    val showHeld = isHolding || isExternallyHeld
+    val showPressed = (isPressed || isExternallyPressed) && !showHeld
+    val buttonScale by animateFloatAsState(
+        targetValue = if (showPressed || showHeld) 0.96f else 1f,
+        label = "${testTagName}_scale"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            showHeld -> TelemetryAmber
+            showPressed -> SignalCyan
+            else -> MaterialTheme.colorScheme.primary
+        },
+        label = "${testTagName}_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            showHeld || showPressed -> ObsidianBg
+            else -> MaterialTheme.colorScheme.onPrimary
+        },
+        label = "${testTagName}_fg"
+    )
+    val shape = RoundedCornerShape(cornerRadiusDp.dp)
+
+    Surface(
+        shape = shape,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier
+            .heightIn(min = minHeightDp.dp)
+            .graphicsLayer {
+                scaleX = buttonScale
+                scaleY = buttonScale
+            }
+            .clip(shape)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    holdTimerJob?.cancel()
+                    holdTimerJob = null
+                    val wasDragLocked = latestDragLocked
+                    var enteredHold = false
+                    isPressed = true
+
+                    if (latestIsHid && !wasDragLocked) {
+                        holdTimerJob = scope.launch {
+                            delay(LEFT_CLICK_HOLD_DELAY_MS)
+                            enteredHold = true
+                            isHolding = true
+                            latestOnHeldChanged(true)
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, true)
+                        }
+                    }
+
+                    val released = waitForUpOrCancellation() != null
+                    holdTimerJob?.cancel()
+                    holdTimerJob = null
+                    isPressed = false
+
+                    if (!released) {
+                        if (enteredHold) {
+                            isHolding = false
+                            latestOnHeldChanged(false)
+                            if (latestIsHid) {
+                                latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
+                            }
+                        } else if (wasDragLocked && latestIsHid) {
+                            latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
+                            latestOnUnlockDrag()
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    if (latestIsHid) {
+                        when {
+                            wasDragLocked -> {
+                                latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
+                                latestOnUnlockDrag()
+                                isHolding = false
+                                latestOnHeldChanged(false)
+                            }
+                            enteredHold -> {
+                                latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
+                                isHolding = false
+                                latestOnHeldChanged(false)
+                            }
+                            else -> {
+                                latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
+                            }
+                        }
+                    } else {
+                        latestOnAdbTap(0.5f, 0.5f)
+                    }
+                }
+            }
+            .testTag(testTagName)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Text(
+                text = when {
+                    showHeld -> "Holding Left…"
+                    showPressed -> "Left • Pressed"
+                    else -> "Left Click"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
 @Composable
 private fun FullScreenMousePad(
     isBluetoothHid: Boolean,
@@ -1739,6 +1956,8 @@ private fun FullScreenMousePad(
     onHidMove: (dx: Int, dy: Int, wheel: Int) -> Unit,
     onHidClick: (buttonBit: Int) -> Unit,
     onSetHidButton: (buttonBit: Int, pressed: Boolean) -> Unit,
+    onPinchZoom: (Int) -> Unit = {},
+    accelCurve: com.example.data.TrackpadAccelCurve = com.example.data.TrackpadAccelCurve.BALANCED,
     onAdbTap: (Float, Float) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit
 ) {
@@ -1766,6 +1985,7 @@ private fun FullScreenMousePad(
             dragLocked = dragLocked || longPressHeld,
             amoledBlack = amoledBlack,
             isEdgeToEdge = true,
+            accelCurve = accelCurve,
             modifier = Modifier.fillMaxSize(),
             onTripleTap = {
                 showInitialHint = false
@@ -1773,6 +1993,7 @@ private fun FullScreenMousePad(
             },
             onHidMove = onHidMove,
             onHidClick = onHidClick,
+            onPinchZoom = onPinchZoom,
             onSetHidButton = { bit, pressed ->
                 if (bit == BluetoothHidController.MOUSE_LEFT) longPressHeld = pressed
                 onSetHidButton(bit, pressed)

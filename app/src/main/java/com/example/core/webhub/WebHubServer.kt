@@ -43,7 +43,17 @@ class WebHubServer(
         val deviceTelemetry: DeviceTelemetry,
         val streamTelemetry: StreamTelemetry,
         val activeMode: RemoteMode,
-        val recentLogs: List<String>
+        val recentLogs: List<String>,
+        val themeModeId: String = "dark",
+        val accentPresetId: String = "duckling",
+        val homePcMacConfigured: Boolean = false,
+        val customShortcuts: List<ShortcutSummary> = emptyList()
+    )
+
+    data class ShortcutSummary(
+        val slug: String,
+        val title: String,
+        val category: String
     )
 
     interface HubActionHandler {
@@ -59,6 +69,9 @@ class WebHubServer(
         suspend fun onRunAdbShell(command: String): String
         fun onLaunchShortcut(shortcutId: String)
         fun onWebClientEvent(message: String)
+        fun getClipboardText(): String = ""
+        fun onSetClipboardText(text: String) {}
+        fun onPingDevice() {}
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -298,11 +311,56 @@ class WebHubServer(
                     }
                 }
 
+                method == "GET" && path == "/api/clipboard" -> {
+                    val clip = actionHandler.getClipboardText()
+                    writeJson(socket, "200 OK", JSONObject().put("ok", true).put("text", clip))
+                }
+
+                method == "POST" && path == "/api/clipboard" -> {
+                    val json = JSONObject(body)
+                    val text = json.optString("text", "").take(4000)
+                    actionHandler.onSetClipboardText(text)
+                    writeJson(socket, "200 OK", JSONObject().put("ok", true))
+                }
+
+                method == "GET" && path == "/api/watch/sync" -> {
+                    val snap = statusProvider()
+                    val shortcutsArr = JSONArray()
+                    snap.customShortcuts.forEach { s ->
+                        shortcutsArr.put(
+                            JSONObject()
+                                .put("slug", s.slug)
+                                .put("title", s.title)
+                                .put("category", s.category)
+                        )
+                    }
+                    writeJson(
+                        socket,
+                        "200 OK",
+                        JSONObject()
+                            .put("themeMode", snap.themeModeId)
+                            .put("accentPreset", snap.accentPresetId)
+                            .put("homePcMacConfigured", snap.homePcMacConfigured)
+                            .put("shortcuts", shortcutsArr)
+                    )
+                }
+
+                method == "POST" && path == "/api/watch/ping" -> {
+                    actionHandler.onPingDevice()
+                    writeJson(socket, "200 OK", JSONObject().put("ok", true))
+                }
+
                 method == "POST" && path == "/api/shortcut/launch" -> {
                     val json = JSONObject(body)
                     val shortcutId = json.optString("id", "").take(32)
                     if (shortcutId !in ALLOWED_SHORTCUTS) {
-                        writeJson(socket, "400 Bad Request", JSONObject().put("error", "Unknown shortcut"))
+                        val isCustom = statusProvider().customShortcuts.any { it.slug == shortcutId }
+                        if (!isCustom) {
+                            writeJson(socket, "400 Bad Request", JSONObject().put("error", "Unknown shortcut"))
+                        } else {
+                            actionHandler.onLaunchShortcut(shortcutId)
+                            writeJson(socket, "200 OK", JSONObject().put("ok", true))
+                        }
                     } else {
                         actionHandler.onLaunchShortcut(shortcutId)
                         writeJson(socket, "200 OK", JSONObject().put("ok", true))
@@ -535,16 +593,22 @@ class WebHubServer(
         <button data-key="187">Recents</button>
         <button data-key="26">Power</button>
       </div>
-      <h2 style="margin-top:14px">Push Text / Clipboard</h2>
+      <h2 style="margin-top:14px">Clipboard Sync &amp; Text</h2>
       <div style="display:flex;gap:8px">
-        <input id="textInput" type="text" placeholder="Type or paste text to inject..."/>
-        <button class="primary" id="sendTextBtn">Send</button>
+        <input id="textInput" type="text" placeholder="Type or paste text to inject or sync..."/>
+        <button class="primary" id="sendTextBtn">Type</button>
       </div>
+      <div class="btn-row">
+        <button id="pullClipBtn" style="flex:1">Pull Phone Clipboard</button>
+        <button id="pushClipBtn" style="flex:1">Send to Phone Clipboard</button>
+      </div>
+      <p id="clipStatus" style="color:var(--muted);font-size:.78rem;margin:6px 0 0"></p>
       <h2 style="margin-top:14px">Shortcuts</h2>
       <div class="btn-row">
         <button data-shortcut="moonlight">Moonlight</button>
         <button data-shortcut="sunshine">Sunshine</button>
         <button data-shortcut="tailscale">Tailscale</button>
+        <button data-shortcut="wake_pc" class="warn">Wake PC</button>
       </div>
     </section>
 
@@ -675,6 +739,35 @@ class WebHubServer(
     if (!inp.value.trim()) return;
     api('/api/input/text', { text: inp.value });
     inp.value = '';
+  });
+  document.getElementById('pullClipBtn').addEventListener('click', async () => {
+    const status = document.getElementById('clipStatus');
+    try {
+      const res = await api('/api/clipboard');
+      const txt = res.text || '';
+      document.getElementById('textInput').value = txt;
+      if (navigator.clipboard && txt) {
+        try { await navigator.clipboard.writeText(txt); } catch (_) {}
+      }
+      status.textContent = txt ? ('Pulled ' + txt.length + ' chars from phone.') : 'Phone clipboard is empty.';
+    } catch (e) {
+      status.textContent = 'Clipboard pull failed: ' + e.message;
+    }
+  });
+  document.getElementById('pushClipBtn').addEventListener('click', async () => {
+    const status = document.getElementById('clipStatus');
+    const inp = document.getElementById('textInput');
+    let txt = inp.value;
+    if (!txt && navigator.clipboard) {
+      try { txt = await navigator.clipboard.readText(); inp.value = txt; } catch (_) {}
+    }
+    if (!txt) { status.textContent = 'Enter or paste text first.'; return; }
+    try {
+      await api('/api/clipboard', { text: txt });
+      status.textContent = 'Sent ' + txt.length + ' chars to phone clipboard.';
+    } catch (e) {
+      status.textContent = 'Clipboard push failed: ' + e.message;
+    }
   });
 
   async function runShell(cmd) {

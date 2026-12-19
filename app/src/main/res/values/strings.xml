@@ -71,6 +71,9 @@
     <string name="custom_height_label">Height (px)</string>
     <string name="custom_ratio_w_label">Width</string>
     <string name="custom_ratio_h_label">Height</string>
+    <string name="custom_display_merged_title">Custom Res &amp; Ratio</string>
+    <string name="cd_swap_ratio">Swap custom ratio width and height</string>
+    <string name="action_reset">Reset</string>
     <string name="action_apply">Apply</string>
     <string name="cd_stream_quick_overlay">Toggle stream quick overlay</string>
     <string name="action_flip_orientation">Flip Orientation</string>
@@ -89,8 +92,12 @@
     <string name="shortcut_touchpad_long">Open Touchpad</string>
     <string name="shortcut_airmouse_short">Air Mouse</string>
     <string name="shortcut_airmouse_long">Open Air Mouse</string>
-    <string name="shortcut_media_short">Media</string>
-    <string name="shortcut_media_long">Open Media Remote</string>
-    <string name="shortcut_slides_short">Slides</string>
-    <string name="shortcut_slides_long">Open Slide Presenter</string>
+    <string name="shortcut_dock_short">Dock</string>
+    <string name="shortcut_dock_long">Open Dock Mode</string>
+    <string name="shortcut_mirror_short">Mirror</string>
+    <string name="shortcut_mirror_long">Open Mirror Mode</string>
+    <string name="tile_touchpad_label">Touchpad</string>
+    <string name="tile_webhub_label">Web Hub</string>
+    <string name="widget_docklink_label">DockLink Controls</string>
+    <string name="widget_docklink_desc">Quick launch for Touchpad, Air Mouse, Dock, Mirror, and Wake PC</string>
 </resources>

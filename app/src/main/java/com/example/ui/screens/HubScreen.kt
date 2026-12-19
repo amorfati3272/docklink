@@ -756,6 +756,34 @@ fun HubScreen(
                                 caption = if (qrForWatch) "Scan to open /watch unlocked" else "Scan from any browser on LAN"
                             )
                         }
+
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val url = lanUrl ?: "http://127.0.0.1:$activePort"
+                                    clipboard.setText(AnnotatedString("$url?pin=${settings.webHubPin}"))
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("hub_copy_autologin_link_button")
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Copy Auto-PIN Link")
+                            }
+                            Text(
+                                text = "Clipboard sync ready via /api/clipboard",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
 
                     // ADB Remote Install Card

@@ -44,11 +44,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.core.hid.BluetoothHidController
+import com.example.data.TrackpadAccelCurve
 import com.example.ui.theme.SignalCyan
 import com.example.ui.theme.TelemetryAmber
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 private data class TouchTrailPoint(
     val position: Offset,
@@ -73,6 +77,7 @@ fun TrackpadSurface(
     hintTitle: String? = null,
     hintSubtitle: String? = null,
     testTagName: String = "control_trackpad_surface",
+    accelCurve: TrackpadAccelCurve = TrackpadAccelCurve.BALANCED,
     modifier: Modifier = Modifier
         .fillMaxWidth()
         .height(270.dp),
@@ -80,6 +85,7 @@ fun TrackpadSurface(
     onHidMove: (dx: Int, dy: Int, wheel: Int) -> Unit = { _, _, _ -> },
     onHidClick: (buttonBit: Int) -> Unit = {},
     onSetHidButton: (buttonBit: Int, pressed: Boolean) -> Unit = { _, _ -> },
+    onPinchZoom: ((zoomSteps: Int) -> Unit)? = null,
     onAdbTap: (Float, Float) -> Unit = { _, _ -> },
     onAdbSwipe: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onRelativeMove: ((dxPx: Float, dyPx: Float) -> Unit)? = null,
@@ -88,10 +94,12 @@ fun TrackpadSurface(
 ) {
     val latestIsHid by rememberUpdatedState(isBluetoothHid)
     val latestSensitivity by rememberUpdatedState(sensitivity)
+    val latestAccelCurve by rememberUpdatedState(accelCurve)
     val latestTripleTap by rememberUpdatedState(onTripleTap)
     val latestHidMove by rememberUpdatedState(onHidMove)
     val latestHidClick by rememberUpdatedState(onHidClick)
     val latestSetHidButton by rememberUpdatedState(onSetHidButton)
+    val latestPinchZoom by rememberUpdatedState(onPinchZoom)
     val latestAdbTap by rememberUpdatedState(onAdbTap)
     val latestAdbSwipe by rememberUpdatedState(onAdbSwipe)
     val latestRelativeMove by rememberUpdatedState(onRelativeMove)
@@ -198,7 +206,7 @@ fun TrackpadSurface(
                         )
                         Text(
                             text = hintSubtitle ?: if (isBluetoothHid) {
-                                "Move/tap • Long-press to hold & drag • 2-finger tap Right-Click • 2-finger scroll"
+                                "Move/tap • Long-press drag • 2-finger scroll/right-click • Pinch zoom"
                             } else {
                                 "Tap or drag to inject normalized touch on Wireless ADB target"
                             },
@@ -290,10 +298,19 @@ fun TrackpadSurface(
                         var maxPointers = 1
                         var totalTravel = 0f
                         var scrollAccum = 0f
+                        var pinchAccum = 0f
+                        var lastSpan = 0f
                         var tapStreak = 0
                         var lastTapUpTime = 0L
                         var longPressHolding = false
                         var longPressRunnable: Runnable? = null
+
+                        fun pointerSpan(event: MotionEvent): Float {
+                            if (event.pointerCount < 2) return 0f
+                            val dx = event.getX(0) - event.getX(1)
+                            val dy = event.getY(0) - event.getY(1)
+                            return hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                        }
 
                         fun cancelPendingLongPress(hostView: View) {
                             longPressRunnable?.let { hostView.removeCallbacks(it) }
@@ -331,6 +348,8 @@ fun TrackpadSurface(
                                     maxPointers = 1
                                     totalTravel = 0f
                                     scrollAccum = 0f
+                                    pinchAccum = 0f
+                                    lastSpan = 0f
                                     longPressHolding = false
                                     syncPointers(event, recordTrail = true)
                                     cancelPendingLongPress(v)
@@ -354,6 +373,8 @@ fun TrackpadSurface(
                                 MotionEvent.ACTION_POINTER_DOWN -> {
                                     maxPointers = maxOf(maxPointers, event.pointerCount)
                                     lastY = event.getY(0)
+                                    lastSpan = pointerSpan(event)
+                                    pinchAccum = 0f
                                     syncPointers(event, recordTrail = true)
                                     cancelPendingLongPress(v)
                                 }
@@ -373,19 +394,37 @@ fun TrackpadSurface(
                                     val relMove = latestRelativeMove
                                     if (relMove != null) {
                                         if (event.pointerCount == 1) {
-                                            relMove(dxRaw * latestSensitivity, dyRaw * latestSensitivity)
+                                            relMove(
+                                                applyAccelCurve(dxRaw, latestSensitivity, latestAccelCurve),
+                                                applyAccelCurve(dyRaw, latestSensitivity, latestAccelCurve)
+                                            )
                                         }
                                     } else if (latestIsHid) {
                                         if (event.pointerCount >= 2) {
-                                            scrollAccum += dyRaw
-                                            val steps = (scrollAccum / 28f).toInt()
-                                            if (steps != 0) {
-                                                scrollAccum -= steps * 28f
-                                                latestHidMove(0, 0, steps.coerceIn(-6, 6))
+                                            val span = pointerSpan(event)
+                                            val spanDelta = if (lastSpan > 0f) span - lastSpan else 0f
+                                            lastSpan = span
+                                            val zoomHandler = latestPinchZoom
+                                            if (zoomHandler != null && abs(spanDelta) > 3.5f && abs(spanDelta) > abs(dyRaw) * 1.15f) {
+                                                pinchAccum += spanDelta
+                                                val zoomSteps = (pinchAccum / 34f).toInt()
+                                                if (zoomSteps != 0) {
+                                                    pinchAccum -= zoomSteps * 34f
+                                                    zoomHandler(zoomSteps.coerceIn(-4, 4))
+                                                }
+                                            } else {
+                                                scrollAccum += dyRaw
+                                                val steps = (scrollAccum / 28f).toInt()
+                                                if (steps != 0) {
+                                                    scrollAccum -= steps * 28f
+                                                    latestHidMove(0, 0, steps.coerceIn(-6, 6))
+                                                }
                                             }
                                         } else {
-                                            val dx = (dxRaw * latestSensitivity).roundToInt().coerceIn(-127, 127)
-                                            val dy = (dyRaw * latestSensitivity).roundToInt().coerceIn(-127, 127)
+                                            val dx = applyAccelCurve(dxRaw, latestSensitivity, latestAccelCurve)
+                                                .roundToInt().coerceIn(-127, 127)
+                                            val dy = applyAccelCurve(dyRaw, latestSensitivity, latestAccelCurve)
+                                                .roundToInt().coerceIn(-127, 127)
                                             if (dx != 0 || dy != 0) {
                                                 latestHidMove(dx, dy, 0)
                                             }
@@ -492,4 +531,15 @@ fun TrackpadSurface(
             )
         }
     }
+}
+
+private fun applyAccelCurve(rawDelta: Float, sensitivity: Float, curve: TrackpadAccelCurve): Float {
+    val mag = abs(rawDelta)
+    if (mag < 0.01f) return 0f
+    val factor = when (curve) {
+        TrackpadAccelCurve.LINEAR -> 1f
+        TrackpadAccelCurve.BALANCED -> (0.85f + (mag / 18f).coerceAtMost(1.6f))
+        TrackpadAccelCurve.FAST -> (0.75f + (mag / 9f).pow(1.2f).coerceAtMost(3.2f))
+    }
+    return rawDelta.sign * mag * sensitivity * factor
 }

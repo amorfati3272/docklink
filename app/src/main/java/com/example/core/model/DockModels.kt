@@ -399,9 +399,9 @@ data class StreamConfig(
         )
     }
 
-    fun withCustomResolution(rawWidth: Int, rawHeight: Int): StreamConfig {
-        val w = alignToEven(rawWidth, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
-        val h = alignToEven(rawHeight, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
+    fun withCustomResolution(rawWidth: Int, rawHeight: Int, alignStep: Int = 2): StreamConfig {
+        val w = alignToStep(rawWidth, alignStep, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
+        val h = alignToStep(rawHeight, alignStep, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
         val orient = if (w >= h) DisplayOrientation.HORIZONTAL else DisplayOrientation.VERTICAL
         val derivedRatio = AspectRatioOption.fromDimensions(w, h)
         val matchingEnum = DisplayAspectRatio.entries.firstOrNull { it.id == derivedRatio.id } ?: aspectRatio
@@ -415,10 +415,15 @@ data class StreamConfig(
         )
     }
 
-    fun withCustomAspectRatio(widthPart: Float, heightPart: Float): StreamConfig {
+    fun withCustomAspectRatio(widthPart: Float, heightPart: Float, alignStep: Int = 8): StreamConfig {
         val orient = if (widthPart < heightPart) DisplayOrientation.VERTICAL else this.orientation
         val customRatio = AspectRatioOption.custom(widthPart, heightPart)
-        return withDisplayGeometry(ratioOption = customRatio, orient = orient)
+        val base = withDisplayGeometry(ratioOption = customRatio, orient = orient)
+        val step = alignStep.coerceIn(2, 16)
+        if (step == 8) return base
+        val w = alignToStep(base.width, step, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
+        val h = alignToStep(base.height, step, min = MIN_STREAM_EDGE, max = MAX_STREAM_EDGE)
+        return base.copy(width = w, height = h)
     }
 
     companion object {
@@ -435,11 +440,22 @@ data class StreamConfig(
             return (((clamped + 4) / 8) * 8).coerceIn(min, max)
         }
 
+        fun alignToStep(value: Int, step: Int, min: Int = MIN_STREAM_EDGE, max: Int = MAX_STREAM_EDGE): Int {
+            val safeStep = when {
+                step >= 16 -> 16
+                step >= 8 -> 8
+                else -> 2
+            }
+            val clamped = value.coerceIn(min, max)
+            return (((clamped + safeStep / 2) / safeStep) * safeStep).coerceIn(min, max)
+        }
+
         val BITRATE_STOPS_MBPS: List<Float> = listOf(
-            0.5f, 1f, 2f, 3f, 4f, 5f, 6f, 8f, 10f, 12f, 16f, 20f, 24f, 32f, 40f, 50f, 64f
+            0f, 0.5f, 1f, 2f, 3f, 4f, 5f, 6f, 8f, 10f, 12f, 16f, 20f, 24f, 32f, 40f, 50f, 64f
         )
 
         fun formatBitrateLabel(mbps: Float): String {
+            if (mbps <= 0f) return "Auto"
             return if (mbps % 1f == 0f) {
                 "${mbps.toInt()} Mbps"
             } else {
@@ -448,7 +464,8 @@ data class StreamConfig(
             }
         }
 
-        fun formatBitrateArg(mbps: Float): String {
+        fun formatBitrateArg(mbps: Float): String? {
+            if (mbps <= 0f) return null
             return if (mbps < 1f || mbps % 1f != 0f) {
                 "${(mbps * 1000f).toInt()}K"
             } else {
@@ -461,12 +478,13 @@ data class StreamConfig(
         val parts = mutableListOf("scrcpy", "-s", serial)
         val codecArg = videoCodec.scrcpyArg
         val bitrateArg = formatBitrateArg(bitrateMbps)
+        val displaySpec = if (dpi > 0) "${width}x${height}/$dpi" else "${width}x${height}"
         when (mode) {
             RemoteMode.VIRTUAL_DISPLAY -> {
-                parts += "--new-display=${width}x${height}/$dpi"
+                parts += "--new-display=$displaySpec"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 parts += "--max-fps=$maxFps"
-                parts += "--video-bit-rate=$bitrateArg"
+                if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 parts += "--audio-codec=${audioCodec.scrcpyArg}"
                 if (turnScreenOff) parts += "--turn-screen-off"
@@ -474,17 +492,17 @@ data class StreamConfig(
             RemoteMode.MIRROR -> {
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 parts += "--max-fps=$maxFps"
-                parts += "--video-bit-rate=$bitrateArg"
+                if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 parts += "--max-size=${maxOf(width, height)}"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 if (turnScreenOff) parts += "--turn-screen-off"
                 if (stayAwake) parts += "--stay-awake"
             }
             RemoteMode.GAME_MODE -> {
-                parts += "--new-display=${width}x${height}/$dpi"
+                parts += "--new-display=$displaySpec"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 parts += "--max-fps=$maxFps"
-                parts += "--video-bit-rate=$bitrateArg"
+                if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 parts += "--gamepad=uhid"
                 if (launchAppPackage.isNotBlank()) parts += "--start-app=$launchAppPackage"
@@ -503,7 +521,7 @@ data class StreamConfig(
                 parts += "--camera-size=${width}x${height}"
                 parts += "--camera-fps=$maxFps"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
-                parts += "--video-bit-rate=$bitrateArg"
+                if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 if (turnScreenOff) parts += "--turn-screen-off"
             }
         }

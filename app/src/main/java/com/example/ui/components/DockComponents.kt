@@ -156,6 +156,7 @@ fun SectionHeader(
             )
         }
         if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
             trailing()
         }
     }
@@ -190,6 +191,7 @@ fun TelemetryPill(
                 style = MonoTextStyle,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }

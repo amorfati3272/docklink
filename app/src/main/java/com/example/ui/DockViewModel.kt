@@ -38,11 +38,16 @@ import com.example.core.model.TargetAppEntry
 import com.example.core.model.TargetDisplaySnapshot
 import com.example.core.model.VideoCodecType
 import com.example.core.scrcpy.LowLatencyVideoDecoder
+import com.example.core.system.DockLinkRuntimeStatus
+import com.example.core.system.DockLinkWidgetProvider
+import com.example.core.wear.WatchSyncPayload
 import com.example.core.webhub.DockHubForegroundService
 import com.example.core.webhub.WebHubServer
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
 import com.example.data.DockSettings
+import com.example.data.StreamPreset
+import com.example.data.TrackpadAccelCurve
 import com.example.data.local.AppShortcutEntity
 import com.example.data.local.SessionLogEntity
 import com.example.data.local.TargetDeviceEntity
@@ -169,7 +174,19 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 deviceTelemetry = _uiState.value.deviceTelemetry,
                 streamTelemetry = scrcpyClient.telemetry.value,
                 activeMode = _uiState.value.streamConfig.mode,
-                recentLogs = sessionLogs.value.take(12).map { "[${it.category}] ${it.message}" }
+                recentLogs = sessionLogs.value.take(12).map { "[${it.category}] ${it.message}" },
+                themeModeId = settings.value.themeMode.id,
+                accentPresetId = settings.value.accentPreset.id,
+                homePcMacConfigured = settings.value.homePcMacAddress.isNotBlank(),
+                customShortcuts = shortcuts.value
+                    .filter { it.slug !in setOf("moonlight", "sunshine", "tailscale", "web_hub", "wake_pc") }
+                    .map {
+                        WebHubServer.ShortcutSummary(
+                            slug = it.slug,
+                            title = it.title,
+                            category = it.category
+                        )
+                    }
             )
         },
         actionHandler = object : WebHubServer.HubActionHandler {
@@ -276,6 +293,54 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
             override fun onWebClientEvent(message: String) {
                 logEvent("HUB", message)
+            }
+
+            override fun getClipboardText(): String {
+                val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    ?: return ""
+                val clip = cm.primaryClip ?: return ""
+                if (clip.itemCount <= 0) return ""
+                return clip.getItemAt(0)?.coerceToText(app)?.toString().orEmpty().take(4000)
+            }
+
+            override fun onSetClipboardText(text: String) {
+                val clean = text.take(4000)
+                if (clean.isBlank()) return
+                val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    ?: return
+                val main = android.os.Handler(android.os.Looper.getMainLooper())
+                main.post {
+                    runCatching {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("DockLink Sync", clean))
+                    }
+                }
+                logEvent("HUB", "Clipboard updated from Web Hub (${clean.length} chars)")
+                showBanner("Clipboard synced from Web Hub")
+            }
+
+            override fun onPingDevice() {
+                runCatching {
+                    val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val vm = app.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
+                        vm?.defaultVibrator
+                    } else {
+                        @Suppress("DEPRECATION")
+                        app.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        vibrator?.vibrate(
+                            android.os.VibrationEffect.createWaveform(
+                                longArrayOf(0, 180, 100, 180, 100, 260),
+                                -1
+                            )
+                        )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        vibrator?.vibrate(400L)
+                    }
+                }
+                logEvent("WATCH", "Find Phone ping received from Watch/Hub")
+                showBanner("Ping received from Watch Remote!")
             }
         }
     )
@@ -2142,6 +2207,103 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 else "${shortcut.title} ($host:$port) unreachable"
             )
         }
+    }
+
+    fun sendHidZoomWheel(wheelSteps: Int) {
+        bluetoothHidController.sendZoomWheel(wheelSteps)
+    }
+
+    fun setTrackpadAccelCurve(curve: TrackpadAccelCurve) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setTrackpadAccelCurve(curve)
+        }
+    }
+
+    fun setTrackpadEdgeScrollEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setTrackpadEdgeScrollEnabled(enabled)
+        }
+    }
+
+    fun setEdgeScrollOnLeft(onLeft: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setEdgeScrollOnLeft(onLeft)
+        }
+    }
+
+    fun setWearShowClockHeader(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setWearShowClockHeader(enabled)
+        }
+    }
+
+    fun applyStreamPreset(preset: StreamPreset) {
+        val mode = RemoteMode.fromId(preset.modeId)
+        _uiState.update { state ->
+            state.copy(
+                streamConfig = state.streamConfig.copy(
+                    mode = mode,
+                    width = preset.width,
+                    height = preset.height,
+                    dpi = preset.dpi,
+                    maxFps = preset.maxFps,
+                    bitrateMbps = preset.bitrateMbps.toFloat()
+                )
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setLastRemoteModeId(mode.id)
+        }
+        syncWidgetRuntimeStatus()
+        showBanner("Applied profile: ${preset.label}")
+    }
+
+    fun saveCurrentAsStreamPreset(label: String) {
+        val cleanLabel = label.trim().take(24)
+        if (cleanLabel.isBlank()) return
+        val cfg = _uiState.value.streamConfig
+        val created = StreamPreset(
+            id = "custom_${System.currentTimeMillis()}",
+            label = cleanLabel,
+            modeId = cfg.mode.id,
+            width = cfg.width,
+            height = cfg.height,
+            dpi = cfg.dpi,
+            maxFps = cfg.maxFps,
+            bitrateMbps = if (cfg.bitrateMbps <= 0f) 0 else cfg.bitrateMbps.toInt().coerceIn(1, 60),
+            isBuiltIn = false
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val next = settings.value.customStreamPresets + created
+            preferences.setCustomStreamPresets(next)
+            showBanner("Saved profile: $cleanLabel")
+        }
+    }
+
+    fun deleteStreamPreset(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val next = settings.value.customStreamPresets.filterNot { it.id == id }
+            preferences.setCustomStreamPresets(next)
+            showBanner("Profile removed")
+        }
+    }
+
+    fun applyWatchSync(payload: WatchSyncPayload) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setThemeMode(AppThemeMode.fromId(payload.themeModeId))
+            preferences.setAccentPreset(AppAccentPreset.fromId(payload.accentPresetId))
+            preferences.setSyncedWatchShortcuts(payload.shortcuts)
+            logEvent("WATCH", "Synced theme & ${payload.shortcuts.size} custom shortcuts from Hub")
+        }
+    }
+
+    fun syncWidgetRuntimeStatus() {
+        DockLinkRuntimeStatus.isWebHubRunning = webHubServer.isRunning.value
+        DockLinkRuntimeStatus.webHubPort = webHubServer.activePort.value
+        DockLinkRuntimeStatus.isStreaming = scrcpyClient.telemetry.value.isStreaming
+        DockLinkRuntimeStatus.isHidConnected = bluetoothHidController.isConnected()
+        DockLinkRuntimeStatus.activeModeLabel = _uiState.value.streamConfig.mode.title
+        DockLinkWidgetProvider.refreshAll(app)
     }
 
     fun clearLogs() {

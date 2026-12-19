@@ -430,7 +430,16 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
 
         val w = config.width.coerceIn(480, 1920)
         val h = config.height.coerceIn(480, 1920)
-        val bitRateBps = (config.bitrateMbps.coerceIn(0.5f, 64f) * 1_000_000f).toInt()
+        val effectiveMbps = if (config.bitrateMbps <= 0f) {
+            when {
+                maxOf(w, h) <= 1280 -> 4f
+                maxOf(w, h) <= 1920 -> 8f
+                else -> 12f
+            }
+        } else {
+            config.bitrateMbps.coerceIn(0.5f, 64f)
+        }
+        val bitRateBps = (effectiveMbps * 1_000_000f).toInt()
 
         val decoderName = decoder.start(surface, VideoCodecType.H264, w, h, config.lowLatencyDecoder)
             .getOrThrow()

@@ -23,6 +23,13 @@ data class WearHubSnapshot(
     val tailscaleActive: Boolean = false
 )
 
+data class WatchSyncPayload(
+    val themeModeId: String = "dark",
+    val accentPresetId: String = "duckling",
+    val homePcMacConfigured: Boolean = false,
+    val shortcuts: List<com.example.data.SyncedWatchShortcut> = emptyList()
+)
+
 /**
  * Lightweight OkHttp client used by the Wear OS Watch Remote UI to monitor and control
  * a remote DockLink Web Hub running on a Phone, Tablet, or Android TV over Wi-Fi or Tailscale.
@@ -108,6 +115,49 @@ class WearHubClient {
 
     suspend fun launchShortcut(host: String, port: Int, pin: String, shortcutId: String): Result<Unit> =
         postJson(host, port, pin, "/api/shortcut/launch", JSONObject().put("id", shortcutId))
+
+    suspend fun pingDevice(host: String, port: Int, pin: String): Result<Unit> =
+        postJson(host, port, pin, "/api/watch/ping", JSONObject())
+
+    suspend fun fetchWatchSync(host: String, port: Int, pin: String): Result<WatchSyncPayload> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${baseUrl(host, port)}/api/watch/sync")
+                    .header("Authorization", "Bearer ${pin.trim()}")
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) error("Hub HTTP ${res.code} (check PIN)")
+                    val root = JSONObject(res.body?.string().orEmpty())
+                    val arr = root.optJSONArray("shortcuts")
+                    val shortcuts = buildList {
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                val slug = obj.optString("slug").trim()
+                                val title = obj.optString("title").trim()
+                                if (slug.isNotBlank() && title.isNotBlank()) {
+                                    add(
+                                        com.example.data.SyncedWatchShortcut(
+                                            slug = slug,
+                                            title = title,
+                                            category = obj.optString("category", "APP")
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    WatchSyncPayload(
+                        themeModeId = root.optString("themeMode", "dark"),
+                        accentPresetId = root.optString("accentPreset", "duckling"),
+                        homePcMacConfigured = root.optBoolean("homePcMacConfigured", false),
+                        shortcuts = shortcuts
+                    )
+                }
+            }
+        }
 
     private suspend fun postJson(
         host: String,

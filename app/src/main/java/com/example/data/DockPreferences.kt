@@ -19,6 +19,8 @@ import com.example.core.model.ResolutionLabelStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.SecureRandom
 
 private val Context.dockDataStore: DataStore<Preferences> by preferencesDataStore(name = "docklink_prefs")
@@ -54,6 +56,127 @@ enum class VolumeKeyClickMode(val id: String, val label: String) {
     companion object {
         fun fromId(id: String?): VolumeKeyClickMode =
             entries.firstOrNull { it.id == id } ?: UP_LEFT_DOWN_RIGHT
+    }
+}
+
+enum class TrackpadAccelCurve(val id: String, val label: String) {
+    LINEAR("linear", "Linear"),
+    BALANCED("balanced", "Balanced"),
+    FAST("fast", "Fast Curve");
+
+    companion object {
+        fun fromId(id: String?): TrackpadAccelCurve =
+            entries.firstOrNull { it.id == id } ?: BALANCED
+    }
+}
+
+data class StreamPreset(
+    val id: String,
+    val label: String,
+    val modeId: String,
+    val width: Int,
+    val height: Int,
+    val dpi: Int,
+    val maxFps: Int,
+    val bitrateMbps: Int,
+    val isBuiltIn: Boolean = false
+) {
+    companion object {
+        val BUILT_IN_PRESETS = listOf(
+            StreamPreset("preset_gaming_120", "Gaming 120", RemoteMode.GAME_MODE.id, 1920, 1080, 240, 120, 20, true),
+            StreamPreset("preset_reading_1610", "Reading 16:10", RemoteMode.VIRTUAL_DISPLAY.id, 1920, 1200, 320, 60, 8, true),
+            StreamPreset("preset_balanced_1080", "Balanced 1080p", RemoteMode.VIRTUAL_DISPLAY.id, 1920, 1080, 240, 60, 10, true),
+            StreamPreset("preset_low_bw", "Low-BW Cellular", RemoteMode.MIRROR.id, 1280, 720, 240, 30, 3, true)
+        )
+
+        fun serializeList(list: List<StreamPreset>): String {
+            val arr = JSONArray()
+            list.filterNot { it.isBuiltIn }.forEach { p ->
+                arr.put(
+                    JSONObject()
+                        .put("id", p.id)
+                        .put("label", p.label)
+                        .put("modeId", p.modeId)
+                        .put("width", p.width)
+                        .put("height", p.height)
+                        .put("dpi", p.dpi)
+                        .put("maxFps", p.maxFps)
+                        .put("bitrateMbps", p.bitrateMbps)
+                )
+            }
+            return arr.toString()
+        }
+
+        fun deserializeCustomList(raw: String): List<StreamPreset> {
+            if (raw.isBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").trim()
+                        val label = obj.optString("label").trim()
+                        if (id.isBlank() || label.isBlank()) continue
+                        add(
+                            StreamPreset(
+                                id = id,
+                                label = label,
+                                modeId = obj.optString("modeId", RemoteMode.VIRTUAL_DISPLAY.id),
+                                width = obj.optInt("width", 1920).coerceIn(320, 4096),
+                                height = obj.optInt("height", 1080).coerceIn(320, 4096),
+                                dpi = obj.optInt("dpi", 240).let { if (it <= 0) 0 else it.coerceIn(120, 640) },
+                                maxFps = obj.optInt("maxFps", 60).coerceIn(15, 144),
+                                bitrateMbps = obj.optInt("bitrateMbps", 10).let { if (it <= 0) 0 else it.coerceIn(1, 60) },
+                                isBuiltIn = false
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+}
+
+data class SyncedWatchShortcut(
+    val slug: String,
+    val title: String,
+    val category: String
+) {
+    companion object {
+        fun serializeList(list: List<SyncedWatchShortcut>): String {
+            val arr = JSONArray()
+            list.forEach { s ->
+                arr.put(
+                    JSONObject()
+                        .put("slug", s.slug)
+                        .put("title", s.title)
+                        .put("category", s.category)
+                )
+            }
+            return arr.toString()
+        }
+
+        fun deserializeList(raw: String): List<SyncedWatchShortcut> {
+            if (raw.isBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val slug = obj.optString("slug").trim()
+                        val title = obj.optString("title").trim()
+                        if (slug.isBlank() || title.isBlank()) continue
+                        add(
+                            SyncedWatchShortcut(
+                                slug = slug,
+                                title = title,
+                                category = obj.optString("category", "APP")
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
     }
 }
 
@@ -108,7 +231,13 @@ data class DockSettings(
     val gamepadMacros: List<GamepadComboMacro> = GamepadComboMacro.DEFAULT_MACROS,
     val pinnedRemoteApps: List<PinnedRemoteApp> = emptyList(),
     val showKeyboardModifiers: Boolean = true,
-    val volumeKeyClickMode: VolumeKeyClickMode = VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT
+    val volumeKeyClickMode: VolumeKeyClickMode = VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT,
+    val trackpadAccelCurve: TrackpadAccelCurve = TrackpadAccelCurve.BALANCED,
+    val trackpadEdgeScrollEnabled: Boolean = true,
+    val edgeScrollOnLeft: Boolean = false,
+    val customStreamPresets: List<StreamPreset> = emptyList(),
+    val syncedWatchShortcuts: List<SyncedWatchShortcut> = emptyList(),
+    val wearShowClockHeader: Boolean = true
 )
 
 class DockPreferences(private val context: Context) {
@@ -171,7 +300,13 @@ class DockPreferences(private val context: Context) {
             gamepadMacros = GamepadComboMacro.deserializeList(prefs[KEY_GAMEPAD_MACROS] ?: ""),
             pinnedRemoteApps = PinnedRemoteApp.deserializeList(prefs[KEY_PINNED_REMOTE_APPS] ?: ""),
             showKeyboardModifiers = prefs[KEY_SHOW_KEYBOARD_MODIFIERS] ?: true,
-            volumeKeyClickMode = VolumeKeyClickMode.fromId(prefs[KEY_VOLUME_KEY_CLICK_MODE])
+            volumeKeyClickMode = VolumeKeyClickMode.fromId(prefs[KEY_VOLUME_KEY_CLICK_MODE]),
+            trackpadAccelCurve = TrackpadAccelCurve.fromId(prefs[KEY_TRACKPAD_ACCEL_CURVE]),
+            trackpadEdgeScrollEnabled = prefs[KEY_TRACKPAD_EDGE_SCROLL] ?: true,
+            edgeScrollOnLeft = prefs[KEY_EDGE_SCROLL_ON_LEFT] ?: false,
+            customStreamPresets = StreamPreset.deserializeCustomList(prefs[KEY_CUSTOM_STREAM_PRESETS] ?: ""),
+            syncedWatchShortcuts = SyncedWatchShortcut.deserializeList(prefs[KEY_SYNCED_WATCH_SHORTCUTS] ?: ""),
+            wearShowClockHeader = prefs[KEY_WEAR_SHOW_CLOCK] ?: true
         )
     }
 
@@ -294,6 +429,30 @@ class DockPreferences(private val context: Context) {
 
     suspend fun setVolumeKeyClickMode(mode: VolumeKeyClickMode) {
         context.dockDataStore.edit { it[KEY_VOLUME_KEY_CLICK_MODE] = mode.id }
+    }
+
+    suspend fun setTrackpadAccelCurve(curve: TrackpadAccelCurve) {
+        context.dockDataStore.edit { it[KEY_TRACKPAD_ACCEL_CURVE] = curve.id }
+    }
+
+    suspend fun setTrackpadEdgeScrollEnabled(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_TRACKPAD_EDGE_SCROLL] = enabled }
+    }
+
+    suspend fun setEdgeScrollOnLeft(onLeft: Boolean) {
+        context.dockDataStore.edit { it[KEY_EDGE_SCROLL_ON_LEFT] = onLeft }
+    }
+
+    suspend fun setCustomStreamPresets(presets: List<StreamPreset>) {
+        context.dockDataStore.edit { it[KEY_CUSTOM_STREAM_PRESETS] = StreamPreset.serializeList(presets) }
+    }
+
+    suspend fun setSyncedWatchShortcuts(shortcuts: List<SyncedWatchShortcut>) {
+        context.dockDataStore.edit { it[KEY_SYNCED_WATCH_SHORTCUTS] = SyncedWatchShortcut.serializeList(shortcuts) }
+    }
+
+    suspend fun setWearShowClockHeader(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_WEAR_SHOW_CLOCK] = enabled }
     }
 
     suspend fun setPinchCalibration(thresholdMs2: Float, gyroGate: Float) {
@@ -467,6 +626,10 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_RESOLUTION_LABEL_STYLE] = ResolutionLabelStyle.PIXELS.id
             prefs[KEY_SHOW_KEYBOARD_MODIFIERS] = true
             prefs[KEY_VOLUME_KEY_CLICK_MODE] = VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT.id
+            prefs[KEY_TRACKPAD_ACCEL_CURVE] = TrackpadAccelCurve.BALANCED.id
+            prefs[KEY_TRACKPAD_EDGE_SCROLL] = true
+            prefs[KEY_EDGE_SCROLL_ON_LEFT] = false
+            prefs[KEY_WEAR_SHOW_CLOCK] = true
             prefs[KEY_LAST_REMOTE_MODE_ID] = RemoteMode.VIRTUAL_DISPLAY.id
             prefs[KEY_LAST_CONTROL_INPUT_MODE] = "mouse"
         }
@@ -529,5 +692,11 @@ class DockPreferences(private val context: Context) {
         private val KEY_PINNED_REMOTE_APPS = stringPreferencesKey("pinned_remote_apps")
         private val KEY_SHOW_KEYBOARD_MODIFIERS = booleanPreferencesKey("show_keyboard_modifiers")
         private val KEY_VOLUME_KEY_CLICK_MODE = stringPreferencesKey("volume_key_click_mode")
+        private val KEY_TRACKPAD_ACCEL_CURVE = stringPreferencesKey("trackpad_accel_curve")
+        private val KEY_TRACKPAD_EDGE_SCROLL = booleanPreferencesKey("trackpad_edge_scroll_enabled")
+        private val KEY_EDGE_SCROLL_ON_LEFT = booleanPreferencesKey("edge_scroll_on_left")
+        private val KEY_CUSTOM_STREAM_PRESETS = stringPreferencesKey("custom_stream_presets")
+        private val KEY_SYNCED_WATCH_SHORTCUTS = stringPreferencesKey("synced_watch_shortcuts")
+        private val KEY_WEAR_SHOW_CLOCK = booleanPreferencesKey("wear_show_clock_header")
     }
 }

@@ -73,6 +73,8 @@ class BluetoothHidController(private val context: Context) {
 
     private val mouseLock = Any()
     private val mouseReportBuffer = ByteArray(4)
+    private val pendingButtonStates = ArrayDeque<Int>()
+    private var lastSentButtons: Int = 0
     private var pendingMouseDx: Int = 0
     private var pendingMouseDy: Int = 0
     private var pendingMouseWheel: Int = 0
@@ -124,7 +126,7 @@ class BluetoothHidController(private val context: Context) {
                             }
                             hidDevice = null
                             connectedDevice = null
-                            activeMouseButtons = 0
+                            resetMouseState()
                             _state.update {
                                 it.copy(
                                     isBluetoothEnabled = false,
@@ -335,7 +337,7 @@ class BluetoothHidController(private val context: Context) {
         releaseAllInputs()
         runCatching { hidDevice?.disconnect(dev) }
         connectedDevice = null
-        activeMouseButtons = 0
+        resetMouseState()
         _state.update {
             it.copy(
                 connectedHostName = null,
@@ -358,7 +360,7 @@ class BluetoothHidController(private val context: Context) {
         }
         hidDevice = null
         connectedDevice = null
-        activeMouseButtons = 0
+        resetMouseState()
         _state.update {
             it.copy(
                 isRegistered = false,
@@ -372,6 +374,18 @@ class BluetoothHidController(private val context: Context) {
     fun isConnected(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
         hidDevice != null && connectedDevice != null
 
+    private fun resetMouseState() {
+        synchronized(mouseLock) {
+            pendingMouseDx = 0
+            pendingMouseDy = 0
+            pendingMouseWheel = 0
+            pendingButtonStates.clear()
+            activeMouseButtons = 0
+            lastSentButtons = 0
+            mouseFlushScheduled = false
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun sendMouseReport(dx: Int, dy: Int, wheel: Int = 0, buttonsMask: Int = activeMouseButtons): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
@@ -382,10 +396,17 @@ class BluetoothHidController(private val context: Context) {
             val nextButtons = buttonsMask and 0x07
             val buttonChanged = nextButtons != activeMouseButtons
             activeMouseButtons = nextButtons
+            if (buttonChanged) {
+                // Preserve exact button transitions in FIFO order so rapid press+release taps are never collapsed.
+                if (pendingButtonStates.size >= 16) {
+                    pendingButtonStates.removeFirst()
+                }
+                pendingButtonStates.addLast(nextButtons)
+            }
             if (dx != 0) pendingMouseDx = (pendingMouseDx + dx).coerceIn(-512, 512)
             if (dy != 0) pendingMouseDy = (pendingMouseDy + dy).coerceIn(-512, 512)
             if (wheel != 0) pendingMouseWheel = (pendingMouseWheel + wheel).coerceIn(-127, 127)
-            if (buttonChanged || !mouseFlushScheduled) {
+            if (!mouseFlushScheduled) {
                 mouseFlushScheduled = true
                 shouldSchedule = true
             } else {
@@ -408,6 +429,8 @@ class BluetoothHidController(private val context: Context) {
                     pendingMouseDx = 0
                     pendingMouseDy = 0
                     pendingMouseWheel = 0
+                    pendingButtonStates.clear()
+                    lastSentButtons = activeMouseButtons
                     mouseFlushScheduled = false
                 }
                 return
@@ -419,7 +442,11 @@ class BluetoothHidController(private val context: Context) {
             val stepWheel: Int
             val morePending: Boolean
             synchronized(mouseLock) {
-                buttons = activeMouseButtons
+                buttons = if (pendingButtonStates.isNotEmpty()) {
+                    pendingButtonStates.removeFirst().also { lastSentButtons = it }
+                } else {
+                    lastSentButtons
+                }
                 stepDx = pendingMouseDx.coerceIn(-127, 127)
                 stepDy = pendingMouseDy.coerceIn(-127, 127)
                 stepWheel = pendingMouseWheel.coerceIn(-127, 127)
@@ -430,7 +457,7 @@ class BluetoothHidController(private val context: Context) {
                 mouseReportBuffer[1] = stepDx.toByte()
                 mouseReportBuffer[2] = stepDy.toByte()
                 mouseReportBuffer[3] = stepWheel.toByte()
-                morePending = pendingMouseDx != 0 || pendingMouseDy != 0 || pendingMouseWheel != 0
+                morePending = pendingButtonStates.isNotEmpty() || pendingMouseDx != 0 || pendingMouseDy != 0 || pendingMouseWheel != 0
                 if (!morePending) {
                     mouseFlushScheduled = false
                 }
@@ -444,6 +471,8 @@ class BluetoothHidController(private val context: Context) {
                         pendingMouseDx = 0
                         pendingMouseDy = 0
                         pendingMouseWheel = 0
+                        pendingButtonStates.clear()
+                        lastSentButtons = activeMouseButtons
                         mouseFlushScheduled = false
                     }
                 }
@@ -453,14 +482,16 @@ class BluetoothHidController(private val context: Context) {
     }
 
     fun setMouseButton(buttonBit: Int, pressed: Boolean) {
-        val next = if (pressed) activeMouseButtons or buttonBit else activeMouseButtons and buttonBit.inv()
+        val next = synchronized(mouseLock) {
+            if (pressed) activeMouseButtons or buttonBit else activeMouseButtons and buttonBit.inv()
+        }
         sendMouseReport(0, 0, 0, next)
     }
 
     fun sendMouseClick(buttonBit: Int) {
         scope.launch {
             setMouseButton(buttonBit, true)
-            delay(28L)
+            delay(45L)
             setMouseButton(buttonBit, false)
         }
     }
@@ -481,6 +512,17 @@ class BluetoothHidController(private val context: Context) {
         scope.launch {
             sendKeyboardReport(modifiers, keyUsage)
             delay(20L)
+            sendKeyboardReport(0, 0)
+        }
+    }
+
+    fun sendZoomWheel(wheelSteps: Int) {
+        if (wheelSteps == 0 || !isConnected()) return
+        scope.launch {
+            sendKeyboardReport(MOD_CTRL, 0)
+            delay(8L)
+            sendMouseReport(0, 0, wheelSteps.coerceIn(-4, 4))
+            delay(16L)
             sendKeyboardReport(0, 0)
         }
     }
@@ -630,13 +672,29 @@ class BluetoothHidController(private val context: Context) {
      * Prevents stuck inputs when backgrounding the app, switching panes, or disconnecting HID.
      */
     fun releaseAllInputs() {
+        val shouldSchedule: Boolean
         synchronized(mouseLock) {
             pendingMouseDx = 0
             pendingMouseDy = 0
             pendingMouseWheel = 0
+            pendingButtonStates.clear()
+            pendingButtonStates.addLast(0)
             activeMouseButtons = 0
+            shouldSchedule = if (!mouseFlushScheduled &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                hasConnectPermission() &&
+                hidDevice != null &&
+                connectedDevice != null
+            ) {
+                mouseFlushScheduled = true
+                true
+            } else {
+                false
+            }
         }
-        sendMouseReport(0, 0, 0, 0)
+        if (shouldSchedule) {
+            mouseSendExecutor.execute(::flushPendingMouseReports)
+        }
         sendKeyboardReport(0, 0)
         resetGamepad()
     }
@@ -722,7 +780,7 @@ class BluetoothHidController(private val context: Context) {
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     if (connectedDevice?.address == device?.address) {
                         connectedDevice = null
-                        activeMouseButtons = 0
+                        resetMouseState()
                         currentProtocol = BluetoothHidDevice.PROTOCOL_REPORT_MODE
                     }
                     _state.update {
@@ -775,7 +833,7 @@ class BluetoothHidController(private val context: Context) {
             Log.i(TAG, "onVirtualCableUnplug device=${device?.address}")
             if (connectedDevice?.address == device?.address) {
                 connectedDevice = null
-                activeMouseButtons = 0
+                resetMouseState()
             }
             _state.update {
                 it.copy(
