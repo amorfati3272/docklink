@@ -294,13 +294,6 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         return shell("input text $sanitized", timeoutMs = 4_000L)
     }
 
-    suspend fun configureVirtualDisplay(width: Int, height: Int, dpi: Int): Result<String> {
-        val w = width.coerceIn(640, 3840)
-        val h = height.coerceIn(480, 2160)
-        val d = dpi.coerceIn(120, 640)
-        return shell("settings put global overlay_display_devices ${w}x${h}/$d")
-    }
-
     /**
      * Captures the target device's current screen & display settings (size, density,
      * overlay_display_devices, rotation) right when ADB connects so they can be restored

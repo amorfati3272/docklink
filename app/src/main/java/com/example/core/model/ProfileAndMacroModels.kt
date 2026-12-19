@@ -87,7 +87,7 @@ data class DeviceStreamProfile(
     val height: Int = 1080,
     val dpi: Int = 240,
     val maxFps: Int = 60,
-    val bitrateMbps: Int = 12,
+    val bitrateMbps: Float = 12f,
     val videoCodecId: String = VideoCodecType.AUTO.id,
     val audioCodecId: String = AudioCodecType.OPUS.id,
     val audioSourceId: String = AudioSourceType.OUTPUT.id,
@@ -118,7 +118,7 @@ data class DeviceStreamProfile(
             height = if (isCustomResolution) StreamConfig.alignToEven(height) else StreamConfig.alignToMacroblock(height),
             dpi = dpi.coerceIn(120, 640),
             maxFps = maxFps.coerceIn(15, 144),
-            bitrateMbps = bitrateMbps.coerceIn(1, 60),
+            bitrateMbps = bitrateMbps.coerceIn(0.5f, 64f),
             videoCodec = VideoCodecType.fromId(videoCodecId),
             audioCodec = AudioCodecType.fromId(audioCodecId),
             audioSource = AudioSourceType.fromId(audioSourceId),
@@ -166,7 +166,7 @@ object StreamModeDefaults {
                 mode = mode,
                 dpi = 240,
                 maxFps = 60,
-                bitrateMbps = 12,
+                bitrateMbps = 12f,
                 turnScreenOff = true,
                 stayAwake = true
             )
@@ -179,7 +179,7 @@ object StreamModeDefaults {
             .copy(
                 mode = mode,
                 maxFps = 60,
-                bitrateMbps = 10,
+                bitrateMbps = 10f,
                 turnScreenOff = false,
                 stayAwake = true
             )
@@ -193,7 +193,7 @@ object StreamModeDefaults {
                 mode = mode,
                 dpi = 320,
                 maxFps = 90,
-                bitrateMbps = 16,
+                bitrateMbps = 16f,
                 turnScreenOff = true,
                 stayAwake = true
             )
@@ -211,7 +211,7 @@ object StreamModeDefaults {
             .copy(
                 mode = mode,
                 maxFps = 30,
-                bitrateMbps = 10,
+                bitrateMbps = 10f,
                 turnScreenOff = false,
                 stayAwake = true
             )
@@ -284,7 +284,7 @@ object DeviceStreamProfileCodec {
                 height = parts[10].toIntOrNull() ?: 1080,
                 dpi = parts[11].toIntOrNull() ?: 240,
                 maxFps = parts[12].toIntOrNull() ?: 60,
-                bitrateMbps = parts[13].toIntOrNull() ?: 12,
+                bitrateMbps = parts[13].toFloatOrNull() ?: 12f,
                 videoCodecId = parts[14],
                 audioCodecId = parts[15],
                 scrcpyPort = parts[16].toIntOrNull() ?: 27183,

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ContentCopy
@@ -40,9 +42,11 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -143,6 +148,7 @@ fun HubScreen(
     onToggleHomePerfPause: () -> Unit,
     onPingHomePeer: (HomeServerClient.PeerStatus) -> Unit,
     onRefreshHomeNetwork: () -> Unit,
+    onRunShellCommand: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -157,6 +163,8 @@ fun HubScreen(
     var showQrCard by rememberSaveable { mutableStateOf(false) }
     var qrForWatch by rememberSaveable { mutableStateOf(false) }
     var logsExpanded by rememberSaveable { mutableStateOf(false) }
+    var shellInput by remember { mutableStateOf("") }
+    var shellExpanded by rememberSaveable { mutableStateOf(false) }
 
     val activeMoonlightPkg = settings.preferredMoonlightPackage
         .ifBlank { uiState.installedStatus.moonlightPackage }
@@ -820,6 +828,109 @@ fun HubScreen(
                                 Icon(Icons.Filled.Watch, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Preview UI")
+                            }
+                        }
+                    }
+
+                    // Collapsible Pure-Kotlin ADB Shell Console
+                    MachinedCard {
+                        SectionHeader(
+                            title = stringResource(R.string.section_adb_console),
+                            icon = Icons.Filled.Terminal,
+                            trailing = {
+                                IconButton(
+                                    onClick = { shellExpanded = !shellExpanded },
+                                    modifier = Modifier.testTag("toggle_adb_shell_expand_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (shellExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = if (shellExpanded) "Collapse ADB shell" else "Expand ADB shell"
+                                    )
+                                }
+                            }
+                        )
+
+                        AnimatedVisibility(visible = shellExpanded) {
+                            Column {
+                                Spacer(Modifier.height(10.dp))
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    AssistChip(
+                                        onClick = { onRunShellCommand("wm size") },
+                                        label = { Text("wm size", style = MonoTextStyle) },
+                                        modifier = Modifier.testTag("chip_wm_size")
+                                    )
+                                    AssistChip(
+                                        onClick = { onRunShellCommand("dumpsys battery | grep level") },
+                                        label = { Text("battery", style = MonoTextStyle) },
+                                        modifier = Modifier.testTag("chip_battery")
+                                    )
+                                    AssistChip(
+                                        onClick = { onRunShellCommand("dumpsys display | grep mDisplayId") },
+                                        label = { Text("displays", style = MonoTextStyle) },
+                                        modifier = Modifier.testTag("chip_displays")
+                                    )
+                                }
+
+                                Spacer(Modifier.height(8.dp))
+
+                                Surface(
+                                    color = ObsidianBg,
+                                    shape = MaterialTheme.shapes.small,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        uiState.adbShellOutput.takeLast(8).forEach { line ->
+                                            Text(
+                                                text = line,
+                                                style = MonoTextStyle,
+                                                color = if (line.startsWith("$")) SignalCyan
+                                                else if (line.startsWith("error:") || line.startsWith("pair error:")) AlertCoral
+                                                else if (line.startsWith("Successfully paired")) MeshEmerald
+                                                else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = shellInput,
+                                        onValueChange = { shellInput = it },
+                                        placeholder = { Text("adb shell command...", style = MonoTextStyle) },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("adb_shell_input")
+                                    )
+                                    Button(
+                                        onClick = {
+                                            onRunShellCommand(shellInput)
+                                            shellInput = ""
+                                        },
+                                        enabled = shellInput.isNotBlank() && adbState == AdbConnectionState.CONNECTED,
+                                        modifier = Modifier.testTag("adb_shell_run_button")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(stringResource(R.string.action_send_command))
+                                    }
+                                }
                             }
                         }
                     }

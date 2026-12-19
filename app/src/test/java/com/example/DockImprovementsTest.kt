@@ -89,7 +89,7 @@ class DockImprovementsTest {
             width = 1600,
             height = 720,
             maxFps = 90,
-            bitrateMbps = 18,
+            bitrateMbps = 18f,
             audioSource = AudioSourceType.PLAYBACK,
             turnScreenOff = false,
             stayAwake = true
@@ -106,7 +106,7 @@ class DockImprovementsTest {
         assertEquals(1600, restored.width)
         assertEquals(720, restored.height)
         assertEquals(90, restored.maxFps)
-        assertEquals(18, restored.bitrateMbps)
+        assertEquals(18f, restored.bitrateMbps)
         assertEquals(AudioSourceType.PLAYBACK, restored.audioSource)
         assertEquals(false, restored.turnScreenOff)
         assertEquals(true, restored.stayAwake)
@@ -207,10 +207,10 @@ class DockImprovementsTest {
         assertEquals(90, gameDefault.maxFps)
 
         val savedGlobalMirror = DeviceStreamProfile.fromConfig(
-            mirrorDefault.copy(maxFps = 120, bitrateMbps = 22)
+            mirrorDefault.copy(maxFps = 120, bitrateMbps = 22f)
         )
         val savedDeviceMirror = DeviceStreamProfile.fromConfig(
-            mirrorDefault.copy(maxFps = 30, bitrateMbps = 6)
+            mirrorDefault.copy(maxFps = 30, bitrateMbps = 6f)
         )
         val profiles = mapOf(
             RemoteMode.MIRROR.id to savedGlobalMirror,

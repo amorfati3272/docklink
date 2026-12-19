@@ -150,14 +150,11 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         streamJob = scope.launch {
             var endedNaturally = false
             try {
-                // Step 1: Dock Mode or Game Mode -> configure virtual display & optionally launch target app
-                if ((config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE) && adbClient.isConnected()) {
-                    onLog("Configuring virtual display ${config.width}x${config.height}/${config.dpi} via ADB...")
-                    adbClient.configureVirtualDisplay(config.width, config.height, config.dpi)
-                    if (config.mode == RemoteMode.GAME_MODE && config.launchAppPackage.isNotBlank()) {
-                        onLog("Launching ${config.launchAppPackage} on target...")
-                        adbClient.launchTargetApp(config.launchAppPackage)
-                    }
+                // Never modify global overlay_display_devices (Developer Options "Simulate secondary displays");
+                // real virtual displays are handled by scrcpy --new-display without popping an overlay window.
+                if (config.mode == RemoteMode.GAME_MODE && adbClient.isConnected() && config.launchAppPackage.isNotBlank()) {
+                    onLog("Launching ${config.launchAppPackage} on target...")
+                    adbClient.launchTargetApp(config.launchAppPackage)
                 }
 
                 // Step 2: Attempt direct scrcpy server socket connection (scrcpy v2+ raw protocol)
@@ -433,7 +430,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
 
         val w = config.width.coerceIn(480, 1920)
         val h = config.height.coerceIn(480, 1920)
-        val bitRateBps = (config.bitrateMbps.coerceIn(2, 24) * 1_000_000)
+        val bitRateBps = (config.bitrateMbps.coerceIn(0.5f, 64f) * 1_000_000f).toInt()
 
         val decoderName = decoder.start(surface, VideoCodecType.H264, w, h, config.lowLatencyDecoder)
             .getOrThrow()
@@ -445,7 +442,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                 videoWidth = w,
                 videoHeight = h,
                 codecName = decoderName,
-                statusDetail = "Streaming H.264 (${config.bitrateMbps} Mbps) over ADB"
+                statusDetail = "Streaming H.264 (${StreamConfig.formatBitrateLabel(config.bitrateMbps)}) over ADB"
             )
         }
         onLog("Decoder $decoderName initialized (lowLatency=${config.lowLatencyDecoder}).")

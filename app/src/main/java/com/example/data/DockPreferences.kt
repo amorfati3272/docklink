@@ -82,6 +82,7 @@ data class DockSettings(
     val lastConnectedDeviceId: Long = -1L,
     val lastHidHostAddress: String = "",
     val trackpadSensitivity: Float = 1.4f,
+    val airMouseSensitivity: Float = 1.6f,
     val showTrackpadButtons: Boolean = true,
     val amoledFullScreen: Boolean = false,
     val pinchThresholdMs2: Float = 2.8f,
@@ -140,6 +141,7 @@ class DockPreferences(private val context: Context) {
             lastConnectedDeviceId = prefs[KEY_LAST_ADB_DEVICE_ID] ?: -1L,
             lastHidHostAddress = prefs[KEY_LAST_HID_HOST] ?: "",
             trackpadSensitivity = prefs[KEY_TRACKPAD_SENSITIVITY] ?: 1.4f,
+            airMouseSensitivity = prefs[KEY_AIR_MOUSE_SENSITIVITY] ?: 1.6f,
             showTrackpadButtons = prefs[KEY_SHOW_TRACKPAD_BUTTONS] ?: true,
             amoledFullScreen = prefs[KEY_AMOLED_FULLSCREEN] ?: false,
             pinchThresholdMs2 = prefs[KEY_PINCH_THRESHOLD] ?: 2.8f,
@@ -272,6 +274,10 @@ class DockPreferences(private val context: Context) {
 
     suspend fun setTrackpadSensitivity(value: Float) {
         context.dockDataStore.edit { it[KEY_TRACKPAD_SENSITIVITY] = value.coerceIn(0.4f, 4.0f) }
+    }
+
+    suspend fun setAirMouseSensitivity(value: Float) {
+        context.dockDataStore.edit { it[KEY_AIR_MOUSE_SENSITIVITY] = value.coerceIn(0.4f, 4.0f) }
     }
 
     suspend fun setShowTrackpadButtons(show: Boolean) {
@@ -496,6 +502,7 @@ class DockPreferences(private val context: Context) {
         private val KEY_LAST_ADB_DEVICE_ID = longPreferencesKey("last_adb_device_id")
         private val KEY_LAST_HID_HOST = stringPreferencesKey("last_hid_host_address")
         private val KEY_TRACKPAD_SENSITIVITY = floatPreferencesKey("trackpad_sensitivity")
+        private val KEY_AIR_MOUSE_SENSITIVITY = floatPreferencesKey("air_mouse_sensitivity")
         private val KEY_SHOW_TRACKPAD_BUTTONS = booleanPreferencesKey("show_trackpad_buttons")
         private val KEY_AMOLED_FULLSCREEN = booleanPreferencesKey("amoled_fullscreen")
         private val KEY_PINCH_THRESHOLD = floatPreferencesKey("pinch_threshold_ms2")

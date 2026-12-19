@@ -177,6 +177,7 @@ fun ControlScreen(
     onDisconnectHost: () -> Unit,
     onReleaseAllHidInputs: () -> Unit,
     onSetTrackpadSensitivity: (Float) -> Unit,
+    onSetAirMouseSensitivity: (Float) -> Unit = {},
     onSetShowTrackpadButtons: (Boolean) -> Unit,
     onSetAmoledFullScreen: (Boolean) -> Unit,
     onSetPinchCalibration: (Float, Float) -> Unit,
@@ -210,14 +211,18 @@ fun ControlScreen(
     var airMouseMode by remember { mutableStateOf(false) }
     var longPressHeld by remember { mutableStateOf(false) }
     var airMouseLeftHeld by remember { mutableStateOf(false) }
-    var sensitivity by remember { mutableFloatStateOf(settings.trackpadSensitivity) }
+    var trackpadSensitivity by remember { mutableFloatStateOf(settings.trackpadSensitivity) }
+    var airMouseSensitivity by remember { mutableFloatStateOf(settings.airMouseSensitivity) }
     var dragLocked by remember { mutableStateOf(false) }
     var showPhysicalButtons by remember { mutableStateOf(settings.showTrackpadButtons) }
     var amoledBlack by remember { mutableStateOf(settings.amoledFullScreen) }
     var showGamepadCustomize by remember { mutableStateOf(false) }
 
     LaunchedEffect(settings.trackpadSensitivity) {
-        sensitivity = settings.trackpadSensitivity
+        trackpadSensitivity = settings.trackpadSensitivity
+    }
+    LaunchedEffect(settings.airMouseSensitivity) {
+        airMouseSensitivity = settings.airMouseSensitivity
     }
     LaunchedEffect(settings.showTrackpadButtons) {
         showPhysicalButtons = settings.showTrackpadButtons
@@ -360,10 +365,10 @@ fun ControlScreen(
         )
     }
 
-    LaunchedEffect(airMouseMode, sensitivity, settings.pinchThresholdMs2, settings.pinchGyroGate) {
+    LaunchedEffect(airMouseMode, airMouseSensitivity, settings.pinchThresholdMs2, settings.pinchGyroGate) {
         sensorController.airMouseEnabled = airMouseMode
         sensorController.pinchClickEnabled = false
-        sensorController.pointerSensitivity = (sensitivity * 10f).coerceIn(6f, 36f)
+        sensorController.pointerSensitivity = (airMouseSensitivity * 10f).coerceIn(6f, 36f)
         sensorController.setThresholdMs2(settings.pinchThresholdMs2)
         sensorController.setMaxGyroGate(settings.pinchGyroGate)
     }
@@ -512,7 +517,7 @@ fun ControlScreen(
         } else {
             FullScreenMousePad(
                 isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
-                sensitivity = sensitivity,
+                sensitivity = trackpadSensitivity,
                 dragLocked = dragLocked,
                 amoledBlack = amoledBlack,
                 landscapeLocked = fullScreenLandscapeLocked,
@@ -803,10 +808,11 @@ fun ControlScreen(
                                         .heightIn(min = 48.dp)
                                         .testTag("control_air_mouse_mode_chip")
                                 )
+                                val activeSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity
                                 FilterChip(
                                     selected = speedPanelExpanded,
                                     onClick = { speedPanelExpanded = !speedPanelExpanded },
-                                    label = { Text("${"%.1f".format(sensitivity)}x", style = MonoTextStyle) },
+                                    label = { Text("${"%.1f".format(activeSensitivity)}x", style = MonoTextStyle) },
                                     leadingIcon = {
                                         Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                                     },
@@ -817,8 +823,8 @@ fun ControlScreen(
                                 Button(
                                     onClick = {
                                         enteredFullScreenByRotation = false
-                                        fullScreenLandscapeLocked = !airMouseMode
-                                        onFullScreenChanged(true, !airMouseMode)
+                                        fullScreenLandscapeLocked = false
+                                        onFullScreenChanged(true, false)
                                     },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = SignalCyan,
@@ -861,15 +867,28 @@ fun ControlScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
+                                        val activeSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity
                                         Text(
-                                            text = "Speed ${"%.1f".format(sensitivity)}x",
+                                            text = "${if (airMouseMode) "Air" else "Pad"} Speed ${"%.1f".format(activeSensitivity)}x",
                                             style = MonoTextStyle,
                                             color = SignalCyan
                                         )
                                         Slider(
-                                            value = sensitivity,
-                                            onValueChange = { sensitivity = it },
-                                            onValueChangeFinished = { onSetTrackpadSensitivity(sensitivity) },
+                                            value = activeSensitivity,
+                                            onValueChange = { value ->
+                                                if (airMouseMode) {
+                                                    airMouseSensitivity = value
+                                                } else {
+                                                    trackpadSensitivity = value
+                                                }
+                                            },
+                                            onValueChangeFinished = {
+                                                if (airMouseMode) {
+                                                    onSetAirMouseSensitivity(airMouseSensitivity)
+                                                } else {
+                                                    onSetTrackpadSensitivity(trackpadSensitivity)
+                                                }
+                                            },
                                             valueRange = 0.6f..3.0f,
                                             modifier = Modifier
                                                 .weight(1f)
@@ -1043,7 +1062,7 @@ fun ControlScreen(
                                 // Pinned Full-Weight Trackpad Surface (never slips vertically)
                                 TrackpadSurface(
                                     isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
-                                    sensitivity = sensitivity,
+                                    sensitivity = trackpadSensitivity,
                                     dragLocked = dragLocked || longPressHeld,
                                     amoledBlack = false,
                                     modifier = Modifier

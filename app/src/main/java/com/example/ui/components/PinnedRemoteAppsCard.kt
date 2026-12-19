@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
@@ -25,6 +29,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -49,6 +57,73 @@ fun PinnedRemoteAppsCard(
     onUnpinApp: (PinnedRemoteApp) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var emptyExpanded by rememberSaveable { mutableStateOf(false) }
+
+    if (pinnedApps.isEmpty()) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = MaterialTheme.shapes.large,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("pinned_apps_empty_collapsed")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { emptyExpanded = !emptyExpanded }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PushPin,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.section_pinned_remote_apps),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "0",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        Icon(
+                            imageVector = if (emptyExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (emptyExpanded) "Collapse pinned apps hint" else "Expand pinned apps hint",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                AnimatedVisibility(visible = emptyExpanded) {
+                    Text(
+                        text = "Pin any app from a connected device in Stream -> Game Mode to launch or stream it in one tap.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+                    )
+                }
+            }
+        }
+        return
+    }
+
     MachinedCard(
         modifier = modifier,
         borderColor = TelemetryAmber.copy(alpha = 0.45f)
@@ -57,24 +132,15 @@ fun PinnedRemoteAppsCard(
             title = stringResource(R.string.section_pinned_remote_apps),
             icon = Icons.Filled.PushPin,
             trailing = {
-                if (pinnedApps.isNotEmpty()) {
-                    TelemetryPill(
-                        label = "${pinnedApps.size} PINNED",
-                        dotColor = TelemetryAmber
-                    )
-                }
+                TelemetryPill(
+                    label = "${pinnedApps.size} PINNED",
+                    dotColor = TelemetryAmber
+                )
             }
         )
         Spacer(Modifier.height(8.dp))
 
-        if (pinnedApps.isEmpty()) {
-            Text(
-                text = "Pin any app from a connected device in Stream -> Game Mode to launch or stream it in one tap.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 pinnedApps.forEach { app ->
                     val isTargetOnline = connectedEndpoint == "${app.deviceHost}:${app.adbPort}"
                     Surface(
@@ -170,7 +236,6 @@ fun PinnedRemoteAppsCard(
                             }
                         }
                     }
-                }
             }
         }
     }

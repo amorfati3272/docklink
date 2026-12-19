@@ -1354,9 +1354,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         val cfg = _uiState.value.streamConfig.copy(
             lowLatencyDecoder = settings.value.lowLatencyDecoder
         )
-        val modifiesDisplay = cfg.mode == RemoteMode.VIRTUAL_DISPLAY ||
-            cfg.mode == RemoteMode.GAME_MODE ||
-            cfg.turnScreenOff
+        val modifiesDisplay = cfg.turnScreenOff
         if (modifiesDisplay) {
             displayModifiedInCurrentSession = true
             viewModelScope.launch(Dispatchers.IO) { preferences.setDirtyDisplaySession(true) }
@@ -1643,6 +1641,12 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun setTrackpadSensitivity(value: Float) {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setTrackpadSensitivity(value)
+        }
+    }
+
+    fun setAirMouseSensitivity(value: Float) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setAirMouseSensitivity(value)
         }
     }
 

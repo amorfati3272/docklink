@@ -25,15 +25,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Mic
@@ -43,7 +40,6 @@ import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Wifi
@@ -54,7 +50,6 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -86,7 +81,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.core.adb.ShizukuStatus
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.DiscoveredAdbService
 import com.example.core.model.PinnedRemoteApp
@@ -100,7 +94,6 @@ import com.example.ui.components.MachinedCard
 import com.example.ui.components.PairWirelessAdbDialog
 import com.example.ui.components.PinnedRemoteAppsCard
 import com.example.ui.components.SectionHeader
-import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.components.TelemetryPill
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.AlertCoral
@@ -121,7 +114,6 @@ fun DockScreen(
     isMdnsScanning: Boolean,
     discoveredServices: List<DiscoveredAdbService>,
     dirtyDisplaySession: Boolean,
-    shizukuStatus: ShizukuStatus = ShizukuStatus(),
     pinnedRemoteApps: List<PinnedRemoteApp> = emptyList(),
     savedProfileKeys: Set<String> = emptySet(),
     isTv: Boolean = false,
@@ -144,9 +136,6 @@ fun DockScreen(
     onLaunchPinnedApp: (PinnedRemoteApp) -> Unit = {},
     onStreamPinnedApp: (PinnedRemoteApp) -> Unit = {},
     onUnpinRemoteApp: (PinnedRemoteApp) -> Unit = {},
-    onRequestShizukuPermission: () -> Unit = {},
-    onRefreshShizukuStatus: () -> Unit = {},
-    onRunShellCommand: (String) -> Unit,
     onResetTargetDisplay: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -155,8 +144,6 @@ fun DockScreen(
     var showPairDialog by remember { mutableStateOf(false) }
     var pairPrefillHost by remember { mutableStateOf("") }
     var pairPrefillPort by remember { mutableStateOf("") }
-    var shellInput by remember { mutableStateOf("") }
-    var shellExpanded by remember { mutableStateOf(false) }
     var pendingMdnsSave by remember { mutableStateOf<DiscoveredAdbService?>(null) }
     var renamingDevice by remember { mutableStateOf<TargetDeviceEntity?>(null) }
 
@@ -317,11 +304,9 @@ fun DockScreen(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Quick Wireless Debugging Action Strip: Pair with Code + Scan mDNS + Add Target
+                // Compact single-row Wireless Debugging actions: Pair, Scan, Add IP
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
@@ -330,35 +315,51 @@ fun DockScreen(
                             pairPrefillPort = ""
                             showPairDialog = true
                         },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = TelemetryAmber,
                             contentColor = ObsidianBg
                         ),
-                        modifier = Modifier.testTag("pair_with_code_button")
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("pair_with_code_button")
                     ) {
                         Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Pair Code (IP:Port)", fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Pair", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                     FilledTonalButton(
                         onClick = onToggleMdnsScan,
-                        modifier = Modifier.testTag("quick_scan_mdns_button")
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("quick_scan_mdns_button")
                     ) {
                         Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isMdnsScanning) stringResource(R.string.action_stop_scan) else stringResource(R.string.action_scan_mdns))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isMdnsScanning) "Stop" else "Scan",
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     OutlinedButton(
                         onClick = { showAddDialog = true },
-                        modifier = Modifier.testTag("quick_add_device_button")
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("quick_add_device_button")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Add IP")
+                        Text("Add IP", maxLines = 1, softWrap = false)
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
                 // RSA Key Fingerprint & Connection Status Strip
                 Row(
@@ -588,120 +589,6 @@ fun DockScreen(
                 }
             }
         }
-
-        // 4. Shizuku Local Privileged Bridge Status
-        item {
-            ShizukuStatusCard(
-                status = shizukuStatus,
-                onRequestPermission = onRequestShizukuPermission,
-                onRefresh = onRefreshShizukuStatus
-            )
-        }
-
-        // 4. Collapsible Pure-Kotlin ADB Shell Console
-        item {
-            MachinedCard {
-                SectionHeader(
-                    title = stringResource(R.string.section_adb_console),
-                    icon = Icons.Filled.Terminal,
-                    trailing = {
-                        IconButton(
-                            onClick = { shellExpanded = !shellExpanded },
-                            modifier = Modifier.testTag("toggle_adb_shell_expand_button")
-                        ) {
-                            Icon(
-                                imageVector = if (shellExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                contentDescription = if (shellExpanded) "Collapse ADB shell" else "Expand ADB shell"
-                            )
-                        }
-                    }
-                )
-
-                AnimatedVisibility(visible = shellExpanded) {
-                    Column {
-                        Spacer(Modifier.height(10.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            AssistChip(
-                                onClick = { onRunShellCommand("wm size") },
-                                label = { Text("wm size", style = MonoTextStyle) },
-                                modifier = Modifier.testTag("chip_wm_size")
-                            )
-                            AssistChip(
-                                onClick = { onRunShellCommand("dumpsys battery | grep level") },
-                                label = { Text("battery", style = MonoTextStyle) },
-                                modifier = Modifier.testTag("chip_battery")
-                            )
-                            AssistChip(
-                                onClick = { onRunShellCommand("dumpsys display | grep mDisplayId") },
-                                label = { Text("displays", style = MonoTextStyle) },
-                                modifier = Modifier.testTag("chip_displays")
-                            )
-                        }
-
-                        Spacer(Modifier.height(8.dp))
-
-                        Surface(
-                            color = ObsidianBg,
-                            shape = MaterialTheme.shapes.small,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                uiState.adbShellOutput.takeLast(8).forEach { line ->
-                                    Text(
-                                        text = line,
-                                        style = MonoTextStyle,
-                                        color = if (line.startsWith("$")) SignalCyan
-                                        else if (line.startsWith("error:") || line.startsWith("pair error:")) AlertCoral
-                                        else if (line.startsWith("Successfully paired")) MeshEmerald
-                                        else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(10.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = shellInput,
-                                onValueChange = { shellInput = it },
-                                placeholder = { Text("adb shell command...", style = MonoTextStyle) },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("adb_shell_input")
-                            )
-                            Button(
-                                onClick = {
-                                    onRunShellCommand(shellInput)
-                                    shellInput = ""
-                                },
-                                enabled = shellInput.isNotBlank() && adbState == AdbConnectionState.CONNECTED,
-                                modifier = Modifier.testTag("adb_shell_run_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.action_send_command))
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -834,15 +721,33 @@ private fun DockHeroBanner(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = uiState.streamConfig.mode.shortLabel,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            val modeIcon = when (uiState.streamConfig.mode) {
+                                RemoteMode.VIRTUAL_DISPLAY -> Icons.Filled.DesktopWindows
+                                RemoteMode.MIRROR -> Icons.Filled.Cast
+                                RemoteMode.GAME_MODE -> Icons.Filled.SportsEsports
+                                RemoteMode.REMOTE_CAM -> Icons.Filled.Videocam
+                                RemoteMode.MIC_AUDIO -> Icons.Filled.Mic
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.weight(1f)
-                            )
+                            ) {
+                                Icon(
+                                    imageVector = modeIcon,
+                                    contentDescription = null,
+                                    tint = SignalCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = uiState.streamConfig.mode.shortLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Spacer(Modifier.width(6.dp))
                             Icon(
                                 imageVector = Icons.Filled.SwapHoriz,

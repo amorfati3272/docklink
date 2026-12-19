@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.core.adb.ShizukuStatus
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.ResolutionLabelStyle
 import com.example.core.model.ResolutionTier
@@ -80,6 +81,7 @@ import com.example.data.local.SessionLogEntity
 import com.example.ui.DockUiState
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.components.TelemetryPill
 import com.example.ui.theme.AlertCoral
 import com.example.ui.theme.MeshEmerald
@@ -119,6 +121,9 @@ fun SettingsScreen(
     onResetAllSettings: () -> Unit,
     onSetShowKeyboardModifiers: (Boolean) -> Unit = {},
     onSetVolumeKeyClickMode: (VolumeKeyClickMode) -> Unit = {},
+    shizukuStatus: ShizukuStatus = ShizukuStatus(),
+    onRequestShizukuPermission: () -> Unit = {},
+    onRefreshShizukuStatus: () -> Unit = {},
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -644,6 +649,15 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+
+            // 4b. Shizuku Local Privileged Bridge
+            item {
+                ShizukuStatusCard(
+                    status = shizukuStatus,
+                    onRequestPermission = onRequestShizukuPermission,
+                    onRefresh = onRefreshShizukuStatus
+                )
             }
 
             // 5. Collapsible Hardware Decoders Diagnostics

@@ -457,7 +457,6 @@ private fun DockLinkApp(
                                 discoveredServices = discoveredServices,
                                 isTv = isTv,
                                 dirtyDisplaySession = settings.dirtyDisplaySession,
-                                shizukuStatus = shizukuStatus,
                                 pinnedRemoteApps = settings.pinnedRemoteApps,
                                 savedProfileKeys = settings.deviceStreamProfiles.keys,
                                 activeControlInputMode = settings.lastControlInputMode,
@@ -489,9 +488,6 @@ private fun DockLinkApp(
                                     navigateTo(DockDestination.STREAM.route)
                                 },
                                 onUnpinRemoteApp = viewModel::unpinRemoteApp,
-                                onRequestShizukuPermission = viewModel::requestShizukuPermission,
-                                onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
-                                onRunShellCommand = viewModel::runAdbShellCommand,
                                 onResetTargetDisplay = viewModel::resetTargetDisplay,
                                 onOpenSettings = {
                                     navController.navigate(ROUTE_SETTINGS) {
@@ -528,6 +524,9 @@ private fun DockLinkApp(
                                 onResetAllSettings = viewModel::resetAllSettingsToDefaults,
                                 onSetShowKeyboardModifiers = viewModel::setShowKeyboardModifiers,
                                 onSetVolumeKeyClickMode = viewModel::setVolumeKeyClickMode,
+                                shizukuStatus = shizukuStatus,
+                                onRequestShizukuPermission = viewModel::requestShizukuPermission,
+                                onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
                                 onNavigateBack = { navController.popBackStack() }
                             )
                         }
@@ -550,6 +549,7 @@ private fun DockLinkApp(
                                 onDisconnectHost = viewModel::disconnectBluetoothHost,
                                 onReleaseAllHidInputs = viewModel::releaseAllHidInputs,
                                 onSetTrackpadSensitivity = viewModel::setTrackpadSensitivity,
+                                onSetAirMouseSensitivity = viewModel::setAirMouseSensitivity,
                                 onSetShowTrackpadButtons = viewModel::setShowTrackpadButtons,
                                 onSetAmoledFullScreen = viewModel::setAmoledFullScreen,
                                 onSetPinchCalibration = viewModel::setPinchCalibration,
@@ -683,7 +683,8 @@ private fun DockLinkApp(
                                 onSetHomePerfExpanded = viewModel::setHomeServerPerformanceExpanded,
                                 onToggleHomePerfPause = viewModel::toggleHomeServerPerformancePause,
                                 onPingHomePeer = viewModel::pingHomeServerPeer,
-                                onRefreshHomeNetwork = viewModel::refreshHomeServerNetwork
+                                onRefreshHomeNetwork = viewModel::refreshHomeServerNetwork,
+                                onRunShellCommand = viewModel::runAdbShellCommand
                             )
                         }
                     }

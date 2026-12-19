@@ -83,13 +83,6 @@
     <string name="section_live_telemetry">Live Device Telemetry</string>
     <string name="section_shizuku_bridge">Shizuku Local Bridge</string>
     <string name="cd_customize_gamepad">Customize gamepad layout and macros</string>
-    <string name="action_camera_preview">Cam Preview</string>
-    <string name="action_hide_camera_preview">Hide Cam</string>
     <string name="action_rotate_camera">Rotate 90°</string>
     <string name="action_auto_rotate_camera">Auto-Rotate</string>
-    <string name="cd_camera_preview_toggle">Toggle live camera preview</string>
-    <string name="cd_rotate_camera_preview">Rotate camera preview 90 degrees</string>
-    <string name="cd_flip_camera_lens">Switch front or rear camera</string>
-    <string name="camera_permission_needed">Camera permission is needed to show a live preview while streaming.</string>
-    <string name="camera_permission_grant">Allow Camera</string>
 </resources>

@@ -24,17 +24,17 @@ enum class RemoteMode(
         shortLabel = "Game",
         description = "Launch target games/emulators in low-latency stream"
     ),
-    MIC_AUDIO(
-        id = "mic_audio",
-        title = "Audio Mode",
-        shortLabel = "Audio",
-        description = "Low-latency mic & device audio stream"
-    ),
     REMOTE_CAM(
         id = "remote_cam",
         title = "Camera Mode",
         shortLabel = "Camera",
         description = "Live rear/front camera feed (--video-source=camera)"
+    ),
+    MIC_AUDIO(
+        id = "mic_audio",
+        title = "Audio Mode",
+        shortLabel = "Audio",
+        description = "Low-latency mic & device audio stream"
     );
 
     companion object {
@@ -340,7 +340,7 @@ data class StreamConfig(
     val height: Int = 1080,
     val dpi: Int = 240,
     val maxFps: Int = 60,
-    val bitrateMbps: Int = 12,
+    val bitrateMbps: Float = 12f,
     val videoCodec: VideoCodecType = VideoCodecType.AUTO,
     val audioCodec: AudioCodecType = AudioCodecType.OPUS,
     val audioSource: AudioSourceType = AudioSourceType.OUTPUT,
@@ -434,17 +434,39 @@ data class StreamConfig(
             val clamped = value.coerceIn(min, max)
             return (((clamped + 4) / 8) * 8).coerceIn(min, max)
         }
+
+        val BITRATE_STOPS_MBPS: List<Float> = listOf(
+            0.5f, 1f, 2f, 3f, 4f, 5f, 6f, 8f, 10f, 12f, 16f, 20f, 24f, 32f, 40f, 50f, 64f
+        )
+
+        fun formatBitrateLabel(mbps: Float): String {
+            return if (mbps % 1f == 0f) {
+                "${mbps.toInt()} Mbps"
+            } else {
+                val formatted = if (mbps * 10f % 1f == 0f) "%.1f".format(mbps) else "%.2f".format(mbps)
+                "$formatted Mbps"
+            }
+        }
+
+        fun formatBitrateArg(mbps: Float): String {
+            return if (mbps < 1f || mbps % 1f != 0f) {
+                "${(mbps * 1000f).toInt()}K"
+            } else {
+                "${mbps.toInt()}M"
+            }
+        }
     }
 
     fun buildScrcpyCommand(serial: String): String {
         val parts = mutableListOf("scrcpy", "-s", serial)
         val codecArg = videoCodec.scrcpyArg
+        val bitrateArg = formatBitrateArg(bitrateMbps)
         when (mode) {
             RemoteMode.VIRTUAL_DISPLAY -> {
                 parts += "--new-display=${width}x${height}/$dpi"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 parts += "--max-fps=$maxFps"
-                parts += "--video-bit-rate=${bitrateMbps}M"
+                parts += "--video-bit-rate=$bitrateArg"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 parts += "--audio-codec=${audioCodec.scrcpyArg}"
                 if (turnScreenOff) parts += "--turn-screen-off"
@@ -452,8 +474,9 @@ data class StreamConfig(
             RemoteMode.MIRROR -> {
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 parts += "--max-fps=$maxFps"
-                parts += "--video-bit-rate=${bitrateMbps}M"
+                parts += "--video-bit-rate=$bitrateArg"
                 parts += "--max-size=${maxOf(width, height)}"
+                parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 if (turnScreenOff) parts += "--turn-screen-off"
                 if (stayAwake) parts += "--stay-awake"
             }
@@ -461,7 +484,7 @@ data class StreamConfig(
                 parts += "--new-display=${width}x${height}/$dpi"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 parts += "--max-fps=$maxFps"
-                parts += "--video-bit-rate=${bitrateMbps}M"
+                parts += "--video-bit-rate=$bitrateArg"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 parts += "--gamepad=uhid"
                 if (launchAppPackage.isNotBlank()) parts += "--start-app=$launchAppPackage"
@@ -480,7 +503,7 @@ data class StreamConfig(
                 parts += "--camera-size=${width}x${height}"
                 parts += "--camera-fps=$maxFps"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
-                parts += "--video-bit-rate=${bitrateMbps}M"
+                parts += "--video-bit-rate=$bitrateArg"
                 if (turnScreenOff) parts += "--turn-screen-off"
             }
         }

@@ -1,14 +1,10 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -39,8 +35,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Gamepad
@@ -54,6 +52,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.StayCurrentLandscape
 import androidx.compose.material.icons.filled.StayCurrentPortrait
 import androidx.compose.material.icons.filled.Stop
@@ -61,7 +60,6 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -111,7 +109,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.core.camera.CameraRotationHelper
 import com.example.core.model.AspectRatioOption
@@ -131,7 +128,6 @@ import com.example.core.model.GamepadComboMacro
 import com.example.ui.DockUiState
 import com.example.ui.components.GameModeAppPickerCard
 import com.example.ui.components.GamepadCustomizeDialog
-import com.example.ui.components.LocalCameraPreview
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.RemoteKeyboardDeck
 import com.example.ui.components.SectionHeader
@@ -270,52 +266,11 @@ fun StreamScreen(
         }
     }
 
-    var cameraPreviewEnabled by remember { mutableStateOf(false) }
     var autoRotateCamera by remember { mutableStateOf(true) }
     var manualRotationOffsetDeg by remember { mutableIntStateOf(0) }
-    var liveLocalCameraRotationDeg by remember { mutableIntStateOf(0) }
-    var cameraPreviewError by remember { mutableStateOf<String?>(null) }
-    var hasCameraPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        )
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasCameraPermission = granted
-        if (granted) {
-            cameraPreviewError = null
-            cameraPreviewEnabled = true
-        } else {
-            cameraPreviewError = context.getString(R.string.camera_permission_needed)
-        }
-    }
-
-    fun toggleCameraPreview() {
-        if (cameraPreviewEnabled) {
-            cameraPreviewEnabled = false
-            cameraPreviewError = null
-        } else if (hasCameraPermission) {
-            cameraPreviewError = null
-            cameraPreviewEnabled = true
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
 
     fun rotateCamera90() {
         manualRotationOffsetDeg = (manualRotationOffsetDeg + 90) % 360
-    }
-
-    fun flipCameraLens() {
-        val nextFacing = if (uiState.streamConfig.cameraFacing == CameraFacing.BACK) {
-            CameraFacing.FRONT
-        } else {
-            CameraFacing.BACK
-        }
-        onUpdateConfig { it.copy(cameraFacing = nextFacing) }
     }
 
     // Edge-to-edge Fullscreen Stream Mode with Touch or Touchpad overlay
@@ -336,19 +291,10 @@ fun StreamScreen(
                 connectedEndpoint = connectedEndpoint,
                 resolutionLabelStyle = resolutionLabelStyle,
                 targetScreenOn = targetScreenOn,
-                cameraPreviewEnabled = cameraPreviewEnabled,
-                hasCameraPermission = hasCameraPermission,
                 autoRotateCamera = autoRotateCamera,
                 manualRotationOffsetDeg = manualRotationOffsetDeg,
-                liveLocalCameraRotationDeg = liveLocalCameraRotationDeg,
-                cameraPreviewError = cameraPreviewError,
-                onLocalCameraRotationChanged = { liveLocalCameraRotationDeg = it },
-                onCameraPreviewError = { cameraPreviewError = it },
-                onToggleCameraPreview = ::toggleCameraPreview,
-                onRequestCameraPermission = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
                 onRotateCamera90 = ::rotateCamera90,
                 onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
-                onFlipCameraLens = ::flipCameraLens,
                 onAttachSurface = onAttachSurface,
                 onStartStream = onStartStream,
                 onStopStream = onStopStream,
@@ -466,19 +412,10 @@ fun StreamScreen(
                         connectedEndpoint = connectedEndpoint,
                         resolutionLabelStyle = resolutionLabelStyle,
                         targetScreenOn = targetScreenOn,
-                        cameraPreviewEnabled = cameraPreviewEnabled,
-                        hasCameraPermission = hasCameraPermission,
                         autoRotateCamera = autoRotateCamera,
                         manualRotationOffsetDeg = manualRotationOffsetDeg,
-                        liveLocalCameraRotationDeg = liveLocalCameraRotationDeg,
-                        cameraPreviewError = cameraPreviewError,
-                        onLocalCameraRotationChanged = { liveLocalCameraRotationDeg = it },
-                        onCameraPreviewError = { cameraPreviewError = it },
-                        onToggleCameraPreview = ::toggleCameraPreview,
-                        onRequestCameraPermission = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
                         onRotateCamera90 = ::rotateCamera90,
                         onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
-                        onFlipCameraLens = ::flipCameraLens,
                         onAttachSurface = onAttachSurface,
                         onStartStream = onStartStream,
                         onStopStream = onStopStream,
@@ -586,10 +523,8 @@ fun StreamScreen(
                                 lastCustomRatioW = lastCustomRatioW,
                                 lastCustomRatioH = lastCustomRatioH,
                                 serial = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" } ?: "192.168.1.42:5555",
-                                cameraPreviewEnabled = cameraPreviewEnabled,
                                 autoRotateCamera = autoRotateCamera,
                                 manualRotationOffsetDeg = manualRotationOffsetDeg,
-                                onToggleCameraPreview = ::toggleCameraPreview,
                                 onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
                                 onRotateCamera90 = ::rotateCamera90,
                                 onSelectMode = onSelectMode,
@@ -628,19 +563,10 @@ fun StreamScreen(
                         connectedEndpoint = connectedEndpoint,
                         resolutionLabelStyle = resolutionLabelStyle,
                         targetScreenOn = targetScreenOn,
-                        cameraPreviewEnabled = cameraPreviewEnabled,
-                        hasCameraPermission = hasCameraPermission,
                         autoRotateCamera = autoRotateCamera,
                         manualRotationOffsetDeg = manualRotationOffsetDeg,
-                        liveLocalCameraRotationDeg = liveLocalCameraRotationDeg,
-                        cameraPreviewError = cameraPreviewError,
-                        onLocalCameraRotationChanged = { liveLocalCameraRotationDeg = it },
-                        onCameraPreviewError = { cameraPreviewError = it },
-                        onToggleCameraPreview = ::toggleCameraPreview,
-                        onRequestCameraPermission = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
                         onRotateCamera90 = ::rotateCamera90,
                         onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
-                        onFlipCameraLens = ::flipCameraLens,
                         onAttachSurface = onAttachSurface,
                         onStartStream = onStartStream,
                         onStopStream = onStopStream,
@@ -745,10 +671,8 @@ fun StreamScreen(
                             lastCustomRatioW = lastCustomRatioW,
                             lastCustomRatioH = lastCustomRatioH,
                             serial = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" } ?: "192.168.1.42:5555",
-                            cameraPreviewEnabled = cameraPreviewEnabled,
                             autoRotateCamera = autoRotateCamera,
                             manualRotationOffsetDeg = manualRotationOffsetDeg,
-                            onToggleCameraPreview = ::toggleCameraPreview,
                             onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
                             onRotateCamera90 = ::rotateCamera90,
                             onSelectMode = onSelectMode,
@@ -952,19 +876,10 @@ private fun StreamViewportCard(
     connectedEndpoint: String?,
     resolutionLabelStyle: ResolutionLabelStyle,
     targetScreenOn: Boolean,
-    cameraPreviewEnabled: Boolean,
-    hasCameraPermission: Boolean,
     autoRotateCamera: Boolean,
     manualRotationOffsetDeg: Int,
-    liveLocalCameraRotationDeg: Int,
-    cameraPreviewError: String?,
-    onLocalCameraRotationChanged: (Int) -> Unit,
-    onCameraPreviewError: (String?) -> Unit,
-    onToggleCameraPreview: () -> Unit,
-    onRequestCameraPermission: () -> Unit,
     onRotateCamera90: () -> Unit,
     onToggleAutoRotateCamera: () -> Unit,
-    onFlipCameraLens: () -> Unit,
     onAttachSurface: (Surface?) -> Unit,
     onStartStream: () -> Unit,
     onStopStream: () -> Unit,
@@ -986,8 +901,6 @@ private fun StreamViewportCard(
 
     val isCameraMode = uiState.streamConfig.mode == RemoteMode.REMOTE_CAM
     val isVideoMode = uiState.streamConfig.mode != RemoteMode.MIC_AUDIO
-    val showFullCameraPreview = cameraPreviewEnabled && hasCameraPermission && (!telemetry.isStreaming || isCameraMode && telemetry.totalFrames == 0L)
-    val showPipCameraPreview = cameraPreviewEnabled && hasCameraPermission && telemetry.isStreaming && !showFullCameraPreview
 
     // Effective rotation applied to the incoming remote stream viewport
     val effectiveRemoteRotationDeg = remember(
@@ -1038,190 +951,256 @@ private fun StreamViewportCard(
         } else {
             BorderStroke(
                 1.5.dp,
-                when {
-                    telemetry.isStreaming -> SignalCyan
-                    cameraPreviewEnabled -> MeshEmerald
-                    else -> MaterialTheme.colorScheme.outlineVariant
-                }
+                if (telemetry.isStreaming) SignalCyan else MaterialTheme.colorScheme.outlineVariant
             )
         }
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onSizeChanged { viewportSize = it }
-        ) {
-            // Hardware TextureView for MediaCodec output — supports smooth GPU rotation & PiP overlay compositing
-            if (isVideoMode) {
-                AndroidView(
-                    factory = { ctx ->
-                        TextureView(ctx).apply {
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
-                                    decoderSurface?.release()
-                                    val s = Surface(st)
-                                    decoderSurface = s
-                                    onAttachSurface(s)
-                                }
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top HUD bar placed ABOVE the video viewport so buttons never overlap the screen
+            if (!isFullScreen) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            TelemetryPill(
+                                label = telemetry.transportLabel,
+                                dotColor = if (telemetry.isStreaming) MeshEmerald else MaterialTheme.colorScheme.outline
+                            )
+                            if (isCameraMode) {
+                                TelemetryPill(
+                                    label = if (autoRotateCamera) "ROT ${effectiveRemoteRotationDeg}° AUTO" else "ROT ${effectiveRemoteRotationDeg}°",
+                                    dotColor = if (autoRotateCamera) SignalCyan else TelemetryAmber
+                                )
+                            }
+                            if (telemetry.isStreaming && isVideoMode) {
+                                TelemetryPill(
+                                    label = "${"%.1f".format(telemetry.fps)} FPS",
+                                    dotColor = SignalCyan
+                                )
+                                TelemetryPill(
+                                    label = "${"%.1f".format(telemetry.decodeLatencyMs)} ms",
+                                    dotColor = if (telemetry.decodeLatencyMs <= 16f) MeshEmerald else TelemetryAmber
+                                )
+                                TelemetryPill(
+                                    label = "${"%.1f".format(telemetry.bitrateMbps)} Mbps",
+                                    dotColor = SignalCyan
+                                )
+                            }
+                        }
 
-                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
-                                    val existing = decoderSurface
-                                    if (existing != null && existing.isValid) {
-                                        onAttachSurface(existing)
-                                    } else {
-                                        existing?.release()
+                        if (telemetry.isStreaming && uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (onEnterFullScreen != null) {
+                                    IconButton(
+                                        onClick = onEnterFullScreen,
+                                        modifier = Modifier.testTag("hud_fullscreen_stream_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Fullscreen,
+                                            contentDescription = "Fullscreen stream",
+                                            tint = Color.White
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { quickOverlayOpen = !quickOverlayOpen },
+                                    modifier = Modifier.testTag("hud_quick_overlay_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Tune,
+                                        contentDescription = stringResource(R.string.cd_stream_quick_overlay),
+                                        tint = if (quickOverlayOpen) SignalCyan else Color.White
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onStopStream,
+                                    modifier = Modifier.testTag("hud_stop_stream_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Stop,
+                                        contentDescription = stringResource(R.string.action_stop_stream),
+                                        tint = AlertCoral
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Pure unobstructed video viewport
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .onSizeChanged { viewportSize = it }
+            ) {
+                if (isVideoMode) {
+                    AndroidView(
+                        factory = { ctx ->
+                            TextureView(ctx).apply {
+                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                                        decoderSurface?.release()
                                         val s = Surface(st)
                                         decoderSurface = s
                                         onAttachSurface(s)
                                     }
-                                }
 
-                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                    onAttachSurface(null)
-                                    decoderSurface?.release()
-                                    decoderSurface = null
-                                    return true
-                                }
+                                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+                                        val existing = decoderSurface
+                                        if (existing != null && existing.isValid) {
+                                            onAttachSurface(existing)
+                                        } else {
+                                            existing?.release()
+                                            val s = Surface(st)
+                                            decoderSurface = s
+                                            onAttachSurface(s)
+                                        }
+                                    }
 
-                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                        onAttachSurface(null)
+                                        decoderSurface?.release()
+                                        decoderSurface = null
+                                        return true
+                                    }
+
+                                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                                }
+                                setOnTouchListener { v, event ->
+                                    val vw = v.width.toFloat().coerceAtLeast(1f)
+                                    val vh = v.height.toFloat().coerceAtLeast(1f)
+                                    val rot = CameraRotationHelper.normalizeDegrees(latestRotationDeg)
+                                    val isQuarter = rot == 90 || rot == 270
+                                    val videoAspect = if (isQuarter) latestVideoH / latestVideoW else latestVideoW / latestVideoH
+                                    val viewAspect = vw / vh
+                                    val drawW: Float
+                                    val drawH: Float
+                                    val offsetX: Float
+                                    val offsetY: Float
+                                    if (viewAspect > videoAspect) {
+                                        drawH = vh
+                                        drawW = vh * videoAspect
+                                        offsetX = (vw - drawW) * 0.5f
+                                        offsetY = 0f
+                                    } else {
+                                        drawW = vw
+                                        drawH = vw / videoAspect
+                                        offsetX = 0f
+                                        offsetY = (vh - drawH) * 0.5f
+                                    }
+                                    val ux = ((event.x - offsetX) / drawW.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                    val uy = ((event.y - offsetY) / drawH.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                    val (nx, ny) = when (rot) {
+                                        90 -> uy to (1f - ux)
+                                        180 -> (1f - ux) to (1f - uy)
+                                        270 -> (1f - uy) to ux
+                                        else -> ux to uy
+                                    }
+                                    if (event.action == MotionEvent.ACTION_DOWN ||
+                                        event.action == MotionEvent.ACTION_UP ||
+                                        event.action == MotionEvent.ACTION_MOVE ||
+                                        event.action == MotionEvent.ACTION_CANCEL
+                                    ) {
+                                        latestOnSendTouch(event.action, nx, ny)
+                                    }
+                                    if (event.action == MotionEvent.ACTION_UP) {
+                                        v.performClick()
+                                    }
+                                    true
+                                }
                             }
-                            setOnTouchListener { v, event ->
-                                val vw = v.width.toFloat().coerceAtLeast(1f)
-                                val vh = v.height.toFloat().coerceAtLeast(1f)
-                                val rot = CameraRotationHelper.normalizeDegrees(latestRotationDeg)
-                                val isQuarter = rot == 90 || rot == 270
-                                val videoAspect = if (isQuarter) latestVideoH / latestVideoW else latestVideoW / latestVideoH
-                                val viewAspect = vw / vh
-                                val drawW: Float
-                                val drawH: Float
-                                val offsetX: Float
-                                val offsetY: Float
-                                if (viewAspect > videoAspect) {
-                                    drawH = vh
-                                    drawW = vh * videoAspect
-                                    offsetX = (vw - drawW) * 0.5f
-                                    offsetY = 0f
-                                } else {
-                                    drawW = vw
-                                    drawH = vw / videoAspect
-                                    offsetX = 0f
-                                    offsetY = (vh - drawH) * 0.5f
-                                }
-                                val ux = ((event.x - offsetX) / drawW.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                val uy = ((event.y - offsetY) / drawH.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                val (nx, ny) = when (rot) {
-                                    90 -> uy to (1f - ux)
-                                    180 -> (1f - ux) to (1f - uy)
-                                    270 -> (1f - uy) to ux
-                                    else -> ux to uy
-                                }
-                                if (event.action == MotionEvent.ACTION_DOWN ||
-                                    event.action == MotionEvent.ACTION_UP ||
-                                    event.action == MotionEvent.ACTION_MOVE ||
-                                    event.action == MotionEvent.ACTION_CANCEL
-                                ) {
-                                    latestOnSendTouch(event.action, nx, ny)
-                                }
-                                if (event.action == MotionEvent.ACTION_UP) {
-                                    v.performClick()
-                                }
-                                true
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                rotationZ = animatedStreamRotation
+                                scaleX = streamScaleX
+                                scaleY = streamScaleY
                             }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            rotationZ = animatedStreamRotation
-                            scaleX = streamScaleX
-                            scaleY = streamScaleY
-                        }
-                        .testTag("stream_surface_view")
-                )
-            }
+                            .testTag("stream_surface_view")
+                    )
+                }
 
-            // Full-Viewport Live Camera Preview (when Camera Preview is enabled and no remote frame is occupying it)
-            if (showFullCameraPreview) {
-                LocalCameraPreview(
-                    facing = uiState.streamConfig.cameraFacing,
-                    autoRotate = autoRotateCamera,
-                    manualRotationOffsetDeg = manualRotationOffsetDeg,
-                    onRotationChanged = onLocalCameraRotationChanged,
-                    onError = onCameraPreviewError,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("local_camera_preview_full")
-                )
-            }
-
-            // Standby, Audio VU Meter, or Camera Permission Overlay
-            if ((!telemetry.isStreaming && !showFullCameraPreview) || uiState.streamConfig.mode == RemoteMode.MIC_AUDIO) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(ObsidianBg.copy(alpha = if (telemetry.isStreaming) 0.88f else 0.72f))
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    if (uiState.streamConfig.mode == RemoteMode.MIC_AUDIO) {
-                        val audioSrc = uiState.streamConfig.audioSource
-                        val isMic = audioSrc == AudioSourceType.MIC
-                        val audioAccent = if (isMic) TelemetryAmber else SignalCyan
-                        Icon(
-                            imageVector = if (isMic) Icons.Filled.Mic else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = null,
-                            tint = audioAccent,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "AUDIO MODE • ${audioSrc.label.uppercase()}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = audioAccent
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = audioSrc.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        AudioLevelMeter(db = telemetry.audioLevelDb)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "${"%.1f".format(telemetry.audioLevelDb)} dBFS • ${uiState.streamConfig.audioCodec.label}",
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Text(
-                            text = uiState.streamConfig.mode.title.uppercase(),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = SignalCyan
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = cameraPreviewError ?: telemetry.statusDetail,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = connectedEndpoint?.let { "Target: $it" }
-                                ?: uiState.selectedDevice?.let { "Selected: ${it.host}:${it.adbPort}" }
-                                ?: "Select or connect a device in the Dock tab",
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                // Standby or Audio VU Meter view
+                if (!telemetry.isStreaming || uiState.streamConfig.mode == RemoteMode.MIC_AUDIO) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(ObsidianBg.copy(alpha = if (telemetry.isStreaming) 0.88f else 0.72f))
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
+                        if (uiState.streamConfig.mode == RemoteMode.MIC_AUDIO) {
+                            val audioSrc = uiState.streamConfig.audioSource
+                            val isMic = audioSrc == AudioSourceType.MIC
+                            val audioAccent = if (isMic) TelemetryAmber else SignalCyan
+                            Icon(
+                                imageVector = if (isMic) Icons.Filled.Mic else Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = null,
+                                tint = audioAccent,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "AUDIO MODE • ${audioSrc.label.uppercase()}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = audioAccent
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = audioSrc.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            AudioLevelMeter(db = telemetry.audioLevelDb)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "${"%.1f".format(telemetry.audioLevelDb)} dBFS • ${uiState.streamConfig.audioCodec.label}",
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = uiState.streamConfig.mode.title.uppercase(),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = SignalCyan
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = telemetry.statusDetail,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = connectedEndpoint?.let { "Target: $it" }
+                                    ?: uiState.selectedDevice?.let { "Selected: ${it.host}:${it.adbPort}" }
+                                    ?: "Select or connect a device in the Dock tab",
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
                         Button(
                             onClick = if (telemetry.isStreaming) onStopStream else onStartStream,
                             colors = ButtonDefaults.buttonColors(
@@ -1242,314 +1221,51 @@ private fun StreamViewportCard(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+                }
 
-                        if (isCameraMode && !telemetry.isStreaming) {
-                            OutlinedButton(
-                                onClick = if (hasCameraPermission) onToggleCameraPreview else onRequestCameraPermission,
-                                modifier = Modifier.testTag("camera_preview_standby_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Videocam,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (hasCameraPermission) {
-                                        stringResource(R.string.action_camera_preview)
-                                    } else {
-                                        stringResource(R.string.camera_permission_grant)
-                                    }
-                                )
-                            }
-                        }
+                // Glowing virtual cursor reticle when Stream Touchpad mode is active
+                if (showVirtualCursor && isVideoMode) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cx = cursorX.coerceIn(0f, 1f) * size.width
+                        val cy = cursorY.coerceIn(0f, 1f) * size.height
+                        val tint = if (cursorHeld) TelemetryAmber else SignalCyan
+                        drawCircle(
+                            color = tint.copy(alpha = 0.25f),
+                            radius = (if (cursorHeld) 22.dp else 18.dp).toPx(),
+                            center = Offset(cx, cy)
+                        )
+                        drawCircle(
+                            color = tint,
+                            radius = (if (cursorHeld) 11.dp else 9.dp).toPx(),
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = 3.dp.toPx(),
+                            center = Offset(cx, cy)
+                        )
                     }
                 }
             }
 
-            // Corner Picture-in-Picture Camera Preview while streaming to another device
-            if (showPipCameraPreview) {
+            // Quick-Overlay Control Strip placed BELOW the video viewport so it never overlaps
+            AnimatedVisibility(visible = !isFullScreen && telemetry.isStreaming && isVideoMode && quickOverlayOpen) {
                 Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = ObsidianBg,
-                    border = BorderStroke(1.5.dp, MeshEmerald),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 10.dp, bottom = if (quickOverlayOpen) 62.dp else 10.dp)
-                        .width(126.dp)
-                        .aspectRatio(
-                            if (liveLocalCameraRotationDeg == 90 || liveLocalCameraRotationDeg == 270) 16f / 10f
-                            else 10f / 13f
-                        )
-                        .testTag("local_camera_preview_pip")
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        LocalCameraPreview(
-                            facing = uiState.streamConfig.cameraFacing,
-                            autoRotate = autoRotateCamera,
-                            manualRotationOffsetDeg = manualRotationOffsetDeg,
-                            onRotationChanged = onLocalCameraRotationChanged,
-                            onError = onCameraPreviewError,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(MaterialTheme.shapes.medium)
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .align(Alignment.TopCenter)
-                                .background(ObsidianBg.copy(alpha = 0.6f))
-                                .padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "CAM ${liveLocalCameraRotationDeg}°",
-                                style = MonoTextStyle,
-                                color = MeshEmerald,
-                                modifier = Modifier.padding(start = 2.dp)
-                            )
-                            IconButton(
-                                onClick = onToggleCameraPreview,
-                                modifier = Modifier.testTag("close_pip_camera_preview")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = stringResource(R.string.action_hide_camera_preview),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Full-camera preview bottom control bar (so user can start/stop stream, flip lens, rotate, or close)
-            if (showFullCameraPreview) {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = ObsidianBg.copy(alpha = 0.86f),
-                    border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(10.dp)
-                        .testTag("camera_preview_controls_bar")
+                        .fillMaxWidth()
+                        .testTag("stream_quick_overlay_bar")
                 ) {
                     Row(
                         modifier = Modifier
+                            .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
-                            onClick = if (telemetry.isStreaming) onStopStream else onStartStream,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (telemetry.isStreaming) AlertCoral else SignalCyan,
-                                contentColor = if (telemetry.isStreaming) Color.White else ObsidianBg
-                            ),
-                            modifier = Modifier.testTag("cam_preview_stream_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (telemetry.isStreaming) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = if (telemetry.isStreaming) "Stop" else "Stream",
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        IconButton(
-                            onClick = onFlipCameraLens,
-                            modifier = Modifier.testTag("cam_preview_flip_lens")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Cameraswitch,
-                                contentDescription = stringResource(R.string.cd_flip_camera_lens),
-                                tint = SignalCyan
-                            )
-                        }
-                        IconButton(
-                            onClick = onRotateCamera90,
-                            modifier = Modifier.testTag("cam_preview_rotate_90")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.RotateRight,
-                                contentDescription = stringResource(R.string.cd_rotate_camera_preview),
-                                tint = Color.White
-                            )
-                        }
-                        IconButton(
-                            onClick = onToggleCameraPreview,
-                            modifier = Modifier.testTag("cam_preview_hide_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.VideocamOff,
-                                contentDescription = stringResource(R.string.action_hide_camera_preview),
-                                tint = AlertCoral
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Glowing virtual cursor reticle when Stream Touchpad mode is active
-            if (showVirtualCursor && isVideoMode) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = cursorX.coerceIn(0f, 1f) * size.width
-                    val cy = cursorY.coerceIn(0f, 1f) * size.height
-                    val tint = if (cursorHeld) TelemetryAmber else SignalCyan
-                    drawCircle(
-                        color = tint.copy(alpha = 0.25f),
-                        radius = (if (cursorHeld) 22.dp else 18.dp).toPx(),
-                        center = Offset(cx, cy)
-                    )
-                    drawCircle(
-                        color = tint,
-                        radius = (if (cursorHeld) 11.dp else 9.dp).toPx(),
-                        center = Offset(cx, cy),
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = 3.dp.toPx(),
-                        center = Offset(cx, cy)
-                    )
-                }
-            }
-
-            // Top HUD Telemetry Overlay (hidden in fullscreen so floating Touch/Touchpad/X pill has full focus)
-            if (!isFullScreen) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .horizontalScroll(rememberScrollState())
-                ) {
-                    TelemetryPill(
-                        label = if (showFullCameraPreview && !telemetry.isStreaming) "CAM PREVIEW" else telemetry.transportLabel,
-                        dotColor = when {
-                            telemetry.isStreaming -> MeshEmerald
-                            showFullCameraPreview -> MeshEmerald
-                            else -> MaterialTheme.colorScheme.outline
-                        }
-                    )
-                    if (isCameraMode || cameraPreviewEnabled) {
-                        val badgeAngle = if (showFullCameraPreview) liveLocalCameraRotationDeg else effectiveRemoteRotationDeg
-                        TelemetryPill(
-                            label = if (autoRotateCamera) "ROT ${badgeAngle}° AUTO" else "ROT ${badgeAngle}°",
-                            dotColor = if (autoRotateCamera) SignalCyan else TelemetryAmber
-                        )
-                    }
-                    if (telemetry.isStreaming && isVideoMode) {
-                        TelemetryPill(
-                            label = "${"%.1f".format(telemetry.fps)} FPS",
-                            dotColor = SignalCyan
-                        )
-                        TelemetryPill(
-                            label = "${"%.1f".format(telemetry.decodeLatencyMs)} ms",
-                            dotColor = if (telemetry.decodeLatencyMs <= 16f) MeshEmerald else TelemetryAmber
-                        )
-                        TelemetryPill(
-                            label = "${"%.1f".format(telemetry.bitrateMbps)} Mbps",
-                            dotColor = SignalCyan
-                        )
-                    }
-                }
-
-                if (telemetry.isStreaming && uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (onEnterFullScreen != null) {
-                            IconButton(
-                                onClick = onEnterFullScreen,
-                                modifier = Modifier.testTag("hud_fullscreen_stream_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Fullscreen,
-                                    contentDescription = "Fullscreen stream",
-                                    tint = Color.White
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onToggleCameraPreview,
-                            modifier = Modifier.testTag("hud_camera_preview_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (cameraPreviewEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
-                                contentDescription = stringResource(R.string.cd_camera_preview_toggle),
-                                tint = if (cameraPreviewEnabled) MeshEmerald else Color.White
-                            )
-                        }
-                        IconButton(
-                            onClick = { quickOverlayOpen = !quickOverlayOpen },
-                            modifier = Modifier.testTag("hud_quick_overlay_toggle")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = stringResource(R.string.cd_stream_quick_overlay),
-                                tint = if (quickOverlayOpen) SignalCyan else Color.White
-                            )
-                        }
-                        IconButton(
-                            onClick = onStopStream,
-                            modifier = Modifier.testTag("hud_stop_stream_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Stop,
-                                contentDescription = stringResource(R.string.action_stop_stream),
-                                tint = AlertCoral
-                            )
-                        }
-                    }
-                }
-            }
-            }
-
-            // Floating Stream Quick-Overlay Pill (Cam Preview, Auto-Rotate, Rotate 90°, Flip, Quick Res, Power, Reconnect)
-            AnimatedVisibility(
-                visible = telemetry.isStreaming && isVideoMode && quickOverlayOpen && !showFullCameraPreview,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(10.dp)
-            ) {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = ObsidianBg.copy(alpha = 0.90f),
-                    border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.6f)),
-                    modifier = Modifier.testTag("stream_quick_overlay_bar")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = cameraPreviewEnabled,
-                            onClick = onToggleCameraPreview,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (cameraPreviewEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.action_camera_preview)) },
-                            modifier = Modifier.testTag("overlay_camera_preview")
-                        )
                         FilterChip(
                             selected = autoRotateCamera,
                             onClick = onToggleAutoRotateCamera,
@@ -1723,10 +1439,8 @@ private fun StreamTuningCard(
     lastCustomRatioW: Float,
     lastCustomRatioH: Float,
     serial: String,
-    cameraPreviewEnabled: Boolean,
     autoRotateCamera: Boolean,
     manualRotationOffsetDeg: Int,
-    onToggleCameraPreview: () -> Unit,
     onToggleAutoRotateCamera: () -> Unit,
     onRotateCamera90: () -> Unit,
     onSelectMode: (RemoteMode) -> Unit,
@@ -1737,6 +1451,12 @@ private fun StreamTuningCard(
     val cmd = remember(config, serial) { config.buildScrcpyCommand(serial) }
     var customPanelTab by remember { mutableStateOf<CustomDisplayTab?>(null) }
     var showScrcpyCommand by remember { mutableStateOf(false) }
+
+    LaunchedEffect(config.mode) {
+        if (config.mode == RemoteMode.MIRROR || config.mode == RemoteMode.MIC_AUDIO) {
+            customPanelTab = null
+        }
+    }
 
     MachinedCard {
         SectionHeader(
@@ -1785,11 +1505,33 @@ private fun StreamTuningCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             RemoteMode.entries.forEach { mode ->
+                val modeIcon = when (mode) {
+                    RemoteMode.VIRTUAL_DISPLAY -> Icons.Filled.DesktopWindows
+                    RemoteMode.MIRROR -> Icons.Filled.Cast
+                    RemoteMode.GAME_MODE -> Icons.Filled.SportsEsports
+                    RemoteMode.REMOTE_CAM -> Icons.Filled.Videocam
+                    RemoteMode.MIC_AUDIO -> Icons.Filled.Mic
+                }
                 FilterChip(
                     selected = config.mode == mode,
                     onClick = { onSelectMode(mode) },
-                    label = { Text(mode.shortLabel) },
-                    modifier = Modifier.testTag("stream_mode_chip_${mode.id}")
+                    leadingIcon = {
+                        Icon(
+                            imageVector = modeIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = mode.shortLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("stream_mode_chip_${mode.id}")
                 )
             }
         }
@@ -1842,12 +1584,14 @@ private fun StreamTuningCard(
             else -> {
                 val isMirrorMode = config.mode == RemoteMode.MIRROR
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isMirrorMode) "Max Resolution" else "Display & Ratio",
+                        text = "Display",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1856,19 +1600,24 @@ private fun StreamTuningCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     if (isMirrorMode) {
-                        Surface(
-                            color = SignalCyan.copy(alpha = 0.12f),
-                            shape = MaterialTheme.shapes.small,
-                            border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.35f))
+                        Box(
+                            contentAlignment = Alignment.CenterEnd,
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            Text(
-                                text = "Native • ${maxOf(config.width, config.height)}px max",
-                                style = MonoTextStyle,
-                                color = SignalCyan,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                            Surface(
+                                color = SignalCyan.copy(alpha = 0.12f),
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = "Native • ${maxOf(config.width, config.height)}px max",
+                                    style = MonoTextStyle,
+                                    color = SignalCyan,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     } else {
                         Surface(
@@ -1929,21 +1678,21 @@ private fun StreamTuningCard(
                     }
                 }
 
-                if (isMirrorMode) {
-                    Text(
-                        text = "Mirrors the target device's native aspect ratio and rotation.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
-                    )
-                } else {
-                    // Aspect Ratio (Device Native merged if matching preset + 16:9, 18:9, 21:9) & Orientation
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                // Aspect Ratio (or single "Target ratio" chip in Mirror mode) & Orientation (kept in all modes)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isMirrorMode) {
+                        FilterChip(
+                            selected = true,
+                            onClick = {},
+                            label = { Text("Target ratio", style = MonoTextStyle) },
+                            modifier = Modifier.testTag("aspect_ratio_chip_target")
+                        )
+                    } else {
                         aspectRatioOptions.forEach { ratioOpt ->
                             FilterChip(
                                 selected = config.aspectRatioOption.id == ratioOpt.id,
@@ -1952,27 +1701,29 @@ private fun StreamTuningCard(
                                 modifier = Modifier.testTag("aspect_ratio_chip_${ratioOpt.id}")
                             )
                         }
-                        DisplayOrientation.entries.forEach { orient ->
-                            FilterChip(
-                                selected = config.orientation == orient,
-                                onClick = { onUpdateConfig { it.withOrientation(orient) } },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (orient == DisplayOrientation.HORIZONTAL) {
-                                            Icons.Filled.StayCurrentLandscape
-                                        } else {
-                                            Icons.Filled.StayCurrentPortrait
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text(orient.label) },
-                                modifier = Modifier.testTag("orientation_chip_${orient.id}")
-                            )
-                        }
                     }
+                    DisplayOrientation.entries.forEach { orient ->
+                        FilterChip(
+                            selected = config.orientation == orient,
+                            onClick = { onUpdateConfig { it.withOrientation(orient) } },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (orient == DisplayOrientation.HORIZONTAL) {
+                                        Icons.Filled.StayCurrentLandscape
+                                    } else {
+                                        Icons.Filled.StayCurrentPortrait
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(orient.label) },
+                            modifier = Modifier.testTag("orientation_chip_${orient.id}")
+                        )
+                    }
+                }
 
+                if (!isMirrorMode) {
                     AnimatedVisibility(visible = customPanelTab != null) {
                         val activeTab = customPanelTab ?: CustomDisplayTab.RESOLUTION
                         Column {
@@ -2016,100 +1767,17 @@ private fun StreamTuningCard(
                     }
                 }
 
-                if (config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(160, 240, 320, 420).forEach { dpi ->
-                            FilterChip(
-                                selected = config.dpi == dpi,
-                                onClick = { onUpdateConfig { it.copy(dpi = dpi) } },
-                                label = { Text("${dpi} DPI", style = MonoTextStyle) }
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CursorMode.entries.forEach { cursor ->
-                            FilterChip(
-                                selected = config.cursorMode == cursor,
-                                onClick = { onUpdateConfig { it.copy(cursorMode = cursor) } },
-                                label = { Text(cursor.label) },
-                                modifier = Modifier.testTag("cursor_mode_${cursor.id}")
-                            )
-                        }
-                    }
-                }
-
-                if (config.mode == RemoteMode.REMOTE_CAM) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CameraFacing.entries.forEach { facing ->
-                            FilterChip(
-                                selected = config.cameraFacing == facing,
-                                onClick = { onUpdateConfig { it.copy(cameraFacing = facing) } },
-                                label = { Text(facing.label) },
-                                modifier = Modifier.testTag("camera_facing_${facing.id}")
-                            )
-                        }
-                        FilterChip(
-                            selected = cameraPreviewEnabled,
-                            onClick = onToggleCameraPreview,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (cameraPreviewEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    if (cameraPreviewEnabled) stringResource(R.string.action_hide_camera_preview)
-                                    else stringResource(R.string.action_camera_preview)
-                                )
-                            },
-                            modifier = Modifier.testTag("tuning_camera_preview_chip")
-                        )
-                        FilterChip(
-                            selected = autoRotateCamera,
-                            onClick = onToggleAutoRotateCamera,
-                            leadingIcon = {
-                                Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text(stringResource(R.string.action_auto_rotate_camera)) },
-                            modifier = Modifier.testTag("tuning_auto_rotate_chip")
-                        )
-                        FilterChip(
-                            selected = manualRotationOffsetDeg != 0,
-                            onClick = onRotateCamera90,
-                            leadingIcon = {
-                                Icon(Icons.Filled.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text(stringResource(R.string.action_rotate_camera)) },
-                            modifier = Modifier.testTag("tuning_rotate_90_chip")
-                        )
-                    }
-                }
-
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("Video Bitrate", style = MaterialTheme.typography.bodyMedium)
-                    Text("${config.bitrateMbps} Mbps", style = MonoTextStyle, color = SignalCyan)
+                    Text(
+                        text = StreamConfig.formatBitrateLabel(config.bitrateMbps),
+                        style = MonoTextStyle,
+                        color = SignalCyan
+                    )
                 }
                 Row(
                     modifier = Modifier
@@ -2117,20 +1785,27 @@ private fun StreamTuningCard(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(4, 8, 12, 16, 24, 32).forEach { mbps ->
+                    listOf(4f, 8f, 12f, 16f, 24f, 32f).forEach { mbps ->
                         FilterChip(
                             selected = config.bitrateMbps == mbps,
                             onClick = { onUpdateConfig { cfg -> cfg.copy(bitrateMbps = mbps) } },
-                            label = { Text("${mbps}M", style = MonoTextStyle) },
-                            modifier = Modifier.testTag("bitrate_chip_${mbps}m")
+                            label = { Text("${mbps.toInt()}M", style = MonoTextStyle) },
+                            modifier = Modifier.testTag("bitrate_chip_${mbps.toInt()}m")
                         )
                     }
                 }
+                val bitrateStops = StreamConfig.BITRATE_STOPS_MBPS
+                val currentStopIndex = remember(config.bitrateMbps) {
+                    bitrateStops.indices.minByOrNull { kotlin.math.abs(bitrateStops[it] - config.bitrateMbps) } ?: 9
+                }
                 Slider(
-                    value = config.bitrateMbps.toFloat(),
-                    onValueChange = { onUpdateConfig { cfg -> cfg.copy(bitrateMbps = it.roundToInt()) } },
-                    valueRange = 2f..32f,
-                    steps = 29,
+                    value = currentStopIndex.toFloat(),
+                    onValueChange = { idx ->
+                        val stop = bitrateStops[idx.roundToInt().coerceIn(0, bitrateStops.lastIndex)]
+                        onUpdateConfig { cfg -> cfg.copy(bitrateMbps = stop) }
+                    },
+                    valueRange = 0f..bitrateStops.lastIndex.toFloat(),
+                    steps = (bitrateStops.size - 2).coerceAtLeast(0),
                     modifier = Modifier.testTag("bitrate_slider")
                 )
 
@@ -2147,6 +1822,90 @@ private fun StreamTuningCard(
                             label = { Text(codec.label) },
                             modifier = Modifier.testTag("video_codec_chip_${codec.id}")
                         )
+                    }
+                }
+
+                // Mode-specific controls anchored in a fixed-height bottom slot so Display/FPS/Bitrate/Codec
+                // never jump vertically when switching between Virtual Display, Mirror, Game, and Remote Cam
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 96.dp),
+                    verticalArrangement = Arrangement.Top
+                ) {
+                    if (config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(160, 240, 320, 420).forEach { dpi ->
+                                FilterChip(
+                                    selected = config.dpi == dpi,
+                                    onClick = { onUpdateConfig { it.copy(dpi = dpi) } },
+                                    label = { Text("${dpi} DPI", style = MonoTextStyle) }
+                                )
+                            }
+                        }
+                    }
+
+                    // UHID / SDK cursor option for all modes that support pointer input
+                    if (config.mode == RemoteMode.VIRTUAL_DISPLAY ||
+                        config.mode == RemoteMode.MIRROR ||
+                        config.mode == RemoteMode.GAME_MODE
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CursorMode.entries.forEach { cursor ->
+                                FilterChip(
+                                    selected = config.cursorMode == cursor,
+                                    onClick = { onUpdateConfig { it.copy(cursorMode = cursor) } },
+                                    label = { Text(cursor.label) },
+                                    modifier = Modifier.testTag("cursor_mode_${cursor.id}")
+                                )
+                            }
+                        }
+                    }
+
+                    if (config.mode == RemoteMode.REMOTE_CAM) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CameraFacing.entries.forEach { facing ->
+                                FilterChip(
+                                    selected = config.cameraFacing == facing,
+                                    onClick = { onUpdateConfig { it.copy(cameraFacing = facing) } },
+                                    label = { Text(facing.label) },
+                                    modifier = Modifier.testTag("camera_facing_${facing.id}")
+                                )
+                            }
+                            FilterChip(
+                                selected = autoRotateCamera,
+                                onClick = onToggleAutoRotateCamera,
+                                leadingIcon = {
+                                    Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text(stringResource(R.string.action_auto_rotate_camera)) },
+                                modifier = Modifier.testTag("tuning_auto_rotate_chip")
+                            )
+                            FilterChip(
+                                selected = manualRotationOffsetDeg != 0,
+                                onClick = onRotateCamera90,
+                                leadingIcon = {
+                                    Icon(Icons.Filled.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text(stringResource(R.string.action_rotate_camera)) },
+                                modifier = Modifier.testTag("tuning_rotate_90_chip")
+                            )
+                        }
                     }
                 }
             }
