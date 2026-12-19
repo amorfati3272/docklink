@@ -85,4 +85,12 @@
     <string name="cd_customize_gamepad">Customize gamepad layout and macros</string>
     <string name="action_rotate_camera">Rotate 90°</string>
     <string name="action_auto_rotate_camera">Auto-Rotate</string>
+    <string name="shortcut_touchpad_short">Touchpad</string>
+    <string name="shortcut_touchpad_long">Open Touchpad</string>
+    <string name="shortcut_airmouse_short">Air Mouse</string>
+    <string name="shortcut_airmouse_long">Open Air Mouse</string>
+    <string name="shortcut_media_short">Media</string>
+    <string name="shortcut_media_long">Open Media Remote</string>
+    <string name="shortcut_slides_short">Slides</string>
+    <string name="shortcut_slides_long">Open Slide Presenter</string>
 </resources>

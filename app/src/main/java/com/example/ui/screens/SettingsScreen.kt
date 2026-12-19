@@ -457,6 +457,12 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Runs in-app while Trackpad or Air Mouse is open (no Accessibility Service used). Held clicks auto-release when leaving the screen.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     Spacer(Modifier.height(12.dp))
                     Text(

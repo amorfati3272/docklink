@@ -14,6 +14,11 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 enum class PinchGestureMode(val label: String, val shortLabel: String, val description: String) {
+    SINGLE_CLICK_DOUBLE_HOLD(
+        label = "1x Click / 2x Hold",
+        shortLabel = "1C / 2H",
+        description = "Single pinch sends Left Click. Double-pinch holds Left Button; next pinch releases."
+    ),
     DOUBLE_PINCH_CLICK(
         label = "Double-Pinch Click",
         shortLabel = "2x Click",
@@ -66,6 +71,7 @@ data class HardwareSensorInfo(
  * wrist tendons using linear acceleration + gyroscope motion gating.
  *
  * Supports:
+ * - [PinchGestureMode.SINGLE_CLICK_DOUBLE_HOLD]: One pinch -> Left Click; two quick pinches -> Hold Left; next pinch -> Release.
  * - [PinchGestureMode.DOUBLE_PINCH_CLICK]: Two crisp impulses (130..580ms) -> Left Click.
  * - [PinchGestureMode.DOUBLE_PINCH_DRAG_HOLD]: Double-pinch grabs & holds Left Button; next tap releases.
  * - [PinchGestureMode.SINGLE_PINCH_HOLD]: First pinch grabs & holds Left Button; next impulse releases.
@@ -74,12 +80,14 @@ class DoublePinchDetector(
     @Volatile var thresholdMs2: Float = 2.8f,
     private val minIntervalMs: Long = 130L,
     private val maxIntervalMs: Long = 580L,
+    private val comboWindowMs: Long = 420L,
     private val cooldownMs: Long = 450L,
     @Volatile var maxGyroRadPerSec: Float = 3.2f,
     @Volatile var mode: PinchGestureMode = PinchGestureMode.DOUBLE_PINCH_CLICK
 ) {
     private var armed = true
     private var firstTapMs = 0L
+    private var pendingSingleClickMs = 0L
     private var lastTriggerMs = 0L
 
     @Volatile
@@ -89,6 +97,7 @@ class DoublePinchDetector(
     fun reset() {
         armed = true
         firstTapMs = 0L
+        pendingSingleClickMs = 0L
         lastTriggerMs = 0L
         isHolding = false
     }
@@ -117,7 +126,22 @@ class DoublePinchDetector(
     ): PinchEvent? {
         val mag = sqrt(linAx * linAx + linAy * linAy + linAz * linAz)
 
-        // Expire stale first tap
+        // Commit pending single-pinch Left Click if no second pinch arrived inside comboWindowMs
+        // (checked before armed/gyro gates so wrist movement right after a pinch won't drop the click).
+        if (mode == PinchGestureMode.SINGLE_CLICK_DOUBLE_HOLD &&
+            pendingSingleClickMs > 0L &&
+            timestampMs - pendingSingleClickMs > comboWindowMs
+        ) {
+            val triggerTime = pendingSingleClickMs
+            pendingSingleClickMs = 0L
+            lastTriggerMs = triggerTime
+            if (mag < thresholdMs2 * 0.55f) {
+                armed = true
+            }
+            return PinchEvent.Click
+        }
+
+        // Expire stale first tap for double-tap modes
         if (firstTapMs > 0L && timestampMs - firstTapMs > maxIntervalMs) {
             firstTapMs = 0L
         }
@@ -137,6 +161,7 @@ class DoublePinchDetector(
         if (mag >= thresholdMs2) {
             armed = false
             return when (mode) {
+                PinchGestureMode.SINGLE_CLICK_DOUBLE_HOLD -> handleComboTap(timestampMs)
                 PinchGestureMode.DOUBLE_PINCH_CLICK -> handleDoubleTap(timestampMs, isDragMode = false)
                 PinchGestureMode.DOUBLE_PINCH_DRAG_HOLD -> {
                     if (isHolding) {
@@ -162,6 +187,32 @@ class DoublePinchDetector(
             }
         }
         return null
+    }
+
+    private fun handleComboTap(timestampMs: Long): PinchEvent? {
+        if (isHolding) {
+            isHolding = false
+            pendingSingleClickMs = 0L
+            lastTriggerMs = timestampMs
+            return PinchEvent.HoldRelease
+        }
+        if (pendingSingleClickMs == 0L) {
+            pendingSingleClickMs = timestampMs
+            return null
+        }
+        val dt = timestampMs - pendingSingleClickMs
+        return if (dt in minIntervalMs..comboWindowMs) {
+            pendingSingleClickMs = 0L
+            lastTriggerMs = timestampMs
+            isHolding = true
+            PinchEvent.HoldStart
+        } else if (dt > comboWindowMs) {
+            pendingSingleClickMs = timestampMs
+            PinchEvent.Click
+        } else {
+            // Tendon bounce (< minIntervalMs) — ignore while keeping the first pinch armed
+            null
+        }
     }
 
     private fun handleDoubleTap(timestampMs: Long, isDragMode: Boolean): PinchEvent? {
@@ -212,6 +263,8 @@ class AirMouseSensorController(
     @Volatile var pointerSensitivity: Float = 14f
     @Volatile var airMouseEnabled: Boolean = false
     @Volatile var pinchClickEnabled: Boolean = true
+    @Volatile var impulseMeterEnabled: Boolean = false
+    @Volatile var telemetryEnabled: Boolean = false
 
     private var isListening = false
     private var latestGyroX = 0f
@@ -222,6 +275,8 @@ class AirMouseSensorController(
     private var latestGravY = 0f
     private var latestGravZ = 0f
     private var lastTelemetryEmitMs = 0L
+    private var lastImpulseEmitMs = 0L
+    private var lastImpulseValue = -1f
     private var residualX = 0f
     private var residualY = 0f
 
@@ -262,6 +317,12 @@ class AirMouseSensorController(
             pinchDetector.reset()
             onLeftButtonHoldChanged(false)
         }
+    }
+
+    fun recenter() {
+        residualX = 0f
+        residualY = 0f
+        pinchDetector.reset()
     }
 
     fun listHardwareSensors(): List<HardwareSensorInfo> {
@@ -368,7 +429,14 @@ class AirMouseSensorController(
 
     private fun processLinearAccel(lx: Float, ly: Float, lz: Float, nowMs: Long) {
         val mag = sqrt(lx * lx + ly * ly + lz * lz)
-        onImpulseLevel((mag / (pinchDetector.thresholdMs2 * 1.4f)).coerceIn(0f, 1f))
+        if (impulseMeterEnabled && nowMs - lastImpulseEmitMs >= 100L) {
+            val normalized = (mag / (pinchDetector.thresholdMs2 * 1.4f)).coerceIn(0f, 1f)
+            if (abs(normalized - lastImpulseValue) >= 0.05f || (normalized < 0.04f && lastImpulseValue >= 0.04f)) {
+                lastImpulseEmitMs = nowMs
+                lastImpulseValue = normalized
+                onImpulseLevel(normalized)
+            }
+        }
 
         var marker: String? = null
         if (pinchClickEnabled) {
@@ -392,8 +460,8 @@ class AirMouseSensorController(
             }
         }
 
-        // Emit live telemetry at ~30Hz (every 33ms) or immediately when a gesture event fires
-        if (marker != null || nowMs - lastTelemetryEmitMs >= 33L) {
+        // Only allocate and emit telemetry when the live oscilloscope is actually visible (~20Hz)
+        if (telemetryEnabled && (marker != null || nowMs - lastTelemetryEmitMs >= 50L)) {
             lastTelemetryEmitMs = nowMs
             onTelemetrySample(
                 SensorTelemetrySample(

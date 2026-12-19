@@ -102,6 +102,16 @@ class MainActivity : ComponentActivity() {
     private var volumeMouseHandler: ((keyCode: Int, isDown: Boolean) -> Boolean)? = null
     private val suppressedVolumeKeyCodes = mutableSetOf<Int>()
 
+    private fun releaseSuppressedVolumeKeys() {
+        if (suppressedVolumeKeyCodes.isEmpty()) return
+        val handler = volumeMouseHandler
+        val activeCodes = suppressedVolumeKeyCodes.toList()
+        suppressedVolumeKeyCodes.clear()
+        activeCodes.forEach { keyCode ->
+            handler?.invoke(keyCode, false)
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
@@ -124,14 +134,28 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun onPause() {
+        releaseSuppressedVolumeKeys()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) {
+            releaseSuppressedVolumeKeys()
+        }
+        super.onWindowFocusChanged(hasFocus)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(ObsidianBg.toArgb()),
             navigationBarStyle = SystemBarStyle.dark(ObsidianBg.toArgb())
         )
+        val initialWearSurface = intent?.getStringExtra("wear_surface")
         setContent {
             DockLinkApp(
+                initialWearSurface = initialWearSurface,
                 onSystemBarThemeChanged = { darkTheme, amoled ->
                     val barColor = when {
                         amoled -> Color.Black.toArgb()
@@ -168,8 +192,10 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 onVolumeMouseHandlerChanged = { handler ->
+                    if (handler == null) {
+                        releaseSuppressedVolumeKeys()
+                    }
                     volumeMouseHandler = handler
-                    if (handler == null) suppressedVolumeKeyCodes.clear()
                 }
             )
         }
@@ -182,6 +208,7 @@ private fun DockLinkApp(
     onKeepScreenOnChanged: (Boolean) -> Unit,
     onFullScreenLandscapeChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit,
     onVolumeMouseHandlerChanged: (((keyCode: Int, isDown: Boolean) -> Boolean)?) -> Unit,
+    initialWearSurface: String? = null,
     viewModel: DockViewModel = viewModel()
 ) {
     val navController = rememberNavController()
@@ -353,6 +380,8 @@ private fun DockLinkApp(
             onSetHidMouseButton = viewModel::setHidMouseButton,
             onHidMouseClick = viewModel::sendHidMouseClick,
             onHidConsumerKey = viewModel::sendHidConsumerKey,
+            onHidKeyTap = viewModel::sendHidKeyTap,
+            initialMouseSurface = initialWearSurface,
             onSelectLocalMode = viewModel::selectRemoteMode,
             onStartLocalStream = viewModel::startStreamSession,
             onStopLocalStream = viewModel::stopStreamSession,
