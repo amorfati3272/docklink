@@ -48,7 +48,7 @@ Localized `strings.xml` resources are included for:
 The workflow at `.github/workflows/android-build.yml` automatically:
 
 1. Runs unit tests (`:app:testDebugUnitTest`) on every push and pull request to `main` or `master`
-2. On **version tags** (e.g. `git tag v11.0 && git push origin v11.0`) or manual **Run workflow** dispatch, builds **two separate APKs** without modifying the repo's Play Store package ID:
+2. Only on **version tags** (e.g. `git tag v11.0 && git push origin v11.0`), builds **two separate APKs** without modifying the repo's Play Store package ID:
    - **`docklink-phone-*.apk`** — `com.dock.link` (Phone / Tablet / Android TV)
    - **`docklink-wear-*.apk`** — `com.dock.link.wear` (Standalone Wear OS build labeled `DockLink Wear`)
 3. Uploads both APKs as the **`docklink-apks`** artifact, and attaches both to a **GitHub Release** on `v*` tags
