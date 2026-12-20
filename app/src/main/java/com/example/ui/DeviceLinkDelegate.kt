@@ -60,6 +60,9 @@ class DeviceLinkDelegate(
     private var userManuallyDisconnected: Boolean = false
 
     @Volatile
+    private var userStoppedScan: Boolean = false
+
+    @Volatile
     private var isAutoConnecting: Boolean = false
 
     private val failedAutoConnectPeerIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -68,6 +71,7 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             transportRouter.state.collect { tState ->
                 if (!userManuallyDisconnected &&
+                    !userStoppedScan &&
                     !isAutoConnecting &&
                     !transportRouter.isAnyLinkConnected() &&
                     tState.status != TransportLinkStatus.CONNECTING &&
@@ -157,6 +161,7 @@ class DeviceLinkDelegate(
 
     fun selectTransport(type: LinkTransportType) {
         userManuallyDisconnected = false
+        userStoppedScan = false
         failedAutoConnectPeerIds.clear()
         transportRouter.selectTransport(type)
         scope.launch(Dispatchers.IO) {
@@ -167,6 +172,7 @@ class DeviceLinkDelegate(
 
     fun cycleTransport(): LinkTransportType {
         userManuallyDisconnected = false
+        userStoppedScan = false
         failedAutoConnectPeerIds.clear()
         val next = transportRouter.cycleTransport()
         scope.launch(Dispatchers.IO) {
@@ -185,7 +191,10 @@ class DeviceLinkDelegate(
     }
 
     fun setAutoConnectEnabled(enabled: Boolean) {
-        if (enabled) userManuallyDisconnected = false
+        if (enabled) {
+            userManuallyDisconnected = false
+            userStoppedScan = false
+        }
         scope.launch(Dispatchers.IO) {
             preferences.setAutoConnectLinkPeer(enabled)
         }
@@ -204,15 +213,23 @@ class DeviceLinkDelegate(
         extraTailscalePeers: List<Pair<String, String>> = emptyList(),
         allowAutoConnect: Boolean = true
     ) {
+        userStoppedScan = false
         if (allowAutoConnect) userManuallyDisconnected = false
         transportRouter.scanForPeers(savedDevices, extraTailscalePeers)
+    }
+
+    fun stopScan() {
+        userStoppedScan = true
+        transportRouter.stopDiscovery()
+        logEvent("LINK", "Stopped searching for Link devices")
+        showBanner("Stopped searching for devices")
     }
 
     fun triggerAutoConnectIfIdle(
         savedDevices: List<TargetDeviceEntity>,
         extraTailscalePeers: List<Pair<String, String>> = emptyList()
     ) {
-        if (userManuallyDisconnected || transportRouter.isAnyLinkConnected() || isAutoConnecting) return
+        if (userManuallyDisconnected || userStoppedScan || transportRouter.isAnyLinkConnected() || isAutoConnecting) return
         scope.launch(Dispatchers.IO) {
             val curSettings = preferences.settingsFlow.first()
             if (!curSettings.autoConnectLinkPeer) return@launch

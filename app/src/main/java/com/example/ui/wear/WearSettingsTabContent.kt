@@ -18,7 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Link
@@ -29,10 +32,14 @@ import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.ScreenLockPortrait
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,12 +59,17 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.hid.BluetoothHidState
+import com.example.core.link.DeviceLinkState
 import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.link.transports.LinkTransportType
+import com.example.core.link.transports.TransportLinkStatus
+import com.example.core.wear.WatchQuickShortcut
 import com.example.core.wear.WearHubClient
 import com.example.core.wear.WatchSyncPayload
 import com.example.data.AppThemeMode
@@ -90,6 +102,7 @@ fun LazyListScope.wearLinkSettingsItems(
     onToggleLinkHostServer: (Boolean) -> Unit,
     onSelectLinkTransport: (LinkTransportType) -> Unit,
     onScanLinkPeers: () -> Unit,
+    onStopScanLinkPeers: () -> Unit = {},
     onConnectLinkPeer: (DiscoveredLinkPeer) -> Unit,
     onDisconnectLinkPeer: () -> Unit
 ) {
@@ -201,29 +214,40 @@ fun LazyListScope.wearLinkSettingsItems(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
                     Surface(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onScanLinkPeers()
-                            onFeedback("Scanning peers…")
+                            if (isScanning) {
+                                onStopScanLinkPeers()
+                                onFeedback("Scan stopped")
+                            } else {
+                                onScanLinkPeers()
+                                onFeedback("Scanning peers…")
+                            }
                         },
                         shape = RoundedCornerShape(99.dp),
-                        color = Color(0xFF22242C),
-                        border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.6f)),
+                        color = if (isScanning) AlertCoral.copy(alpha = 0.22f) else Color(0xFF22242C),
+                        border = BorderStroke(1.dp, if (isScanning) AlertCoral else SignalCyan.copy(alpha = 0.6f)),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .testTag("wear_link_scan_peers_btn")
+                            .testTag(if (isScanning) "wear_link_stop_scan_peers_btn" else "wear_link_scan_peers_btn")
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 8.dp)
                         ) {
-                            Icon(Icons.Filled.Radar, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = if (isScanning) Icons.Filled.Stop else Icons.Filled.Radar,
+                                contentDescription = null,
+                                tint = if (isScanning) AlertCoral else SignalCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (transportState.isScanning) "Scanning" else "Scan",
+                                text = if (isScanning) "Stop" else "Scan",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
@@ -497,11 +521,18 @@ fun LazyListScope.wearSettingsWebItems(
 }
 
 /**
- * Adds Watch UI, Pointer, and App Settings inside the Wear OS Settings tab (`Settings` sub-tab).
+ * Adds Bluetooth HID setup, Watch Card tile customization, Pointer, and App Settings
+ * inside the Wear OS Settings tab (`Settings` sub-tab).
  */
 fun LazyListScope.wearSettingsAppItems(
     settings: DockSettings,
     isPreviewMode: Boolean,
+    hidState: BluetoothHidState = BluetoothHidState(),
+    isHidConnected: Boolean = false,
+    onEnableHid: () -> Unit = {},
+    onMakeDiscoverable: () -> Unit = {},
+    onConnectHidHost: (String) -> Unit = {},
+    onDisconnectHid: () -> Unit = {},
     airMouseSpeedLevel: Int,
     pinchClickEnabled: Boolean,
     haptics: HapticFeedback,
@@ -512,9 +543,235 @@ fun LazyListScope.wearSettingsAppItems(
     onSetAutoReconnectHid: (Boolean) -> Unit,
     onSetKeepScreenOn: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
+    clockText: String = "",
+    phoneBatteryPercent: Int? = null,
+    phoneIsCharging: Boolean = false,
+    isPhoneLinked: Boolean = false,
+    isStreaming: Boolean = false,
+    deviceLinkState: DeviceLinkState = DeviceLinkState(),
+    onRefreshPhoneStatus: () -> Unit = {},
+    onToggleQuickShortcut: (WatchQuickShortcut) -> Unit = {},
     onSetWatchQuickCardCount: (Int) -> Unit = {},
+    onSetWatchQuickShortcutSlot: (Int, WatchQuickShortcut) -> Unit = { _, _ -> },
+    onResetWatchQuickShortcuts: () -> Unit = {},
     onExitPreview: (() -> Unit)?
 ) {
+    item(key = "wear_settings_bt_hid_card") {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF17181C),
+            border = BorderStroke(
+                1.dp,
+                when {
+                    isHidConnected -> MeshEmerald.copy(alpha = 0.65f)
+                    hidState.isRegistered -> SignalCyan.copy(alpha = 0.45f)
+                    else -> Color(0xFF2D313B)
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("wear_settings_bt_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isHidConnected) Icons.Filled.BluetoothConnected else Icons.Filled.Bluetooth,
+                            contentDescription = null,
+                            tint = if (isHidConnected) MeshEmerald else SignalCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Bluetooth HID",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                    Text(
+                        text = when {
+                            isHidConnected -> "ON"
+                            hidState.isRegistered -> "READY"
+                            else -> "OFF"
+                        },
+                        style = MonoTextStyle,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            isHidConnected -> MeshEmerald
+                            hidState.isRegistered -> SignalCyan
+                            else -> Color(0xFF9AA0AA)
+                        }
+                    )
+                }
+
+                Text(
+                    text = hidState.statusDetail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("wear_bt_status_detail")
+                )
+
+                if (!hidState.isRegistered) {
+                    WearBtActionButton(
+                        label = "Enable BT",
+                        icon = Icons.Filled.Bluetooth,
+                        containerColor = MeshEmerald,
+                        contentColor = ObsidianBg,
+                        onClick = onEnableHid,
+                        testTag = "wear_enable_bt_hid_btn"
+                    )
+                } else if (isHidConnected) {
+                    WearBtActionButton(
+                        label = "Disconnect",
+                        icon = Icons.Filled.LinkOff,
+                        containerColor = AlertCoral,
+                        contentColor = Color.White,
+                        onClick = onDisconnectHid,
+                        testTag = "wear_disconnect_bt_hid_btn"
+                    )
+                }
+
+                WearBtActionButton(
+                    label = "Pair Host",
+                    icon = Icons.Filled.BluetoothConnected,
+                    containerColor = Color(0xFF252830),
+                    contentColor = SignalCyan,
+                    onClick = onMakeDiscoverable,
+                    testTag = "wear_discoverable_btn"
+                )
+
+                hidState.bondedHosts.take(4).forEach { host ->
+                    val connected = hidState.connectedHostAddress == host.address
+                    WearBtActionButton(
+                        label = host.name,
+                        icon = Icons.Filled.Bluetooth,
+                        containerColor = if (connected) MeshEmerald else Color(0xFF1C1E23),
+                        contentColor = if (connected) ObsidianBg else Color.White,
+                        onClick = {
+                            if (connected) onDisconnectHid() else onConnectHidHost(host.address)
+                        },
+                        testTag = "wear_bt_host_${host.address}"
+                    )
+                }
+
+                WearSettingToggleRow(
+                    icon = Icons.Filled.Bluetooth,
+                    title = "Auto-BT HID",
+                    checked = settings.autoReconnectHidOnResume,
+                    accent = MeshEmerald,
+                    onToggle = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSetAutoReconnectHid(!settings.autoReconnectHidOnResume)
+                    },
+                    testTag = "wear_setting_auto_bt"
+                )
+            }
+        }
+    }
+
+    item(key = "wear_settings_watch_card_tile_editor") {
+        var editorExpanded by remember { mutableStateOf(false) }
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF17181C),
+            border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("wear_settings_watch_tile_section")
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        editorExpanded = !editorExpanded
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF22242C),
+                    border = BorderStroke(1.dp, if (editorExpanded) SignalCyan else Color(0xFF363943)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("wear_setting_watch_card_editor_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Tune, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Watch Tile (${WatchQuickShortcut.sanitizeCount(settings.watchQuickCardCount)}x)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = if (editorExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (editorExpanded) "Collapse watch tile editor" else "Expand watch tile editor",
+                            tint = SignalCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Add DockLink Quick Card as a Wear OS Watch Tile. Edit slots below:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    color = Color(0xFF9AA0AA)
+                )
+
+                if (editorExpanded) {
+                    WearWatchFaceQuickCard(
+                        clockText = clockText,
+                        showClockInCard = !settings.wearShowClockHeader,
+                        phoneBatteryPercent = phoneBatteryPercent,
+                        phoneIsCharging = phoneIsCharging,
+                        isPhoneLinked = isPhoneLinked,
+                        isStreaming = isStreaming,
+                        deviceLinkState = deviceLinkState,
+                        cardCount = settings.watchQuickCardCount,
+                        configuredSlots = settings.watchQuickShortcuts,
+                        haptics = haptics,
+                        onRefreshPhoneStatus = onRefreshPhoneStatus,
+                        onToggleQuickShortcut = onToggleQuickShortcut,
+                        onSetCardCount = onSetWatchQuickCardCount,
+                        onSetSlotShortcut = onSetWatchQuickShortcutSlot,
+                        onResetShortcuts = onResetWatchQuickShortcuts
+                    )
+                }
+            }
+        }
+    }
+
     item(key = "wear_settings_preferences_card") {
         Surface(
             shape = RoundedCornerShape(18.dp),
@@ -545,7 +802,7 @@ fun LazyListScope.wearSettingsAppItems(
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         val nextCount = if (settings.watchQuickCardCount == 6) 9 else 6
                         onSetWatchQuickCardCount(nextCount)
-                        onFeedback("Watch card: $nextCount shortcuts")
+                        onFeedback("Watch tile: $nextCount shortcuts")
                     },
                     shape = RoundedCornerShape(14.dp),
                     color = Color(0xFF22242C),
@@ -564,7 +821,7 @@ fun LazyListScope.wearSettingsAppItems(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Filled.GridView, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(16.dp))
-                            Text("Watch Face Grid", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Watch Tile Grid", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
                         }
                         Text(
                             text = if (settings.watchQuickCardCount >= 9) "9 Cards" else "6 Cards",
@@ -575,18 +832,6 @@ fun LazyListScope.wearSettingsAppItems(
                         )
                     }
                 }
-
-                WearSettingToggleRow(
-                    icon = Icons.Filled.Bluetooth,
-                    title = "Auto-BT HID",
-                    checked = settings.autoReconnectHidOnResume,
-                    accent = MeshEmerald,
-                    onToggle = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSetAutoReconnectHid(!settings.autoReconnectHidOnResume)
-                    },
-                    testTag = "wear_setting_auto_bt"
-                )
 
                 WearSettingToggleRow(
                     icon = Icons.Filled.ScreenLockPortrait,
@@ -768,5 +1013,38 @@ private fun WearSettingToggleRow(
                 color = if (checked) accent else Color(0xFF9AA0AA)
             )
         }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun WearBtActionButton(
+    label: String,
+    icon: ImageVector,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(99.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = contentColor
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

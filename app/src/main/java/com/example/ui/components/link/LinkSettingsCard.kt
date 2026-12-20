@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -51,6 +52,7 @@ import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LINK_TCP_PORT
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.link.transports.LinkTransportType
+import com.example.core.link.transports.TransportLinkStatus
 import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.SavedDeviceProfile
 import com.example.ui.components.MachinedCard
@@ -66,6 +68,7 @@ fun LinkSettingsCard(
     onToggleHostServer: (Boolean) -> Unit,
     onSelectTransport: (LinkTransportType) -> Unit,
     onScanPeers: () -> Unit,
+    onStopScanPeers: () -> Unit = {},
     onRequestPermissions: () -> Unit,
     onConnectManualTailscale: (String, String) -> Unit,
     onConnectPeer: (DiscoveredLinkPeer) -> Unit,
@@ -76,6 +79,7 @@ fun LinkSettingsCard(
     var tailscaleHostDraft by rememberSaveable { mutableStateOf("") }
     val avail = transportState.availability
     val needsPermissions = !avail.nearbyPermissionsGranted || !avail.bluetoothPermissionsGranted
+    val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
 
     MachinedCard(modifier = modifier) {
         SectionHeader(
@@ -162,21 +166,28 @@ fun LinkSettingsCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedButton(
-                onClick = onScanPeers,
+                onClick = if (isScanning) onStopScanPeers else onScanPeers,
+                border = if (isScanning) BorderStroke(1.dp, MaterialTheme.colorScheme.error) else null,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
-                    .testTag("settings_link_scan_peers_btn")
+                    .testTag(if (isScanning) "settings_link_stop_scan_btn" else "settings_link_scan_peers_btn")
             ) {
-                Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(
+                    imageVector = if (isScanning) Icons.Filled.Stop else Icons.Filled.Radar,
+                    contentDescription = null,
+                    tint = if (isScanning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = if (transportState.isScanning) {
-                        stringResource(R.string.link_scanning_peers)
+                    text = if (isScanning) {
+                        stringResource(R.string.link_stop_scan)
                     } else {
                         stringResource(R.string.link_scan_peers)
                     },
+                    color = if (isScanning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis

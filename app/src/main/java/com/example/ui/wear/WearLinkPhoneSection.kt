@@ -72,6 +72,7 @@ import com.example.core.link.RingerMode
 import com.example.core.link.VolumeStreamType
 import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LinkTransportState
+import com.example.core.link.transports.TransportLinkStatus
 import com.example.core.model.AdbConnectionState
 import com.example.ui.theme.AlertCoral
 import com.example.ui.theme.MeshEmerald
@@ -101,6 +102,7 @@ fun LazyListScope.wearPhoneLinkItems(
     haptics: HapticFeedback,
     onFeedback: (String) -> Unit,
     onAutoConnectLink: () -> Unit,
+    onStopScanLinkPeers: () -> Unit = {},
     onConnectLinkPeer: (DiscoveredLinkPeer) -> Unit,
     onRefreshAllLink: () -> Unit,
     onSetLinkVolume: (VolumeStreamType, Int) -> Unit,
@@ -120,6 +122,7 @@ fun LazyListScope.wearPhoneLinkItems(
     onSetLinkBatterySaver: (Boolean) -> Unit
 ) {
     val isLinked = linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
+    val isScanning = linkTransportState.isScanning || linkTransportState.status == TransportLinkStatus.DISCOVERING
     val peer = linkTransportState.connectedPeer
     val sm = deviceLinkState.soundMedia
     val disp = deviceLinkState.display
@@ -170,6 +173,7 @@ fun LazyListScope.wearPhoneLinkItems(
                             text = when {
                                 peer != null -> "${peer.transport.badgeTag} • Connected"
                                 adbState == AdbConnectionState.CONNECTED -> "ADB • Connected"
+                                isScanning -> "Searching devices…"
                                 else -> "Turn bezel to scroll"
                             },
                             style = MonoTextStyle,
@@ -227,6 +231,44 @@ fun LazyListScope.wearPhoneLinkItems(
                                 color = if (isLinked) SignalCyan else ObsidianBg,
                                 maxLines = 1
                             )
+                        }
+                    }
+
+                    if (!isLinked && isScanning) {
+                        Surface(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onStopScanLinkPeers()
+                                onFeedback("Search stopped")
+                            },
+                            shape = RoundedCornerShape(99.dp),
+                            color = AlertCoral.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, AlertCoral),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("wear_link_stop_scan_btn")
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Stop,
+                                    contentDescription = null,
+                                    tint = AlertCoral,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Stop",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
 

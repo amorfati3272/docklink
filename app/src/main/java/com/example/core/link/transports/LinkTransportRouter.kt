@@ -11,11 +11,13 @@ import com.example.core.network.NetworkInspector
 import com.example.data.local.TargetDeviceEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -56,6 +58,8 @@ class LinkTransportRouter(
     @Volatile
     private var cachedExtraTailscalePeers: List<Pair<String, String>> = emptyList()
 
+    private var scanJob: Job? = null
+
     init {
         scope.launch {
             kotlinx.coroutines.flow.combine(
@@ -83,6 +87,12 @@ class LinkTransportRouter(
         }
         scope.launch {
             wearDataLayer.connectedNodeId.collect { recomputeState() }
+        }
+        scope.launch {
+            nearby.isDiscovering.collect { recomputeState() }
+        }
+        scope.launch {
+            wifiMdns.isScanning.collect { recomputeState() }
         }
 
         refreshAvailability()
@@ -164,38 +174,45 @@ class LinkTransportRouter(
         }
         val avail = refreshAvailability()
         val target = _state.value.selectedTransport
+        scanJob?.cancel()
         _state.update { it.copy(isScanning = true, lastError = null) }
+        recomputeState()
 
         if (_state.value.hostServerRunning) {
             setHostServerEnabled(true)
         }
 
-        scope.launch {
-            if (target == LinkTransportType.AUTO || target == LinkTransportType.NEARBY) {
-                if (avail.playServicesAvailable && avail.nearbyPermissionsGranted) {
-                    nearby.startDiscovery()
+        scanJob = scope.launch {
+            try {
+                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.NEARBY)) {
+                    if (avail.playServicesAvailable && avail.nearbyPermissionsGranted) {
+                        nearby.startDiscovery()
+                    }
                 }
-            }
-            if (target == LinkTransportType.AUTO || target == LinkTransportType.WIFI_MDNS) {
-                wifiMdns.startDiscovery()
-            }
-            if (target == LinkTransportType.AUTO || target == LinkTransportType.BT_RFCOMM) {
-                rfcomm.refreshPairedPeers()
-            }
-            if (target == LinkTransportType.AUTO || target == LinkTransportType.TAILSCALE) {
-                tailscale.refreshTailscalePeers(cachedSavedDevices, cachedExtraTailscalePeers)
-            }
-            if (target == LinkTransportType.AUTO || target == LinkTransportType.WEAR_DATA_LAYER) {
-                if (avail.playServicesAvailable) {
-                    wearDataLayer.refreshConnectedNodes()
+                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.WIFI_MDNS)) {
+                    wifiMdns.startDiscovery()
                 }
+                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.BT_RFCOMM)) {
+                    rfcomm.refreshPairedPeers()
+                }
+                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.TAILSCALE)) {
+                    tailscale.refreshTailscalePeers(cachedSavedDevices, cachedExtraTailscalePeers)
+                }
+                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.WEAR_DATA_LAYER)) {
+                    if (avail.playServicesAvailable) {
+                        wearDataLayer.refreshConnectedNodes()
+                    }
+                }
+            } finally {
+                scanJob = null
+                recomputeState()
             }
-            _state.update { it.copy(isScanning = false) }
-            recomputeState()
         }
     }
 
     fun stopDiscovery() {
+        scanJob?.cancel()
+        scanJob = null
         nearby.stopDiscovery()
         wifiMdns.stopDiscovery()
         _state.update { it.copy(isScanning = false) }
@@ -358,10 +375,12 @@ class LinkTransportRouter(
             else -> null
         }
 
+        val activelyScanning = (scanJob?.isActive == true) || nearby.isDiscovering.value || wifiMdns.isScanning.value
+
         val status = when {
             liveDirect != null || adbConnected -> TransportLinkStatus.CONNECTED
             adbConnecting -> TransportLinkStatus.CONNECTING
-            _state.value.isScanning || nearby.isDiscovering.value || wifiMdns.isScanning.value -> TransportLinkStatus.DISCOVERING
+            activelyScanning -> TransportLinkStatus.DISCOVERING
             (selected == LinkTransportType.NEARBY || selected == LinkTransportType.WEAR_DATA_LAYER) && !avail.playServicesAvailable ->
                 TransportLinkStatus.UNAVAILABLE
             selected == LinkTransportType.NEARBY && !avail.nearbyPermissionsGranted ->
@@ -376,6 +395,7 @@ class LinkTransportRouter(
         val detail = when {
             liveDirect != null && peer != null -> "${peer.transport.title} • ${peer.name}"
             adbConnected -> "Wireless ADB • ${adbClient.connectedEndpoint.value ?: "Connected"}"
+            status == TransportLinkStatus.DISCOVERING -> "Searching for Link devices…"
             status == TransportLinkStatus.PERMISSION_REQUIRED -> "Tap Scan to grant required Nearby/Bluetooth permission"
             status == TransportLinkStatus.UNAVAILABLE && selected == LinkTransportType.NEARBY ->
                 "Google Play Services missing — use Wi-Fi mDNS or RFCOMM"
@@ -392,6 +412,7 @@ class LinkTransportRouter(
             it.copy(
                 activeTransport = active,
                 connectedPeer = peer,
+                isScanning = activelyScanning,
                 status = status,
                 statusDetail = detail
             )

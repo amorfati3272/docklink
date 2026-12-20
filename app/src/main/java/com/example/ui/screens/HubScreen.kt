@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -125,6 +126,7 @@ fun HubScreen(
     onToggleHomePerfPause: () -> Unit,
     onPingHomePeer: (HomeServerClient.PeerStatus) -> Unit,
     onRefreshHomeNetwork: () -> Unit,
+    onOpenWearPreview: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -231,6 +233,16 @@ fun HubScreen(
                             label = if (isRunning) "HUB :$activePort" else "HUB OFF",
                             dotColor = if (isRunning) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
                         )
+                        IconButton(
+                            onClick = onOpenWearPreview,
+                            modifier = Modifier.testTag("hub_header_wear_preview_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Watch,
+                                contentDescription = "Preview Watch UI",
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 onRefreshEnvironment()
@@ -587,9 +599,56 @@ fun HubScreen(
             item(key = "hub_local_web_and_watch") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(
-                        title = "Local Web Hub",
+                        title = "Watch & Local Web Hub",
                         icon = Icons.Filled.Hub
                     )
+
+                    // Wear OS Watch Preview Card (for phone / web emulation testing)
+                    MachinedCard(
+                        borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Watch,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Wear OS Watch Preview",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = "Test watch quick toggles, Air Mouse, and Link controls directly on screen.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        FilledTonalButton(
+                            onClick = onOpenWearPreview,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("hub_open_wear_preview_button")
+                        ) {
+                            Icon(Icons.Filled.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Preview Watch UI", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
 
                     // Local Web Hub Card
                     MachinedCard(

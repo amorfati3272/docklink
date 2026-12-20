@@ -524,6 +524,7 @@ private fun DockLinkApp(
                 val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
                 viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
             },
+            onStopScanLinkPeers = viewModel.deviceLink::stopScan,
             onDisconnectLinkPeer = viewModel.deviceLink::disconnectDirectPeer,
             onSetWearShowClockHeader = viewModel::setWearShowClockHeader,
             onSetAutoReconnectHid = viewModel::setAutoReconnectHidOnResume,
@@ -706,6 +707,8 @@ private fun DockLinkApp(
                                     viewModel.deviceLink.selectTransport(mode)
                                     viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
                                 },
+                                onScanPeers = { viewModel.deviceLink.scanPeers(savedDevices, tsPeers) },
+                                onStopScan = viewModel.deviceLink::stopScan,
                                 onConnectPeer = viewModel.deviceLink::connectPeer,
                                 onConnectDevice = viewModel::connectAdb,
                                 onDisconnectLink = {
@@ -813,6 +816,7 @@ private fun DockLinkApp(
                                     viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
                                 },
                                 onScanLinkPeers = { viewModel.deviceLink.scanPeers(savedDevices, tsPeers) },
+                                onStopScanLinkPeers = viewModel.deviceLink::stopScan,
                                 onRequestLinkPermissions = {
                                     val perms = (viewModel.deviceLink.transportRouter.requiredNearbyPermissions() +
                                         viewModel.deviceLink.transportRouter.requiredBluetoothPermissions()).distinct()
@@ -1052,7 +1056,8 @@ private fun DockLinkApp(
                                 onSetHomePerfExpanded = viewModel::setHomeServerPerformanceExpanded,
                                 onToggleHomePerfPause = viewModel::toggleHomeServerPerformancePause,
                                 onPingHomePeer = viewModel::pingHomeServerPeer,
-                                onRefreshHomeNetwork = viewModel::refreshHomeServerNetwork
+                                onRefreshHomeNetwork = viewModel::refreshHomeServerNetwork,
+                                onOpenWearPreview = { showWearPreview = true }
                             )
                         }
                     }
@@ -1122,6 +1127,7 @@ private fun DockLinkApp(
                     val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
                     viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
                 },
+                onStopScanLinkPeers = viewModel.deviceLink::stopScan,
                 onDisconnectLinkPeer = viewModel.deviceLink::disconnectDirectPeer,
                 onSetWearShowClockHeader = viewModel::setWearShowClockHeader,
                 onSetAutoReconnectHid = viewModel::setAutoReconnectHidOnResume,

@@ -26,9 +26,11 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.Wifi
@@ -88,6 +90,8 @@ fun LinkTransportHeaderCard(
     savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
     onCycleTransport: () -> Unit = {},
     onSelectTransport: (LinkTransportType) -> Unit = {},
+    onScanPeers: () -> Unit = {},
+    onStopScan: () -> Unit = {},
     onConnectPeer: (DiscoveredLinkPeer) -> Unit,
     onConnectAdbDevice: (TargetDeviceEntity) -> Unit,
     onDisconnectLink: () -> Unit,
@@ -97,6 +101,7 @@ fun LinkTransportHeaderCard(
     var drawerExpanded by rememberSaveable { mutableStateOf(false) }
 
     val isConnected = transportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
+    val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
     val activePeerProfile = remember(
         transportState.connectedPeer,
         connectedEndpoint,
@@ -148,7 +153,8 @@ fun LinkTransportHeaderCard(
             val roleTag = activePeerProfile?.role?.shortBadge?.let { "$it • " } ?: ""
             "${roleTag}ADB"
         }
-        else -> stringResource(R.string.link_auto_connecting)
+        isScanning -> stringResource(R.string.link_auto_connecting)
+        else -> stringResource(R.string.link_scan_stopped)
     }
 
     val hasAnySwitchTargets = transportState.discoveredPeers.isNotEmpty() || savedDevices.isNotEmpty()
@@ -272,6 +278,28 @@ fun LinkTransportHeaderCard(
                         Icons.Filled.LinkOff,
                         contentDescription = stringResource(R.string.action_disconnect),
                         tint = MaterialTheme.colorScheme.error
+                    )
+                }
+            } else if (isScanning) {
+                IconButton(
+                    onClick = onStopScan,
+                    modifier = Modifier.testTag("link_header_stop_scan_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Stop,
+                        contentDescription = stringResource(R.string.cd_link_stop_scan),
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = onScanPeers,
+                    modifier = Modifier.testTag("link_header_scan_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Radar,
+                        contentDescription = stringResource(R.string.cd_link_start_scan),
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
             }

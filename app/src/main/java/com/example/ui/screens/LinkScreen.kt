@@ -22,6 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,6 +57,7 @@ import com.example.core.link.VolumeStreamType
 import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.link.transports.LinkTransportType
+import com.example.core.link.transports.TransportLinkStatus
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.SavedDeviceProfile
@@ -76,6 +81,8 @@ fun LinkScreen(
     onAutoConnect: () -> Unit = {},
     onCycleTransport: () -> Unit = {},
     onSelectTransport: (LinkTransportType) -> Unit = {},
+    onScanPeers: () -> Unit = {},
+    onStopScan: () -> Unit = {},
     onConnectPeer: (DiscoveredLinkPeer) -> Unit,
     onConnectDevice: (TargetDeviceEntity) -> Unit,
     onDisconnectLink: () -> Unit,
@@ -165,6 +172,8 @@ fun LinkScreen(
                     savedDeviceProfiles = savedDeviceProfiles,
                     onCycleTransport = onCycleTransport,
                     onSelectTransport = onSelectTransport,
+                    onScanPeers = onScanPeers,
+                    onStopScan = onStopScan,
                     onConnectPeer = onConnectPeer,
                     onConnectAdbDevice = onConnectDevice,
                     onDisconnectLink = onDisconnectLink,
@@ -174,11 +183,15 @@ fun LinkScreen(
             }
 
             if (!isConnected) {
+                val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
                 item {
                     AutoConnectingLinkCard(
+                        isScanning = isScanning,
                         peers = transportState.discoveredPeers,
                         savedDevices = savedDevices,
                         savedDeviceProfiles = savedDeviceProfiles,
+                        onScanPeers = onScanPeers,
+                        onStopScan = onStopScan,
                         onConnectPeer = onConnectPeer,
                         onConnectDevice = onConnectDevice,
                         onOpenSettings = onOpenSettings
@@ -333,9 +346,12 @@ private fun LinkCategorySelector(
 
 @Composable
 private fun AutoConnectingLinkCard(
+    isScanning: Boolean,
     peers: List<DiscoveredLinkPeer>,
     savedDevices: List<TargetDeviceEntity>,
     savedDeviceProfiles: List<SavedDeviceProfile>,
+    onScanPeers: () -> Unit,
+    onStopScan: () -> Unit,
     onConnectPeer: (DiscoveredLinkPeer) -> Unit,
     onConnectDevice: (TargetDeviceEntity) -> Unit,
     onOpenSettings: () -> Unit
@@ -348,15 +364,29 @@ private fun AutoConnectingLinkCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(32.dp),
-                strokeWidth = 2.5.dp
-            )
-            Text(
-                text = stringResource(R.string.link_auto_connecting),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
+            if (isScanning) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(32.dp),
+                    strokeWidth = 2.5.dp
+                )
+                Text(
+                    text = stringResource(R.string.link_auto_connecting),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.Radar,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(32.dp)
+                )
+                Text(
+                    text = stringResource(R.string.link_scan_stopped),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
 
             if (peers.isNotEmpty() || savedDevices.isNotEmpty()) {
                 Text(
@@ -452,13 +482,50 @@ private fun AutoConnectingLinkCard(
                 }
             }
 
-            OutlinedButton(
-                onClick = onOpenSettings,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("link_open_settings_card_btn")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(stringResource(R.string.link_open_settings))
+                if (isScanning) {
+                    Button(
+                        onClick = onStopScan,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("link_stop_scan_btn")
+                    ) {
+                        Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.link_stop_scan), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    Button(
+                        onClick = onScanPeers,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("link_start_scan_btn")
+                    ) {
+                        Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.link_start_scan), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("link_open_settings_card_btn")
+                ) {
+                    Text(stringResource(R.string.link_open_settings), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

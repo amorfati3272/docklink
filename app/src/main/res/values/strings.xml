@@ -99,6 +99,8 @@
     <string name="shortcut_mirror_long">Open Mirror Mode</string>
     <string name="tile_touchpad_label">Touchpad</string>
     <string name="tile_webhub_label">Web Hub</string>
+    <string name="watch_tile_label">DockLink Quick Card</string>
+    <string name="watch_tile_desc">Phone battery &amp; 6 or 9 customizable toggles</string>
     <string name="widget_docklink_label">DockLink Controls</string>
     <string name="widget_docklink_desc">Quick launch for Touchpad, Air Mouse, Dock, Mirror, and Wake PC</string>
     <string name="gamepad_customize_title">Customize Controller &amp; Macros</string>
@@ -358,6 +360,11 @@
     <string name="cd_link_cycle_transport">Cycle Link transport mode</string>
     <string name="link_scan_peers">Scan Peers</string>
     <string name="link_scanning_peers">Scanning…</string>
+    <string name="link_stop_scan">Stop Search</string>
+    <string name="link_start_scan">Search Devices</string>
+    <string name="link_scan_stopped">Device search stopped</string>
+    <string name="cd_link_stop_scan">Stop searching for devices</string>
+    <string name="cd_link_start_scan">Search for Link devices</string>
     <string name="link_grant_nearby_perms">Grant Nearby / BT Permission</string>
     <string name="link_auto_connect_title">Auto-Connect Link Devices</string>
     <string name="link_auto_connect_desc">Automatically scan and connect to the best nearby, LAN, Tailscale, Wear, or Bluetooth Link peer</string>

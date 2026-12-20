@@ -1531,15 +1531,24 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setWatchQuickCardCount(count: Int) {
-        viewModelScope.launch(Dispatchers.IO) { preferences.setWatchQuickCardCount(count) }
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setWatchQuickCardCount(count)
+            com.example.core.wear.DockLinkWatchTileService.requestTileUpdate(getApplication())
+        }
     }
 
     fun setWatchQuickShortcutSlot(slotIndex: Int, shortcut: com.example.core.wear.WatchQuickShortcut) {
-        viewModelScope.launch(Dispatchers.IO) { preferences.setWatchQuickShortcutSlot(slotIndex, shortcut) }
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setWatchQuickShortcutSlot(slotIndex, shortcut)
+            com.example.core.wear.DockLinkWatchTileService.requestTileUpdate(getApplication())
+        }
     }
 
     fun resetWatchQuickShortcuts() {
-        viewModelScope.launch(Dispatchers.IO) { preferences.resetWatchQuickShortcuts() }
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.resetWatchQuickShortcuts()
+            com.example.core.wear.DockLinkWatchTileService.requestTileUpdate(getApplication())
+        }
     }
 
     fun saveWatchHubEndpoint(host: String, port: Int, pin: String) {
