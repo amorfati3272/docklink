@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,15 +18,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
-import java.io.BufferedReader
+import java.io.BufferedInputStream
 import java.io.BufferedWriter
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.URLDecoder
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -74,13 +80,20 @@ class WebHubServer(
         fun onPingDevice() {}
     }
 
+    private class HttpRequestException(
+        val status: String,
+        override val message: String,
+        val extraHeaders: Map<String, String> = emptyMap()
+    ) : Exception(message)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
+    private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
 
     @Volatile private var accessToken: String = ""
     @Volatile private var boundPort: Int = 8765
-    private val clientCounter = AtomicInteger(0)
+    private val sseClientCounter = AtomicInteger(0)
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -133,7 +146,24 @@ class WebHubServer(
                 while (isActive && !srv.isClosed) {
                     try {
                         val client = srv.accept()
-                        launch { handleClient(client) }
+                        if (activeSockets.size >= MAX_CONCURRENT_CLIENTS) {
+                            launch {
+                                try {
+                                    client.soTimeout = 2_000
+                                    writeJson(
+                                        client,
+                                        "503 Service Unavailable",
+                                        JSONObject().put("error", "Too many concurrent Web Hub connections")
+                                    )
+                                } catch (_: Exception) {
+                                } finally {
+                                    runCatching { client.close() }
+                                }
+                            }
+                        } else {
+                            activeSockets.add(client)
+                            launch { handleClient(client) }
+                        }
                     } catch (_: Exception) {
                         if (srv.isClosed) break
                     }
@@ -152,47 +182,115 @@ class WebHubServer(
         runCatching { serverSocket?.close() }
         serverSocket = null
         _isRunning.value = false
+        val snapshot = activeSockets.toList()
+        activeSockets.clear()
+        snapshot.forEach { socket -> runCatching { socket.close() } }
+        sseClientCounter.set(0)
         _activeClientCount.value = 0
+    }
+
+    fun shutdown() {
+        stop()
+        scope.cancel()
     }
 
     private suspend fun handleClient(socket: Socket) {
         try {
             socket.soTimeout = 12_000
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
-            val requestLine = reader.readLine() ?: return
+            val input = BufferedInputStream(socket.getInputStream(), 8192)
+            val requestLine = readAsciiLine(input, MAX_HEADER_LINE_BYTES) ?: return
+            if (requestLine.isEmpty()) return
+
             val parts = requestLine.split(" ")
-            if (parts.size < 2) return
+            if (parts.size < 2) {
+                throw HttpRequestException("400 Bad Request", "Invalid HTTP request line")
+            }
             val method = parts[0].uppercase()
             val rawPath = parts[1]
             val path = rawPath.substringBefore("?")
             val queryString = rawPath.substringAfter("?", "")
 
             val headers = mutableMapOf<String, String>()
-            var headerLine = reader.readLine()
             var headerCount = 0
-            while (!headerLine.isNullOrEmpty() && headerCount < 40) {
+            var totalHeaderBytes = requestLine.length + 2
+            while (true) {
+                val headerLine = readAsciiLine(input, MAX_HEADER_LINE_BYTES) ?: break
+                if (headerLine.isEmpty()) break
+                headerCount++
+                totalHeaderBytes += headerLine.length + 2
+                if (headerCount > MAX_HEADER_COUNT || totalHeaderBytes > MAX_TOTAL_HEADER_BYTES) {
+                    throw HttpRequestException("431 Request Header Fields Too Large", "Too many or oversized headers")
+                }
                 val idx = headerLine.indexOf(':')
                 if (idx > 0) {
                     val key = headerLine.substring(0, idx).trim().lowercase()
                     val value = headerLine.substring(idx + 1).trim()
                     headers[key] = value
                 }
-                headerCount++
-                headerLine = reader.readLine()
             }
 
-            val contentLength = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, MAX_BODY_BYTES)
-            val bodyChars = CharArray(contentLength)
-            var totalRead = 0
-            while (totalRead < contentLength) {
-                val r = reader.read(bodyChars, totalRead, contentLength - totalRead)
-                if (r < 0) break
-                totalRead += r
+            // Reject unsupported Transfer-Encoding (e.g. chunked)
+            val transferEncoding = headers["transfer-encoding"]?.lowercase().orEmpty()
+            if (transferEncoding.isNotBlank() && transferEncoding != "identity") {
+                throw HttpRequestException("501 Not Implemented", "Transfer-Encoding '$transferEncoding' is not supported")
             }
-            val body = String(bodyChars, 0, totalRead)
+
+            // Handle CORS / method discovery preflight before reading body or auth
+            if (method == "OPTIONS") {
+                val allowHeader = ROUTE_METHODS[path]?.joinToString(", ") ?: "GET, POST, OPTIONS"
+                writeResponse(
+                    socket = socket,
+                    status = "204 No Content",
+                    contentType = "text/plain; charset=utf-8",
+                    body = "",
+                    extraHeaders = mapOf("Allow" to "$allowHeader, OPTIONS")
+                )
+                return
+            }
+
+            // Parse byte-accurate Content-Length
+            val rawLengthHeader = headers["content-length"]
+            val contentLength = when {
+                rawLengthHeader == null -> 0
+                else -> {
+                    val parsed = rawLengthHeader.toIntOrNull()
+                        ?: throw HttpRequestException("400 Bad Request", "Invalid Content-Length header")
+                    if (parsed < 0) {
+                        throw HttpRequestException("400 Bad Request", "Negative Content-Length header")
+                    }
+                    if (parsed > MAX_BODY_BYTES) {
+                        throw HttpRequestException("413 Payload Too Large", "Request body exceeds $MAX_BODY_BYTES byte limit")
+                    }
+                    parsed
+                }
+            }
+
+            val body = if (contentLength > 0) {
+                val bodyBytes = ByteArray(contentLength)
+                var totalRead = 0
+                while (totalRead < contentLength) {
+                    val r = input.read(bodyBytes, totalRead, contentLength - totalRead)
+                    if (r < 0) {
+                        throw HttpRequestException("400 Bad Request", "Incomplete request body")
+                    }
+                    totalRead += r
+                }
+                String(bodyBytes, Charsets.UTF_8)
+            } else {
+                ""
+            }
 
             // Serve static Web Hub UI at root and ultra-compact Wear OS browser UI at /watch
-            if (method == "GET" && (path == "/" || path == "/index.html" || path == "/watch")) {
+            if (path == "/" || path == "/index.html" || path == "/watch") {
+                if (method != "GET") {
+                    writeJson(
+                        socket,
+                        "405 Method Not Allowed",
+                        JSONObject().put("error", "Method $method not allowed for $path"),
+                        extraHeaders = mapOf("Allow" to "GET, OPTIONS")
+                    )
+                    return
+                }
                 writeResponse(
                     socket = socket,
                     status = "200 OK",
@@ -205,14 +303,28 @@ class WebHubServer(
                 return
             }
 
-            // All API routes require matching PIN token via Authorization: Bearer <PIN>
-            // (SSE EventSource uses header or ?token= because native EventSource does not support custom headers)
-            val bearer = headers["authorization"]?.removePrefix("Bearer ")?.trim()
+            // Validate route & method existence before auth only for unknown methods on known routes?
+            // Keep auth before route execution for all /api/* routes so unauthenticated callers cannot probe API state.
+            val bearer = headers["authorization"]?.let { auth ->
+                if (auth.startsWith("Bearer ", ignoreCase = true)) auth.substring(7).trim() else null
+            }
             val queryToken = parseQueryParam(queryString, "token")
             val providedToken = bearer ?: if (path == "/api/events") queryToken else null
 
             if (!isTokenValid(providedToken)) {
                 writeJson(socket, "401 Unauthorized", JSONObject().put("error", "Invalid or missing Access PIN"))
+                return
+            }
+
+            // Return 405 Method Not Allowed if the route exists but the HTTP verb is wrong
+            val allowedMethods = ROUTE_METHODS[path]
+            if (allowedMethods != null && method !in allowedMethods) {
+                writeJson(
+                    socket,
+                    "405 Method Not Allowed",
+                    JSONObject().put("error", "Method $method not allowed for $path"),
+                    extraHeaders = mapOf("Allow" to (allowedMethods + "OPTIONS").joinToString(", "))
+                )
                 return
             }
 
@@ -226,7 +338,7 @@ class WebHubServer(
                 }
 
                 method == "POST" && path == "/api/input/tap" -> {
-                    val json = JSONObject(body)
+                    val json = parseJsonBody(body)
                     val x = json.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f)
                     val y = json.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)
                     actionHandler.onRemoteTap(x, y)
@@ -234,7 +346,7 @@ class WebHubServer(
                 }
 
                 method == "POST" && path == "/api/input/swipe" -> {
-                    val json = JSONObject(body)
+                    val json = parseJsonBody(body)
                     val x1 = json.optDouble("x1", 0.5).toFloat().coerceIn(0f, 1f)
                     val y1 = json.optDouble("y1", 0.7).toFloat().coerceIn(0f, 1f)
                     val x2 = json.optDouble("x2", 0.5).toFloat().coerceIn(0f, 1f)
@@ -244,7 +356,7 @@ class WebHubServer(
                 }
 
                 method == "POST" && path == "/api/input/mouse" -> {
-                    val json = JSONObject(body)
+                    val json = parseJsonBody(body)
                     val dx = json.optInt("dx", 0).coerceIn(-127, 127)
                     val dy = json.optInt("dy", 0).coerceIn(-127, 127)
                     val wheel = json.optInt("wheel", 0).coerceIn(-127, 127)
@@ -254,7 +366,7 @@ class WebHubServer(
                 }
 
                 method == "POST" && path == "/api/input/key" -> {
-                    val json = JSONObject(body)
+                    val json = parseJsonBody(body)
                     val keyCode = json.optInt("keyCode", -1)
                     if (keyCode !in ALLOWED_KEYCODES) {
                         writeJson(socket, "400 Bad Request", JSONObject().put("error", "Unsupported keyCode"))
@@ -265,7 +377,7 @@ class WebHubServer(
                 }
 
                 method == "POST" && path == "/api/input/media" -> {
-                    val json = JSONObject(body)
+                    val json = parseJsonBody(body)
                     val consumer = json.optInt("consumer", 0)
                     val adbKey = json.optInt("adbKey", -1)
                     if (adbKey !in ALLOWED_KEYCODES) {
@@ -277,14 +389,14 @@ class WebHubServer(
                 }
 
                 method == "POST" && path == "/api/input/text" -> {
-                    val json = JSONObject(body)
+                    val json = parseJsonBody(body)
                     val text = json.optString("text", "").take(240)
                     actionHandler.onRemoteText(text)
                     writeJson(socket, "200 OK", JSONObject().put("ok", true))
                 }
 
                 method == "POST" && path == "/api/mode" -> {
-                    val json = JSONObject(body)
+                    val json = parseJsonBody(body)
                     val mode = RemoteMode.fromId(json.optString("mode", ""))
                     actionHandler.onSelectMode(mode)
                     writeJson(socket, "200 OK", JSONObject().put("ok", true).put("mode", mode.id))
@@ -301,7 +413,7 @@ class WebHubServer(
                 }
 
                 method == "POST" && path == "/api/adb/shell" -> {
-                    val json = JSONObject(body)
+                    val json = parseJsonBody(body)
                     val cmd = json.optString("command", "").trim().take(200)
                     if (cmd.isBlank()) {
                         writeJson(socket, "400 Bad Request", JSONObject().put("error", "Empty command"))
@@ -317,7 +429,7 @@ class WebHubServer(
                 }
 
                 method == "POST" && path == "/api/clipboard" -> {
-                    val json = JSONObject(body)
+                    val json = parseJsonBody(body)
                     val text = json.optString("text", "").take(4000)
                     actionHandler.onSetClipboardText(text)
                     writeJson(socket, "200 OK", JSONObject().put("ok", true))
@@ -351,7 +463,7 @@ class WebHubServer(
                 }
 
                 method == "POST" && path == "/api/shortcut/launch" -> {
-                    val json = JSONObject(body)
+                    val json = parseJsonBody(body)
                     val shortcutId = json.optString("id", "").take(32)
                     if (shortcutId !in ALLOWED_SHORTCUTS) {
                         val isCustom = statusProvider().customShortcuts.any { it.slug == shortcutId }
@@ -371,18 +483,70 @@ class WebHubServer(
                     writeJson(socket, "404 Not Found", JSONObject().put("error", "Route not found"))
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: HttpRequestException) {
             runCatching {
-                writeJson(socket, "400 Bad Request", JSONObject().put("error", "Malformed request"))
+                writeJson(socket, e.status, JSONObject().put("error", e.message), e.extraHeaders)
+            }
+        } catch (e: JSONException) {
+            runCatching {
+                writeJson(socket, "400 Bad Request", JSONObject().put("error", "Malformed JSON payload"))
+            }
+        } catch (_: SocketTimeoutException) {
+            runCatching {
+                writeJson(socket, "408 Request Timeout", JSONObject().put("error", "Request timed out"))
+            }
+        } catch (e: Exception) {
+            if (!socket.isClosed) {
+                runCatching {
+                    writeJson(
+                        socket,
+                        "500 Internal Server Error",
+                        JSONObject().put("error", e.message ?: "Internal server error")
+                    )
+                }
             }
         } finally {
+            activeSockets.remove(socket)
             runCatching { socket.close() }
         }
     }
 
+    /**
+     * Reads a single CRLF/LF-terminated ASCII header line directly from the byte stream so that
+     * subsequent body reads are 100% byte-aligned (fixing multi-byte UTF-8 Content-Length hangs).
+     */
+    private fun readAsciiLine(input: BufferedInputStream, maxBytes: Int): String? {
+        val baos = ByteArrayOutputStream(128)
+        var readAny = false
+        while (true) {
+            val b = input.read()
+            if (b < 0) {
+                return if (readAny) baos.toString(Charsets.ISO_8859_1.name()) else null
+            }
+            readAny = true
+            if (b == '\n'.code) {
+                val bytes = baos.toByteArray()
+                val end = if (bytes.isNotEmpty() && bytes.last() == '\r'.code.toByte()) bytes.size - 1 else bytes.size
+                return String(bytes, 0, end, Charsets.ISO_8859_1)
+            }
+            if (baos.size() >= maxBytes) {
+                throw HttpRequestException("431 Request Header Fields Too Large", "Header line exceeded $maxBytes bytes")
+            }
+            baos.write(b)
+        }
+    }
+
+    private fun parseJsonBody(body: String): JSONObject {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) {
+            throw JSONException("Empty JSON body")
+        }
+        return JSONObject(trimmed)
+    }
+
     private suspend fun handleSseStream(socket: Socket) {
         socket.soTimeout = 0
-        val count = clientCounter.incrementAndGet()
+        val count = sseClientCounter.incrementAndGet()
         _activeClientCount.value = count
         actionHandler.onWebClientEvent("Web Hub monitor connected (${socket.inetAddress.hostAddress})")
         try {
@@ -396,16 +560,16 @@ class WebHubServer(
             )
             writer.flush()
 
-            while (!socket.isClosed && _isRunning.value) {
+            while (currentCoroutineContext().isActive && !socket.isClosed && _isRunning.value) {
                 val payload = buildStatusJson().toString()
                 writer.write("data: $payload\n\n")
                 writer.flush()
                 delay(1_000L)
             }
         } catch (_: Exception) {
-            // Client closed stream
+            // Client closed stream or server stopped
         } finally {
-            val remaining = (clientCounter.decrementAndGet()).coerceAtLeast(0)
+            val remaining = sseClientCounter.decrementAndGet().coerceAtLeast(0)
             _activeClientCount.value = remaining
         }
     }
@@ -460,14 +624,27 @@ class WebHubServer(
         return query.split("&")
             .mapNotNull { pair ->
                 val idx = pair.indexOf('=')
-                if (idx > 0) pair.substring(0, idx) to pair.substring(idx + 1) else null
+                if (idx > 0) {
+                    val rawKey = pair.substring(0, idx)
+                    val rawVal = pair.substring(idx + 1)
+                    val decodedKey = runCatching { URLDecoder.decode(rawKey, Charsets.UTF_8.name()) }.getOrDefault(rawKey)
+                    val decodedVal = runCatching { URLDecoder.decode(rawVal, Charsets.UTF_8.name()) }.getOrDefault(rawVal)
+                    decodedKey to decodedVal
+                } else {
+                    null
+                }
             }
             .firstOrNull { it.first == key }
             ?.second
     }
 
-    private fun writeJson(socket: Socket, status: String, json: JSONObject) {
-        writeResponse(socket, status, "application/json; charset=utf-8", json.toString())
+    private fun writeJson(
+        socket: Socket,
+        status: String,
+        json: JSONObject,
+        extraHeaders: Map<String, String> = emptyMap()
+    ) {
+        writeResponse(socket, status, "application/json; charset=utf-8", json.toString(), extraHeaders)
     }
 
     private fun writeResponse(
@@ -489,14 +666,42 @@ class WebHubServer(
         extraHeaders.forEach { (k, v) -> sb.append(k).append(": ").append(v).append("\r\n") }
         sb.append("\r\n")
         out.write(sb.toString().toByteArray(Charsets.UTF_8))
-        out.write(bytes)
+        if (bytes.isNotEmpty()) {
+            out.write(bytes)
+        }
         out.flush()
     }
 
     companion object {
-        private const val MAX_BODY_BYTES = 8192
+        private const val MAX_BODY_BYTES = 16_384
+        private const val MAX_HEADER_COUNT = 40
+        private const val MAX_HEADER_LINE_BYTES = 4_096
+        private const val MAX_TOTAL_HEADER_BYTES = 16_384
+        private const val MAX_CONCURRENT_CLIENTS = 24
         private val ALLOWED_KEYCODES = setOf(3, 4, 24, 25, 26, 66, 67, 85, 87, 88, 164, 187)
         private val ALLOWED_SHORTCUTS = setOf("moonlight", "sunshine", "tailscale", "web_hub", "wake_pc")
+
+        private val ROUTE_METHODS: Map<String, Set<String>> = mapOf(
+            "/" to setOf("GET"),
+            "/index.html" to setOf("GET"),
+            "/watch" to setOf("GET"),
+            "/api/status" to setOf("GET"),
+            "/api/events" to setOf("GET"),
+            "/api/clipboard" to setOf("GET", "POST"),
+            "/api/watch/sync" to setOf("GET"),
+            "/api/watch/ping" to setOf("POST"),
+            "/api/input/tap" to setOf("POST"),
+            "/api/input/swipe" to setOf("POST"),
+            "/api/input/mouse" to setOf("POST"),
+            "/api/input/key" to setOf("POST"),
+            "/api/input/media" to setOf("POST"),
+            "/api/input/text" to setOf("POST"),
+            "/api/mode" to setOf("POST"),
+            "/api/stream/toggle" to setOf("POST"),
+            "/api/display/reset" to setOf("POST"),
+            "/api/adb/shell" to setOf("POST"),
+            "/api/shortcut/launch" to setOf("POST")
+        )
 
         // Self-contained responsive dark Web Hub UI using strictly textContent (zero innerHTML) and in-memory token auth
         private val WEB_HUB_HTML = """

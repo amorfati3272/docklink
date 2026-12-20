@@ -294,16 +294,8 @@ object HidProfileDescriptors {
         0x75, 0x08,
         0x95.toByte(), 0x02,
         0x81.toByte(), 0x02,
-        // Host-to-Controller 2-byte Rumble Output (Strong Motor, Weak Motor 0..255)
-        0x05, 0x0F, // Usage Page (Physical Interface Device)
-        0x09, 0x70, // Usage (Magnitude)
-        0x15, 0x00,
-        0x26, 0xFF.toByte(), 0x00,
-        0x75, 0x08,
-        0x95.toByte(), 0x02,
-        0x91.toByte(), 0x02, // Output (Data, Variable, Absolute)
-        0xC0.toByte()
-    )
+        // Host-to-Controller standard USB-HID PID 1.0 Force Feedback reports (IDs 5..16)
+    ) + PID_FORCE_FEEDBACK_DESCRIPTOR + byteArrayOf(0xC0.toByte())
 
     // 2. Android Gamepad: 16 buttons + Hat + X/Y/Z/Rz (-127..127) + Brake/Accelerator (0..255) = 9 bytes
     private fun buildAndroidGamepadDescriptor(): ByteArray = byteArrayOf(
@@ -358,17 +350,8 @@ object HidProfileDescriptors {
         0x46, 0xFF.toByte(), 0x00,
         0x75, 0x08,
         0x95.toByte(), 0x02,
-        0x81.toByte(), 0x02,
-        // Host-to-Controller 2-byte Rumble Output (Strong Motor, Weak Motor 0..255)
-        0x05, 0x0F,
-        0x09, 0x70,
-        0x15, 0x00,
-        0x26, 0xFF.toByte(), 0x00,
-        0x75, 0x08,
-        0x95.toByte(), 0x02,
-        0x91.toByte(), 0x02,
-        0xC0.toByte()
-    )
+        0x81.toByte(), 0x02
+    ) + PID_FORCE_FEEDBACK_DESCRIPTOR + byteArrayOf(0xC0.toByte())
 
     // 3. Racing Wheel: 16 buttons + Hat + 16-bit Steering (X) + 16-bit Gas/Brake/Clutch (Y/Z/Rz) = 11 bytes
     private fun buildRacingWheelDescriptor(): ByteArray = byteArrayOf(
@@ -419,17 +402,8 @@ object HidProfileDescriptors {
         0x27, 0xFF.toByte(), 0xFF.toByte(), 0x00, 0x00, // Logical Max (65535)
         0x75, 0x10,
         0x95.toByte(), 0x03,
-        0x81.toByte(), 0x02,
-        // Host-to-Wheel 2-byte Force/Rumble Output (0..255)
-        0x05, 0x0F,
-        0x09, 0x70,
-        0x15, 0x00,
-        0x26, 0xFF.toByte(), 0x00,
-        0x75, 0x08,
-        0x95.toByte(), 0x02,
-        0x91.toByte(), 0x02,
-        0xC0.toByte()
-    )
+        0x81.toByte(), 0x02
+    ) + PID_FORCE_FEEDBACK_DESCRIPTOR + byteArrayOf(0xC0.toByte())
 
     // 4. Flight Stick: 16 buttons + Hat + 16-bit Roll(X)/Pitch(Y)/Yaw(Rz) + 16-bit Throttle(Z) = 11 bytes
     private fun buildFlightStickDescriptor(): ByteArray = byteArrayOf(
@@ -480,17 +454,8 @@ object HidProfileDescriptors {
         0x27, 0xFF.toByte(), 0xFF.toByte(), 0x00, 0x00,
         0x75, 0x10,
         0x95.toByte(), 0x01,
-        0x81.toByte(), 0x02,
-        // Host-to-Stick 2-byte Rumble Output (0..255)
-        0x05, 0x0F,
-        0x09, 0x70,
-        0x15, 0x00,
-        0x26, 0xFF.toByte(), 0x00,
-        0x75, 0x08,
-        0x95.toByte(), 0x02,
-        0x91.toByte(), 0x02,
-        0xC0.toByte()
-    )
+        0x81.toByte(), 0x02
+    ) + PID_FORCE_FEEDBACK_DESCRIPTOR + byteArrayOf(0xC0.toByte())
 
     // 5. Motion Controller: 16 buttons + Hat + 6 independent 16-bit sensor axes (X,Y,Z = Accel; Rx,Ry,Rz = Gyro) = 15 bytes
     private fun buildMotionControllerDescriptor(): ByteArray = byteArrayOf(
@@ -536,17 +501,8 @@ object HidProfileDescriptors {
         0x26, 0xFF.toByte(), 0x7F,
         0x75, 0x10,
         0x95.toByte(), 0x06,
-        0x81.toByte(), 0x02,
-        // Host-to-Motion 2-byte Rumble Output (0..255)
-        0x05, 0x0F,
-        0x09, 0x70,
-        0x15, 0x00,
-        0x26, 0xFF.toByte(), 0x00,
-        0x75, 0x08,
-        0x95.toByte(), 0x02,
-        0x91.toByte(), 0x02,
-        0xC0.toByte()
-    )
+        0x81.toByte(), 0x02
+    ) + PID_FORCE_FEEDBACK_DESCRIPTOR + byteArrayOf(0xC0.toByte())
 
     // 6. Button Box: 32, 64, 96, or 128 independent HID buttons = 4..16 bytes
     private fun buildButtonBoxDescriptor(buttonCount: Int): ByteArray {
@@ -627,21 +583,356 @@ object HidProfileDescriptors {
         0x05, 0x01,
         0x09, 0x33, // Rx (LT)
         0x09, 0x34, // Ry (RT)
-        0x09, 0x36, // Slider (Extra Axis 1)
-        0x09, 0x37, // Dial (Extra Axis 2)
+        0x09, 0x36, // Slider (Extra Axis 1 / Independent Gyro X)
+        0x09, 0x37, // Dial (Extra Axis 2 / Independent Gyro Y)
         0x15, 0x00,
         0x27, 0xFF.toByte(), 0xFF.toByte(), 0x00, 0x00,
         0x75, 0x10,
         0x95.toByte(), 0x04,
+        0x81.toByte(), 0x02
+    ) + PID_FORCE_FEEDBACK_DESCRIPTOR + byteArrayOf(0xC0.toByte())
+
+    /**
+     * Standard USB-HID Physical Interface Device (PID 1.0, Usage Page 0x0F) descriptor block.
+     * Embedded inside the controller Application Collection so Windows DirectInput (pid.dll),
+     * Linux hid-pidff, and Steam Input recognize standard Force Feedback capabilities:
+     * - Output ID 5:  Set Effect Report (15B)
+     * - Output ID 6:  Set Envelope Report (7B)
+     * - Output ID 7:  Set Constant Force Report (3B)
+     * - Output ID 8:  Set Periodic Report (8B)
+     * - Output ID 9:  Effect Operation Report (3B)
+     * - Output ID 10: PID Block Free Report (1B)
+     * - Output ID 11: PID Device Control Report (1B)
+     * - Output ID 12: Device Gain Report (1B)
+     * - Feature ID 13: Create New Effect Report (1B)
+     * - Feature ID 14: PID Block Load Report (4B)
+     * - Feature ID 15: PID Pool Report (4B)
+     * - Input ID 16:   PID State Report (2B)
+     */
+    private val PID_FORCE_FEEDBACK_DESCRIPTOR: ByteArray = byteArrayOf(
+        // Reset global Physical / Unit state before PID collections
+        0x35, 0x00,
+        0x45, 0x00,
+        0x65, 0x00,
+        0x55, 0x00,
+        0x05, 0x0F, // Usage Page (Physical Interface Device)
+
+        // --- Input Report ID 16: PID State Report (2 bytes) ---
+        0x09, 0x92.toByte(), // Usage (PID State Report)
+        0xA1.toByte(), 0x02, // Collection (Logical)
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_STATE.toByte(),
+        0x09, 0x9F.toByte(), //   Device Paused
+        0x09, 0xA0.toByte(), //   Actuators Enabled
+        0x09, 0xA4.toByte(), //   Safety Switch
+        0x09, 0xA5.toByte(), //   Actuator Override Switch
+        0x09, 0xA6.toByte(), //   Actuator Power
+        0x15, 0x00,
+        0x25, 0x01,
+        0x75, 0x01,
+        0x95.toByte(), 0x05,
+        0x81.toByte(), 0x02, //   Input (Data, Var, Abs)
+        0x95.toByte(), 0x03,
+        0x81.toByte(), 0x03, //   Input (Const, Var, Abs) — 3-bit pad
+        0x09, 0x94.toByte(), //   Effect Playing
+        0x95.toByte(), 0x01,
         0x81.toByte(), 0x02,
-        // Host-to-Controller 2-byte Rumble Output (Strong Motor, Weak Motor 0..255)
-        0x05, 0x0F,
-        0x09, 0x70,
+        0x09, 0x22,          //   Effect Block Index (1..8)
+        0x15, 0x01,
+        0x25, HidPidForceFeedbackEngine.MAX_EFFECTS.toByte(),
+        0x75, 0x07,
+        0x95.toByte(), 0x01,
+        0x81.toByte(), 0x02,
+        0xC0.toByte(),
+
+        // --- Output Report ID 5: Set Effect Report (15 bytes) ---
+        0x09, 0x21,          // Usage (Set Effect Report)
+        0xA1.toByte(), 0x02, // Collection (Logical)
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_SET_EFFECT.toByte(),
+        0x09, 0x22,          //   Effect Block Index (1..8)
+        0x15, 0x01,
+        0x25, HidPidForceFeedbackEngine.MAX_EFFECTS.toByte(),
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0x09, 0x25,          //   Effect Type (1..7)
+        0xA1.toByte(), 0x02,
+        0x09, 0x26,          //     ET Constant Force (1)
+        0x09, 0x27,          //     ET Ramp (2)
+        0x09, 0x30,          //     ET Square (3)
+        0x09, 0x31,          //     ET Sine (4)
+        0x09, 0x32,          //     ET Triangle (5)
+        0x09, 0x33,          //     ET Sawtooth Up (6)
+        0x09, 0x34,          //     ET Sawtooth Down (7)
+        0x15, 0x01,
+        0x25, 0x07,
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x00, //   Output (Data, Array, Abs)
+        0xC0.toByte(),
+        0x09, 0x50,          //   Duration (ms)
+        0x09, 0x54,          //   Trigger Repeat Interval
+        0x09, 0x51,          //   Sample Period
+        0x15, 0x00,
+        0x26, 0xFF.toByte(), 0x7F,
+        0x75, 0x10,
+        0x95.toByte(), 0x03,
+        0x91.toByte(), 0x02,
+        0x09, 0x52,          //   Gain (0..255)
+        0x15, 0x00,
+        0x26, 0xFF.toByte(), 0x00,
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0x09, 0x53,          //   Trigger Button (0..8)
+        0x15, 0x00,
+        0x25, 0x08,
+        0x91.toByte(), 0x02,
+        0x09, 0x55,          //   Axes Enable
+        0xA1.toByte(), 0x02,
+        0x05, 0x01,          //     Usage Page (Generic Desktop)
+        0x09, 0x30,          //     X
+        0x09, 0x31,          //     Y
+        0x15, 0x00,
+        0x25, 0x01,
+        0x75, 0x01,
+        0x95.toByte(), 0x02,
+        0x91.toByte(), 0x02,
+        0xC0.toByte(),
+        0x05, 0x0F,          //   Usage Page (PID)
+        0x09, 0x56,          //   Direction Enable
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0x95.toByte(), 0x05,
+        0x91.toByte(), 0x03, //   5-bit pad
+        0x09, 0x57,          //   Direction (2 bytes)
+        0xA1.toByte(), 0x02,
+        0x05, 0x0A,          //     Usage Page (Ordinal)
+        0x09, 0x01,          //     Instance 1
+        0x09, 0x02,          //     Instance 2
         0x15, 0x00,
         0x26, 0xFF.toByte(), 0x00,
         0x75, 0x08,
         0x95.toByte(), 0x02,
         0x91.toByte(), 0x02,
+        0xC0.toByte(),
+        0x05, 0x0F,          //   Usage Page (PID)
+        0x09, 0xA7.toByte(), //   Start Delay (16-bit ms)
+        0x15, 0x00,
+        0x26, 0xFF.toByte(), 0x7F,
+        0x75, 0x10,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0xC0.toByte(),
+
+        // --- Output Report ID 6: Set Envelope Report (7 bytes) ---
+        0x09, 0x5A,          // Usage (Set Envelope Report)
+        0xA1.toByte(), 0x02,
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_SET_ENVELOPE.toByte(),
+        0x09, 0x22,          //   Effect Block Index
+        0x15, 0x01,
+        0x25, HidPidForceFeedbackEngine.MAX_EFFECTS.toByte(),
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0x09, 0x5B,          //   Attack Level
+        0x09, 0x5D,          //   Fade Level
+        0x15, 0x00,
+        0x26, 0xFF.toByte(), 0x00,
+        0x95.toByte(), 0x02,
+        0x91.toByte(), 0x02,
+        0x09, 0x5C,          //   Attack Time
+        0x09, 0x5E,          //   Fade Time
+        0x26, 0xFF.toByte(), 0x7F,
+        0x75, 0x10,
+        0x95.toByte(), 0x02,
+        0x91.toByte(), 0x02,
+        0xC0.toByte(),
+
+        // --- Output Report ID 7: Set Constant Force Report (3 bytes) ---
+        0x09, 0x73,          // Usage (Set Constant Force Report)
+        0xA1.toByte(), 0x02,
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_SET_CONSTANT.toByte(),
+        0x09, 0x22,          //   Effect Block Index
+        0x15, 0x01,
+        0x25, HidPidForceFeedbackEngine.MAX_EFFECTS.toByte(),
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0x09, 0x70,          //   Magnitude (-10000..10000)
+        0x16, 0xF0.toByte(), 0xD8.toByte(), // Logical Min (-10000)
+        0x26, 0x10, 0x27,                   // Logical Max (10000)
+        0x75, 0x10,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0xC0.toByte(),
+
+        // --- Output Report ID 8: Set Periodic Report (8 bytes) ---
+        0x09, 0x6E,          // Usage (Set Periodic Report)
+        0xA1.toByte(), 0x02,
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_SET_PERIODIC.toByte(),
+        0x09, 0x22,          //   Effect Block Index
+        0x15, 0x01,
+        0x25, HidPidForceFeedbackEngine.MAX_EFFECTS.toByte(),
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0x09, 0x70,          //   Magnitude (0..10000)
+        0x15, 0x00,
+        0x26, 0x10, 0x27,
+        0x75, 0x10,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0x09, 0x6F,          //   Offset (-10000..10000)
+        0x16, 0xF0.toByte(), 0xD8.toByte(),
+        0x26, 0x10, 0x27,
+        0x91.toByte(), 0x02,
+        0x09, 0x71,          //   Phase (0..255)
+        0x15, 0x00,
+        0x26, 0xFF.toByte(), 0x00,
+        0x75, 0x08,
+        0x91.toByte(), 0x02,
+        0x09, 0x72,          //   Period (0..32767 ms)
+        0x26, 0xFF.toByte(), 0x7F,
+        0x75, 0x10,
+        0x91.toByte(), 0x02,
+        0xC0.toByte(),
+
+        // --- Output Report ID 9: Effect Operation Report (3 bytes) ---
+        0x09, 0x77,          // Usage (Effect Operation Report)
+        0xA1.toByte(), 0x02,
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_EFFECT_OP.toByte(),
+        0x09, 0x22,          //   Effect Block Index
+        0x15, 0x01,
+        0x25, HidPidForceFeedbackEngine.MAX_EFFECTS.toByte(),
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0x09, 0x78,          //   Effect Operation
+        0xA1.toByte(), 0x02,
+        0x09, 0x79,          //     Op Effect Start (1)
+        0x09, 0x7A,          //     Op Effect Start Solo (2)
+        0x09, 0x7B,          //     Op Effect Stop (3)
+        0x15, 0x01,
+        0x25, 0x03,
+        0x91.toByte(), 0x00, //   Output (Data, Array)
+        0xC0.toByte(),
+        0x09, 0x7C,          //   Loop Count (0..255)
+        0x15, 0x00,
+        0x26, 0xFF.toByte(), 0x00,
+        0x91.toByte(), 0x02,
+        0xC0.toByte(),
+
+        // --- Output Report ID 10: PID Block Free Report (1 byte) ---
+        0x09, 0x90.toByte(), // Usage (PID Block Free Report)
+        0xA1.toByte(), 0x02,
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_BLOCK_FREE.toByte(),
+        0x09, 0x22,          //   Effect Block Index
+        0x15, 0x01,
+        0x25, HidPidForceFeedbackEngine.MAX_EFFECTS.toByte(),
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0xC0.toByte(),
+
+        // --- Output Report ID 11: PID Device Control Report (1 byte) ---
+        0x09, 0x96.toByte(), // Usage (PID Device Control)
+        0xA1.toByte(), 0x02,
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_DEVICE_CONTROL.toByte(),
+        0x09, 0x97.toByte(), //   DC Enable Actuators (1)
+        0x09, 0x98.toByte(), //   DC Disable Actuators (2)
+        0x09, 0x99.toByte(), //   DC Stop All Effects (3)
+        0x09, 0x9A.toByte(), //   DC Device Reset (4)
+        0x09, 0x9B.toByte(), //   DC Device Pause (5)
+        0x09, 0x9C.toByte(), //   DC Device Continue (6)
+        0x15, 0x01,
+        0x25, 0x06,
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x00, //   Output (Data, Array)
+        0xC0.toByte(),
+
+        // --- Output Report ID 12: Device Gain Report (1 byte) ---
+        0x09, 0x7D,          // Usage (Device Gain Report)
+        0xA1.toByte(), 0x02,
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_DEVICE_GAIN.toByte(),
+        0x09, 0x7E,          //   Device Gain (0..255)
+        0x15, 0x00,
+        0x26, 0xFF.toByte(), 0x00,
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0x91.toByte(), 0x02,
+        0xC0.toByte(),
+
+        // --- Feature Report ID 13: Create New Effect Report (1 byte) ---
+        0x09, 0xAB.toByte(), // Usage (Create New Effect Report)
+        0xA1.toByte(), 0x02,
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_CREATE_NEW_EFFECT.toByte(),
+        0x09, 0x25,          //   Effect Type
+        0xA1.toByte(), 0x02,
+        0x09, 0x26,          //     ET Constant Force
+        0x09, 0x27,          //     ET Ramp
+        0x09, 0x30,          //     ET Square
+        0x09, 0x31,          //     ET Sine
+        0x09, 0x32,          //     ET Triangle
+        0x09, 0x33,          //     ET Sawtooth Up
+        0x09, 0x34,          //     ET Sawtooth Down
+        0x15, 0x01,
+        0x25, 0x07,
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0xB1.toByte(), 0x00, //   Feature (Data, Array)
+        0xC0.toByte(),
+        0xC0.toByte(),
+
+        // --- Feature Report ID 14: PID Block Load Report (4 bytes) ---
+        0x09, 0x89.toByte(), // Usage (PID Block Load Report)
+        0xA1.toByte(), 0x02,
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_BLOCK_LOAD.toByte(),
+        0x09, 0x22,          //   Effect Block Index
+        0x15, 0x01,
+        0x25, HidPidForceFeedbackEngine.MAX_EFFECTS.toByte(),
+        0x75, 0x08,
+        0x95.toByte(), 0x01,
+        0xB1.toByte(), 0x02,
+        0x09, 0x8B.toByte(), //   Block Load Status
+        0xA1.toByte(), 0x02,
+        0x09, 0x8C.toByte(), //     Block Load Success (1)
+        0x09, 0x8D.toByte(), //     Block Load Full (2)
+        0x09, 0x8E.toByte(), //     Block Load Error (3)
+        0x15, 0x01,
+        0x25, 0x03,
+        0xB1.toByte(), 0x00, //   Feature (Data, Array)
+        0xC0.toByte(),
+        0x09, 0xAC.toByte(), //   RAM Pool Available (16-bit)
+        0x15, 0x00,
+        0x27, 0xFF.toByte(), 0xFF.toByte(), 0x00, 0x00,
+        0x75, 0x10,
+        0x95.toByte(), 0x01,
+        0xB1.toByte(), 0x02,
+        0xC0.toByte(),
+
+        // --- Feature Report ID 15: PID Pool Report (4 bytes) ---
+        0x09, 0x7F,          // Usage (PID Pool Report)
+        0xA1.toByte(), 0x02,
+        0x85.toByte(), HidPidForceFeedbackEngine.REPORT_ID_PID_POOL.toByte(),
+        0x09, 0x80.toByte(), //   RAM Pool Size (16-bit)
+        0x15, 0x00,
+        0x27, 0xFF.toByte(), 0xFF.toByte(), 0x00, 0x00,
+        0x75, 0x10,
+        0x95.toByte(), 0x01,
+        0xB1.toByte(), 0x02,
+        0x09, 0x83.toByte(), //   Simultaneous Effects Max (8-bit)
+        0x26, 0xFF.toByte(), 0x00,
+        0x75, 0x08,
+        0xB1.toByte(), 0x02,
+        0x09, 0xA8.toByte(), //   Device Managed Pool
+        0x09, 0xAA.toByte(), //   Shared Parameter Blocks
+        0x25, 0x01,
+        0x75, 0x01,
+        0x95.toByte(), 0x02,
+        0xB1.toByte(), 0x02,
+        0x95.toByte(), 0x06,
+        0xB1.toByte(), 0x03, //   6-bit pad
         0xC0.toByte()
     )
 }

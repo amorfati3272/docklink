@@ -329,4 +329,15 @@
     <string name="gamepad_dsu_copied">Copied %1$s</string>
     <string name="gamepad_dsu_no_imu">Phone lacks gyro/accel sensors</string>
     <string name="gamepad_bt_trigger_hint">BT HID analog triggers use standard DirectInput Rx/Ry axes (or Brake/Gas in Android Gamepad profile). Unpair &amp; re-pair Bluetooth once if triggers were cached.</string>
+    <string name="gamepad_digital_triggers_title">Digital Trigger Buttons (%1$s / %2$s)</string>
+    <string name="gamepad_digital_triggers_desc">Also assert digital HID button bits when pulling triggers; disable for pure analog-axis triggers</string>
+    <string name="gamepad_report_interval_title">HID Transmission Interval</string>
+    <string name="gamepad_report_interval_desc">Minimum spacing between Bluetooth HID reports (lower = faster response, higher = saves battery)</string>
+    <string name="gamepad_report_interval_4ms">4 ms (250 Hz)</string>
+    <string name="gamepad_report_interval_8ms">8 ms (125 Hz)</string>
+    <string name="gamepad_report_interval_16ms">16 ms (62 Hz)</string>
+    <string name="gamepad_gyro_target_title">Gyro Output Target</string>
+    <string name="gamepad_gyro_target_right_stick">Right Stick</string>
+    <string name="gamepad_gyro_target_advanced_axes">Advanced Axes (Slider / Dial)</string>
+    <string name="gamepad_gyro_target_advanced_hint">Routes gyro pitch &amp; yaw directly to 16-bit Slider &amp; Dial axes without affecting the Right Stick (best with Advanced Gamepad profile).</string>
 </resources>

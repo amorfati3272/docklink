@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.view.Surface
 import android.view.WindowManager
@@ -10,7 +11,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.DockLinkApplication
 import com.example.core.adb.ShizukuBridge
 import com.example.core.adb.ShizukuStatus
-import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
 import com.example.core.hid.ControllerVibrationEngine
 import com.example.core.hid.DsuMotionServer
@@ -18,18 +18,12 @@ import com.example.core.hid.DsuServerStatus
 import com.example.core.hid.HidControllerProfile
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.integrations.HomeServerClient
-import com.example.core.integrations.WakeOnLanClient
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.AspectRatioOption
-import com.example.core.model.AudioCodecType
-import com.example.core.model.CameraFacing
-import com.example.core.model.CursorMode
 import com.example.core.model.DeviceStreamProfile
 import com.example.core.model.DeviceTelemetry
 import com.example.core.model.DiscoveredAdbService
-import com.example.core.model.GamepadComboMacro
 import com.example.core.model.HardwareCodecInfo
-import com.example.core.model.InputSubset
 import com.example.core.model.MediaMacroActionType
 import com.example.core.model.MediaRemoteMacro
 import com.example.core.model.NetworkSnapshot
@@ -48,14 +42,16 @@ import com.example.core.system.DockLinkRuntimeStatus
 import com.example.core.system.DockLinkWidgetProvider
 import com.example.core.wear.WatchSyncPayload
 import com.example.core.webhub.DockHubForegroundService
-import com.example.core.webhub.WebHubServer
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
 import com.example.data.DockSettings
+import com.example.data.GamepadGyroTarget
 import com.example.data.GamepadLayoutMode
+import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
 import com.example.data.StreamPreset
 import com.example.data.TrackpadAccelCurve
+import com.example.data.VolumeKeyClickMode
 import com.example.data.local.AppShortcutEntity
 import com.example.data.local.SessionLogEntity
 import com.example.data.local.TargetDeviceEntity
@@ -73,6 +69,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 
 data class DockUiState(
     val streamConfig: StreamConfig = StreamConfig(),
@@ -131,28 +128,18 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val networkInspector = app.networkInspector
     private val ecosystemLauncher = app.ecosystemLauncher
     private val bluetoothHidController = app.bluetoothHidController
-    private val vibrationEngine = ControllerVibrationEngine(app)
-    private val dsuMotionServer = DsuMotionServer(app)
-    private val homeServerClient = HomeServerClient()
     private val shizukuBridge = ShizukuBridge(app)
 
     private val _uiState = MutableStateFlow(DockUiState())
     val uiState: StateFlow<DockUiState> = _uiState.asStateFlow()
 
-    private val _homeServerState = MutableStateFlow(HomeServerUiState())
-    val homeServerState: StateFlow<HomeServerUiState> = _homeServerState.asStateFlow()
-
-    @Volatile
-    private var displayModifiedInCurrentSession: Boolean = false
     @Volatile
     private var userRequestedAdbDisconnect: Boolean = false
     @Volatile
     private var lastConnectedDevice: TargetDeviceEntity? = null
-    @Volatile
-    private var pendingHidAutoConnectAddress: String? = null
     private var adbReconnectJob: Job? = null
-    private var homePerfPollJob: Job? = null
     private var liveTelemetryJob: Job? = null
+    private val sessionModeProfiles = ConcurrentHashMap<String, DeviceStreamProfile>()
 
     val savedDevices: StateFlow<List<TargetDeviceEntity>> = repository.devices
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -172,202 +159,122 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val streamTelemetry: StateFlow<StreamTelemetry> = scrcpyClient.telemetry
     val isMdnsScanning: StateFlow<Boolean> = mdnsDiscovery.isScanning
     val discoveredServices: StateFlow<List<DiscoveredAdbService>> = mdnsDiscovery.discoveredServices
-    val hidState: StateFlow<BluetoothHidState> = bluetoothHidController.state
-    val dsuServerStatus: StateFlow<DsuServerStatus> = dsuMotionServer.status
     val shizukuStatus: StateFlow<ShizukuStatus> = shizukuBridge.status
 
-    private val webHubServer = WebHubServer(
-        statusProvider = {
-            WebHubServer.HubStatusSnapshot(
-                network = _uiState.value.networkSnapshot,
-                adbState = adbClient.connectionState.value,
-                connectedEndpoint = adbClient.connectedEndpoint.value,
-                deviceTelemetry = _uiState.value.deviceTelemetry,
-                streamTelemetry = scrcpyClient.telemetry.value,
-                activeMode = _uiState.value.streamConfig.mode,
-                recentLogs = sessionLogs.value.take(12).map { "[${it.category}] ${it.message}" },
-                themeModeId = settings.value.themeMode.id,
-                accentPresetId = settings.value.accentPreset.id,
-                homePcMacConfigured = settings.value.homePcMacAddress.isNotBlank(),
-                customShortcuts = shortcuts.value
-                    .filter { it.slug !in setOf("moonlight", "sunshine", "tailscale", "web_hub", "wake_pc") }
-                    .map {
-                        WebHubServer.ShortcutSummary(
-                            slug = it.slug,
-                            title = it.title,
-                            category = it.category
-                        )
-                    }
-            )
-        },
-        actionHandler = object : WebHubServer.HubActionHandler {
-            override fun onRemoteTap(normX: Float, normY: Float) {
-                scrcpyClient.sendTouchNormalized(android.view.MotionEvent.ACTION_DOWN, normX, normY)
-                scrcpyClient.sendTouchNormalized(android.view.MotionEvent.ACTION_UP, normX, normY)
-                logEvent("HUB", "Remote tap (${"%.2f".format(normX)}, ${"%.2f".format(normY)})")
-            }
+    // --- Focused Delegates ---
 
-            override fun onRemoteSwipe(x1: Float, y1: Float, x2: Float, y2: Float) {
-                scrcpyClient.sendSwipeNormalized(x1, y1, x2, y2)
-                logEvent("HUB", "Remote swipe injected")
-            }
-
-            override fun onRemoteMouse(dx: Int, dy: Int, wheel: Int, clickButton: Int) {
-                if (bluetoothHidController.isConnected()) {
-                    if (dx != 0 || dy != 0 || wheel != 0) {
-                        bluetoothHidController.sendMouseReport(dx, dy, wheel)
-                    }
-                    if (clickButton != 0) {
-                        bluetoothHidController.sendMouseClick(clickButton)
-                    }
-                } else {
-                    when {
-                        clickButton == BluetoothHidController.MOUSE_LEFT -> {
-                            scrcpyClient.sendTouchNormalized(android.view.MotionEvent.ACTION_DOWN, 0.5f, 0.5f)
-                            scrcpyClient.sendTouchNormalized(android.view.MotionEvent.ACTION_UP, 0.5f, 0.5f)
-                        }
-                        clickButton == BluetoothHidController.MOUSE_RIGHT -> {
-                            scrcpyClient.sendKeyEvent(4) // Android Back
-                        }
-                        wheel > 0 -> scrcpyClient.sendSwipeNormalized(0.5f, 0.35f, 0.5f, 0.65f)
-                        wheel < 0 -> scrcpyClient.sendSwipeNormalized(0.5f, 0.65f, 0.5f, 0.35f)
-                        dx != 0 || dy != 0 -> {
-                            val endX = (0.5f + dx * 0.004f).coerceIn(0.05f, 0.95f)
-                            val endY = (0.5f + dy * 0.004f).coerceIn(0.05f, 0.95f)
-                            scrcpyClient.sendSwipeNormalized(0.5f, 0.5f, endX, endY)
-                        }
-                    }
-                }
-            }
-
-            override fun onRemoteKey(keyCode: Int) {
-                scrcpyClient.sendKeyEvent(keyCode)
-                logEvent("HUB", "Remote keyevent $keyCode")
-            }
-
-            override fun onRemoteMedia(consumerCode: Int, adbKeyCode: Int) {
-                if (bluetoothHidController.isConnected() && consumerCode != 0) {
-                    bluetoothHidController.sendConsumerKey(consumerCode)
-                    logEvent("HUB", "HID media key sent (0x${consumerCode.toString(16)})")
-                } else {
-                    scrcpyClient.sendKeyEvent(adbKeyCode)
-                    logEvent("HUB", "ADB media keyevent $adbKeyCode")
-                }
-            }
-
-            override fun onRemoteText(text: String) {
-                if (bluetoothHidController.isConnected()) {
-                    bluetoothHidController.sendText(text)
-                    logEvent("HUB", "HID keyboard text sent (${text.length} chars)")
-                } else {
-                    scrcpyClient.sendText(text)
-                    logEvent("HUB", "ADB keyboard text sent (${text.length} chars)")
-                }
-            }
-
-            override fun onSelectMode(mode: RemoteMode) {
-                selectRemoteMode(mode)
-                logEvent("HUB", "Mode switched to ${mode.title} via Web Hub")
-            }
-
-            override fun onToggleStream() {
-                if (scrcpyClient.telemetry.value.isStreaming) {
-                    stopStreamSession()
-                } else {
-                    startStreamSession()
-                }
-            }
-
-            override fun onResetDisplay() {
-                resetTargetDisplay()
-            }
-
-            override suspend fun onRunAdbShell(command: String): String {
-                if (!adbClient.isConnected()) return "ADB not connected. Connect a target on the Dock tab first."
-                val res = adbClient.shell(command, 8_000L)
-                return res.fold(
-                    onSuccess = { out ->
-                        logEvent("HUB", "Remote shell: $command")
-                        out.ifBlank { "(ok)" }
-                    },
-                    onFailure = { err ->
-                        "Error: ${err.message ?: "command failed"}"
-                    }
-                )
-            }
-
-            override fun onLaunchShortcut(shortcutId: String) {
-                viewModelScope.launch {
-                    launchShortcutBySlug(shortcutId)
-                }
-            }
-
-            override fun onWebClientEvent(message: String) {
-                logEvent("HUB", message)
-            }
-
-            override fun getClipboardText(): String {
-                val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                    ?: return ""
-                val clip = cm.primaryClip ?: return ""
-                if (clip.itemCount <= 0) return ""
-                return clip.getItemAt(0)?.coerceToText(app)?.toString().orEmpty().take(4000)
-            }
-
-            override fun onSetClipboardText(text: String) {
-                val clean = text.take(4000)
-                if (clean.isBlank()) return
-                val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                    ?: return
-                val main = android.os.Handler(android.os.Looper.getMainLooper())
-                main.post {
-                    runCatching {
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("DockLink Sync", clean))
-                    }
-                }
-                logEvent("HUB", "Clipboard updated from Web Hub (${clean.length} chars)")
-                showBanner("Clipboard synced from Web Hub")
-            }
-
-            override fun onPingDevice() {
-                runCatching {
-                    val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val vm = app.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
-                        vm?.defaultVibrator
-                    } else {
-                        @Suppress("DEPRECATION")
-                        app.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        vibrator?.vibrate(
-                            android.os.VibrationEffect.createWaveform(
-                                longArrayOf(0, 180, 100, 180, 100, 260),
-                                -1
-                            )
-                        )
-                    } else {
-                        @Suppress("DEPRECATION")
-                        vibrator?.vibrate(400L)
-                    }
-                }
-                logEvent("WATCH", "Find Phone ping received from Watch/Hub")
-                showBanner("Ping received from Watch Remote!")
-            }
-        }
+    private val displayRecovery: DisplayRecoveryManager = DisplayRecoveryManager(
+        scope = viewModelScope,
+        adbClient = adbClient,
+        preferences = preferences,
+        currentSnapshotProvider = { _uiState.value.preConnectDisplaySnapshot },
+        onSnapshotUpdated = { snap -> _uiState.update { it.copy(preConnectDisplaySnapshot = snap) } },
+        onResettingChanged = { resetting -> _uiState.update { it.copy(isResettingDisplay = resetting) } },
+        onTelemetryUpdated = { tele -> _uiState.update { it.copy(deviceTelemetry = tele) } },
+        logEvent = ::logEvent,
+        appendShellOutput = ::appendShellOutput,
+        showBanner = ::showBanner
     )
 
-    val isWebHubRunning: StateFlow<Boolean> = webHubServer.isRunning
-    val webHubActivePort: StateFlow<Int> = webHubServer.activePort
-    val webHubClientCount: StateFlow<Int> = webHubServer.activeClientCount
-    val webHubLastError: StateFlow<String?> = webHubServer.lastError
+    private val gamepadHid: GamepadHidDelegate = GamepadHidDelegate(
+        scope = viewModelScope,
+        bluetoothHidController = bluetoothHidController,
+        vibrationEngine = ControllerVibrationEngine(app),
+        dsuMotionServer = DsuMotionServer(app),
+        preferences = preferences,
+        settingsProvider = { settings.value },
+        logEvent = ::logEvent,
+        showBanner = ::showBanner
+    )
+
+    private val homeServer: HomeServerDelegate = HomeServerDelegate(
+        scope = viewModelScope,
+        preferences = preferences,
+        settingsProvider = { settings.value },
+        logEvent = ::logEvent,
+        showBanner = ::showBanner
+    )
+
+    private val webHubBridge: WebHubBridgeDelegate = WebHubBridgeDelegate(
+        app = app,
+        scope = viewModelScope,
+        preferences = preferences,
+        adbClient = adbClient,
+        scrcpyClient = scrcpyClient,
+        bluetoothHidController = bluetoothHidController,
+        uiStateProvider = { _uiState.value },
+        settingsProvider = { settings.value },
+        shortcutsProvider = { shortcuts.value },
+        logsProvider = { sessionLogs.value },
+        onSelectMode = { mode -> selectRemoteMode(mode) },
+        onStartStream = { startStreamSession() },
+        onStopStream = { stopStreamSession() },
+        onResetDisplay = { resetTargetDisplay() },
+        onLaunchShortcutBySlug = { slug -> launchShortcutBySlug(slug) },
+        onOpenExternalUrl = { url, label -> openExternalUrl(url, label) },
+        logEvent = ::logEvent,
+        showBanner = ::showBanner
+    )
+
+    private val shortcutsAndMedia: ShortcutsAndMediaDelegate = ShortcutsAndMediaDelegate(
+        scope = viewModelScope,
+        repository = repository,
+        preferences = preferences,
+        adbClient = adbClient,
+        bluetoothHidController = bluetoothHidController,
+        ecosystemLauncher = ecosystemLauncher,
+        networkInspector = networkInspector,
+        settingsProvider = { settings.value },
+        shortcutsProvider = { shortcuts.value },
+        installedStatusProvider = { _uiState.value.installedStatus },
+        onInstalledStatusUpdated = { installed -> _uiState.update { it.copy(installedStatus = installed) } },
+        onProbeStateUpdated = { id, probing, rtt ->
+            _uiState.update { state ->
+                if (probing) {
+                    state.copy(probingShortcutIds = state.probingShortcutIds + id)
+                } else {
+                    state.copy(
+                        probingShortcutIds = state.probingShortcutIds - id,
+                        probeLatenciesMs = state.probeLatenciesMs + (id to rtt)
+                    )
+                }
+            }
+        },
+        resolveHomeServerHost = { homeServer.resolveHomeServerHost() },
+        openWebHubInBrowser = { webHubBridge.openWebHubInBrowser() },
+        wakeHomePc = { homeServer.wakeHomePc() },
+        sendRemoteKey = { keyCode -> sendRemoteKey(keyCode) },
+        logEvent = ::logEvent,
+        showBanner = ::showBanner
+    )
+
+    private val remoteInstall: AdbRemoteInstallDelegate = AdbRemoteInstallDelegate(
+        app = app,
+        scope = viewModelScope,
+        adbClient = adbClient,
+        isInstallingProvider = { _uiState.value.isInstallingSelf },
+        onInstallingChanged = { installing -> _uiState.update { it.copy(isInstallingSelf = installing) } },
+        onLoadingAppsChanged = { loading -> _uiState.update { it.copy(isLoadingApps = loading) } },
+        onTargetAppsLoaded = { apps -> _uiState.update { it.copy(targetApps = apps) } },
+        logEvent = ::logEvent,
+        appendShellOutput = ::appendShellOutput,
+        showBanner = ::showBanner
+    )
+
+    val homeServerState: StateFlow<HomeServerUiState> = homeServer.homeServerState
+    val hidState: StateFlow<BluetoothHidState> = gamepadHid.hidState
+    val dsuServerStatus: StateFlow<DsuServerStatus> = gamepadHid.dsuServerStatus
+    val isWebHubRunning: StateFlow<Boolean> = webHubBridge.isWebHubRunning
+    val webHubActivePort: StateFlow<Int> = webHubBridge.webHubActivePort
+    val webHubClientCount: StateFlow<Int> = webHubBridge.webHubClientCount
+    val webHubLastError: StateFlow<String?> = webHubBridge.webHubLastError
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
             repository.seedBuiltInShortcutsIfNeeded()
             val pin = preferences.ensureAccessPin()
             val savedSettings = preferences.settingsFlow.first()
-            webHubServer.updateAccessToken(pin)
-            // Ensure both RSA keypair and X.509 TLS certificate are ready before pairing
+            webHubBridge.updateAccessToken(pin)
             app.adbKeyManager.getOrCreateCertificate()
             val fingerprint = app.adbKeyManager.getKeyFingerprintShort()
             val codecs = LowLatencyVideoDecoder.queryHardwareDecoders()
@@ -405,7 +312,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
-            // Optional auto-reconnect to last Wireless ADB target on app launch
             if (savedSettings.autoReconnectAdbOnLaunch && savedSettings.lastConnectedDeviceId > 0L) {
                 val devices = repository.devices.first()
                 val lastTarget = devices.firstOrNull { it.id == savedSettings.lastConnectedDeviceId }
@@ -415,28 +321,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            bluetoothHidController.setControllerProfile(
-                savedSettings.gamepadHidProfile,
-                savedSettings.gamepadButtonBoxCount
-            )
-            vibrationEngine.enabled = savedSettings.gamepadHapticsEnabled
-            vibrationEngine.intensity = savedSettings.gamepadVibrationIntensity
-            bluetoothHidController.onHostRumble = { strong, weak ->
-                vibrationEngine.playHostRumble(strong, weak)
-            }
-
-            // Optional auto-reconnect to last Bluetooth HID host on app launch (only if permission already granted)
-            if (savedSettings.autoReconnectHidOnResume &&
-                savedSettings.lastHidHostAddress.isNotBlank() &&
-                bluetoothHidController.hasConnectPermission()
-            ) {
-                pendingHidAutoConnectAddress = savedSettings.lastHidHostAddress
-                bluetoothHidController.registerHidProfile()
-            }
-
-            if (savedSettings.gamepadDsuServerEnabled) {
-                dsuMotionServer.start()
-            }
+            gamepadHid.initialize(savedSettings)
         }
 
         // Observe unexpected ADB drops and retry with exponential backoff
@@ -465,41 +350,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Persist last connected Bluetooth HID host and fulfill pending auto-reconnect once registered
-        viewModelScope.launch(Dispatchers.IO) {
-            var lastSavedAddr: String? = null
-            bluetoothHidController.state.collect { hid ->
-                val connectedAddr = hid.connectedHostAddress
-                if (!connectedAddr.isNullOrBlank()) {
-                    pendingHidAutoConnectAddress = null
-                    if (connectedAddr != lastSavedAddr) {
-                        lastSavedAddr = connectedAddr
-                        preferences.setLastHidHostAddress(connectedAddr)
-                    }
-                } else if (hid.isRegistered) {
-                    val pending = pendingHidAutoConnectAddress
-                    if (!pending.isNullOrBlank()) {
-                        pendingHidAutoConnectAddress = null
-                        logEvent("HID", "Auto-reconnecting BT HID host $pending...")
-                        bluetoothHidController.connectHost(pending)
-                    }
-                }
-            }
-        }
-
-        // Monitor live Bluetooth adapter ON/OFF and pairing bond transitions
-        bluetoothHidController.startMonitoring {
-            viewModelScope.launch(Dispatchers.IO) {
-                val cur = settings.value
-                if (cur.autoReconnectHidOnResume &&
-                    cur.lastHidHostAddress.isNotBlank() &&
-                    bluetoothHidController.hasConnectPermission()
-                ) {
-                    pendingHidAutoConnectAddress = cur.lastHidHostAddress
-                    bluetoothHidController.registerHidProfile()
-                }
-            }
-        }
+        gamepadHid.startObservers()
 
         // Event-driven Wi-Fi / Ethernet / Tailscale VPN network listener with auto-reconnect trigger
         viewModelScope.launch(Dispatchers.IO) {
@@ -536,14 +387,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Unified background session protection: keep foreground service + partial wake lock alive
-        // whenever Web Hub, live video/audio stream, or Bluetooth HID is active.
         viewModelScope.launch(Dispatchers.IO) {
             var lastServiceSummary: String? = null
             combine(
-                webHubServer.isRunning,
-                webHubServer.activePort,
+                webHubBridge.isWebHubRunning,
+                webHubBridge.webHubActivePort,
                 scrcpyClient.telemetry,
-                bluetoothHidController.state
+                gamepadHid.hidState
             ) { hubRunning, hubPort, stream, hid ->
                 buildList {
                     if (hubRunning) add("Web Hub :$hubPort")
@@ -566,11 +416,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Attempts Wireless ADB connect on the saved port; if refused, queries live LAN mDNS
-     * (_adb-tls-connect._tcp / _adb._tcp) to recover Android 11+ rotating Wireless Debugging ports
-     * automatically and updates the saved target device record.
-     */
+    // --- Wireless ADB Connection & Reconnect ---
+
     private suspend fun connectWithDynamicPortRecovery(
         device: TargetDeviceEntity
     ): Pair<TargetDeviceEntity, Result<String>> {
@@ -615,10 +462,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 val (resolvedTarget, res) = connectWithDynamicPortRecovery(activeTarget)
                 activeTarget = resolvedTarget
                 if (res.isSuccess) {
-                    logEvent("ADB", "Auto-reconnected to ${activeTarget.host}:${activeTarget.adbPort}")
-                    appendShellOutput("Reconnected to ${activeTarget.host}:${activeTarget.adbPort}")
+                    val endpoint = "${activeTarget.host}:${activeTarget.adbPort}"
+                    logEvent("ADB", "Auto-reconnected to $endpoint")
+                    appendShellOutput("Reconnected to $endpoint")
                     val telemetry = adbClient.fetchDeviceTelemetry()
                     _uiState.update { it.copy(deviceTelemetry = telemetry) }
+                    val curSettings = preferences.settingsFlow.first()
+                    displayRecovery.onAdbConnected(endpoint, autoRestore = curSettings.autoRestoreDisplayOnEnd)
                     return@launch
                 }
             }
@@ -633,13 +483,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val snap = networkInspector.readSnapshot()
             val installed = ecosystemLauncher.queryInstalledStatus(settings.value.preferredMoonlightPackage)
-            _uiState.update {
-                it.copy(networkSnapshot = snap, installedStatus = installed)
-            }
+            _uiState.update { it.copy(networkSnapshot = snap, installedStatus = installed) }
         }
     }
-
-    private val sessionModeProfiles = java.util.concurrent.ConcurrentHashMap<String, DeviceStreamProfile>()
 
     fun selectRemoteMode(mode: RemoteMode) {
         val prev = _uiState.value.streamConfig
@@ -687,13 +533,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private fun stopLiveTelemetryPolling() {
         liveTelemetryJob?.cancel()
         liveTelemetryJob = null
-        // Ephemeral only: clear live telemetry immediately when disconnected.
         _uiState.update { it.copy(deviceTelemetry = DeviceTelemetry()) }
     }
 
-    fun refreshShizukuStatus() {
-        shizukuBridge.refreshStatus()
-    }
+    fun refreshShizukuStatus() = shizukuBridge.refreshStatus()
 
     fun requestShizukuPermission() {
         val requested = shizukuBridge.requestPermission()
@@ -789,9 +632,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Dock 0.2.0 One-Shot Alternate Presets (Shift+<Key> equivalents).
-     */
     fun startInputPassthrough() {
         val targetHost = _uiState.value.selectedDevice?.host
             ?: adbClient.connectedEndpoint.value?.substringBefore(":")
@@ -821,16 +661,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Pairs with an Android 11+ Wireless Debugging target using IP + Pairing Port + 6-Digit Code.
-     */
     fun pairWirelessDevice(host: String, pairingPort: Int, pairingCode: String) {
         val cleanHost = host.trim()
         val cleanCode = pairingCode.filter(Char::isDigit)
         if (cleanHost.isBlank() || pairingPort !in 1..65535 || cleanCode.length < 6) {
-            _uiState.update {
-                it.copy(pairingStatusMessage = "Enter valid IP, pairing port, and 6-digit code.")
-            }
+            _uiState.update { it.copy(pairingStatusMessage = "Enter valid IP, pairing port, and 6-digit code.") }
             return
         }
 
@@ -850,7 +685,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 logEvent("ADB", "Paired successfully with $cleanHost ($peerId)")
                 appendShellOutput("Successfully paired to $cleanHost:$pairingPort [$peerId]")
 
-                // If mDNS already discovered the main Wireless Debugging connect port on the same host, save and auto-connect!
                 val discoveredConnect = discoveredServices.value
                     .firstOrNull { !it.isPairingService && it.host == cleanHost }
                 var autoSavedDevice: TargetDeviceEntity? = null
@@ -880,9 +714,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     )
                 }
-                showBanner(
-                    if (autoSavedDevice != null) "Paired! Auto-connecting..." else "Wireless Debugging paired!"
-                )
+                showBanner(if (autoSavedDevice != null) "Paired! Auto-connecting..." else "Wireless Debugging paired!")
                 if (autoSavedDevice != null) {
                     connectAdb(autoSavedDevice)
                 }
@@ -902,17 +734,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearPairingFeedback() {
-        _uiState.update {
-            it.copy(pairingStatusMessage = null, pairingSucceeded = false)
-        }
+        _uiState.update { it.copy(pairingStatusMessage = null, pairingSucceeded = false) }
     }
 
-    fun addOrUpdateDevice(
-        name: String,
-        host: String,
-        adbPort: Int,
-        scrcpyPort: Int
-    ) {
+    fun addOrUpdateDevice(name: String, host: String, adbPort: Int, scrcpyPort: Int) {
         val cleanHost = host.trim()
         if (cleanHost.isBlank()) return
         val cleanName = name.trim().ifBlank { cleanHost }
@@ -993,7 +818,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 val telemetry = adbClient.fetchDeviceTelemetry()
                 _uiState.update { it.copy(deviceTelemetry = telemetry) }
 
-                // Apply per-device saved stream profile if present
                 val currentSettings = preferences.settingsFlow.first()
                 val deviceProfile = currentSettings.deviceStreamProfiles[endpoint]
                 if (deviceProfile != null) {
@@ -1004,21 +828,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 startLiveTelemetryPolling()
-
-                // Capture pre-connection display settings unless a dirty session snapshot for this
-                // exact target is still awaiting restore (prevents overwriting original settings).
-                val existingSnap = TargetDisplaySnapshot.deserialize(currentSettings.preConnectDisplaySnapshotRaw)
-                if (currentSettings.dirtyDisplaySession && existingSnap?.endpoint == endpoint) {
-                    _uiState.update { it.copy(preConnectDisplaySnapshot = existingSnap) }
-                    appendShellOutput("Kept saved pre-connect display snapshot (${existingSnap.summaryLabel()})")
-                } else {
-                    adbClient.captureDisplaySnapshot(endpoint).onSuccess { snap ->
-                        _uiState.update { it.copy(preConnectDisplaySnapshot = snap) }
-                        preferences.setPreConnectDisplaySnapshot(snap.serialize())
-                        logEvent("ADB", "Saved pre-connect screen settings (${snap.summaryLabel()})")
-                        appendShellOutput("Saved pre-connect display: ${snap.summaryLabel()}")
-                    }
-                }
+                displayRecovery.onAdbConnected(endpoint, autoRestore = currentSettings.autoRestoreDisplayOnEnd)
 
                 if (_uiState.value.streamConfig.mode == RemoteMode.GAME_MODE) {
                     loadTargetApps()
@@ -1039,12 +849,12 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val shouldRestore = settings.value.autoRestoreDisplayOnEnd &&
                 adbClient.isConnected() &&
-                (displayModifiedInCurrentSession || settings.value.dirtyDisplaySession || _uiState.value.preConnectDisplaySnapshot != null)
+                (displayRecovery.hasPendingDirtyDisplay(settings.value) || _uiState.value.preConnectDisplaySnapshot != null)
 
             if (shouldRestore) {
                 appendShellOutput("Restoring target screen settings before disconnect...")
-                withTimeoutOrNull(4_500L) {
-                    restoreDisplayToPreConnectInternal(
+                withTimeoutOrNull(6_000L) {
+                    displayRecovery.restoreDisplay(
                         reason = "ADB disconnect",
                         refreshTelemetryAfter = false,
                         showUserBanner = true
@@ -1054,7 +864,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
             adbClient.disconnect()
             stopLiveTelemetryPolling()
-            displayModifiedInCurrentSession = false
+            displayRecovery.clearSessionDirtyFlag()
             _uiState.update {
                 it.copy(
                     deviceTelemetry = DeviceTelemetry(),
@@ -1066,23 +876,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadTargetApps() {
-        if (!adbClient.isConnected()) {
-            showBanner("Connect Wireless ADB first to load target apps")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.update { it.copy(isLoadingApps = true) }
-            val result = adbClient.listTargetApps()
-            result.onSuccess { apps ->
-                _uiState.update { it.copy(targetApps = apps, isLoadingApps = false) }
-                logEvent("ADB", "Loaded ${apps.size} apps for Game Mode picker")
-            }.onFailure { err ->
-                _uiState.update { it.copy(isLoadingApps = false) }
-                showBanner(err.message ?: "Unable to query apps")
-            }
-        }
-    }
+    fun loadTargetApps() = remoteInstall.loadTargetApps()
 
     fun launchGameApp(appEntry: TargetAppEntry) {
         updateStreamConfig { it.copy(mode = RemoteMode.GAME_MODE, launchAppPackage = appEntry.packageName) }
@@ -1208,235 +1002,16 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Installs DockLink directly from this phone onto the connected Wireless ADB target
-     * (e.g., Wear OS watch or Android TV) and launches it automatically.
-     */
-    fun installSelfOnConnectedTarget() {
-        if (!adbClient.isConnected()) {
-            showBanner("Pair & connect a target device via Wireless ADB first")
-            return
-        }
-        if (_uiState.value.isInstallingSelf) return
+    fun installSelfOnConnectedTarget() = remoteInstall.installSelfOnConnectedTarget()
+    fun installCustomApkUriOnTarget(uri: Uri) = remoteInstall.installCustomApkUriOnTarget(uri)
+    fun launchSelfOnConnectedTarget() = remoteInstall.launchSelfOnConnectedTarget()
 
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.update { it.copy(isInstallingSelf = true) }
-            val targetAbis = adbClient.getTargetAbis()
-            val abiLabel = targetAbis.joinToString(", ").ifBlank { "unknown" }
-            appendShellOutput("Target CPU ABIs: $abiLabel")
+    // --- Display Recovery ---
 
-            val freshAppInfo = runCatching {
-                app.packageManager.getApplicationInfo(app.packageName, 0)
-            }.getOrDefault(app.applicationInfo)
+    fun resetTargetDisplay() = displayRecovery.resetTargetDisplayManual()
+    fun clearSavedDisplaySnapshot() = displayRecovery.clearSavedDisplaySnapshot()
 
-            val baseApk = listOfNotNull(
-                freshAppInfo.publicSourceDir,
-                freshAppInfo.sourceDir,
-                app.applicationInfo.publicSourceDir,
-                app.applicationInfo.sourceDir
-            )
-                .map { java.io.File(it) }
-                .firstOrNull { it.exists() && it.isFile && it.canRead() && it.length() > 0L }
-
-            if (baseApk == null) {
-                val msg = "Could not locate readable base.apk for DockLink on this device."
-                appendShellOutput("error: $msg")
-                showBanner(msg)
-                _uiState.update { it.copy(isInstallingSelf = false) }
-                return@launch
-            }
-
-            val splitApks = (
-                freshAppInfo.splitPublicSourceDirs.orEmpty().toList() +
-                    freshAppInfo.splitSourceDirs.orEmpty().toList() +
-                    app.applicationInfo.splitPublicSourceDirs.orEmpty().toList() +
-                    app.applicationInfo.splitSourceDirs.orEmpty().toList()
-                )
-                .distinct()
-                .map { java.io.File(it) }
-                .filter { it.exists() && it.isFile && it.canRead() && it.length() > 0L && it.absolutePath != baseApk.absolutePath }
-
-            val allApks = listOf(baseApk) + splitApks
-            appendShellOutput("APK files (${allApks.size}): ${allApks.joinToString { "${it.name} (${it.length() / 1024} KB)" }}")
-            logEvent("ADB", "Installing DockLink (${allApks.size} APK file(s)) to target ($abiLabel)...")
-
-            val result = adbClient.installApks(allApks) { progress ->
-                appendShellOutput(progress)
-            }
-
-            result.onSuccess { out ->
-                appendShellOutput("Installed DockLink: $out")
-                logEvent("ADB", "DockLink installed on target successfully")
-                showBanner("DockLink installed! Launching on target...")
-                kotlinx.coroutines.delay(1_000L)
-                launchSelfInternal()
-            }.onFailure { err ->
-                val raw = err.message ?: "APK install failed"
-                val hint = when {
-                    raw.contains("MISSING_SPLIT", ignoreCase = true) ->
-                        "This phone's DockLink build is a split App Bundle (${allApks.size} file(s)). Android rejected it because a required split is missing for target ($abiLabel). Use 'Push .APK' with a single standalone/universal APK instead."
-                    raw.contains("NO_MATCHING_ABIS", ignoreCase = true) || raw.contains("ABI", ignoreCase = true) ->
-                        "CPU mismatch: this phone's split APK does not include native libraries for target ($abiLabel). Use 'Push .APK' with a matching or universal APK."
-                    raw.contains("UPDATE_INCOMPATIBLE", ignoreCase = true) ->
-                        "A copy of DockLink signed with a different key is already installed on the target. Uninstall it on the target first, then retry."
-                    else -> raw
-                }
-                appendShellOutput("error: $raw")
-                if (hint != raw) appendShellOutput("tip: $hint")
-                logEvent("ADB", "ADB remote install failed: $raw")
-                showBanner(hint)
-            }
-            _uiState.update { it.copy(isInstallingSelf = false) }
-        }
-    }
-
-    /**
-     * Streams any user-selected standalone `.apk` (such as a lightweight Wear OS APK)
-     * from Android's zero-permission system file picker straight onto the connected ADB Watch/TV.
-     */
-    fun installCustomApkUriOnTarget(uri: android.net.Uri) {
-        if (!adbClient.isConnected()) {
-            showBanner("Pair & connect your Watch or TV via Wireless ADB first")
-            return
-        }
-        if (_uiState.value.isInstallingSelf) return
-
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.update { it.copy(isInstallingSelf = true) }
-            val tempApk = java.io.File(app.cacheDir, "adb_push_${System.currentTimeMillis()}.apk")
-            try {
-                appendShellOutput("Staging selected APK for Wireless ADB push...")
-                app.contentResolver.openInputStream(uri)?.use { input ->
-                    tempApk.outputStream().use { output -> input.copyTo(output) }
-                } ?: throw IllegalStateException("Could not read selected APK file")
-
-                val parsedPkg = runCatching {
-                    @Suppress("DEPRECATION")
-                    app.packageManager.getPackageArchiveInfo(tempApk.absolutePath, 0)?.packageName
-                }.getOrNull()
-
-                val sizeKb = (tempApk.length() / 1024L).coerceAtLeast(1L)
-                appendShellOutput("$ adb install selected.apk ($sizeKb KB${parsedPkg?.let { ", $it" }.orEmpty()})")
-                logEvent("ADB", "Pushing custom APK ($sizeKb KB) to target...")
-
-                val result = adbClient.installApks(listOf(tempApk)) { progress ->
-                    appendShellOutput(progress)
-                }
-
-                result.onSuccess { out ->
-                    appendShellOutput("Installed APK: $out")
-                    logEvent("ADB", "Custom APK installed on target: ${parsedPkg ?: "unknown"}")
-                    showBanner("APK installed on target!")
-                    if (!parsedPkg.isNullOrBlank()) {
-                        kotlinx.coroutines.delay(1_000L)
-                        adbClient.verifyAndLaunchPackage(parsedPkg)
-                            .onSuccess { appendShellOutput("Launched $parsedPkg on target") }
-                            .onFailure { appendShellOutput("Installed $parsedPkg (open from watch launcher)") }
-                    }
-                }.onFailure { err ->
-                    val msg = err.message ?: "APK push failed"
-                    appendShellOutput("error: $msg")
-                    logEvent("ADB", "Custom APK install failed: $msg")
-                    showBanner(msg)
-                }
-            } catch (e: Exception) {
-                val msg = e.message ?: "Failed to stage selected APK"
-                appendShellOutput("error: $msg")
-                showBanner(msg)
-            } finally {
-                runCatching { tempApk.delete() }
-                _uiState.update { it.copy(isInstallingSelf = false) }
-            }
-        }
-    }
-
-    /**
-     * Launches DockLink directly on the connected ADB Watch/TV even if hidden from the watch launcher.
-     */
-    fun launchSelfOnConnectedTarget() {
-        if (!adbClient.isConnected()) {
-            showBanner("Connect Wireless ADB to your Watch or TV first")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            launchSelfInternal()
-        }
-    }
-
-    private suspend fun launchSelfInternal() {
-        val pkg = app.packageName
-        appendShellOutput("$ adb shell am start -n $pkg/com.example.MainActivity")
-        adbClient.verifyAndLaunchPackage(pkg, "com.example.MainActivity")
-            .onSuccess { out ->
-                appendShellOutput(out.ifBlank { "Launched DockLink on target" })
-                showBanner("Launched DockLink on target")
-            }
-            .onFailure { err ->
-                appendShellOutput("error: ${err.message ?: "launch failed"}")
-                showBanner(err.message ?: "DockLink not found on target yet")
-            }
-    }
-
-    /**
-     * Restores the connected target's screen settings (size, density, overlay display, rotation)
-     * back to the snapshot captured before the connection, or stock defaults if no snapshot exists.
-     */
-    fun resetTargetDisplay() {
-        if (!adbClient.isConnected()) {
-            showBanner("Connect Wireless ADB first to reset target display")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            restoreDisplayToPreConnectInternal(
-                reason = "Manual reset",
-                refreshTelemetryAfter = true,
-                showUserBanner = true
-            )
-        }
-    }
-
-    private suspend fun restoreDisplayToPreConnectInternal(
-        reason: String,
-        refreshTelemetryAfter: Boolean,
-        showUserBanner: Boolean
-    ) {
-        if (!adbClient.isConnected()) return
-        val endpoint = adbClient.connectedEndpoint.value
-        val activeSnapshot = _uiState.value.preConnectDisplaySnapshot
-            ?.takeIf { endpoint == null || it.endpoint == endpoint }
-
-        _uiState.update { it.copy(isResettingDisplay = true) }
-        try {
-            val res = adbClient.restoreDisplaySnapshot(activeSnapshot)
-            res.onSuccess {
-                displayModifiedInCurrentSession = false
-                preferences.setDirtyDisplaySession(false)
-                val summary = activeSnapshot?.summaryLabel()
-                val msg = if (summary != null) {
-                    "Screen restored to pre-connect ($summary)"
-                } else {
-                    "Target screen reset to defaults"
-                }
-                logEvent("ADB", "$reason: $msg")
-                appendShellOutput("$reason -> $msg")
-                if (showUserBanner) {
-                    showBanner(msg)
-                }
-                if (refreshTelemetryAfter && adbClient.isConnected()) {
-                    val telemetry = adbClient.fetchDeviceTelemetry()
-                    _uiState.update { it.copy(deviceTelemetry = telemetry) }
-                }
-            }.onFailure { err ->
-                val msg = err.message ?: "Unable to reset target display"
-                appendShellOutput("reset error: $msg")
-                if (showUserBanner) {
-                    showBanner("Reset failed: $msg")
-                }
-            }
-        } finally {
-            _uiState.update { it.copy(isResettingDisplay = false) }
-        }
-    }
+    // --- Scrcpy Stream Session ---
 
     fun attachVideoSurface(surface: Surface?) {
         scrcpyClient.attachSurface(surface)
@@ -1453,41 +1028,42 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         val cfg = _uiState.value.streamConfig.copy(
             lowLatencyDecoder = settings.value.lowLatencyDecoder
         )
-        val modifiesDisplay = cfg.turnScreenOff
-        if (modifiesDisplay) {
-            displayModifiedInCurrentSession = true
-            viewModelScope.launch(Dispatchers.IO) { preferences.setDirtyDisplaySession(true) }
-        }
-        scrcpyClient.startSession(
-            host = targetHost,
-            config = cfg,
-            onLog = { msg -> logEvent("SCRCPY", msg) },
-            onSessionEnded = {
-                if (settings.value.autoRestoreDisplayOnEnd &&
-                    displayModifiedInCurrentSession &&
-                    adbClient.isConnected()
-                ) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        restoreDisplayToPreConnectInternal(
-                            reason = "Stream ended",
-                            refreshTelemetryAfter = true,
-                            showUserBanner = true
-                        )
+        val modifiesDisplay = cfg.turnScreenOff || cfg.mode != RemoteMode.MIRROR
+        viewModelScope.launch(Dispatchers.IO) {
+            if (modifiesDisplay) {
+                displayRecovery.markDisplayDirtyBeforeModification(adbClient.connectedEndpoint.value)
+            }
+            scrcpyClient.startSession(
+                host = targetHost,
+                config = cfg,
+                onLog = { msg -> logEvent("SCRCPY", msg) },
+                onSessionEnded = {
+                    if (settings.value.autoRestoreDisplayOnEnd &&
+                        displayRecovery.hasPendingDirtyDisplay(settings.value) &&
+                        adbClient.isConnected()
+                    ) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            displayRecovery.restoreDisplay(
+                                reason = "Stream ended",
+                                refreshTelemetryAfter = true,
+                                showUserBanner = true
+                            )
+                        }
                     }
                 }
-            }
-        )
+            )
+        }
     }
 
     fun stopStreamSession() {
         val shouldAutoRestore = settings.value.autoRestoreDisplayOnEnd &&
-            (displayModifiedInCurrentSession || settings.value.dirtyDisplaySession) &&
+            displayRecovery.hasPendingDirtyDisplay(settings.value) &&
             adbClient.isConnected()
         scrcpyClient.stopSession()
         logEvent("SCRCPY", "Stream stopped")
         if (shouldAutoRestore) {
             viewModelScope.launch(Dispatchers.IO) {
-                restoreDisplayToPreConnectInternal(
+                displayRecovery.restoreDisplay(
                     reason = "Stream stopped",
                     refreshTelemetryAfter = true,
                     showUserBanner = true
@@ -1505,78 +1081,48 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendRemoteTouch(action: Int, normX: Float, normY: Float) {
+    fun sendRemoteTouch(action: Int, normX: Float, normY: Float) =
         scrcpyClient.sendTouchNormalized(action, normX, normY)
-    }
 
-    fun sendRemoteSwipe(x1: Float, y1: Float, x2: Float, y2: Float) {
+    fun sendRemoteSwipe(x1: Float, y1: Float, x2: Float, y2: Float) =
         scrcpyClient.sendSwipeNormalized(x1, y1, x2, y2)
-    }
 
     fun sendRemoteKey(keyCode: Int) {
         scrcpyClient.sendKeyEvent(keyCode)
         logEvent("SCRCPY", "Sent keyevent $keyCode")
     }
 
-    fun sendRemoteKeyAction(keyCode: Int, pressed: Boolean) {
+    fun sendRemoteKeyAction(keyCode: Int, pressed: Boolean) =
         scrcpyClient.sendKeyAction(keyCode, pressed)
-    }
 
     fun sendRemoteText(text: String) {
         scrcpyClient.sendText(text)
         logEvent("SCRCPY", "Sent text input")
     }
 
-    // --- Bluetooth HID (Bluke & WearMouse) Controls ---
-
-    fun enableBluetoothHid() {
-        val result = bluetoothHidController.registerHidProfile()
-        result.onSuccess {
-            logEvent("HID", "Bluetooth HID profile requested")
-        }.onFailure { err ->
-            showBanner(err.message ?: "Bluetooth HID unavailable")
+    fun toggleTargetScreenPower(on: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!on) {
+                displayRecovery.markDisplayDirtyBeforeModification(adbClient.connectedEndpoint.value)
+            }
+            scrcpyClient.setScreenPowerMode(on)
+            logEvent("SCRCPY", "Screen power -> ${if (on) "ON" else "OFF"}")
         }
     }
 
-    fun refreshBluetoothHosts() {
-        bluetoothHidController.refreshBondedHosts()
-    }
+    // --- Bluetooth HID & Gamepad Delegation ---
 
-    fun connectBluetoothHost(address: String) {
-        bluetoothHidController.connectHost(address)
-        logEvent("HID", "Connecting BT HID host $address")
-    }
-
-    fun disconnectBluetoothHost() {
-        bluetoothHidController.disconnectHost()
-        logEvent("HID", "Disconnected BT HID host")
-    }
-
-    fun sendHidMouseMove(dx: Int, dy: Int, wheel: Int = 0) {
-        bluetoothHidController.sendMouseReport(dx, dy, wheel)
-    }
-
-    fun setHidMouseButton(buttonBit: Int, pressed: Boolean) {
-        bluetoothHidController.setMouseButton(buttonBit, pressed)
-    }
-
-    fun sendHidMouseClick(buttonBit: Int) {
-        bluetoothHidController.sendMouseClick(buttonBit)
-    }
-
-    fun sendHidKeyTap(usage: Byte, modifiers: Byte = 0) {
-        bluetoothHidController.sendKeyTap(usage, modifiers)
-    }
-
-    fun sendHidText(text: String) {
-        if (text.isBlank()) return
-        bluetoothHidController.sendText(text)
-        logEvent("HID", "Sent HID text (${text.length} chars)")
-    }
-
-    fun sendHidConsumerKey(usage16: Int) {
-        bluetoothHidController.sendConsumerKey(usage16)
-    }
+    fun enableBluetoothHid() = gamepadHid.enableBluetoothHid()
+    fun refreshBluetoothHosts() = gamepadHid.refreshBluetoothHosts()
+    fun connectBluetoothHost(address: String) = gamepadHid.connectBluetoothHost(address)
+    fun disconnectBluetoothHost() = gamepadHid.disconnectBluetoothHost()
+    fun sendHidMouseMove(dx: Int, dy: Int, wheel: Int = 0) = gamepadHid.sendHidMouseMove(dx, dy, wheel)
+    fun setHidMouseButton(buttonBit: Int, pressed: Boolean) = gamepadHid.setHidMouseButton(buttonBit, pressed)
+    fun sendHidMouseClick(buttonBit: Int) = gamepadHid.sendHidMouseClick(buttonBit)
+    fun sendHidZoomWheel(wheelSteps: Int) = gamepadHid.sendHidZoomWheel(wheelSteps)
+    fun sendHidKeyTap(usage: Byte, modifiers: Byte = 0) = gamepadHid.sendHidKeyTap(usage, modifiers)
+    fun sendHidText(text: String) = gamepadHid.sendHidText(text)
+    fun sendHidConsumerKey(usage16: Int) = gamepadHid.sendHidConsumerKey(usage16)
 
     fun sendHidGamepadReport(
         buttonsMask: Int,
@@ -1587,28 +1133,23 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         rightY: Int,
         leftTrigger: Int = 0,
         rightTrigger: Int = 0
-    ) {
-        bluetoothHidController.sendGamepadReport(
-            buttonsMask = buttonsMask,
-            hat = hat,
-            leftX = leftX,
-            leftY = leftY,
-            rightX = rightX,
-            rightY = rightY,
-            leftTrigger = leftTrigger,
-            rightTrigger = rightTrigger
-        )
-        dsuMotionServer.updateGamepadState(
-            buttonsMask = buttonsMask,
-            hat = hat,
-            leftX = leftX,
-            leftY = leftY,
-            rightX = rightX,
-            rightY = rightY,
-            leftTrigger = leftTrigger,
-            rightTrigger = rightTrigger
-        )
-    }
+    ) = gamepadHid.sendHidGamepadReport(buttonsMask, hat, leftX, leftY, rightX, rightY, leftTrigger, rightTrigger)
+
+    fun sendHidGamepadReport16(
+        buttonsMask: Int,
+        hat: Int,
+        leftX16: Int,
+        leftY16: Int,
+        rightX16: Int,
+        rightY16: Int,
+        leftTrigger16: Int = 0,
+        rightTrigger16: Int = 0
+    ) = gamepadHid.sendHidGamepadReport16(
+        buttonsMask, hat, leftX16, leftY16, rightX16, rightY16, leftTrigger16, rightTrigger16
+    )
+
+    fun updateHidAdvancedAxesOnly(slider16: Int, dial16: Int) =
+        gamepadHid.updateHidAdvancedAxesOnly(slider16, dial16)
 
     fun updateDsuGamepadState(
         buttonsMask: Int,
@@ -1619,18 +1160,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         rightY: Int,
         leftTrigger: Int = 0,
         rightTrigger: Int = 0
-    ) {
-        dsuMotionServer.updateGamepadState(
-            buttonsMask = buttonsMask,
-            hat = hat,
-            leftX = leftX,
-            leftY = leftY,
-            rightX = rightX,
-            rightY = rightY,
-            leftTrigger = leftTrigger,
-            rightTrigger = rightTrigger
-        )
-    }
+    ) = gamepadHid.updateDsuGamepadState(buttonsMask, hat, leftX, leftY, rightX, rightY, leftTrigger, rightTrigger)
 
     fun sendHidRacingWheelReport(
         buttonsMask: Int,
@@ -1640,27 +1170,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         brake: Int,
         clutch: Int,
         priority: Boolean = false
-    ) {
-        bluetoothHidController.sendRacingWheelReport(
-            buttonsMask = buttonsMask,
-            hat = hat,
-            steering = steering,
-            accelerator = accelerator,
-            brake = brake,
-            clutch = clutch,
-            priority = priority
-        )
-        dsuMotionServer.updateGamepadState(
-            buttonsMask = buttonsMask,
-            hat = hat,
-            leftX = ((steering / 32767f) * 127f).toInt().coerceIn(-127, 127),
-            leftY = 0,
-            rightX = 0,
-            rightY = 0,
-            leftTrigger = ((brake / 65535f) * 255f).toInt().coerceIn(0, 255),
-            rightTrigger = ((accelerator / 65535f) * 255f).toInt().coerceIn(0, 255)
-        )
-    }
+    ) = gamepadHid.sendHidRacingWheelReport(buttonsMask, hat, steering, accelerator, brake, clutch, priority)
 
     fun sendHidFlightStickReport(
         buttonsMask: Int,
@@ -1670,27 +1180,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         yaw: Int,
         throttle: Int,
         priority: Boolean = false
-    ) {
-        bluetoothHidController.sendFlightStickReport(
-            buttonsMask = buttonsMask,
-            hat = hat,
-            roll = roll,
-            pitch = pitch,
-            yaw = yaw,
-            throttle = throttle,
-            priority = priority
-        )
-        dsuMotionServer.updateGamepadState(
-            buttonsMask = buttonsMask,
-            hat = hat,
-            leftX = ((roll / 32767f) * 127f).toInt().coerceIn(-127, 127),
-            leftY = ((pitch / 32767f) * 127f).toInt().coerceIn(-127, 127),
-            rightX = ((yaw / 32767f) * 127f).toInt().coerceIn(-127, 127),
-            rightY = 0,
-            leftTrigger = 0,
-            rightTrigger = ((throttle / 65535f) * 255f).toInt().coerceIn(0, 255)
-        )
-    }
+    ) = gamepadHid.sendHidFlightStickReport(buttonsMask, hat, roll, pitch, yaw, throttle, priority)
 
     fun sendHidMotionControllerReport(
         buttonsMask: Int,
@@ -1702,81 +1192,94 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         gyroYaw: Int,
         gyroRoll: Int,
         priority: Boolean = false
-    ) {
-        bluetoothHidController.sendMotionControllerReport(
-            buttonsMask = buttonsMask,
-            hat = hat,
-            accelX = accelX,
-            accelY = accelY,
-            accelZ = accelZ,
-            gyroPitch = gyroPitch,
-            gyroYaw = gyroYaw,
-            gyroRoll = gyroRoll,
-            priority = priority
-        )
-    }
+    ) = gamepadHid.sendHidMotionControllerReport(
+        buttonsMask, hat, accelX, accelY, accelZ, gyroPitch, gyroYaw, gyroRoll, priority
+    )
 
-    fun sendHidButtonBoxReport(pressedButtonIndices: Set<Int>) {
-        bluetoothHidController.sendButtonBoxReport(pressedButtonIndices)
-    }
+    fun sendHidButtonBoxReport(pressedButtonIndices: Set<Int>) = gamepadHid.sendHidButtonBoxReport(pressedButtonIndices)
+    fun updateHidAdvancedExtras(extraButtons8: Int, slider16: Int, dial16: Int) =
+        gamepadHid.updateHidAdvancedExtras(extraButtons8, slider16, dial16)
+    fun resetHidGamepad() = gamepadHid.resetHidGamepad()
+    fun releaseAllHidInputs() = gamepadHid.releaseAllHidInputs()
 
-    fun updateHidAdvancedExtras(extraButtons8: Int, slider16: Int, dial16: Int) {
-        bluetoothHidController.updateAdvancedExtras(extraButtons8, slider16, dial16)
-    }
+    fun setGamepadAppearance(scale: Float, opacity: Float, haptics: Boolean) =
+        gamepadHid.setGamepadAppearance(scale, opacity, haptics)
+    fun setGamepadVibrationIntensity(intensity: Float) = gamepadHid.setGamepadVibrationIntensity(intensity)
+    fun testGamepadVibration(intensity: Float = settings.value.gamepadVibrationIntensity) =
+        gamepadHid.testGamepadVibration(intensity)
+    fun setGamepadStyle(style: GamepadStyle) = gamepadHid.setGamepadStyle(style)
+    fun setGamepadGyro(enabled: Boolean, sensitivity: Float) = gamepadHid.setGamepadGyro(enabled, sensitivity)
+    fun setGamepadGyroTarget(target: GamepadGyroTarget) = gamepadHid.setGamepadGyroTarget(target)
+    fun setGamepadAnalogTriggers(enabled: Boolean) = gamepadHid.setGamepadAnalogTriggers(enabled)
+    fun setGamepadDigitalTriggerButtons(enabled: Boolean) = gamepadHid.setGamepadDigitalTriggerButtons(enabled)
+    fun setGamepadReportIntervalMs(intervalMs: Int) = gamepadHid.setGamepadReportIntervalMs(intervalMs)
+    fun setGamepadFreeSticks(enabled: Boolean) = gamepadHid.setGamepadFreeSticks(enabled)
+    fun setGamepadAbxyHoldLock(enabled: Boolean) = gamepadHid.setGamepadAbxyHoldLock(enabled)
+    fun setGamepadStickClickL3R3(enabled: Boolean) = gamepadHid.setGamepadStickClickL3R3(enabled)
+    fun setGamepadDsuServerEnabled(enabled: Boolean) = gamepadHid.setGamepadDsuServerEnabled(enabled)
+    fun setGamepadHidProfile(profile: HidControllerProfile) = gamepadHid.setGamepadHidProfile(profile)
+    fun setGamepadButtonBoxCount(count: Int) = gamepadHid.setGamepadButtonBoxCount(count)
+    fun setGamepadButtonBoxLabel(buttonIndex: Int, label: String) = gamepadHid.setGamepadButtonBoxLabel(buttonIndex, label)
+    fun setGamepadShowReadouts(show: Boolean) = gamepadHid.setGamepadShowReadouts(show)
+    fun setGamepadLayoutConfig(
+        layoutMode: GamepadLayoutMode,
+        touchpadVisibility: GamepadTouchpadVisibility,
+        showL3R3: Boolean
+    ) = gamepadHid.setGamepadLayoutConfig(layoutMode, touchpadVisibility, showL3R3)
 
-    fun resetHidGamepad() {
-        bluetoothHidController.resetGamepad()
-        dsuMotionServer.resetGamepadState()
-    }
+    fun addGamepadMacro(label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean = false) =
+        gamepadHid.addGamepadMacro(label, mask, adbKeys, turbo)
+    fun toggleGamepadMacroTurbo(id: String) = gamepadHid.toggleGamepadMacroTurbo(id)
+    fun renameGamepadMacro(id: String, newLabel: String) = gamepadHid.renameGamepadMacro(id, newLabel)
+    fun deleteGamepadMacro(id: String) = gamepadHid.deleteGamepadMacro(id)
+    fun resetGamepadCustomization() = gamepadHid.resetGamepadCustomization()
 
-    fun releaseAllHidInputs() {
-        bluetoothHidController.releaseAllInputs()
-    }
+    // --- Web Hub Delegation ---
 
-    fun toggleTargetScreenPower(on: Boolean) {
-        scrcpyClient.setScreenPowerMode(on)
-        logEvent("SCRCPY", "Screen power -> ${if (on) "ON" else "OFF"}")
-    }
+    fun toggleWebHub() = webHubBridge.toggleWebHub()
+    fun updateWebHubPort(port: Int) = webHubBridge.updateWebHubPort(port)
+    fun rotateWebHubPin() = webHubBridge.rotateWebHubPin()
+    fun openWebHubInBrowser() = webHubBridge.openWebHubInBrowser()
 
-    fun toggleWebHub() {
-        if (webHubServer.isRunning.value) {
-            webHubServer.stop()
-            logEvent("HUB", "Web Hub stopped")
-        } else {
-            viewModelScope.launch(Dispatchers.IO) {
-                val pin = preferences.ensureAccessPin()
-                val port = settings.value.webHubPort
-                val res = webHubServer.start(port, pin)
-                res.onSuccess { bound ->
-                    logEvent("HUB", "Web Hub listening on port $bound")
-                }.onFailure { err ->
-                    logEvent("HUB", "Failed to start Web Hub: ${err.message}")
-                    showBanner(err.message ?: "Could not bind port $port")
-                }
-            }
-        }
-    }
+    // --- Shortcuts, Media Macros & Watch Sync Delegation ---
 
-    fun updateWebHubPort(port: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setWebHubPort(port)
-            if (webHubServer.isRunning.value) {
-                val pin = preferences.ensureAccessPin()
-                webHubServer.start(port, pin).onSuccess { bound ->
-                    logEvent("HUB", "Web Hub rebound to port $bound")
-                }
-            }
-        }
-    }
+    fun selectMoonlightFork(packageName: String) = shortcutsAndMedia.selectMoonlightFork(packageName)
+    fun launchShortcutBySlug(slug: String) = shortcutsAndMedia.launchShortcutBySlug(slug)
+    fun updateSunshineEndpoint(host: String, port: Int) = shortcutsAndMedia.updateSunshineEndpoint(host, port)
+    fun addCustomShortcut(title: String, subtitle: String, urlOrPackage: String) =
+        shortcutsAndMedia.addCustomShortcut(title, subtitle, urlOrPackage)
+    fun updateCustomShortcut(shortcut: AppShortcutEntity, title: String, subtitle: String, urlOrPackage: String) =
+        shortcutsAndMedia.updateCustomShortcut(shortcut, title, subtitle, urlOrPackage)
+    fun deleteCustomShortcut(id: Long) = shortcutsAndMedia.deleteCustomShortcut(id)
+    fun launchShortcut(shortcut: AppShortcutEntity) = shortcutsAndMedia.launchShortcut(shortcut)
+    fun openExternalUrl(url: String, label: String = "link") = shortcutsAndMedia.openExternalUrl(url, label)
+    fun probeShortcutHost(shortcut: AppShortcutEntity) = shortcutsAndMedia.probeShortcutHost(shortcut)
+    fun addMediaMacro(label: String, actionType: MediaMacroActionType, payload: String) =
+        shortcutsAndMedia.addMediaMacro(label, actionType, payload)
+    fun updateMediaMacro(macro: MediaRemoteMacro) = shortcutsAndMedia.updateMediaMacro(macro)
+    fun deleteMediaMacro(id: String) = shortcutsAndMedia.deleteMediaMacro(id)
+    fun resetMediaMacros() = shortcutsAndMedia.resetMediaMacros()
+    fun executeMediaMacro(macro: MediaRemoteMacro, useBluetoothHid: Boolean) =
+        shortcutsAndMedia.executeMediaMacro(macro, useBluetoothHid)
+    fun applyWatchSync(payload: WatchSyncPayload) = shortcutsAndMedia.applyWatchSync(payload)
 
-    fun rotateWebHubPin() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val fresh = preferences.rotateAccessPin()
-            webHubServer.updateAccessToken(fresh)
-            logEvent("HUB", "Rotated Web Hub Access PIN")
-            showBanner("New Access PIN generated")
-        }
-    }
+    // --- Home Server & Wake-on-LAN Delegation ---
+
+    fun resolveHomeServerHost(): String = homeServer.resolveHomeServerHost()
+    fun updateHomeServerUrl(rawUrl: String) = homeServer.updateHomeServerUrl(rawUrl)
+    fun updateHomeServerConfig(rawUrl: String, mac: String, broadcast: String, wolPort: Int) =
+        homeServer.updateHomeServerConfig(rawUrl, mac, broadcast, wolPort)
+    fun wakeHomePc() = homeServer.wakeHomePc()
+    fun refreshHomeServerHome(overrideUrl: String? = null) = homeServer.refreshHomeServerHome(overrideUrl)
+    fun setHomeServerPerformanceExpanded(expanded: Boolean) = homeServer.setHomeServerPerformanceExpanded(expanded)
+    fun toggleHomeServerPerformancePause() = homeServer.toggleHomeServerPerformancePause()
+    fun stopHomeServerPerformancePolling() = homeServer.stopHomeServerPerformancePolling()
+    fun refreshHomeServerNetwork() = homeServer.refreshHomeServerNetwork()
+    fun pingHomeServerPeer(peer: HomeServerClient.PeerStatus) = homeServer.pingHomeServerPeer(peer)
+    fun toggleHomeServerFavorite(key: String) = homeServer.toggleHomeServerFavorite(key)
+    fun setHomeServerHideInactive(hide: Boolean) = homeServer.setHomeServerHideInactive(hide)
+
+    // --- App Preferences & Presets ---
 
     fun setLowLatencyDecoder(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -1786,9 +1289,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setKeepScreenOn(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setKeepScreenOn(enabled)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setKeepScreenOn(enabled) }
     }
 
     fun setAutoRestoreDisplayOnEnd(enabled: Boolean) {
@@ -1803,21 +1304,15 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setThemeMode(mode: AppThemeMode) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setThemeMode(mode)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setThemeMode(mode) }
     }
 
     fun setAccentPreset(preset: AppAccentPreset) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setAccentPreset(preset)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setAccentPreset(preset) }
     }
 
     fun setUseDynamicColor(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setUseDynamicColor(enabled)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setUseDynamicColor(enabled) }
     }
 
     fun setDefaultResolutionTier(tier: ResolutionTier) {
@@ -1828,9 +1323,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setResolutionLabelStyle(style: ResolutionLabelStyle) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setResolutionLabelStyle(style)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setResolutionLabelStyle(style) }
     }
 
     fun setDefaultMaxFps(fps: Int) {
@@ -1849,400 +1342,62 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun clearSavedDisplaySnapshot() {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setPreConnectDisplaySnapshot("")
-            preferences.setDirtyDisplaySession(false)
-            _uiState.update { it.copy(preConnectDisplaySnapshot = null) }
-            showBanner("Cleared saved screen snapshot")
-        }
-    }
-
     fun setAutoReconnectAdbOnLaunch(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setAutoReconnectAdbOnLaunch(enabled)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setAutoReconnectAdbOnLaunch(enabled) }
     }
 
     fun setAutoReconnectHidOnResume(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setAutoReconnectHidOnResume(enabled)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setAutoReconnectHidOnResume(enabled) }
     }
 
     fun setTrackpadSensitivity(value: Float) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setTrackpadSensitivity(value)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setTrackpadSensitivity(value) }
     }
 
     fun setAirMouseSensitivity(value: Float) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setAirMouseSensitivity(value)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setAirMouseSensitivity(value) }
     }
 
     fun setShowTrackpadButtons(show: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setShowTrackpadButtons(show)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setShowTrackpadButtons(show) }
     }
 
     fun setAmoledFullScreen(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setAmoledFullScreen(enabled)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setAmoledFullScreen(enabled) }
     }
 
     fun setShowKeyboardModifiers(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setShowKeyboardModifiers(enabled)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setShowKeyboardModifiers(enabled) }
     }
 
-    fun setVolumeKeyClickMode(mode: com.example.data.VolumeKeyClickMode) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setVolumeKeyClickMode(mode)
-        }
+    fun setVolumeKeyClickMode(mode: VolumeKeyClickMode) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setVolumeKeyClickMode(mode) }
     }
 
     fun setLastControlInputMode(modeId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setLastControlInputMode(modeId)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setLastControlInputMode(modeId) }
     }
 
     fun setPinchCalibration(thresholdMs2: Float, gyroGate: Float) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setPinchCalibration(thresholdMs2, gyroGate)
-        }
-    }
-
-    fun setGamepadAppearance(scale: Float, opacity: Float, haptics: Boolean) {
-        vibrationEngine.enabled = haptics
-        if (!haptics) vibrationEngine.stop()
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadAppearance(scale, opacity, haptics)
-        }
-    }
-
-    fun setGamepadVibrationIntensity(intensity: Float) {
-        vibrationEngine.intensity = intensity.coerceIn(0.2f, 1.0f)
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadVibrationIntensity(intensity)
-        }
-    }
-
-    fun testGamepadVibration(intensity: Float = settings.value.gamepadVibrationIntensity) {
-        vibrationEngine.intensity = intensity.coerceIn(0.2f, 1.0f)
-        vibrationEngine.playTestPattern()
-    }
-
-    fun setGamepadStyle(style: com.example.data.GamepadStyle) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadStyle(style)
-        }
-    }
-
-    fun setGamepadGyro(enabled: Boolean, sensitivity: Float) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadGyro(enabled, sensitivity)
-        }
-    }
-
-    fun setGamepadAnalogTriggers(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadAnalogTriggers(enabled)
-        }
-    }
-
-    fun setGamepadFreeSticks(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadFreeSticks(enabled)
-        }
-    }
-
-    fun setGamepadAbxyHoldLock(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadAbxyHoldLock(enabled)
-        }
-    }
-
-    fun setGamepadStickClickL3R3(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadStickClickL3R3(enabled)
-        }
-    }
-
-    fun setGamepadDsuServerEnabled(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadDsuServerEnabled(enabled)
-            if (enabled) {
-                val res = dsuMotionServer.start()
-                res.onSuccess { port ->
-                    val ip = dsuMotionServer.status.value.localIp
-                    logEvent("HID", "DSU 6-Axis UDP server started on $ip:$port")
-                    showBanner("6-Axis DSU server live on $ip:$port")
-                }.onFailure { err ->
-                    logEvent("HID", "DSU server failed: ${err.message}")
-                    showBanner(err.message ?: "Could not start DSU UDP server")
-                }
-            } else {
-                dsuMotionServer.stop()
-                logEvent("HID", "DSU 6-Axis UDP server stopped")
-            }
-        }
-    }
-
-    fun setGamepadHidProfile(profile: HidControllerProfile) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadHidProfile(profile)
-            val count = settings.value.gamepadButtonBoxCount
-            bluetoothHidController.setControllerProfile(profile, count)
-            logEvent("HID", "Controller profile -> ${profile.title}")
-            showBanner("HID Profile: ${profile.title}")
-        }
-    }
-
-    fun setGamepadButtonBoxCount(count: Int) {
-        val clean = HidControllerProfile.sanitizeButtonBoxCount(count)
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadButtonBoxCount(clean)
-            bluetoothHidController.setControllerProfile(settings.value.gamepadHidProfile, clean)
-            logEvent("HID", "Button Box size -> $clean buttons")
-        }
-    }
-
-    fun setGamepadButtonBoxLabel(buttonIndex: Int, label: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadButtonBoxLabel(buttonIndex, label)
-        }
-    }
-
-    fun setGamepadShowReadouts(show: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadShowReadouts(show)
-        }
-    }
-
-    fun setGamepadLayoutConfig(
-        layoutMode: GamepadLayoutMode,
-        touchpadVisibility: GamepadTouchpadVisibility,
-        showL3R3: Boolean
-    ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setGamepadLayoutConfig(layoutMode, touchpadVisibility, showL3R3)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setPinchCalibration(thresholdMs2, gyroGate) }
     }
 
     fun setNaturalScroll(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setNaturalScroll(enabled)
-        }
+        viewModelScope.launch(Dispatchers.IO) { preferences.setNaturalScroll(enabled) }
     }
 
-    fun addGamepadMacro(label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean = false) {
-        val cleanLabel = label.trim().take(16)
-        if (cleanLabel.isBlank() || mask == 0) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val next = settings.value.gamepadMacros + GamepadComboMacro(
-                id = "macro_${System.currentTimeMillis()}",
-                label = cleanLabel,
-                buttonMask = mask,
-                adbKeyCodes = adbKeys,
-                turbo = turbo
-            )
-            preferences.setGamepadMacros(next)
-            showBanner(if (turbo) "Saved turbo macro $cleanLabel" else "Saved macro $cleanLabel")
-        }
+    fun setTrackpadAccelCurve(curve: TrackpadAccelCurve) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setTrackpadAccelCurve(curve) }
     }
 
-    fun toggleGamepadMacroTurbo(id: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val next = settings.value.gamepadMacros.map { existing ->
-                if (existing.id == id) existing.copy(turbo = !existing.turbo) else existing
-            }
-            preferences.setGamepadMacros(next)
-        }
+    fun setWearShowClockHeader(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setWearShowClockHeader(enabled) }
     }
 
-    fun renameGamepadMacro(id: String, newLabel: String) {
-        val cleanLabel = newLabel.trim().take(16)
-        if (cleanLabel.isBlank()) return
+    fun saveWatchHubEndpoint(host: String, port: Int, pin: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val next = settings.value.gamepadMacros.map { existing ->
-                if (existing.id == id) existing.copy(label = cleanLabel) else existing
-            }
-            preferences.setGamepadMacros(next)
-            showBanner("Renamed macro to $cleanLabel")
-        }
-    }
-
-    fun deleteGamepadMacro(id: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val next = settings.value.gamepadMacros.filterNot { it.id == id }
-            preferences.setGamepadMacros(next)
-        }
-    }
-
-    fun resetGamepadCustomization() {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.resetGamepadCustomization()
-            bluetoothHidController.setControllerProfile(HidControllerProfile.WINDOWS_DINPUT, 32)
-            vibrationEngine.enabled = true
-            vibrationEngine.intensity = 0.75f
-            dsuMotionServer.stop()
-            showBanner("Gamepad layout & macros reset")
-        }
-    }
-
-    fun addMediaMacro(label: String, actionType: MediaMacroActionType, payload: String) {
-        val cleanLabel = label.trim().take(18)
-        val cleanPayload = payload.trim().take(180)
-        if (cleanLabel.isBlank() || cleanPayload.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val next = settings.value.mediaMacros + MediaRemoteMacro(
-                id = "media_${System.currentTimeMillis()}",
-                label = cleanLabel,
-                actionType = actionType,
-                payload = cleanPayload
-            )
-            preferences.setMediaMacros(next)
-            showBanner("Saved media macro $cleanLabel")
-        }
-    }
-
-    fun updateMediaMacro(macro: MediaRemoteMacro) {
-        val cleanLabel = macro.label.trim().take(18)
-        val cleanPayload = macro.payload.trim().take(180)
-        if (cleanLabel.isBlank() || cleanPayload.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val next = settings.value.mediaMacros.map { existing ->
-                if (existing.id == macro.id) {
-                    existing.copy(label = cleanLabel, actionType = macro.actionType, payload = cleanPayload)
-                } else {
-                    existing
-                }
-            }
-            preferences.setMediaMacros(next)
-            showBanner("Updated $cleanLabel")
-        }
-    }
-
-    fun deleteMediaMacro(id: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val next = settings.value.mediaMacros.filterNot { it.id == id }
-            preferences.setMediaMacros(next)
-        }
-    }
-
-    fun resetMediaMacros() {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.resetMediaMacros()
-            showBanner("Media macros restored to defaults")
-        }
-    }
-
-    fun executeMediaMacro(macro: MediaRemoteMacro, useBluetoothHid: Boolean) {
-        when (macro.actionType) {
-            MediaMacroActionType.MEDIA_KEY -> {
-                val keyId = macro.payload.trim().uppercase()
-                when (keyId) {
-                    "CAPTIONS" -> {
-                        if (useBluetoothHid) bluetoothHidController.sendKeyTap(0x06.toByte(), 0.toByte())
-                        else sendRemoteKey(175)
-                    }
-                    "REWIND" -> {
-                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x00B4)
-                        else sendRemoteKey(89)
-                    }
-                    "FAST_FORWARD" -> {
-                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x00B3)
-                        else sendRemoteKey(90)
-                    }
-                    "STOP" -> {
-                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x00B7)
-                        else sendRemoteKey(86)
-                    }
-                    "TV_INPUT" -> {
-                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x00B8)
-                        else sendRemoteKey(178)
-                    }
-                    "MENU" -> {
-                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x0040)
-                        else sendRemoteKey(82)
-                    }
-                    "SEARCH" -> {
-                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x0221)
-                        else sendRemoteKey(84)
-                    }
-                    "FULLSCREEN" -> {
-                        if (useBluetoothHid) bluetoothHidController.sendKeyTap(0x09.toByte(), 0.toByte())
-                        else sendRemoteKey(141)
-                    }
-                    "POWER" -> {
-                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x0030)
-                        else sendRemoteKey(26)
-                    }
-                    else -> {
-                        val numericKey = keyId.toIntOrNull()
-                        if (numericKey != null && !useBluetoothHid) {
-                            sendRemoteKey(numericKey)
-                        }
-                    }
-                }
-                logEvent("MEDIA", "Triggered ${macro.label} ($keyId)")
-            }
-            MediaMacroActionType.LAUNCH_APP -> {
-                val pkgRegex = Regex("^[a-zA-Z0-9._]+$")
-                val candidates = macro.payload.split(",")
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() && pkgRegex.matches(it) }
-                if (candidates.isEmpty()) {
-                    showBanner("Invalid package ID for ${macro.label}")
-                    return
-                }
-                if (!adbClient.isConnected()) {
-                    showBanner("Connect Wireless ADB to launch ${macro.label} on TV/target")
-                    return
-                }
-                viewModelScope.launch(Dispatchers.IO) {
-                    val launchChain = candidates.joinToString(" || ") { pkg ->
-                        "monkey -p $pkg -c android.intent.category.LEANBACK_LAUNCHER 1 || monkey -p $pkg -c android.intent.category.LAUNCHER 1"
-                    }
-                    adbClient.shell(launchChain)
-                        .onSuccess {
-                            logEvent("MEDIA", "Launched ${macro.label} (${candidates.first()})")
-                            showBanner("Opening ${macro.label}")
-                        }
-                        .onFailure {
-                            showBanner("Could not launch ${macro.label}")
-                        }
-                }
-            }
-            MediaMacroActionType.OPEN_URL -> {
-                val url = macro.payload.trim()
-                val hasUnsafeChars = url.any { it in listOf('\'', '"', ';', '|', '&', '`', '$', '\n', '\r', ' ') }
-                val validScheme = url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
-                if (!validScheme || hasUnsafeChars) {
-                    showBanner("Enter a valid http(s) URL for ${macro.label}")
-                    return
-                }
-                if (adbClient.isConnected()) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        adbClient.shell("am start -a android.intent.action.VIEW -d '$url'")
-                            .onSuccess {
-                                logEvent("MEDIA", "Opened URL macro ${macro.label}")
-                                showBanner("Opening ${macro.label}")
-                            }
-                            .onFailure {
-                                showBanner("Could not open ${macro.label}")
-                            }
-                    }
-                } else {
-                    showBanner("Connect Wireless ADB to open ${macro.label} on target")
-                }
-            }
+            preferences.setWatchHubEndpoint(host, port, pin)
+            logEvent("WEAR", "Saved Watch Hub target -> ${host.trim()}:$port")
         }
     }
 
@@ -2262,446 +1417,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             }
             logEvent("SETTINGS", "Restored app settings to defaults")
             showBanner("Settings restored to defaults")
-        }
-    }
-
-    private fun detectDockDisplayAspectOptions(): List<AspectRatioOption> {
-        val (w, h) = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-                val bounds = wm?.maximumWindowMetrics?.bounds
-                if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
-                    bounds.width() to bounds.height()
-                } else {
-                    val dm = app.resources.displayMetrics
-                    dm.widthPixels to dm.heightPixels
-                }
-            } else {
-                val dm = app.resources.displayMetrics
-                dm.widthPixels to dm.heightPixels
-            }
-        }.getOrElse {
-            val dm = app.resources.displayMetrics
-            dm.widthPixels to dm.heightPixels
-        }
-        return AspectRatioOption.buildOptionsForDevice(w, h)
-    }
-
-    fun selectMoonlightFork(packageName: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setPreferredMoonlightPackage(packageName)
-            val installed = ecosystemLauncher.queryInstalledStatus(packageName)
-            _uiState.update { it.copy(installedStatus = installed) }
-            logEvent("SHORTCUT", "Preferred Moonlight client -> ${packageName.ifBlank { "Auto" }}")
-            showBanner("Moonlight fork updated")
-        }
-    }
-
-    fun saveWatchHubEndpoint(host: String, port: Int, pin: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setWatchHubEndpoint(host, port, pin)
-            logEvent("WEAR", "Saved Watch Hub target -> ${host.trim()}:$port")
-        }
-    }
-
-    fun openWebHubInBrowser() {
-        val currentSettings = settings.value
-        val remoteHost = currentSettings.watchHubHost.trim()
-            .removePrefix("http://")
-            .removePrefix("https://")
-            .substringBefore("/")
-        if (remoteHost.isNotBlank()) {
-            val url = "http://$remoteHost:${currentSettings.watchHubPort.coerceIn(1024, 65535)}"
-            openExternalUrl(url, "Web Hub")
-            logEvent("SHORTCUT", "Opened remote Web Hub in browser: $url")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            val boundPort = if (webHubServer.isRunning.value) {
-                webHubServer.activePort.value
-            } else {
-                val pin = preferences.ensureAccessPin()
-                val port = currentSettings.webHubPort
-                webHubServer.start(port, pin).getOrElse { port }
-            }
-            val host = _uiState.value.networkSnapshot.lanIp?.takeIf { it.isNotBlank() }
-                ?: _uiState.value.networkSnapshot.tailscaleIp?.takeIf { it.isNotBlank() }
-                ?: "127.0.0.1"
-            val url = "http://$host:$boundPort"
-            kotlinx.coroutines.withContext(Dispatchers.Main) {
-                openExternalUrl(url, "Web Hub")
-            }
-            logEvent("SHORTCUT", "Opened Web Hub in browser: $url")
-        }
-    }
-
-    fun launchShortcutBySlug(slug: String) {
-        when (slug) {
-            "web_hub" -> {
-                openWebHubInBrowser()
-                return
-            }
-            "wake_pc" -> {
-                wakeHomePc()
-                return
-            }
-        }
-        val match = shortcuts.value.firstOrNull { it.slug == slug } ?: return
-        launchShortcut(match)
-    }
-
-    fun updateSunshineEndpoint(host: String, port: Int) {
-        val cleanHost = host.trim()
-        if (cleanHost.isBlank()) return
-        val safePort = port.coerceIn(1, 65535)
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setSunshineEndpoint(cleanHost, safePort)
-            val existing = shortcuts.value.firstOrNull { it.slug == "sunshine" }
-            if (existing != null) {
-                repository.updateShortcut(
-                    existing.copy(
-                        launchUrl = "https://$cleanHost:$safePort",
-                        probeHost = cleanHost,
-                        probePort = safePort,
-                        subtitle = "Host $cleanHost:$safePort"
-                    )
-                )
-            }
-            logEvent("SHORTCUT", "Updated Sunshine host -> $cleanHost:$safePort")
-            showBanner("Sunshine endpoint saved")
-        }
-    }
-
-    fun addCustomShortcut(title: String, subtitle: String, urlOrPackage: String) {
-        val cleanTitle = title.trim()
-        val target = urlOrPackage.trim()
-        if (cleanTitle.isBlank() || target.isBlank()) return
-        val isUrl = target.startsWith("http://") || target.startsWith("https://")
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.addShortcut(
-                AppShortcutEntity(
-                    slug = "custom_${System.currentTimeMillis()}",
-                    title = cleanTitle,
-                    subtitle = subtitle.trim().ifBlank { target },
-                    category = "CUSTOM",
-                    packageName = if (!isUrl) target else "",
-                    launchUrl = if (isUrl) target else "",
-                    isBuiltIn = false
-                )
-            )
-            logEvent("SHORTCUT", "Added custom shortcut: $cleanTitle")
-        }
-    }
-
-    fun updateCustomShortcut(shortcut: AppShortcutEntity, title: String, subtitle: String, urlOrPackage: String) {
-        val cleanTitle = title.trim()
-        val target = urlOrPackage.trim()
-        if (cleanTitle.isBlank() || target.isBlank()) return
-        val isUrl = target.startsWith("http://") || target.startsWith("https://")
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.updateShortcut(
-                shortcut.copy(
-                    title = cleanTitle,
-                    subtitle = subtitle.trim().ifBlank { target },
-                    packageName = if (!isUrl) target else "",
-                    launchUrl = if (isUrl) target else ""
-                )
-            )
-            logEvent("SHORTCUT", "Updated custom shortcut: $cleanTitle")
-            showBanner("Saved $cleanTitle")
-        }
-    }
-
-    fun deleteCustomShortcut(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.deleteCustomShortcut(id)
-        }
-    }
-
-    fun launchShortcut(shortcut: AppShortcutEntity) {
-        val launched = when {
-            shortcut.category == "MOONLIGHT" -> {
-                val pkg = settings.value.preferredMoonlightPackage
-                    .ifBlank { _uiState.value.installedStatus.moonlightPackage }
-                ecosystemLauncher.launchPackageOrFallback(pkg, EcosystemLauncher.URL_MOONLIGHT_STORE)
-            }
-            shortcut.category == "TAILSCALE" -> {
-                ecosystemLauncher.launchPackageOrFallback(
-                    EcosystemLauncher.PKG_TAILSCALE,
-                    EcosystemLauncher.URL_TAILSCALE_STORE
-                )
-            }
-            shortcut.packageName.isNotBlank() -> {
-                ecosystemLauncher.launchPackageOrFallback(
-                    shortcut.packageName,
-                    shortcut.launchUrl.ifBlank { "https://play.google.com/store/apps/details?id=${shortcut.packageName}" }
-                )
-            }
-            else -> {
-                val dynamicHost = resolveHomeServerHost()
-                val resolvedUrl = if (dynamicHost.isNotBlank()) {
-                    shortcut.launchUrl.replace("{host}", dynamicHost)
-                } else {
-                    shortcut.launchUrl
-                }
-                ecosystemLauncher.openSafeUrl(resolvedUrl)
-            }
-        }
-        logEvent("SHORTCUT", if (launched) "Launched ${shortcut.title}" else "Unable to open ${shortcut.title}")
-        if (!launched) showBanner("Could not open ${shortcut.title}")
-    }
-
-    fun openExternalUrl(url: String, label: String = "link") {
-        val opened = ecosystemLauncher.openSafeUrl(url)
-        if (!opened) showBanner("Unable to open $label")
-    }
-
-    fun resolveHomeServerHost(): String {
-        val fromSetting = homeServerClient.extractHost(settings.value.homeServerUrl)
-        if (fromSetting.isNotBlank()) return fromSetting
-        val fromSnap = _homeServerState.value.homeSnapshot?.tailscaleIp.orEmpty().trim()
-        if (fromSnap.isNotBlank()) return fromSnap
-        return settings.value.sunshineHost.trim()
-    }
-
-    fun updateHomeServerUrl(rawUrl: String) {
-        val trimmed = rawUrl.trim()
-        val normalized = if (trimmed.isBlank()) "" else homeServerClient.normalizeBaseUrl(trimmed)
-        if (trimmed.isNotBlank() && normalized.isBlank()) {
-            showBanner("Enter a valid http(s) URL or Tailscale IP")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setHomeServerUrl(normalized)
-            _homeServerState.update {
-                it.copy(homeError = null, telemetryError = null, networkError = null)
-            }
-            if (normalized.isNotBlank()) {
-                logEvent("HUB", "Home Server set to $normalized")
-                refreshHomeServerHome(normalized)
-            } else {
-                stopHomeServerPerformancePolling()
-                _homeServerState.value = HomeServerUiState()
-                logEvent("HUB", "Home Server URL cleared")
-            }
-        }
-    }
-
-    fun updateHomeServerConfig(rawUrl: String, mac: String, broadcast: String, wolPort: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setHomePcWolConfig(mac, broadcast, wolPort)
-            val cleanMac = WakeOnLanClient.formatMac(mac)
-            if (!cleanMac.isNullOrBlank()) {
-                logEvent("HUB", "Saved Wake-on-LAN MAC $cleanMac")
-            }
-        }
-        updateHomeServerUrl(rawUrl)
-    }
-
-    fun wakeHomePc() {
-        val mac = settings.value.homePcMacAddress
-        val broadcast = settings.value.homePcBroadcastIp
-        val port = settings.value.homePcWolPort
-        if (mac.isBlank()) {
-            showBanner("Add Home PC MAC address in Home Server setup first")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            WakeOnLanClient.sendMagicPacket(mac, broadcast, port)
-                .onSuccess { msg ->
-                    logEvent("HUB", msg)
-                    showBanner(msg)
-                }
-                .onFailure { err ->
-                    val msg = err.message ?: "Wake-on-LAN failed"
-                    logEvent("HUB", msg)
-                    showBanner(msg)
-                }
-        }
-    }
-
-    fun refreshHomeServerHome(overrideUrl: String? = null) {
-        val baseUrl = (overrideUrl ?: settings.value.homeServerUrl).trim()
-        if (baseUrl.isBlank()) {
-            _homeServerState.update {
-                it.copy(isRefreshingHome = false, homeError = "Configure your Tailscale Home Server URL to connect.")
-            }
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            _homeServerState.update { it.copy(isRefreshingHome = true, homeError = null) }
-            val result = homeServerClient.fetchHomeSnapshot(baseUrl)
-            result.fold(
-                onSuccess = { snap ->
-                    _homeServerState.update {
-                        it.copy(
-                            isRefreshingHome = false,
-                            homeSnapshot = snap,
-                            homeError = null,
-                            lastHomeUpdatedMs = System.currentTimeMillis(),
-                            pingStatusText = snap.ping?.let { p -> "${p.ip} · ${p.result}" } ?: it.pingStatusText
-                        )
-                    }
-                },
-                onFailure = { err ->
-                    _homeServerState.update {
-                        it.copy(
-                            isRefreshingHome = false,
-                            homeError = err.message ?: "Home Server unreachable"
-                        )
-                    }
-                }
-            )
-        }
-    }
-
-    fun setHomeServerPerformanceExpanded(expanded: Boolean) {
-        if (!expanded) {
-            stopHomeServerPerformancePolling()
-            return
-        }
-        val baseUrl = settings.value.homeServerUrl.trim()
-        if (baseUrl.isBlank()) {
-            _homeServerState.update {
-                it.copy(telemetryError = "Configure your Home Server URL first.")
-            }
-            return
-        }
-        if (homePerfPollJob?.isActive == true) return
-        _homeServerState.update {
-            it.copy(isPollingPerformance = true, performancePaused = false, telemetryError = null)
-        }
-        homePerfPollJob = viewModelScope.launch(Dispatchers.IO) {
-            while (isActive) {
-                if (!_homeServerState.value.performancePaused) {
-                    val url = settings.value.homeServerUrl.trim()
-                    if (url.isBlank()) break
-                    val res = homeServerClient.fetchTelemetry(url)
-                    res.fold(
-                        onSuccess = { tele ->
-                            _homeServerState.update {
-                                it.copy(telemetry = tele, telemetryError = null)
-                            }
-                        },
-                        onFailure = { err ->
-                            _homeServerState.update {
-                                it.copy(telemetryError = err.message ?: "Telemetry unavailable")
-                            }
-                        }
-                    )
-                }
-                delay(5_000L)
-            }
-        }
-    }
-
-    fun toggleHomeServerPerformancePause() {
-        _homeServerState.update { it.copy(performancePaused = !it.performancePaused) }
-    }
-
-    fun stopHomeServerPerformancePolling() {
-        homePerfPollJob?.cancel()
-        homePerfPollJob = null
-        _homeServerState.update { it.copy(isPollingPerformance = false, performancePaused = false) }
-    }
-
-    fun refreshHomeServerNetwork() {
-        val baseUrl = settings.value.homeServerUrl.trim()
-        if (baseUrl.isBlank()) {
-            _homeServerState.update {
-                it.copy(isLoadingNetwork = false, networkError = "Configure your Home Server URL first.")
-            }
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            _homeServerState.update { it.copy(isLoadingNetwork = true, networkError = null) }
-            val result = homeServerClient.fetchNetwork(baseUrl)
-            result.fold(
-                onSuccess = { net ->
-                    _homeServerState.update {
-                        it.copy(isLoadingNetwork = false, networkSnapshot = net, networkError = null)
-                    }
-                },
-                onFailure = { err ->
-                    _homeServerState.update {
-                        it.copy(isLoadingNetwork = false, networkError = err.message ?: "Network snapshot unavailable")
-                    }
-                }
-            )
-        }
-    }
-
-    fun pingHomeServerPeer(peer: HomeServerClient.PeerStatus) {
-        val baseUrl = settings.value.homeServerUrl.trim()
-        if (baseUrl.isBlank() || peer.ip.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            _homeServerState.update {
-                it.copy(pingingPeerIp = peer.ip, pingStatusText = "Testing ${peer.name}…")
-            }
-            val result = homeServerClient.requestPeerPing(baseUrl, peer.ip)
-            result.fold(
-                onSuccess = {
-                    _homeServerState.update {
-                        it.copy(pingStatusText = "Ping requested for ${peer.name}; refreshing…")
-                    }
-                    delay(2_200L)
-                    refreshHomeServerHome(baseUrl)
-                },
-                onFailure = { err ->
-                    _homeServerState.update {
-                        it.copy(pingStatusText = "Ping failed: ${err.message ?: "error"}")
-                    }
-                }
-            )
-            _homeServerState.update { it.copy(pingingPeerIp = null) }
-        }
-    }
-
-    fun toggleHomeServerFavorite(key: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.toggleHomeServerFavorite(key)
-        }
-    }
-
-    fun setHomeServerHideInactive(hide: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setHomeServerHideInactive(hide)
-        }
-    }
-
-    fun probeShortcutHost(shortcut: AppShortcutEntity) {
-        val host = shortcut.probeHost.ifBlank { return }
-        val port = shortcut.probePort.takeIf { it > 0 } ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.update { it.copy(probingShortcutIds = it.probingShortcutIds + shortcut.id) }
-            val rtt = networkInspector.probeTcpPort(host, port)
-            _uiState.update {
-                it.copy(
-                    probingShortcutIds = it.probingShortcutIds - shortcut.id,
-                    probeLatenciesMs = it.probeLatenciesMs + (shortcut.id to rtt)
-                )
-            }
-            logEvent(
-                "SHORTCUT",
-                if (rtt != null) "${shortcut.title} ($host:$port) reachable in ${rtt}ms"
-                else "${shortcut.title} ($host:$port) unreachable"
-            )
-        }
-    }
-
-    fun sendHidZoomWheel(wheelSteps: Int) {
-        bluetoothHidController.sendZoomWheel(wheelSteps)
-    }
-
-    fun setTrackpadAccelCurve(curve: TrackpadAccelCurve) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setTrackpadAccelCurve(curve)
-        }
-    }
-
-    fun setWearShowClockHeader(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setWearShowClockHeader(enabled)
         }
     }
 
@@ -2756,20 +1471,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun applyWatchSync(payload: WatchSyncPayload) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setThemeMode(AppThemeMode.fromId(payload.themeModeId))
-            preferences.setAccentPreset(AppAccentPreset.fromId(payload.accentPresetId))
-            preferences.setSyncedWatchShortcuts(payload.shortcuts)
-            logEvent("WATCH", "Synced theme & ${payload.shortcuts.size} custom shortcuts from Hub")
-        }
-    }
-
     fun syncWidgetRuntimeStatus() {
-        DockLinkRuntimeStatus.isWebHubRunning = webHubServer.isRunning.value
-        DockLinkRuntimeStatus.webHubPort = webHubServer.activePort.value
+        DockLinkRuntimeStatus.isWebHubRunning = webHubBridge.isWebHubRunning.value
+        DockLinkRuntimeStatus.webHubPort = webHubBridge.webHubActivePort.value
         DockLinkRuntimeStatus.isStreaming = scrcpyClient.telemetry.value.isStreaming
-        DockLinkRuntimeStatus.isHidConnected = bluetoothHidController.isConnected()
+        DockLinkRuntimeStatus.isHidConnected = gamepadHid.isConnected()
         DockLinkRuntimeStatus.activeModeLabel = _uiState.value.streamConfig.mode.title
         DockLinkWidgetProvider.refreshAll(app)
     }
@@ -2780,6 +1486,28 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearBanner() {
         _uiState.update { it.copy(statusBanner = null) }
+    }
+
+    private fun detectDockDisplayAspectOptions(): List<AspectRatioOption> {
+        val (w, h) = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                val bounds = wm?.maximumWindowMetrics?.bounds
+                if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                    bounds.width() to bounds.height()
+                } else {
+                    val dm = app.resources.displayMetrics
+                    dm.widthPixels to dm.heightPixels
+                }
+            } else {
+                val dm = app.resources.displayMetrics
+                dm.widthPixels to dm.heightPixels
+            }
+        }.getOrElse {
+            val dm = app.resources.displayMetrics
+            dm.widthPixels to dm.heightPixels
+        }
+        return AspectRatioOption.buildOptionsForDevice(w, h)
     }
 
     private fun showBanner(message: String) {
@@ -2802,17 +1530,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         stopLiveTelemetryPolling()
-        stopHomeServerPerformancePolling()
-        bluetoothHidController.onHostRumble = null
-        bluetoothHidController.stopMonitoring()
-        vibrationEngine.stop()
-        dsuMotionServer.stop()
+        homeServer.stopHomeServerPerformancePolling()
+        gamepadHid.release()
         mdnsDiscovery.stopDiscovery()
+        scrcpyClient.attachSurface(null)
         scrcpyClient.stopSession()
         shizukuBridge.release()
-        if (webHubServer.isRunning.value) {
-            webHubServer.stop()
-        }
+        webHubBridge.shutdown()
         DockHubForegroundService.stop(app)
     }
 }

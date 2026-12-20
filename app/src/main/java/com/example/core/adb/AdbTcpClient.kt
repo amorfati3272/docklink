@@ -342,19 +342,19 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
             ?.takeIf { SAFE_OVERLAY_REGEX.matches(it) }
             ?.let { "settings put global overlay_display_devices $it" }
             ?: "settings put global overlay_display_devices none"
-        val r1 = shell(overlayCmd, 3_500L)
+        val rOverlay = shell(overlayCmd, 3_500L)
 
         val sizeCmd = snapshot?.overrideSize
             ?.takeIf { SAFE_SIZE_REGEX.matches(it) }
             ?.let { "wm size $it" }
             ?: "wm size reset"
-        shell(sizeCmd, 3_000L)
+        val rSize = shell(sizeCmd, 3_000L)
 
         val densityCmd = snapshot?.overrideDensity
             ?.takeIf { it in 100..800 }
             ?.let { "wm density $it" }
             ?: "wm density reset"
-        shell(densityCmd, 3_000L)
+        val rDensity = shell(densityCmd, 3_000L)
 
         snapshot?.accelerometerRotation?.takeIf { it in 0..1 }?.let { rot ->
             shell("settings put system accelerometer_rotation $rot", 2_500L)
@@ -364,7 +364,37 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         }
 
         shell("input keyevent 224", 2_500L) // KEYCODE_WAKEUP
-        return r1
+
+        val firstFailure = listOf(rOverlay, rSize, rDensity).firstOrNull { it.isFailure }
+        if (firstFailure != null) {
+            return firstFailure
+        }
+        return Result.success("Display restored")
+    }
+
+    /**
+     * Reads back `wm size`, `wm density`, and `overlay_display_devices` to verify that
+     * display restoration actually took effect on the target device.
+     */
+    suspend fun verifyDisplayMatchesSnapshot(snapshot: TargetDisplaySnapshot?): Boolean {
+        if (!isConnected()) return false
+        val wmSize = shell("wm size", 3_000L).getOrNull() ?: return false
+        val wmDensity = shell("wm density", 3_000L).getOrNull() ?: return false
+        val overlayRaw = shell("settings get global overlay_display_devices", 3_000L).getOrNull()?.trim() ?: return false
+
+        val actualOverrideSize = Regex("Override size:\\s*(\\d+x\\d+)").find(wmSize)?.groupValues?.getOrNull(1)
+        val actualOverrideDensity = Regex("Override density:\\s*(\\d+)").find(wmDensity)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val actualOverlay = overlayRaw
+            .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
+            ?.takeIf { SAFE_OVERLAY_REGEX.matches(it) }
+
+        val expectedSize = snapshot?.overrideSize?.takeIf { SAFE_SIZE_REGEX.matches(it) }
+        val expectedDensity = snapshot?.overrideDensity?.takeIf { it in 100..800 }
+        val expectedOverlay = snapshot?.overlayDisplayDevices?.takeIf { SAFE_OVERLAY_REGEX.matches(it) }
+
+        return actualOverrideSize == expectedSize &&
+            actualOverrideDensity == expectedDensity &&
+            actualOverlay == expectedOverlay
     }
 
     /**

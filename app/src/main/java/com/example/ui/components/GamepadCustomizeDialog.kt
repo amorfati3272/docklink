@@ -58,6 +58,7 @@ import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.DsuServerStatus
 import com.example.core.hid.HidControllerProfile
 import com.example.core.model.GamepadComboMacro
+import com.example.data.GamepadGyroTarget
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
@@ -97,7 +98,10 @@ fun GamepadCustomizeDialog(
     initialShowL3R3: Boolean = true,
     initialGyroEnabled: Boolean = false,
     initialGyroSensitivity: Float = 1.6f,
+    initialGyroTarget: GamepadGyroTarget = GamepadGyroTarget.RIGHT_STICK,
     initialAnalogTriggers: Boolean = false,
+    initialDigitalTriggerButtons: Boolean = true,
+    initialReportIntervalMs: Int = 8,
     initialFreeSticks: Boolean = false,
     initialAbxyHoldLock: Boolean = false,
     initialStickClickL3R3: Boolean = false,
@@ -113,7 +117,10 @@ fun GamepadCustomizeDialog(
     onSaveStyle: (GamepadStyle) -> Unit = {},
     onSaveLayoutConfig: (GamepadLayoutMode, GamepadTouchpadVisibility, Boolean) -> Unit = { _, _, _ -> },
     onSaveGyro: (enabled: Boolean, sensitivity: Float) -> Unit = { _, _ -> },
+    onSaveGyroTarget: (GamepadGyroTarget) -> Unit = {},
     onSaveAnalogTriggers: (Boolean) -> Unit = {},
+    onSaveDigitalTriggerButtons: (Boolean) -> Unit = {},
+    onSaveReportIntervalMs: (Int) -> Unit = {},
     onSaveFreeSticks: (Boolean) -> Unit = {},
     onSaveAbxyHoldLock: (Boolean) -> Unit = {},
     onSaveStickClickL3R3: (Boolean) -> Unit = {},
@@ -139,7 +146,10 @@ fun GamepadCustomizeDialog(
     var showL3R3 by remember(initialShowL3R3) { mutableStateOf(initialShowL3R3) }
     var gyroEnabled by remember(initialGyroEnabled) { mutableStateOf(initialGyroEnabled) }
     var gyroSensitivity by remember(initialGyroSensitivity) { mutableFloatStateOf(initialGyroSensitivity) }
+    var gyroTarget by remember(initialGyroTarget) { mutableStateOf(initialGyroTarget) }
     var analogTriggers by remember(initialAnalogTriggers) { mutableStateOf(initialAnalogTriggers) }
+    var digitalTriggerButtons by remember(initialDigitalTriggerButtons) { mutableStateOf(initialDigitalTriggerButtons) }
+    var reportIntervalMs by remember(initialReportIntervalMs) { mutableIntStateOf(initialReportIntervalMs) }
     var freeSticks by remember(initialFreeSticks) { mutableStateOf(initialFreeSticks) }
     var abxyHoldLock by remember(initialAbxyHoldLock) { mutableStateOf(initialAbxyHoldLock) }
     var stickClickL3R3 by remember(initialStickClickL3R3) { mutableStateOf(initialStickClickL3R3) }
@@ -469,6 +479,46 @@ fun GamepadCustomizeDialog(
                     modifier = Modifier.testTag("gamepad_gyro_sensitivity_slider")
                 )
 
+                // Independent Gyro Output Target (Right Stick vs Advanced Slider/Dial Axes)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.gamepad_gyro_target_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = gyroTarget == GamepadGyroTarget.RIGHT_STICK,
+                            onClick = { gyroTarget = GamepadGyroTarget.RIGHT_STICK },
+                            label = { Text(stringResource(R.string.gamepad_gyro_target_right_stick), maxLines = 1, softWrap = false) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("gamepad_gyro_target_right_stick")
+                        )
+                        FilterChip(
+                            selected = gyroTarget == GamepadGyroTarget.ADVANCED_AXES,
+                            onClick = { gyroTarget = GamepadGyroTarget.ADVANCED_AXES },
+                            label = { Text(stringResource(R.string.gamepad_gyro_target_advanced_axes), maxLines = 1, softWrap = false) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("gamepad_gyro_target_advanced_axes")
+                        )
+                    }
+                    if (gyroTarget == GamepadGyroTarget.ADVANCED_AXES) {
+                        Text(
+                            text = stringResource(R.string.gamepad_gyro_target_advanced_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Analog Trigger Sliders (UI & analog axis control)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -500,12 +550,75 @@ fun GamepadCustomizeDialog(
                         modifier = Modifier.testTag("gamepad_analog_triggers_switch")
                     )
                 }
+
+                // Separate Digital Trigger Buttons Configuration
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(
+                                R.string.gamepad_digital_triggers_title,
+                                selectedStyle.l2Label,
+                                selectedStyle.r2Label
+                            ),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = stringResource(R.string.gamepad_digital_triggers_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = digitalTriggerButtons,
+                        onCheckedChange = { digitalTriggerButtons = it },
+                        modifier = Modifier.testTag("gamepad_digital_triggers_switch")
+                    )
+                }
+
                 if (analogTriggers) {
                     Text(
                         text = stringResource(R.string.gamepad_bt_trigger_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                // Configurable HID Transmission Interval (4 / 8 / 16 ms)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.gamepad_report_interval_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.gamepad_report_interval_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            4 to R.string.gamepad_report_interval_4ms,
+                            8 to R.string.gamepad_report_interval_8ms,
+                            16 to R.string.gamepad_report_interval_16ms
+                        ).forEach { (ms, labelRes) ->
+                            FilterChip(
+                                selected = reportIntervalMs == ms,
+                                onClick = { reportIntervalMs = ms },
+                                label = { Text(stringResource(labelRes), maxLines = 1, softWrap = false) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gamepad_report_interval_${ms}ms")
+                            )
+                        }
+                    }
                 }
 
                 // Real 6-Axis IMU over Wi-Fi UDP (Cemuhook / DSU v1001)
@@ -967,7 +1080,10 @@ fun GamepadCustomizeDialog(
                     onSaveStyle(selectedStyle)
                     onSaveLayoutConfig(layoutMode, touchpadVisibility, showL3R3)
                     onSaveGyro(gyroEnabled, gyroSensitivity)
+                    onSaveGyroTarget(gyroTarget)
                     onSaveAnalogTriggers(analogTriggers)
+                    onSaveDigitalTriggerButtons(digitalTriggerButtons)
+                    onSaveReportIntervalMs(reportIntervalMs)
                     onSaveFreeSticks(freeSticks)
                     onSaveAbxyHoldLock(abxyHoldLock)
                     onSaveStickClickL3R3(stickClickL3R3)
@@ -997,7 +1113,10 @@ fun GamepadCustomizeDialog(
                         showL3R3 = true
                         gyroEnabled = false
                         gyroSensitivity = 1.6f
+                        gyroTarget = GamepadGyroTarget.RIGHT_STICK
                         analogTriggers = false
+                        digitalTriggerButtons = true
+                        reportIntervalMs = 8
                         freeSticks = false
                         abxyHoldLock = false
                         stickClickL3R3 = false

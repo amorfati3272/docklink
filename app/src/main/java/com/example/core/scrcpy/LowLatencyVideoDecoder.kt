@@ -12,24 +12,44 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Hardware-accelerated low-latency H.264 / HEVC / AV1 video decoder rendering zero-copy
  * directly onto a Compose SurfaceView Surface using MediaCodec realtime flags.
+ *
+ * Resource & concurrency guarantees:
+ * - All MediaCodec calls are serialized under [codecLock] with generation checks so
+ *   drain/input paths never touch a stopped or released codec instance.
+ * - Non-blocking output dequeue (0 us timeout + short yield) prevents stop/rebind stalls.
+ * - Handles [MediaCodec.INFO_OUTPUT_FORMAT_CHANGED] for live remote rotation/resize.
+ * - Recovers automatically from transient/fatal [MediaCodec.CodecException] by recreating
+ *   the codec and replaying cached SPS/PPS/VPS configuration NALs.
  */
 class LowLatencyVideoDecoder {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val codecLock = Any()
+    private val generation = AtomicLong(0L)
+    private val recovering = AtomicBoolean(false)
+    private val consecutiveErrors = AtomicInteger(0)
+
     private var codec: MediaCodec? = null
     private var drainJob: Job? = null
+    private var recoveryJob: Job? = null
 
     private val frameCount = AtomicLong(0)
     private val bytesWindow = AtomicLong(0)
-    private val cachedConfigUnits = java.util.concurrent.CopyOnWriteArrayList<ByteArray>()
+    private val cachedConfigUnits = CopyOnWriteArrayList<ByteArray>()
+    private val ptsSubmitWallUs = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+
     @Volatile private var windowStartNs = System.nanoTime()
     @Volatile private var windowFrames = 0
     @Volatile private var lastDecodeLatencyMs = 0f
@@ -38,10 +58,15 @@ class LowLatencyVideoDecoder {
     @Volatile private var activeCodecName = "None"
     @Volatile private var configured = false
     @Volatile private var surfaceReady = false
+    @Volatile private var released = false
+    @Volatile private var lastSurface: Surface? = null
     @Volatile private var lastCodecType: VideoCodecType = VideoCodecType.H264
     @Volatile private var lastWidth: Int = 1920
     @Volatile private var lastHeight: Int = 1080
     @Volatile private var lastLowLatency: Boolean = true
+
+    /** Invoked when MediaCodec reports a dynamic output resolution/crop change (e.g. remote rotation). */
+    @Volatile var onVideoSizeChanged: ((width: Int, height: Int) -> Unit)? = null
 
     data class DecoderMetrics(
         val fps: Float,
@@ -59,11 +84,13 @@ class LowLatencyVideoDecoder {
         lowLatency: Boolean,
         preserveConfigCache: Boolean = false
     ): Result<String> {
+        if (released) return Result.failure(IllegalStateException("Decoder already released"))
         stop(clearConfigCache = !preserveConfigCache)
         return runCatching {
             val effectiveCodec = if (codecType == VideoCodecType.AUTO) pickBestAutoCodec() else codecType
             val safeW = width.coerceAtLeast(320)
             val safeH = height.coerceAtLeast(240)
+            lastSurface = surface
             lastCodecType = effectiveCodec
             lastWidth = safeW
             lastHeight = safeH
@@ -76,51 +103,139 @@ class LowLatencyVideoDecoder {
                 height = safeH,
                 lowLatency = lowLatency
             )
-            decoder.start()
+            try {
+                decoder.start()
+            } catch (e: Exception) {
+                runCatching { decoder.release() }
+                throw e
+            }
 
+            val myGen = generation.incrementAndGet()
             synchronized(codecLock) {
                 codec = decoder
                 activeCodecName = decoder.name
                 configured = true
-                surfaceReady = true
+                surfaceReady = surface.isValid
             }
             frameCount.set(0)
             bytesWindow.set(0)
+            ptsSubmitWallUs.clear()
             windowStartNs = System.nanoTime()
             windowFrames = 0
 
             drainJob = scope.launch {
                 val info = MediaCodec.BufferInfo()
-                while (isActive && configured) {
-                    try {
-                        val active = codec ?: break
-                        val outIdx = active.dequeueOutputBuffer(info, 12_000L)
-                        if (outIdx >= 0) {
-                            val nowUs = System.nanoTime() / 1_000L
-                            if (info.presentationTimeUs > 0) {
-                                val deltaMs = ((nowUs - info.presentationTimeUs) / 1000f).coerceIn(0.4f, 120f)
-                                lastDecodeLatencyMs = if (lastDecodeLatencyMs == 0f) deltaMs else (lastDecodeLatencyMs * 0.8f + deltaMs * 0.2f)
+                while (isActive && configured && generation.get() == myGen) {
+                    var renderedFrame = false
+                    var codecFault: MediaCodec.CodecException? = null
+                    var illegalStop = false
+
+                    synchronized(codecLock) {
+                        val active = codec
+                        if (active == null || !configured || generation.get() != myGen) {
+                            illegalStop = true
+                        } else {
+                            try {
+                                val outIdx = active.dequeueOutputBuffer(info, 0L)
+                                when {
+                                    outIdx >= 0 -> {
+                                        val nowUs = System.nanoTime() / 1_000L
+                                        val submitUs = ptsSubmitWallUs.remove(info.presentationTimeUs)
+                                            ?: info.presentationTimeUs.takeIf { it > 0L && nowUs > it && (nowUs - it) < 500_000L }
+                                        if (submitUs != null) {
+                                            val deltaMs = ((nowUs - submitUs) / 1000f).coerceIn(0.4f, 150f)
+                                            lastDecodeLatencyMs = if (lastDecodeLatencyMs == 0f) {
+                                                deltaMs
+                                            } else {
+                                                lastDecodeLatencyMs * 0.8f + deltaMs * 0.2f
+                                            }
+                                        }
+                                        val canRender = surfaceReady && (lastSurface?.isValid != false)
+                                        active.releaseOutputBuffer(outIdx, canRender)
+                                        frameCount.incrementAndGet()
+                                        windowFrames++
+                                        consecutiveErrors.set(0)
+                                        updateRollingMetrics()
+                                        renderedFrame = true
+                                    }
+                                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                        handleOutputFormatChanged(active.outputFormat)
+                                        renderedFrame = true
+                                    }
+                                    else -> Unit
+                                }
+                            } catch (ce: MediaCodec.CodecException) {
+                                codecFault = ce
+                            } catch (_: IllegalStateException) {
+                                illegalStop = true
+                            } catch (_: Exception) {
+                                // Ignore transient frame errors
                             }
-                            active.releaseOutputBuffer(outIdx, surfaceReady)
-                            frameCount.incrementAndGet()
-                            windowFrames++
-                            updateRollingMetrics()
                         }
-                    } catch (_: IllegalStateException) {
+                    }
+
+                    if (codecFault != null) {
+                        scheduleCodecRecovery()
                         break
-                    } catch (_: Exception) {
-                        // Continue draining
+                    }
+                    if (illegalStop) break
+                    if (!renderedFrame) {
+                        delay(2L)
                     }
                 }
             }
 
-            // Replay cached SPS/PPS/VPS codec config units after a mid-stream surface rebind
+            // Replay cached SPS/PPS/VPS codec config units after a mid-stream surface rebind or recovery
             if (preserveConfigCache && cachedConfigUnits.isNotEmpty()) {
                 for (cfg in cachedConfigUnits) {
-                    queueAccessUnitInternal(cfg, isConfig = true)
+                    queueAccessUnitInternal(cfg, isConfig = true, isKeyFrame = false, ptsUs = null)
                 }
             }
             activeCodecName
+        }
+    }
+
+    private fun handleOutputFormatChanged(format: MediaFormat) {
+        val cropW = if (format.containsKey("crop-right") && format.containsKey("crop-left")) {
+            format.getInteger("crop-right") - format.getInteger("crop-left") + 1
+        } else {
+            format.getInteger(MediaFormat.KEY_WIDTH)
+        }
+        val cropH = if (format.containsKey("crop-bottom") && format.containsKey("crop-top")) {
+            format.getInteger("crop-bottom") - format.getInteger("crop-top") + 1
+        } else {
+            format.getInteger(MediaFormat.KEY_HEIGHT)
+        }
+        if (cropW in 128..7680 && cropH in 128..7680 && (cropW != lastWidth || cropH != lastHeight)) {
+            lastWidth = cropW
+            lastHeight = cropH
+            onVideoSizeChanged?.invoke(cropW, cropH)
+        }
+    }
+
+    private fun scheduleCodecRecovery() {
+        if (released || !configured) return
+        val attempts = consecutiveErrors.incrementAndGet()
+        if (attempts > MAX_CONSECUTIVE_RECOVERIES) return
+        if (!recovering.compareAndSet(false, true)) return
+        recoveryJob?.cancel()
+        recoveryJob = scope.launch {
+            try {
+                delay(80L * attempts)
+                val targetSurface = lastSurface?.takeIf { it.isValid } ?: return@launch
+                if (!released) {
+                    start(
+                        surface = targetSurface,
+                        codecType = lastCodecType,
+                        width = lastWidth,
+                        height = lastHeight,
+                        lowLatency = lastLowLatency,
+                        preserveConfigCache = true
+                    )
+                }
+            } finally {
+                recovering.set(false)
+            }
         }
     }
 
@@ -129,10 +244,13 @@ class LowLatencyVideoDecoder {
      * is recreated during screen rotation, split-screen resize, or returning from background.
      */
     fun updateSurface(newSurface: Surface?): Boolean {
+        if (released) return false
         if (newSurface == null || !newSurface.isValid) {
             surfaceReady = false
+            lastSurface = null
             return false
         }
+        lastSurface = newSurface
         if (!configured) return false
 
         // Fast path (API 23+): zero-drop live output surface swap
@@ -202,8 +320,13 @@ class LowLatencyVideoDecoder {
         }
     }
 
-    fun queueAccessUnit(data: ByteArray, isConfig: Boolean = false) {
-        if (data.isEmpty()) return
+    fun queueAccessUnit(
+        data: ByteArray,
+        isConfig: Boolean = false,
+        isKeyFrame: Boolean = false,
+        ptsUs: Long? = null
+    ) {
+        if (released || data.isEmpty()) return
         if (isConfig) {
             if (cachedConfigUnits.size >= 4) {
                 cachedConfigUnits.removeAt(0)
@@ -211,26 +334,53 @@ class LowLatencyVideoDecoder {
             cachedConfigUnits.add(data.copyOf())
         }
         if (!configured || !surfaceReady) return
-        queueAccessUnitInternal(data, isConfig)
+        queueAccessUnitInternal(data, isConfig, isKeyFrame, ptsUs)
     }
 
-    private fun queueAccessUnitInternal(data: ByteArray, isConfig: Boolean) {
-        val decoder = synchronized(codecLock) { codec } ?: return
-        if (!configured || data.isEmpty()) return
-        try {
-            val inIdx = decoder.dequeueInputBuffer(8_000L)
-            if (inIdx >= 0) {
-                val inputBuffer = decoder.getInputBuffer(inIdx) ?: return
-                inputBuffer.clear()
-                val sizeToCopy = minOf(data.size, inputBuffer.remaining())
-                inputBuffer.put(data, 0, sizeToCopy)
-                val ptsUs = System.nanoTime() / 1_000L
-                val flags = if (isConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
-                decoder.queueInputBuffer(inIdx, 0, sizeToCopy, ptsUs, flags)
-                bytesWindow.addAndGet(sizeToCopy.toLong())
+    private fun queueAccessUnitInternal(
+        data: ByteArray,
+        isConfig: Boolean,
+        isKeyFrame: Boolean,
+        ptsUs: Long?
+    ) {
+        if (released || !configured || data.isEmpty()) return
+        var codecFault: MediaCodec.CodecException? = null
+        synchronized(codecLock) {
+            val decoder = codec ?: return
+            if (!configured) return
+            try {
+                val inIdx = decoder.dequeueInputBuffer(4_000L)
+                if (inIdx >= 0) {
+                    val inputBuffer = decoder.getInputBuffer(inIdx) ?: return
+                    inputBuffer.clear()
+                    if (data.size > inputBuffer.remaining()) {
+                        // Drop oversized NAL rather than feeding a truncated frame that corrupts decoder state
+                        decoder.queueInputBuffer(inIdx, 0, 0, 0L, 0)
+                        return
+                    }
+                    inputBuffer.put(data, 0, data.size)
+                    val wallNowUs = System.nanoTime() / 1_000L
+                    val effectivePtsUs = ptsUs?.takeIf { it > 0L } ?: wallNowUs
+                    if (!isConfig) {
+                        if (ptsSubmitWallUs.size > 64) {
+                            ptsSubmitWallUs.clear()
+                        }
+                        ptsSubmitWallUs[effectivePtsUs] = wallNowUs
+                    }
+                    var flags = 0
+                    if (isConfig) flags = flags or MediaCodec.BUFFER_FLAG_CODEC_CONFIG
+                    if (isKeyFrame) flags = flags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    decoder.queueInputBuffer(inIdx, 0, data.size, effectivePtsUs, flags)
+                    bytesWindow.addAndGet(data.size.toLong())
+                }
+            } catch (ce: MediaCodec.CodecException) {
+                codecFault = ce
+            } catch (_: Exception) {
+                // Drop late/corrupted frame to preserve low latency
             }
-        } catch (_: Exception) {
-            // Drop corrupted or late frame to preserve low latency
+        }
+        if (codecFault != null) {
+            scheduleCodecRecovery()
         }
     }
 
@@ -243,8 +393,12 @@ class LowLatencyVideoDecoder {
     )
 
     fun stop(clearConfigCache: Boolean = true) {
+        generation.incrementAndGet()
         configured = false
         surfaceReady = false
+        recoveryJob?.cancel()
+        recoveryJob = null
+        recovering.set(false)
         drainJob?.cancel()
         drainJob = null
         synchronized(codecLock) {
@@ -252,13 +406,23 @@ class LowLatencyVideoDecoder {
             runCatching { codec?.release() }
             codec = null
         }
+        ptsSubmitWallUs.clear()
         if (clearConfigCache) {
             cachedConfigUnits.clear()
+            consecutiveErrors.set(0)
         }
         currentFps = 0f
         currentBitrateMbps = 0f
         lastDecodeLatencyMs = 0f
         activeCodecName = "None"
+    }
+
+    fun release() {
+        released = true
+        onVideoSizeChanged = null
+        lastSurface = null
+        stop(clearConfigCache = true)
+        scope.cancel()
     }
 
     private fun updateRollingMetrics() {
@@ -275,6 +439,8 @@ class LowLatencyVideoDecoder {
     }
 
     companion object {
+        private const val MAX_CONSECUTIVE_RECOVERIES = 3
+
         /**
          * Inspects real MediaCodecList hardware capabilities on this Android dock device.
          */

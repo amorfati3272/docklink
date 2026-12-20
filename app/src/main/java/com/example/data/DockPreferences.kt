@@ -282,6 +282,20 @@ enum class GamepadTouchpadVisibility(
     }
 }
 
+enum class GamepadGyroTarget(
+    val id: String,
+    val label: String,
+    val description: String
+) {
+    RIGHT_STICK("right_stick", "Right Stick", "Mix gyro aim directly onto the Right Stick"),
+    ADVANCED_AXES("advanced_axes", "Advanced Axes", "Map gyro independently onto 16-bit Slider & Dial without touching Right Stick");
+
+    companion object {
+        fun fromId(id: String?): GamepadGyroTarget =
+            entries.firstOrNull { it.id == id } ?: RIGHT_STICK
+    }
+}
+
 data class DockSettings(
     val webHubPort: Int = 8765,
     val webHubPin: String = "",
@@ -338,7 +352,10 @@ data class DockSettings(
     val gamepadShowL3R3: Boolean = true,
     val gamepadGyroEnabled: Boolean = false,
     val gamepadGyroSensitivity: Float = 1.6f,
+    val gamepadGyroTarget: GamepadGyroTarget = GamepadGyroTarget.RIGHT_STICK,
     val gamepadAnalogTriggersEnabled: Boolean = false,
+    val gamepadDigitalTriggerButtonsEnabled: Boolean = true,
+    val gamepadReportIntervalMs: Int = 8,
     val gamepadFreeSticksEnabled: Boolean = false,
     val gamepadAbxyHoldLockEnabled: Boolean = false,
     val gamepadStickClickL3R3Enabled: Boolean = false,
@@ -423,7 +440,12 @@ class DockPreferences(private val context: Context) {
             gamepadShowL3R3 = prefs[KEY_GAMEPAD_SHOW_L3_R3] ?: true,
             gamepadGyroEnabled = prefs[KEY_GAMEPAD_GYRO_ENABLED] ?: false,
             gamepadGyroSensitivity = (prefs[KEY_GAMEPAD_GYRO_SENSITIVITY] ?: 1.6f).coerceIn(0.5f, 3.5f),
+            gamepadGyroTarget = GamepadGyroTarget.fromId(prefs[KEY_GAMEPAD_GYRO_TARGET]),
             gamepadAnalogTriggersEnabled = prefs[KEY_GAMEPAD_ANALOG_TRIGGERS] ?: false,
+            gamepadDigitalTriggerButtonsEnabled = prefs[KEY_GAMEPAD_DIGITAL_TRIGGER_BUTTONS] ?: true,
+            gamepadReportIntervalMs = com.example.core.hid.BluetoothHidController.sanitizeReportIntervalMs(
+                prefs[KEY_GAMEPAD_REPORT_INTERVAL_MS] ?: 8
+            ),
             gamepadFreeSticksEnabled = prefs[KEY_GAMEPAD_FREE_STICKS] ?: false,
             gamepadAbxyHoldLockEnabled = prefs[KEY_GAMEPAD_ABXY_HOLD_LOCK] ?: false,
             gamepadStickClickL3R3Enabled = prefs[KEY_GAMEPAD_STICK_CLICK_L3R3] ?: false,
@@ -727,9 +749,28 @@ class DockPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setGamepadGyroTarget(target: GamepadGyroTarget) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_GYRO_TARGET] = target.id
+        }
+    }
+
     suspend fun setGamepadAnalogTriggers(enabled: Boolean) {
         context.dockDataStore.edit {
             it[KEY_GAMEPAD_ANALOG_TRIGGERS] = enabled
+        }
+    }
+
+    suspend fun setGamepadDigitalTriggerButtons(enabled: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_DIGITAL_TRIGGER_BUTTONS] = enabled
+        }
+    }
+
+    suspend fun setGamepadReportIntervalMs(intervalMs: Int) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_REPORT_INTERVAL_MS] =
+                com.example.core.hid.BluetoothHidController.sanitizeReportIntervalMs(intervalMs)
         }
     }
 
@@ -825,7 +866,10 @@ class DockPreferences(private val context: Context) {
             it[KEY_GAMEPAD_SHOW_L3_R3] = true
             it[KEY_GAMEPAD_GYRO_ENABLED] = false
             it[KEY_GAMEPAD_GYRO_SENSITIVITY] = 1.6f
+            it[KEY_GAMEPAD_GYRO_TARGET] = GamepadGyroTarget.RIGHT_STICK.id
             it[KEY_GAMEPAD_ANALOG_TRIGGERS] = false
+            it[KEY_GAMEPAD_DIGITAL_TRIGGER_BUTTONS] = true
+            it[KEY_GAMEPAD_REPORT_INTERVAL_MS] = 8
             it[KEY_GAMEPAD_FREE_STICKS] = false
             it[KEY_GAMEPAD_ABXY_HOLD_LOCK] = false
             it[KEY_GAMEPAD_STICK_CLICK_L3R3] = false
@@ -960,7 +1004,10 @@ class DockPreferences(private val context: Context) {
         private val KEY_GAMEPAD_SHOW_L3_R3 = booleanPreferencesKey("gamepad_show_l3_r3")
         private val KEY_GAMEPAD_GYRO_ENABLED = booleanPreferencesKey("gamepad_gyro_enabled")
         private val KEY_GAMEPAD_GYRO_SENSITIVITY = floatPreferencesKey("gamepad_gyro_sensitivity")
+        private val KEY_GAMEPAD_GYRO_TARGET = stringPreferencesKey("gamepad_gyro_target")
         private val KEY_GAMEPAD_ANALOG_TRIGGERS = booleanPreferencesKey("gamepad_analog_triggers_enabled")
+        private val KEY_GAMEPAD_DIGITAL_TRIGGER_BUTTONS = booleanPreferencesKey("gamepad_digital_trigger_buttons_enabled")
+        private val KEY_GAMEPAD_REPORT_INTERVAL_MS = intPreferencesKey("gamepad_report_interval_ms")
         private val KEY_GAMEPAD_FREE_STICKS = booleanPreferencesKey("gamepad_free_sticks_enabled")
         private val KEY_GAMEPAD_ABXY_HOLD_LOCK = booleanPreferencesKey("gamepad_abxy_hold_lock_enabled")
         private val KEY_GAMEPAD_STICK_CLICK_L3R3 = booleanPreferencesKey("gamepad_stick_click_l3r3_enabled")

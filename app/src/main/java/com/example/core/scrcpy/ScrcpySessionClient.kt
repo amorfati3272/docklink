@@ -13,10 +13,12 @@ import com.example.core.model.RemoteMode
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
 import com.example.core.model.VideoCodecType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,24 +39,39 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.hypot
 import kotlin.math.log10
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Real-time scrcpy v2+ video/audio/control socket client with automatic ADB H.264 stream fallback.
- * Drives LowLatencyVideoDecoder for zero-copy Surface rendering and handles remote touch/key injection.
+ * Real-time scrcpy v2+ video/audio/control socket client with:
+ * - Complete scrcpy v2+ video & audio handshake (dummy byte + 64B device meta + codec meta,
+ *   or raw codec header fallback) and 12-byte packet framing with config/keyframe/PTS flags.
+ * - Complete scrcpy v2+ control protocol (touch, swipe, scroll, key down/up, text, back/screen-on,
+ *   notification/settings panels, display power v2, rotate) plus device-to-client control reader.
+ * - ADB-managed remote `scrcpy-server` discovery, launch, PID tracking, and clean teardown when
+ *   installed on the target device (`/data/local/tmp/scrcpy-server*`), with seamless fallback
+ *   to zero-install ADB H.264 `screenrecord`.
+ * - Safe socket, AudioTrack, MediaCodec, and coroutine resource cleanup via [stopSession] & [close].
  */
 class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val decoder = LowLatencyVideoDecoder()
     private val controlWriteMutex = Mutex()
+    private val audioLock = Any()
 
     private var streamJob: Job? = null
     private var telemetryJob: Job? = null
-    private var videoSocket: Socket? = null
-    private var controlSocket: Socket? = null
-    private var controlOut: BufferedOutputStream? = null
-    private var audioTrack: AudioTrack? = null
+    private var controlReadJob: Job? = null
+    private var remoteServerJob: Job? = null
+
+    @Volatile private var videoSocket: Socket? = null
+    @Volatile private var audioSocket: Socket? = null
+    @Volatile private var controlSocket: Socket? = null
+    @Volatile private var controlOut: BufferedOutputStream? = null
+    @Volatile private var audioTrack: AudioTrack? = null
+    @Volatile private var managedRemoteServerPid: String? = null
+    @Volatile private var managedRemoteServerStarted: Boolean = false
 
     @Volatile private var attachedSurface: Surface? = null
     @Volatile private var activeConfig: StreamConfig = StreamConfig()
@@ -64,14 +81,29 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     @Volatile private var adbDownY: Int = 0
     @Volatile private var adbDownTimeMs: Long = 0L
     @Volatile private var hasAdbDown: Boolean = false
+    @Volatile private var closed: Boolean = false
 
     private val _telemetry = MutableStateFlow(StreamTelemetry())
     val telemetry: StateFlow<StreamTelemetry> = _telemetry.asStateFlow()
 
+    /** Optional callback for remote clipboard text pushed by scrcpy-server over the control socket. */
+    @Volatile var onRemoteClipboardChanged: ((String) -> Unit)? = null
+
+    init {
+        decoder.onVideoSizeChanged = { newW, newH ->
+            videoWidth = newW
+            videoHeight = newH
+            _telemetry.update { current ->
+                if (!current.isStreaming) current
+                else current.copy(videoWidth = newW, videoHeight = newH)
+            }
+        }
+    }
+
     fun attachSurface(surface: Surface?) {
         val validSurface = surface?.takeIf { it.isValid }
         attachedSurface = validSurface
-        if (_telemetry.value.isStreaming && activeConfig.mode != RemoteMode.MIC_AUDIO) {
+        if (!closed && _telemetry.value.isStreaming && activeConfig.mode != RemoteMode.MIC_AUDIO) {
             scope.launch {
                 decoder.updateSurface(validSurface)
             }
@@ -94,6 +126,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         cursorMode: CursorMode,
         onLog: (String) -> Unit
     ) {
+        if (closed) return
         stopSession()
         streamJob = scope.launch {
             if (!adbClient.isConnected()) {
@@ -131,6 +164,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         onLog: (String) -> Unit,
         onSessionEnded: (() -> Unit)? = null
     ) {
+        if (closed) return
         stopSession()
         activeConfig = config
         videoWidth = config.width
@@ -150,21 +184,42 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         streamJob = scope.launch {
             var endedNaturally = false
             try {
-                // Never modify global overlay_display_devices (Developer Options "Simulate secondary displays");
-                // real virtual displays are handled by scrcpy --new-display without popping an overlay window.
                 if (config.mode == RemoteMode.GAME_MODE && adbClient.isConnected() && config.launchAppPackage.isNotBlank()) {
                     onLog("Launching ${config.launchAppPackage} on target...")
                     adbClient.launchTargetApp(config.launchAppPackage)
                 }
 
-                // Step 2: Attempt direct scrcpy server socket connection (scrcpy v2+ raw protocol)
-                val scrcpyConnected = tryDirectScrcpyConnection(host, config, onLog)
-                if (scrcpyConnected) {
+                // Step 1: Attempt direct connection to an already-running scrcpy server socket
+                if (tryDirectScrcpyConnection(host, config, onLog)) {
                     endedNaturally = true
                     return@launch
                 }
 
-                // Step 4: Fallback to ADB-tunneled raw H.264 stream when ADB is connected (for Dock / Mirror / Game / Camera)
+                // Step 2: If Wireless ADB is connected and a scrcpy-server binary exists on the target,
+                // manage its full lifecycle (launch -> connect -> teardown on stop).
+                if (adbClient.isConnected()) {
+                    val launchedManaged = tryStartManagedRemoteScrcpyServer(config, onLog)
+                    if (launchedManaged) {
+                        var connected = false
+                        repeat(6) { attempt ->
+                            if (!isActive) return@launch
+                            delay(if (attempt == 0) 280L else 260L)
+                            if (tryDirectScrcpyConnection(host, config, onLog)) {
+                                connected = true
+                                return@repeat
+                            }
+                        }
+                        if (connected) {
+                            endedNaturally = true
+                            return@launch
+                        } else {
+                            onLog("Managed scrcpy-server did not accept TCP on port ${config.scrcpyPort}; stopping remote process.")
+                            stopManagedRemoteScrcpyServer()
+                        }
+                    }
+                }
+
+                // Step 3: Zero-install fallback to ADB-tunneled raw H.264 stream (for Dock / Mirror / Game / Camera)
                 if (adbClient.isConnected() && config.mode != RemoteMode.MIC_AUDIO) {
                     onLog("Direct scrcpy port ${config.scrcpyPort} closed; switching to ADB H.264 low-latency stream.")
                     runAdbRawH264Stream(config, onLog)
@@ -188,7 +243,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                         )
                     }
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 endedNaturally = true
@@ -201,6 +256,11 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                     )
                 }
             } finally {
+                closeActiveSockets()
+                releaseAudioTrack()
+                if (managedRemoteServerStarted) {
+                    stopManagedRemoteScrcpyServer()
+                }
                 if (endedNaturally) {
                     _telemetry.update { it.copy(isStreaming = false) }
                     onSessionEnded?.invoke()
@@ -214,13 +274,12 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         streamJob = null
         telemetryJob?.cancel()
         telemetryJob = null
-        runCatching { videoSocket?.close() }
-        runCatching { controlSocket?.close() }
-        videoSocket = null
-        controlSocket = null
-        controlOut = null
+        closeActiveSockets()
         decoder.stop()
         releaseAudioTrack()
+        if (managedRemoteServerStarted && !closed) {
+            scope.launch { stopManagedRemoteScrcpyServer() }
+        }
         _telemetry.update {
             it.copy(
                 isStreaming = false,
@@ -236,10 +295,134 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     }
 
     /**
+     * Permanently tears down the session client, hardware decoder, AudioTrack, sockets,
+     * remote server process, and coroutine scope (called from ViewModel.onCleared).
+     */
+    fun close() {
+        if (closed) return
+        closed = true
+        onRemoteClipboardChanged = null
+        streamJob?.cancel()
+        telemetryJob?.cancel()
+        controlReadJob?.cancel()
+        remoteServerJob?.cancel()
+        closeActiveSockets()
+        decoder.release()
+        releaseAudioTrack()
+        scope.cancel()
+    }
+
+    private fun closeActiveSockets() {
+        controlReadJob?.cancel()
+        controlReadJob = null
+        runCatching { videoSocket?.close() }
+        runCatching { audioSocket?.close() }
+        runCatching { controlSocket?.close() }
+        videoSocket = null
+        audioSocket = null
+        controlSocket = null
+        controlOut = null
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // ADB-MANAGED SCRCPY-SERVER LIFECYCLE
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private suspend fun tryStartManagedRemoteScrcpyServer(
+        config: StreamConfig,
+        onLog: (String) -> Unit
+    ): Boolean {
+        val probe = adbClient.shell(
+            "for p in /data/local/tmp/scrcpy-server.jar /data/local/tmp/scrcpy-server; do [ -f \"\$p\" ] && echo \"\$p\" && break; done",
+            timeoutMs = 2_500L
+        ).getOrNull()?.trim().orEmpty()
+        if (probe.isBlank() || !probe.startsWith("/data/local/tmp/scrcpy-server")) {
+            return false
+        }
+
+        // Clean any stale scrcpy-server we previously spawned before launching a fresh instance
+        stopManagedRemoteScrcpyServer()
+
+        val maxSize = maxOf(config.width, config.height).coerceIn(480, 3840)
+        val effectiveMbps = if (config.bitrateMbps <= 0f) 8f else config.bitrateMbps.coerceIn(1f, 60f)
+        val bitRateBps = (effectiveMbps * 1_000_000f).toInt()
+        val codecArg = when (config.videoCodec) {
+            VideoCodecType.HEVC -> "h265"
+            VideoCodecType.AV1 -> "av1"
+            else -> "h264"
+        }
+        val isAudioOnly = config.mode == RemoteMode.MIC_AUDIO
+        val args = buildList {
+            add("2.4")
+            add("log_level=info")
+            add("tunnel_forward=true")
+            add("send_dummy_byte=true")
+            add("send_device_meta=true")
+            add("send_codec_meta=true")
+            add("send_frame_meta=true")
+            add("control=${!isAudioOnly}")
+            add("video=${!isAudioOnly}")
+            add("audio=$isAudioOnly")
+            if (!isAudioOnly) {
+                add("max_size=$maxSize")
+                add("max_fps=${config.maxFps.coerceIn(15, 120)}")
+                add("video_bit_rate=$bitRateBps")
+                add("video_codec=$codecArg")
+                if (config.mode == RemoteMode.REMOTE_CAM) {
+                    add("video_source=camera")
+                }
+            } else {
+                add("audio_codec=raw")
+                add("audio_source=${config.audioSource.scrcpyArg}")
+            }
+            add("cleanup=true")
+        }.joinToString(" ")
+
+        onLog("Found $probe on target — launching managed scrcpy-server...")
+        managedRemoteServerStarted = true
+        remoteServerJob?.cancel()
+        remoteServerJob = scope.launch {
+            val launchCmd = "CLASSPATH=$probe app_process / com.genymobile.scrcpy.Server $args"
+            adbClient.openContinuousStream("shell:$launchCmd") { chunk ->
+                val line = String(chunk, Charsets.UTF_8).trim()
+                if (line.isNotBlank() && line.contains("ERROR", ignoreCase = true)) {
+                    onLog("scrcpy-server: ${line.take(120)}")
+                }
+            }
+        }
+        delay(220L)
+        managedRemoteServerPid = adbClient.shell(
+            "pidof app_process || pgrep -f com.genymobile.scrcpy.Server",
+            timeoutMs = 2_000L
+        ).getOrNull()?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.takeIf { it.all(Char::isDigit) }
+        return true
+    }
+
+    private suspend fun stopManagedRemoteScrcpyServer() {
+        val hadServer = managedRemoteServerStarted
+        val pid = managedRemoteServerPid
+        managedRemoteServerStarted = false
+        managedRemoteServerPid = null
+        remoteServerJob?.cancel()
+        remoteServerJob = null
+        if (!hadServer || !adbClient.isConnected()) return
+        if (!pid.isNullOrBlank() && pid.all(Char::isDigit)) {
+            adbClient.shell("kill -TERM $pid 2>/dev/null || true", timeoutMs = 2_000L)
+        } else {
+            adbClient.shell("pkill -f com.genymobile.scrcpy.Server 2>/dev/null || true", timeoutMs = 2_000L)
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // COMPLETE SCRCPY V2+ CONTROL PROTOCOL (CLIENT -> DEVICE & DEVICE -> CLIENT)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
      * Injects a touch event at normalized coordinates [0f..1f].
      * Uses binary scrcpy control socket if active, otherwise falls back to ADB input.
      */
     fun sendTouchNormalized(action: Int, normX: Float, normY: Float) {
+        if (closed) return
         val x = (normX.coerceIn(0f, 1f) * videoWidth).toInt()
         val y = (normY.coerceIn(0f, 1f) * videoHeight).toInt()
         scope.launch {
@@ -283,18 +466,62 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     }
 
     fun sendSwipeNormalized(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Int = 180) {
+        if (closed) return
         val px1 = (x1.coerceIn(0f, 1f) * videoWidth).toInt()
         val py1 = (y1.coerceIn(0f, 1f) * videoHeight).toInt()
         val px2 = (x2.coerceIn(0f, 1f) * videoWidth).toInt()
         val py2 = (y2.coerceIn(0f, 1f) * videoHeight).toInt()
         scope.launch {
-            if (adbClient.isConnected()) {
+            val out = controlOut
+            if (out != null && controlSocket?.isClosed == false) {
+                val steps = (durationMs / 16).coerceIn(4, 24)
+                val stepDelayMs = (durationMs / steps).toLong().coerceAtLeast(8L)
+                sendScrcpyTouchPacket(out, 0, px1, py1, videoWidth, videoHeight)
+                for (i in 1..steps) {
+                    delay(stepDelayMs)
+                    val t = i.toFloat() / steps
+                    val cx = (px1 + (px2 - px1) * t).roundToInt()
+                    val cy = (py1 + (py2 - py1) * t).roundToInt()
+                    sendScrcpyTouchPacket(out, 2, cx, cy, videoWidth, videoHeight)
+                }
+                sendScrcpyTouchPacket(out, 1, px2, py2, videoWidth, videoHeight)
+            } else if (adbClient.isConnected()) {
                 adbClient.injectSwipe(px1, py1, px2, py2, durationMs)
             }
         }
     }
 
+    /** Sends scrcpy v2+ SC_CONTROL_MSG_TYPE_INJECT_SCROLL_EVENT (type 3). */
+    fun sendScrollNormalized(normX: Float, normY: Float, hScroll: Float, vScroll: Float) {
+        if (closed) return
+        val x = (normX.coerceIn(0f, 1f) * videoWidth).toInt()
+        val y = (normY.coerceIn(0f, 1f) * videoHeight).toInt()
+        val hsFixed = (hScroll.coerceIn(-1f, 1f) * 32767f).roundToInt().toShort()
+        val vsFixed = (vScroll.coerceIn(-1f, 1f) * 32767f).roundToInt().toShort()
+        scope.launch {
+            val out = controlOut
+            if (out != null && controlSocket?.isClosed == false) {
+                controlWriteMutex.withLock {
+                    runCatching {
+                        val bb = ByteBuffer.allocate(21).order(ByteOrder.BIG_ENDIAN)
+                        bb.put(SC_CONTROL_MSG_TYPE_INJECT_SCROLL_EVENT)
+                        bb.putInt(x)
+                        bb.putInt(y)
+                        bb.putShort(videoWidth.toShort())
+                        bb.putShort(videoHeight.toShort())
+                        bb.putShort(hsFixed)
+                        bb.putShort(vsFixed)
+                        bb.putInt(0) // buttons
+                        out.write(bb.array())
+                        out.flush()
+                    }
+                }
+            }
+        }
+    }
+
     fun sendKeyEvent(androidKeyCode: Int) {
+        if (closed) return
         scope.launch {
             val out = controlOut
             if (out != null && controlSocket?.isClosed == false) {
@@ -312,6 +539,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
      * falls back to a standard ADB keyevent press when only raw ADB shell is connected.
      */
     fun sendKeyAction(androidKeyCode: Int, pressed: Boolean) {
+        if (closed) return
         scope.launch {
             val out = controlOut
             if (out != null && controlSocket?.isClosed == false) {
@@ -323,7 +551,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     }
 
     fun sendText(text: String) {
-        if (text.isBlank()) return
+        if (closed || text.isBlank()) return
         scope.launch {
             val out = controlOut
             if (out != null && controlSocket?.isClosed == false) {
@@ -334,21 +562,152 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         }
     }
 
+    /** Sends scrcpy v2+ SC_CONTROL_MSG_TYPE_SET_DISPLAY_POWER (type 10, 1=on / 0=off). */
     fun setScreenPowerMode(screenOn: Boolean) {
+        if (closed) return
         scope.launch {
             val out = controlOut
             if (out != null && controlSocket?.isClosed == false) {
                 controlWriteMutex.withLock {
                     runCatching {
-                        out.write(byteArrayOf(10, if (screenOn) 2 else 0))
+                        out.write(byteArrayOf(SC_CONTROL_MSG_TYPE_SET_DISPLAY_POWER, if (screenOn) 1 else 0))
                         out.flush()
                     }
                 }
             } else if (adbClient.isConnected()) {
-                adbClient.injectKeyEvent(26) // KEYCODE_POWER
+                adbClient.injectKeyEvent(if (screenOn) 224 else 26)
             }
         }
     }
+
+    fun sendBackOrScreenOn(pressed: Boolean) {
+        if (closed) return
+        scope.launch {
+            val out = controlOut
+            if (out != null && controlSocket?.isClosed == false) {
+                controlWriteMutex.withLock {
+                    runCatching {
+                        out.write(byteArrayOf(SC_CONTROL_MSG_TYPE_BACK_OR_SCREEN_ON, if (pressed) 0 else 1))
+                        out.flush()
+                    }
+                }
+            } else if (pressed && adbClient.isConnected()) {
+                adbClient.injectKeyEvent(4) // KEYCODE_BACK
+            }
+        }
+    }
+
+    fun expandNotificationPanel() = sendSingleByteControlMsg(SC_CONTROL_MSG_TYPE_EXPAND_NOTIFICATION_PANEL)
+
+    fun collapsePanels() = sendSingleByteControlMsg(SC_CONTROL_MSG_TYPE_COLLAPSE_PANELS)
+
+    fun rotateDevice() = sendSingleByteControlMsg(SC_CONTROL_MSG_TYPE_ROTATE_DEVICE)
+
+    private fun sendSingleByteControlMsg(type: Byte) {
+        if (closed) return
+        scope.launch {
+            val out = controlOut
+            if (out != null && controlSocket?.isClosed == false) {
+                controlWriteMutex.withLock {
+                    runCatching {
+                        out.write(byteArrayOf(type))
+                        out.flush()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startControlSocketReader(ctrl: Socket) {
+        controlReadJob?.cancel()
+        controlReadJob = scope.launch {
+            val input = BufferedInputStream(ctrl.getInputStream(), 4096)
+            try {
+                while (isActive && !ctrl.isClosed) {
+                    val msgType = input.read()
+                    if (msgType < 0) break
+                    when (msgType) {
+                        SC_DEVICE_MSG_TYPE_CLIPBOARD -> {
+                            val lenBytes = readFully(input, 4)
+                            val len = ByteBuffer.wrap(lenBytes).order(ByteOrder.BIG_ENDIAN).int
+                            if (len in 0..(256 * 1024)) {
+                                val textBytes = if (len > 0) readFully(input, len) else ByteArray(0)
+                                val clip = String(textBytes, Charsets.UTF_8)
+                                onRemoteClipboardChanged?.invoke(clip)
+                            } else {
+                                break
+                            }
+                        }
+                        SC_DEVICE_MSG_TYPE_ACK_CLIPBOARD -> {
+                            // 8-byte sequence acknowledgement
+                            readFully(input, 8)
+                        }
+                        SC_DEVICE_MSG_TYPE_UHID_OUTPUT -> {
+                            // 2-byte id + 2-byte size + data
+                            val hdr = readFully(input, 4)
+                            val bb = ByteBuffer.wrap(hdr).order(ByteOrder.BIG_ENDIAN)
+                            bb.short // id
+                            val size = bb.short.toInt() and 0xFFFF
+                            if (size in 0..4096) {
+                                if (size > 0) readFully(input, size)
+                            } else {
+                                break
+                            }
+                        }
+                        else -> break
+                    }
+                }
+            } catch (_: Exception) {
+                // Control socket closed
+            }
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // SCRCPY V2+ VIDEO & AUDIO TRANSPORT
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private data class ScrcpyVideoHandshake(
+        val deviceName: String,
+        val codecId: Int,
+        val width: Int,
+        val height: Int
+    )
+
+    private fun readScrcpyVideoHandshake(input: InputStream, config: StreamConfig): ScrcpyVideoHandshake {
+        val first12 = readFully(input, 12)
+        val firstBb = ByteBuffer.wrap(first12).order(ByteOrder.BIG_ENDIAN)
+        val maybeCodecId = firstBb.int
+        val maybeW = firstBb.int
+        val maybeH = firstBb.int
+
+        // Raw 12-byte codec meta without dummy byte or device name
+        if (isKnownVideoCodecId(maybeCodecId) && maybeW in 128..7680 && maybeH in 128..7680) {
+            return ScrcpyVideoHandshake("", maybeCodecId, maybeW, maybeH)
+        }
+
+        val nameBytes = ByteArray(64)
+        if (first12[0] == 0.toByte()) {
+            // Standard scrcpy v2+ tunnel_forward=true: 1B dummy 0x00 + 64B device name + 12B codec meta
+            System.arraycopy(first12, 1, nameBytes, 0, 11)
+            readFullyInto(input, nameBytes, offset = 11, length = 64 - 11)
+        } else {
+            // Device name without dummy byte: 64B device name + 12B codec meta
+            System.arraycopy(first12, 0, nameBytes, 0, 12)
+            readFullyInto(input, nameBytes, offset = 12, length = 64 - 12)
+        }
+
+        val deviceName = String(nameBytes, Charsets.UTF_8).substringBefore('\u0000').trim()
+        val codecMeta = readFully(input, 12)
+        val metaBb = ByteBuffer.wrap(codecMeta).order(ByteOrder.BIG_ENDIAN)
+        val codecId = metaBb.int
+        val w = metaBb.int.takeIf { it in 128..7680 } ?: config.width
+        val h = metaBb.int.takeIf { it in 128..7680 } ?: config.height
+        return ScrcpyVideoHandshake(deviceName, codecId, w, h)
+    }
+
+    private fun isKnownVideoCodecId(codecId: Int): Boolean =
+        codecId == CODEC_ID_H264 || codecId == CODEC_ID_H265 || codecId == CODEC_ID_AV1
 
     private suspend fun tryDirectScrcpyConnection(
         host: String,
@@ -356,24 +715,31 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         onLog: (String) -> Unit
     ): Boolean {
         val sock = Socket()
+        var ctrlSock: Socket? = null
         try {
             sock.tcpNoDelay = true
             sock.receiveBufferSize = 256 * 1024
+            sock.soTimeout = 10_000
             sock.connect(InetSocketAddress(host, config.scrcpyPort), 2_200)
             videoSocket = sock
             onLog("Connected to scrcpy socket $host:${config.scrcpyPort}")
 
-            // Attempt secondary control socket on same port (standard scrcpy tunnel order)
-            runCatching {
-                val ctrl = Socket()
-                ctrl.tcpNoDelay = true
-                ctrl.connect(InetSocketAddress(host, config.scrcpyPort), 1_000)
-                controlSocket = ctrl
-                controlOut = BufferedOutputStream(ctrl.getOutputStream(), 4096)
+            if (config.mode != RemoteMode.MIC_AUDIO) {
+                // Attempt secondary control socket on same port (standard scrcpy forward tunnel order)
+                runCatching {
+                    val ctrl = Socket()
+                    ctrl.tcpNoDelay = true
+                    ctrl.connect(InetSocketAddress(host, config.scrcpyPort), 1_000)
+                    ctrlSock = ctrl
+                    controlSocket = ctrl
+                    controlOut = BufferedOutputStream(ctrl.getOutputStream(), 4096)
+                    startControlSocketReader(ctrl)
+                }
             }
 
             if (config.mode == RemoteMode.MIC_AUDIO) {
-                runScrcpyRawAudioLoop(sock.getInputStream(), onLog)
+                sock.soTimeout = 0
+                runScrcpyAudioLoop(BufferedInputStream(sock.getInputStream(), 32768), onLog)
                 return true
             }
 
@@ -381,20 +747,18 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                 ?: throw IllegalStateException("Video surface not ready yet. Switch to Stream tab.")
 
             val input = BufferedInputStream(sock.getInputStream(), 131072)
-            // Read scrcpy v2+ video metadata header:
-            // [1 byte dummy (optional in raw), 64 bytes device name, 4 bytes codecId, 4 bytes width, 4 bytes height]
-            val metaBuf = readFully(input, 12)
-            val bb = ByteBuffer.wrap(metaBuf).order(ByteOrder.BIG_ENDIAN)
-            val codecId = bb.int
-            val w = bb.int.takeIf { it in 128..7680 } ?: config.width
-            val h = bb.int.takeIf { it in 128..7680 } ?: config.height
+            val handshake = readScrcpyVideoHandshake(input, config)
+            sock.soTimeout = 0
+
+            val w = handshake.width
+            val h = handshake.height
             videoWidth = w
             videoHeight = h
 
-            val resolvedCodec = when (codecId) {
-                0x68323634 -> VideoCodecType.H264
-                0x68323635 -> VideoCodecType.HEVC
-                0x00617631 -> VideoCodecType.AV1
+            val resolvedCodec = when (handshake.codecId) {
+                CODEC_ID_H264 -> VideoCodecType.H264
+                CODEC_ID_H265 -> VideoCodecType.HEVC
+                CODEC_ID_AV1 -> VideoCodecType.AV1
                 else -> if (config.videoCodec == VideoCodecType.AUTO) {
                     LowLatencyVideoDecoder.pickBestAutoCodec()
                 } else {
@@ -405,33 +769,51 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
             val decoderName = decoder.start(surface, resolvedCodec, w, h, config.lowLatencyDecoder)
                 .getOrThrow()
 
+            val deviceLabel = handshake.deviceName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
             _telemetry.update {
                 it.copy(
                     isStreaming = true,
-                    transportLabel = "scrcpy Direct TCP",
+                    transportLabel = "scrcpy v2 TCP",
                     videoWidth = w,
                     videoHeight = h,
                     codecName = decoderName,
-                    statusDetail = "Hardware zero-copy active (${w}x${h})"
+                    statusDetail = "Zero-copy ${w}x${h}$deviceLabel"
                 )
             }
+            if (handshake.deviceName.isNotBlank()) {
+                onLog("scrcpy v2+ handshake OK: ${handshake.deviceName} (${w}x${h}, ${resolvedCodec.label})")
+            }
 
-            // Read 12-byte scrcpy frame header (8-byte PTS/flags + 4-byte packet size) + payload
+            // Read 12-byte scrcpy v2+ frame header (8-byte PTS/flags + 4-byte packet size) + payload
             val hdr = ByteArray(12)
             while (streamJob?.isActive == true) {
-                readFullyInto(input, hdr)
+                readFullyInto(input, hdr, 0, 12)
                 val headerBb = ByteBuffer.wrap(hdr).order(ByteOrder.BIG_ENDIAN)
                 val ptsAndFlags = headerBb.long
                 val packetSize = headerBb.int
                 if (packetSize <= 0 || packetSize > 8 * 1024 * 1024) break
                 val frameBytes = readFully(input, packetSize)
-                val isConfig = (ptsAndFlags and (1L shl 63)) != 0L
-                decoder.queueAccessUnit(frameBytes, isConfig = isConfig)
+                val isConfig = (ptsAndFlags and SC_PACKET_FLAG_CONFIG) != 0L
+                val isKeyFrame = (ptsAndFlags and SC_PACKET_FLAG_KEY_FRAME) != 0L
+                val ptsUs = (ptsAndFlags and SC_PACKET_PTS_MASK).takeIf { !isConfig && it > 0L }
+                decoder.queueAccessUnit(
+                    data = frameBytes,
+                    isConfig = isConfig,
+                    isKeyFrame = isKeyFrame,
+                    ptsUs = ptsUs
+                )
             }
             return true
         } catch (_: Exception) {
+            controlReadJob?.cancel()
+            controlReadJob = null
             runCatching { sock.close() }
-            videoSocket = null
+            runCatching { ctrlSock?.close() }
+            if (videoSocket === sock) videoSocket = null
+            if (controlSocket === ctrlSock) {
+                controlSocket = null
+                controlOut = null
+            }
             return false
         }
     }
@@ -481,7 +863,6 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
             nalBuffer.reset()
 
             val result = adbClient.openContinuousStream(cmd) { chunk ->
-                // Split incoming H.264 Annex-B byte stream on 0x00 0x00 0x00 0x01 start codes
                 nalBuffer.write(chunk)
                 val bytes = nalBuffer.toByteArray()
                 var lastStart = -1
@@ -493,7 +874,11 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                         if (lastStart >= 0 && i > lastStart) {
                             val nal = bytes.copyOfRange(lastStart, i)
                             val nalType = if (nal.size > 4) (nal[4].toInt() and 0x1F) else 0
-                            decoder.queueAccessUnit(nal, isConfig = nalType == 7 || nalType == 8)
+                            decoder.queueAccessUnit(
+                                data = nal,
+                                isConfig = nalType == 7 || nalType == 8,
+                                isKeyFrame = nalType == 5
+                            )
                         }
                         lastStart = i
                         i += 4
@@ -526,7 +911,11 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         }
     }
 
-    private fun runScrcpyRawAudioLoop(input: InputStream, onLog: (String) -> Unit) {
+    /**
+     * Handles both scrcpy v2+ framed RAW PCM audio (optional dummy/device-meta + 4B codec ID + 12B packet headers)
+     * and raw unframed 48kHz stereo 16-bit PCM streams, always releasing AudioTrack in `finally`.
+     */
+    private fun runScrcpyAudioLoop(input: BufferedInputStream, onLog: (String) -> Unit) {
         val sampleRate = 48_000
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
@@ -556,26 +945,77 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         }
 
         val track = builder.build()
-        audioTrack = track
-        track.play()
-
-        _telemetry.update {
-            it.copy(
-                isStreaming = true,
-                transportLabel = "Low-Latency Mic PCM",
-                codecName = "AudioTrack 48kHz Low-Latency",
-                statusDetail = "Receiving remote microphone audio"
-            )
+        synchronized(audioLock) {
+            audioTrack = track
         }
-        onLog("AudioTrack low-latency playback started (48kHz stereo).")
 
-        val pcmBuf = ByteArray(1920)
-        while (streamJob?.isActive == true) {
-            val read = input.read(pcmBuf)
-            if (read <= 0) break
-            track.write(pcmBuf, 0, read)
-            val db = computePcmDb(pcmBuf, read)
-            _telemetry.update { it.copy(audioLevelDb = db) }
+        try {
+            track.play()
+
+            // Probe for scrcpy v2+ audio header (1B dummy + 64B device meta + 4B codecId OR direct 4B codecId)
+            input.mark(128)
+            val probe4 = readFully(input, 4)
+            var codecId = ByteBuffer.wrap(probe4).order(ByteOrder.BIG_ENDIAN).int
+            var framedScrcpyRaw = false
+
+            if (codecId == AUDIO_CODEC_ID_RAW) {
+                framedScrcpyRaw = true
+            } else if (probe4[0] == 0.toByte()) {
+                // Skip remaining 61 bytes of [1B dummy + 64B deviceName], then read 4B audio codec ID
+                readFully(input, 61)
+                val codecBytes = readFully(input, 4)
+                val afterMetaCodec = ByteBuffer.wrap(codecBytes).order(ByteOrder.BIG_ENDIAN).int
+                if (afterMetaCodec == AUDIO_CODEC_ID_RAW) {
+                    framedScrcpyRaw = true
+                    codecId = afterMetaCodec
+                } else if (afterMetaCodec == 0 || afterMetaCodec == 1) {
+                    onLog("Remote scrcpy audio disabled or errored by target (code=$afterMetaCodec).")
+                    return
+                } else {
+                    input.reset()
+                }
+            } else {
+                input.reset()
+            }
+
+            _telemetry.update {
+                it.copy(
+                    isStreaming = true,
+                    transportLabel = if (framedScrcpyRaw) "scrcpy v2 Raw PCM" else "Low-Latency Mic PCM",
+                    codecName = "AudioTrack 48kHz Low-Latency",
+                    statusDetail = "Receiving remote audio (${activeConfig.audioSource.label})"
+                )
+            }
+            onLog("AudioTrack low-latency playback started (48kHz stereo, framed=$framedScrcpyRaw).")
+
+            if (framedScrcpyRaw) {
+                val hdr = ByteArray(12)
+                while (streamJob?.isActive == true) {
+                    readFullyInto(input, hdr, 0, 12)
+                    val bb = ByteBuffer.wrap(hdr).order(ByteOrder.BIG_ENDIAN)
+                    val ptsAndFlags = bb.long
+                    val packetSize = bb.int
+                    if (packetSize <= 0 || packetSize > 1024 * 1024) break
+                    val payload = readFully(input, packetSize)
+                    val isConfig = (ptsAndFlags and SC_PACKET_FLAG_CONFIG) != 0L
+                    if (!isConfig) {
+                        track.write(payload, 0, payload.size)
+                        val db = computePcmDb(payload, payload.size)
+                        _telemetry.update { it.copy(audioLevelDb = db) }
+                    }
+                }
+            } else {
+                val pcmBuf = ByteArray(1920)
+                while (streamJob?.isActive == true) {
+                    val read = input.read(pcmBuf)
+                    if (read <= 0) break
+                    track.write(pcmBuf, 0, read)
+                    val db = computePcmDb(pcmBuf, read)
+                    _telemetry.update { it.copy(audioLevelDb = db) }
+                }
+            }
+        } finally {
+            releaseAudioTrack()
         }
     }
 
@@ -595,11 +1035,14 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     }
 
     private fun releaseAudioTrack() {
-        runCatching {
-            audioTrack?.stop()
-            audioTrack?.release()
+        synchronized(audioLock) {
+            runCatching {
+                audioTrack?.stop()
+                audioTrack?.flush()
+                audioTrack?.release()
+            }
+            audioTrack = null
         }
-        audioTrack = null
     }
 
     private fun startTelemetryPoller() {
@@ -640,7 +1083,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         controlWriteMutex.withLock {
             runCatching {
                 val bb = ByteBuffer.allocate(32).order(ByteOrder.BIG_ENDIAN)
-                bb.put(2.toByte()) // SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT
+                bb.put(SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT)
                 bb.put(action.toByte())
                 bb.putLong(-1L) // pointerId
                 bb.putInt(x)
@@ -660,7 +1103,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         controlWriteMutex.withLock {
             runCatching {
                 val bb = ByteBuffer.allocate(14).order(ByteOrder.BIG_ENDIAN)
-                bb.put(0.toByte()) // SC_CONTROL_MSG_TYPE_INJECT_KEYCODE
+                bb.put(SC_CONTROL_MSG_TYPE_INJECT_KEYCODE)
                 bb.put(action.toByte())
                 bb.putInt(keyCode)
                 bb.putInt(0) // repeat
@@ -676,7 +1119,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         controlWriteMutex.withLock {
             runCatching {
                 val bb = ByteBuffer.allocate(5 + utf8.size).order(ByteOrder.BIG_ENDIAN)
-                bb.put(1.toByte()) // SC_CONTROL_MSG_TYPE_INJECT_TEXT
+                bb.put(SC_CONTROL_MSG_TYPE_INJECT_TEXT)
                 bb.putInt(utf8.size)
                 bb.put(utf8)
                 out.write(bb.array())
@@ -687,16 +1130,42 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
 
     private fun readFully(input: InputStream, size: Int): ByteArray {
         val out = ByteArray(size)
-        readFullyInto(input, out)
+        readFullyInto(input, out, 0, size)
         return out
     }
 
-    private fun readFullyInto(input: InputStream, out: ByteArray) {
-        var offset = 0
-        while (offset < out.size) {
-            val r = input.read(out, offset, out.size - offset)
+    private fun readFullyInto(input: InputStream, out: ByteArray, offset: Int, length: Int) {
+        var pos = 0
+        while (pos < length) {
+            val r = input.read(out, offset + pos, length - pos)
             if (r < 0) throw EOFException("Stream ended")
-            offset += r
+            pos += r
         }
+    }
+
+    companion object {
+        private const val CODEC_ID_H264 = 0x68323634 // "h264"
+        private const val CODEC_ID_H265 = 0x68323635 // "h265"
+        private const val CODEC_ID_AV1 = 0x00617631  // "\0av1"
+        private const val AUDIO_CODEC_ID_RAW = 0x00726177 // "\0raw"
+
+        private const val SC_PACKET_FLAG_CONFIG = 1L shl 63
+        private const val SC_PACKET_FLAG_KEY_FRAME = 1L shl 62
+        private const val SC_PACKET_PTS_MASK = 0x3FFF_FFFF_FFFF_FFFFL
+
+        private const val SC_CONTROL_MSG_TYPE_INJECT_KEYCODE: Byte = 0
+        private const val SC_CONTROL_MSG_TYPE_INJECT_TEXT: Byte = 1
+        private const val SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT: Byte = 2
+        private const val SC_CONTROL_MSG_TYPE_INJECT_SCROLL_EVENT: Byte = 3
+        private const val SC_CONTROL_MSG_TYPE_BACK_OR_SCREEN_ON: Byte = 4
+        private const val SC_CONTROL_MSG_TYPE_EXPAND_NOTIFICATION_PANEL: Byte = 5
+        private const val SC_CONTROL_MSG_TYPE_EXPAND_SETTINGS_PANEL: Byte = 6
+        private const val SC_CONTROL_MSG_TYPE_COLLAPSE_PANELS: Byte = 7
+        private const val SC_CONTROL_MSG_TYPE_SET_DISPLAY_POWER: Byte = 10
+        private const val SC_CONTROL_MSG_TYPE_ROTATE_DEVICE: Byte = 11
+
+        private const val SC_DEVICE_MSG_TYPE_CLIPBOARD = 0
+        private const val SC_DEVICE_MSG_TYPE_ACK_CLIPBOARD = 1
+        private const val SC_DEVICE_MSG_TYPE_UHID_OUTPUT = 2
     }
 }

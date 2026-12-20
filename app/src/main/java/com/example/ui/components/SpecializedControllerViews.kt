@@ -1794,6 +1794,7 @@ private fun ButtonBoxCellContent(
 @Composable
 fun AdvancedGamepadExtrasStrip(
     hapticsEnabled: Boolean,
+    resetNonce: Int = 0,
     onUpdateAdvancedExtras: (extraButtons8: Int, slider16: Int, dial16: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1808,6 +1809,21 @@ fun AdvancedGamepadExtrasStrip(
             (sliderNorm.coerceIn(0f, 1f) * 65535f).roundToInt(),
             (dialNorm.coerceIn(0f, 1f) * 65535f).roundToInt()
         )
+    }
+
+    LaunchedEffect(resetNonce) {
+        if (resetNonce > 0) {
+            sliderNorm = 0f
+            dialNorm = 0f
+            extraMask = 0
+            latestUpdate(0, 0, 0)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            latestUpdate(0, 0, 0)
+        }
     }
 
     Row(

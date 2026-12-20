@@ -66,6 +66,52 @@ class ControllerVibrationEngine(context: Context) {
         vibrateOneShot(durationMs = durationMs, level = level)
     }
 
+    /**
+     * Drives the hardware vibrator for USB-HID PID Force Feedback effects.
+     * Supports both sustained constant-force playback and periodic waveform modulation
+     * (sine, square, triangle, sawtooth) scaled by the user's global vibration intensity.
+     */
+    fun playForceFeedback(
+        level: Float,
+        durationMs: Long,
+        periodMs: Int = 0,
+        waveformSteps: IntArray? = null
+    ) {
+        if (!enabled || !hasVibrator) {
+            stop()
+            return
+        }
+        val clampedLevel = level.coerceIn(0f, 1f)
+        if (clampedLevel < 0.03f || durationMs <= 0L) {
+            stop()
+            return
+        }
+        val vib = vibrator ?: return
+        val safeDuration = durationMs.coerceIn(20L, 4_000L)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && periodMs >= 20 && vib.hasAmplitudeControl()) {
+                val safePeriod = periodMs.coerceIn(20, 500)
+                val stepCount = if (waveformSteps != null && waveformSteps.isNotEmpty()) waveformSteps.size else 4
+                val stepMs = (safePeriod / stepCount).toLong().coerceAtLeast(10L)
+                val timings = LongArray(stepCount) { stepMs }
+                val amplitudes = if (waveformSteps != null && waveformSteps.size == stepCount) {
+                    IntArray(stepCount) { idx ->
+                        val stepNorm = (waveformSteps[idx].coerceIn(0, 255) / 255f) * clampedLevel
+                        if (stepNorm < 0.03f) 0 else scaledAmplitude(stepNorm)
+                    }
+                } else {
+                    val hi = scaledAmplitude(clampedLevel)
+                    val mid = scaledAmplitude(clampedLevel * 0.55f)
+                    intArrayOf(hi, mid, 0, mid)
+                }
+                val repeatIdx = if (safeDuration > safePeriod) 0 else -1
+                vib.vibrate(VibrationEffect.createWaveform(timings, amplitudes, repeatIdx))
+            } else {
+                vibrateOneShot(durationMs = safeDuration, level = clampedLevel)
+            }
+        }
+    }
+
     fun playTestPattern() {
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return

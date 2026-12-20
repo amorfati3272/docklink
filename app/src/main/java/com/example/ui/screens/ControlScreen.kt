@@ -156,6 +156,7 @@ import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
 import com.example.core.wear.AirMouseSensorController
 import com.example.data.DockSettings
+import com.example.data.GamepadGyroTarget
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
@@ -221,11 +222,13 @@ fun ControlScreen(
     onHidText: (String) -> Unit,
     onHidConsumerKey: (Int) -> Unit,
     onHidGamepadReport: (buttonsMask: Int, hat: Int, lx: Int, ly: Int, rx: Int, ry: Int, lt: Int, rt: Int) -> Unit,
+    onHidGamepadReport16: ((buttonsMask: Int, hat: Int, lx16: Int, ly16: Int, rx16: Int, ry16: Int, lt16: Int, rt16: Int) -> Unit)? = null,
     onHidWheelReport: (Int, Int, Int, Int, Int, Int, Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
     onHidFlightReport: (Int, Int, Int, Int, Int, Int, Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
     onHidMotionReport: (Int, Int, Int, Int, Int, Int, Int, Int, Boolean) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onHidButtonBoxReport: (Set<Int>) -> Unit = {},
     onHidAdvancedExtras: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onHidAdvancedGyroAxes: (Int, Int) -> Unit = { _, _ -> },
     onUpdateDsuGamepadState: (buttonsMask: Int, hat: Int, lx: Int, ly: Int, rx: Int, ry: Int, lt: Int, rt: Int) -> Unit = { _, _, _, _, _, _, _, _ -> },
     dsuServerStatus: DsuServerStatus = DsuServerStatus(),
     onResetHidGamepad: () -> Unit,
@@ -239,7 +242,10 @@ fun ControlScreen(
     onTestGamepadVibration: (Float) -> Unit = {},
     onSetGamepadStyle: (GamepadStyle) -> Unit = {},
     onSetGamepadGyro: (enabled: Boolean, sensitivity: Float) -> Unit = { _, _ -> },
+    onSetGamepadGyroTarget: (GamepadGyroTarget) -> Unit = {},
     onSetGamepadAnalogTriggers: (Boolean) -> Unit = {},
+    onSetGamepadDigitalTriggerButtons: (Boolean) -> Unit = {},
+    onSetGamepadReportIntervalMs: (Int) -> Unit = {},
     onSetGamepadFreeSticks: (Boolean) -> Unit = {},
     onSetGamepadAbxyHoldLock: (Boolean) -> Unit = {},
     onSetGamepadStickClickL3R3: (Boolean) -> Unit = {},
@@ -596,7 +602,9 @@ fun ControlScreen(
 
     val gamepadState = rememberVirtualGamepadState(
         isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+        digitalTriggerButtonsEnabled = settings.gamepadDigitalTriggerButtonsEnabled,
         onSendHidGamepad = onHidGamepadReport,
+        onSendHidGamepad16 = onHidGamepadReport16,
         onResetHidGamepad = onResetHidGamepad,
         onSendAdbKey = onAdbKey,
         onSendAdbKeyAction = onAdbKeyAction,
@@ -621,7 +629,10 @@ fun ControlScreen(
             initialShowL3R3 = settings.gamepadShowL3R3,
             initialGyroEnabled = settings.gamepadGyroEnabled,
             initialGyroSensitivity = settings.gamepadGyroSensitivity,
+            initialGyroTarget = settings.gamepadGyroTarget,
             initialAnalogTriggers = settings.gamepadAnalogTriggersEnabled,
+            initialDigitalTriggerButtons = settings.gamepadDigitalTriggerButtonsEnabled,
+            initialReportIntervalMs = settings.gamepadReportIntervalMs,
             initialFreeSticks = settings.gamepadFreeSticksEnabled,
             initialAbxyHoldLock = settings.gamepadAbxyHoldLockEnabled,
             initialStickClickL3R3 = settings.gamepadStickClickL3R3Enabled,
@@ -637,7 +648,10 @@ fun ControlScreen(
             onSaveStyle = onSetGamepadStyle,
             onSaveLayoutConfig = onSetGamepadLayoutConfig,
             onSaveGyro = onSetGamepadGyro,
+            onSaveGyroTarget = onSetGamepadGyroTarget,
             onSaveAnalogTriggers = onSetGamepadAnalogTriggers,
+            onSaveDigitalTriggerButtons = onSetGamepadDigitalTriggerButtons,
+            onSaveReportIntervalMs = onSetGamepadReportIntervalMs,
             onSaveFreeSticks = onSetGamepadFreeSticks,
             onSaveAbxyHoldLock = onSetGamepadAbxyHoldLock,
             onSaveStickClickL3R3 = onSetGamepadStickClickL3R3,
@@ -797,6 +811,7 @@ fun ControlScreen(
                 showL3R3 = settings.gamepadShowL3R3,
                 gyroEnabled = settings.gamepadGyroEnabled,
                 gyroSensitivity = settings.gamepadGyroSensitivity,
+                gyroTarget = settings.gamepadGyroTarget,
                 analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled,
                 freeSticksEnabled = settings.gamepadFreeSticksEnabled,
                 abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
@@ -811,6 +826,7 @@ fun ControlScreen(
                 onSendMotionReport = onHidMotionReport,
                 onSendButtonBoxReport = onHidButtonBoxReport,
                 onUpdateAdvancedExtras = onHidAdvancedExtras,
+                onUpdateAdvancedGyroAxes = onHidAdvancedGyroAxes,
                 onResetSpecialized = onResetHidGamepad,
                 onCycleStyle = cycleGamepadStyle,
                 onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },
@@ -1864,6 +1880,7 @@ fun ControlScreen(
                                 showL3R3 = settings.gamepadShowL3R3,
                                 gyroEnabled = settings.gamepadGyroEnabled,
                                 gyroSensitivity = settings.gamepadGyroSensitivity,
+                                gyroTarget = settings.gamepadGyroTarget,
                                 analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled,
                                 freeSticksEnabled = settings.gamepadFreeSticksEnabled,
                                 abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
@@ -1878,6 +1895,7 @@ fun ControlScreen(
                                 onSendMotionReport = onHidMotionReport,
                                 onSendButtonBoxReport = onHidButtonBoxReport,
                                 onUpdateAdvancedExtras = onHidAdvancedExtras,
+                                onUpdateAdvancedGyroAxes = onHidAdvancedGyroAxes,
                                 onResetSpecialized = onResetHidGamepad,
                                 onCycleStyle = cycleGamepadStyle,
                                 onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },
