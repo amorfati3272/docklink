@@ -144,6 +144,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
+import com.example.core.hid.DsuServerStatus
 import com.example.core.hid.HidKeyMap
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.CursorMode
@@ -219,10 +220,13 @@ fun ControlScreen(
     onHidText: (String) -> Unit,
     onHidConsumerKey: (Int) -> Unit,
     onHidGamepadReport: (buttonsMask: Int, hat: Int, lx: Int, ly: Int, rx: Int, ry: Int, lt: Int, rt: Int) -> Unit,
+    onUpdateDsuGamepadState: (buttonsMask: Int, hat: Int, lx: Int, ly: Int, rx: Int, ry: Int, lt: Int, rt: Int) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    dsuServerStatus: DsuServerStatus = DsuServerStatus(),
     onResetHidGamepad: () -> Unit,
     onAdbTap: (Float, Float) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit,
     onAdbKey: (Int) -> Unit,
+    onAdbKeyAction: (Int, Boolean) -> Unit = { key, pressed -> if (pressed) onAdbKey(key) },
     onAdbText: (String) -> Unit,
     onSetGamepadAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit = { _, _, _ -> },
     onSetGamepadStyle: (GamepadStyle) -> Unit = {},
@@ -230,6 +234,8 @@ fun ControlScreen(
     onSetGamepadAnalogTriggers: (Boolean) -> Unit = {},
     onSetGamepadFreeSticks: (Boolean) -> Unit = {},
     onSetGamepadAbxyHoldLock: (Boolean) -> Unit = {},
+    onSetGamepadStickClickL3R3: (Boolean) -> Unit = {},
+    onSetGamepadDsuServerEnabled: (Boolean) -> Unit = {},
     onSetGamepadShowReadouts: (Boolean) -> Unit = {},
     onSetGamepadLayoutConfig: (GamepadLayoutMode, GamepadTouchpadVisibility, Boolean) -> Unit = { _, _, _ -> },
     onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean) -> Unit = { _, _, _, _ -> },
@@ -581,7 +587,10 @@ fun ControlScreen(
         isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
         onSendHidGamepad = onHidGamepadReport,
         onResetHidGamepad = onResetHidGamepad,
-        onSendAdbKey = onAdbKey
+        onSendAdbKey = onAdbKey,
+        onSendAdbKeyAction = onAdbKeyAction,
+        onSendAdbSwipe = onAdbSwipe,
+        onGamepadSnapshot = onUpdateDsuGamepadState
     )
 
     val cycleGamepadStyle = {
@@ -603,6 +612,9 @@ fun ControlScreen(
             initialAnalogTriggers = settings.gamepadAnalogTriggersEnabled,
             initialFreeSticks = settings.gamepadFreeSticksEnabled,
             initialAbxyHoldLock = settings.gamepadAbxyHoldLockEnabled,
+            initialStickClickL3R3 = settings.gamepadStickClickL3R3Enabled,
+            initialDsuServerEnabled = settings.gamepadDsuServerEnabled,
+            dsuServerStatus = dsuServerStatus,
             initialShowReadouts = settings.gamepadShowReadouts,
             macros = settings.gamepadMacros,
             onSaveAppearance = onSetGamepadAppearance,
@@ -612,6 +624,8 @@ fun ControlScreen(
             onSaveAnalogTriggers = onSetGamepadAnalogTriggers,
             onSaveFreeSticks = onSetGamepadFreeSticks,
             onSaveAbxyHoldLock = onSetGamepadAbxyHoldLock,
+            onSaveStickClickL3R3 = onSetGamepadStickClickL3R3,
+            onSaveDsuServerEnabled = onSetGamepadDsuServerEnabled,
             onSaveShowReadouts = onSetGamepadShowReadouts,
             onAddMacro = onAddGamepadMacro,
             onRenameMacro = onRenameGamepadMacro,
@@ -767,6 +781,7 @@ fun ControlScreen(
                 analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled,
                 freeSticksEnabled = settings.gamepadFreeSticksEnabled,
                 abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
+                stickClickL3R3Enabled = settings.gamepadStickClickL3R3Enabled,
                 showReadouts = settings.gamepadShowReadouts,
                 onCycleStyle = cycleGamepadStyle,
                 onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },
@@ -1822,6 +1837,7 @@ fun ControlScreen(
                                 analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled,
                                 freeSticksEnabled = settings.gamepadFreeSticksEnabled,
                                 abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
+                                stickClickL3R3Enabled = settings.gamepadStickClickL3R3Enabled,
                                 showReadouts = settings.gamepadShowReadouts,
                                 onCycleStyle = cycleGamepadStyle,
                                 onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },

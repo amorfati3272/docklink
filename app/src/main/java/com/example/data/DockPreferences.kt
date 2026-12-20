@@ -339,6 +339,8 @@ data class DockSettings(
     val gamepadAnalogTriggersEnabled: Boolean = false,
     val gamepadFreeSticksEnabled: Boolean = false,
     val gamepadAbxyHoldLockEnabled: Boolean = false,
+    val gamepadStickClickL3R3Enabled: Boolean = false,
+    val gamepadDsuServerEnabled: Boolean = false,
     val gamepadShowReadouts: Boolean = true,
     val gamepadMacros: List<GamepadComboMacro> = GamepadComboMacro.DEFAULT_MACROS,
     val mediaMacros: List<MediaRemoteMacro> = MediaRemoteMacro.DEFAULT_MACROS,
@@ -418,6 +420,8 @@ class DockPreferences(private val context: Context) {
             gamepadAnalogTriggersEnabled = prefs[KEY_GAMEPAD_ANALOG_TRIGGERS] ?: false,
             gamepadFreeSticksEnabled = prefs[KEY_GAMEPAD_FREE_STICKS] ?: false,
             gamepadAbxyHoldLockEnabled = prefs[KEY_GAMEPAD_ABXY_HOLD_LOCK] ?: false,
+            gamepadStickClickL3R3Enabled = prefs[KEY_GAMEPAD_STICK_CLICK_L3R3] ?: false,
+            gamepadDsuServerEnabled = prefs[KEY_GAMEPAD_DSU_SERVER] ?: false,
             gamepadShowReadouts = prefs[KEY_GAMEPAD_SHOW_READOUTS] ?: true,
             gamepadMacros = GamepadComboMacro.deserializeList(prefs[KEY_GAMEPAD_MACROS]),
             mediaMacros = MediaRemoteMacro.deserializeList(prefs[KEY_MEDIA_MACROS]),
@@ -724,6 +728,18 @@ class DockPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setGamepadStickClickL3R3(enabled: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_STICK_CLICK_L3R3] = enabled
+        }
+    }
+
+    suspend fun setGamepadDsuServerEnabled(enabled: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_DSU_SERVER] = enabled
+        }
+    }
+
     suspend fun setGamepadShowReadouts(show: Boolean) {
         context.dockDataStore.edit {
             it[KEY_GAMEPAD_SHOW_READOUTS] = show
@@ -768,6 +784,8 @@ class DockPreferences(private val context: Context) {
             it[KEY_GAMEPAD_ANALOG_TRIGGERS] = false
             it[KEY_GAMEPAD_FREE_STICKS] = false
             it[KEY_GAMEPAD_ABXY_HOLD_LOCK] = false
+            it[KEY_GAMEPAD_STICK_CLICK_L3R3] = false
+            it[KEY_GAMEPAD_DSU_SERVER] = false
             it[KEY_GAMEPAD_SHOW_READOUTS] = true
             it[KEY_GAMEPAD_MACROS] = GamepadComboMacro.serializeList(GamepadComboMacro.DEFAULT_MACROS)
         }
@@ -897,6 +915,8 @@ class DockPreferences(private val context: Context) {
         private val KEY_GAMEPAD_ANALOG_TRIGGERS = booleanPreferencesKey("gamepad_analog_triggers_enabled")
         private val KEY_GAMEPAD_FREE_STICKS = booleanPreferencesKey("gamepad_free_sticks_enabled")
         private val KEY_GAMEPAD_ABXY_HOLD_LOCK = booleanPreferencesKey("gamepad_abxy_hold_lock_enabled")
+        private val KEY_GAMEPAD_STICK_CLICK_L3R3 = booleanPreferencesKey("gamepad_stick_click_l3r3_enabled")
+        private val KEY_GAMEPAD_DSU_SERVER = booleanPreferencesKey("gamepad_dsu_server_enabled")
         private val KEY_GAMEPAD_SHOW_READOUTS = booleanPreferencesKey("gamepad_show_readouts")
         private val KEY_GAMEPAD_MACROS = stringPreferencesKey("gamepad_macros")
         private val KEY_MEDIA_MACROS = stringPreferencesKey("media_macros")

@@ -16,11 +16,14 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +33,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -72,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -110,7 +116,10 @@ class VirtualGamepadControllerState(
     private val isBluetoothHidProvider: () -> Boolean,
     private val onSendHidGamepad: (buttonsMask: Int, hat: Int, lx: Int, ly: Int, rx: Int, ry: Int, lt: Int, rt: Int) -> Unit,
     private val onResetHidGamepad: () -> Unit,
-    private val onSendAdbKey: (Int) -> Unit
+    private val onSendAdbKey: (Int) -> Unit,
+    private val onSendAdbKeyAction: ((Int, Boolean) -> Unit)? = null,
+    private val onSendAdbSwipe: ((Float, Float, Float, Float) -> Unit)? = null,
+    private val onGamepadSnapshot: ((Int, Int, Int, Int, Int, Int, Int, Int) -> Unit)? = null
 ) {
     var buttonsMask by mutableIntStateOf(0)
         private set
@@ -128,10 +137,110 @@ class VirtualGamepadControllerState(
         private set
     var rightTrigger by mutableIntStateOf(0)
         private set
+    var l3StickyLocked by mutableStateOf(false)
+        private set
+    var r3StickyLocked by mutableStateOf(false)
+        private set
+
+    private var l3ManualHeld = false
+    private var r3ManualHeld = false
+    private var l3TapHeld = false
+    private var r3TapHeld = false
 
     private var lastAdbStickDir: Int = -1
+    private var lastAdbHatDir: Int = -1
+    private var lastAdbCameraSwipeMs: Long = 0L
+
+    val activeAdbLeftStickKey: Int
+        get() = when {
+            leftY < -72 -> 19 // DPAD_UP
+            leftY > 72 -> 20  // DPAD_DOWN
+            leftX < -72 -> 21 // DPAD_LEFT
+            leftX > 72 -> 22  // DPAD_RIGHT
+            else -> -1
+        }
+
+    private fun emitAdbKey(adbKeyCode: Int, pressed: Boolean) {
+        val actionCb = onSendAdbKeyAction
+        if (actionCb != null) {
+            actionCb(adbKeyCode, pressed)
+        } else if (pressed) {
+            onSendAdbKey(adbKeyCode)
+        }
+    }
+
+    private fun emitSnapshot() {
+        onGamepadSnapshot?.invoke(
+            buttonsMask,
+            hat,
+            leftX,
+            leftY,
+            rightX,
+            rightY,
+            leftTrigger,
+            rightTrigger
+        )
+    }
+
+    private fun syncStickClickBit(isLeft: Boolean) {
+        val bit = if (isLeft) BluetoothHidController.GAMEPAD_BTN_L3 else BluetoothHidController.GAMEPAD_BTN_R3
+        val adbKey = if (isLeft) 106 else 107
+        val active = if (isLeft) (l3ManualHeld || l3TapHeld || l3StickyLocked) else (r3ManualHeld || r3TapHeld || r3StickyLocked)
+        val wasActive = (buttonsMask and bit) != 0
+        val next = if (active) buttonsMask or bit else buttonsMask and bit.inv()
+        if (next == buttonsMask) return
+        buttonsMask = next
+        if (isBluetoothHidProvider()) {
+            emitHid()
+        } else if (active != wasActive) {
+            emitAdbKey(adbKey, active)
+        }
+        emitSnapshot()
+    }
+
+    fun setStickClickTap(isLeft: Boolean, pressed: Boolean) {
+        if (isLeft) {
+            if (pressed && l3StickyLocked) {
+                l3StickyLocked = false
+                l3TapHeld = false
+            } else {
+                l3TapHeld = pressed
+            }
+        } else {
+            if (pressed && r3StickyLocked) {
+                r3StickyLocked = false
+                r3TapHeld = false
+            } else {
+                r3TapHeld = pressed
+            }
+        }
+        syncStickClickBit(isLeft)
+    }
+
+    fun toggleStickClickSticky(isLeft: Boolean) {
+        if (isLeft) {
+            l3StickyLocked = !l3StickyLocked
+            l3TapHeld = false
+        } else {
+            r3StickyLocked = !r3StickyLocked
+            r3TapHeld = false
+        }
+        syncStickClickBit(isLeft)
+    }
 
     fun setButton(buttonBit: Int, adbKeyCode: Int, pressed: Boolean) {
+        if (buttonBit == BluetoothHidController.GAMEPAD_BTN_L3) {
+            l3ManualHeld = pressed
+            if (!pressed && l3StickyLocked) l3StickyLocked = false
+            syncStickClickBit(isLeft = true)
+            return
+        }
+        if (buttonBit == BluetoothHidController.GAMEPAD_BTN_R3) {
+            r3ManualHeld = pressed
+            if (!pressed && r3StickyLocked) r3StickyLocked = false
+            syncStickClickBit(isLeft = false)
+            return
+        }
         val next = if (pressed) buttonsMask or buttonBit else buttonsMask and buttonBit.inv()
         val nextLt = if (buttonBit == BluetoothHidController.GAMEPAD_BTN_L2) (if (pressed) 255 else 0) else leftTrigger
         val nextRt = if (buttonBit == BluetoothHidController.GAMEPAD_BTN_R2) (if (pressed) 255 else 0) else rightTrigger
@@ -141,9 +250,10 @@ class VirtualGamepadControllerState(
         rightTrigger = nextRt
         if (isBluetoothHidProvider()) {
             emitHid()
-        } else if (pressed) {
-            onSendAdbKey(adbKeyCode)
+        } else {
+            emitAdbKey(adbKeyCode, pressed)
         }
+        emitSnapshot()
     }
 
     fun setAnalogTrigger(isLeft: Boolean, fraction: Float) {
@@ -159,9 +269,10 @@ class VirtualGamepadControllerState(
         buttonsMask = nextMask
         if (isBluetoothHidProvider()) {
             emitHid()
-        } else if (nowPressed && !wasPressed) {
-            onSendAdbKey(adbKey)
+        } else if (nowPressed != wasPressed) {
+            emitAdbKey(adbKey, nowPressed)
         }
+        emitSnapshot()
     }
 
     fun setMacroMask(mask: Int, adbKeys: List<Int>, pressed: Boolean) {
@@ -170,9 +281,10 @@ class VirtualGamepadControllerState(
         buttonsMask = next
         if (isBluetoothHidProvider()) {
             emitHid()
-        } else if (pressed) {
-            adbKeys.forEach { onSendAdbKey(it) }
+        } else {
+            adbKeys.forEach { emitAdbKey(it, pressed) }
         }
+        emitSnapshot()
     }
 
     fun updateAbxyMask(abxyMask: Int) {
@@ -180,15 +292,21 @@ class VirtualGamepadControllerState(
         val prevAbxy = buttonsMask and ABXY_BITS_MASK
         if (cleanAbxy == prevAbxy) return
         val newlyPressed = cleanAbxy and prevAbxy.inv()
+        val newlyReleased = prevAbxy and cleanAbxy.inv()
         buttonsMask = (buttonsMask and ABXY_BITS_MASK.inv()) or cleanAbxy
         if (isBluetoothHidProvider()) {
             emitHid()
-        } else if (newlyPressed != 0) {
-            if ((newlyPressed and BluetoothHidController.GAMEPAD_BTN_A) != 0) onSendAdbKey(96)
-            if ((newlyPressed and BluetoothHidController.GAMEPAD_BTN_B) != 0) onSendAdbKey(97)
-            if ((newlyPressed and BluetoothHidController.GAMEPAD_BTN_X) != 0) onSendAdbKey(99)
-            if ((newlyPressed and BluetoothHidController.GAMEPAD_BTN_Y) != 0) onSendAdbKey(100)
+        } else {
+            if ((newlyPressed and BluetoothHidController.GAMEPAD_BTN_A) != 0) emitAdbKey(96, true)
+            if ((newlyPressed and BluetoothHidController.GAMEPAD_BTN_B) != 0) emitAdbKey(97, true)
+            if ((newlyPressed and BluetoothHidController.GAMEPAD_BTN_X) != 0) emitAdbKey(99, true)
+            if ((newlyPressed and BluetoothHidController.GAMEPAD_BTN_Y) != 0) emitAdbKey(100, true)
+            if ((newlyReleased and BluetoothHidController.GAMEPAD_BTN_A) != 0) emitAdbKey(96, false)
+            if ((newlyReleased and BluetoothHidController.GAMEPAD_BTN_B) != 0) emitAdbKey(97, false)
+            if ((newlyReleased and BluetoothHidController.GAMEPAD_BTN_X) != 0) emitAdbKey(99, false)
+            if ((newlyReleased and BluetoothHidController.GAMEPAD_BTN_Y) != 0) emitAdbKey(100, false)
         }
+        emitSnapshot()
     }
 
     fun updateHat(newHat: Int) {
@@ -208,10 +326,13 @@ class VirtualGamepadControllerState(
                 BluetoothHidController.GAMEPAD_HAT_RIGHT -> 22 // DPAD_RIGHT
                 else -> -1
             }
-            if (adbKey != -1) {
-                onSendAdbKey(adbKey)
+            if (adbKey != lastAdbHatDir) {
+                if (lastAdbHatDir != -1) emitAdbKey(lastAdbHatDir, false)
+                lastAdbHatDir = adbKey
+                if (adbKey != -1) emitAdbKey(adbKey, true)
             }
         }
+        emitSnapshot()
     }
 
     fun setDpad(directionHat: Int, adbKeyCode: Int, pressed: Boolean) {
@@ -220,9 +341,10 @@ class VirtualGamepadControllerState(
         hat = nextHat
         if (isBluetoothHidProvider()) {
             emitHid()
-        } else if (pressed) {
-            onSendAdbKey(adbKeyCode)
+        } else {
+            emitAdbKey(adbKeyCode, pressed)
         }
+        emitSnapshot()
     }
 
     fun updateLeftStick(normX: Float, normY: Float) {
@@ -234,18 +356,14 @@ class VirtualGamepadControllerState(
         if (isBluetoothHidProvider()) {
             emitHid()
         } else {
-            val dirKey = when {
-                normY < -0.65f -> 19 // DPAD_UP
-                normY > 0.65f -> 20  // DPAD_DOWN
-                normX < -0.65f -> 21 // DPAD_LEFT
-                normX > 0.65f -> 22  // DPAD_RIGHT
-                else -> -1
-            }
+            val dirKey = activeAdbLeftStickKey
             if (dirKey != lastAdbStickDir) {
+                if (lastAdbStickDir != -1) emitAdbKey(lastAdbStickDir, false)
                 lastAdbStickDir = dirKey
-                if (dirKey != -1) onSendAdbKey(dirKey)
+                if (dirKey != -1) emitAdbKey(dirKey, true)
             }
         }
+        emitSnapshot()
     }
 
     private var stickRightX = 0f
@@ -272,6 +390,30 @@ class VirtualGamepadControllerState(
         emitCombinedRightStick()
     }
 
+    internal fun dispatchAdbCameraTickIfNeeded() {
+        if (isBluetoothHidProvider()) return
+        val swipeCb = onSendAdbSwipe ?: return
+        val rx = rightX / 127f
+        val ry = rightY / 127f
+        if (hypot(rx, ry) < 0.18f) return
+        val now = System.currentTimeMillis()
+        if (now - lastAdbCameraSwipeMs < 140L) return
+        lastAdbCameraSwipeMs = now
+        val startX = 0.72f
+        val startY = 0.50f
+        val endX = (startX + rx * 0.14f).coerceIn(0.45f, 0.96f)
+        val endY = (startY + ry * 0.14f).coerceIn(0.16f, 0.84f)
+        swipeCb(startX, startY, endX, endY)
+    }
+
+    internal fun dispatchAdbLeftStickRepeat() {
+        if (isBluetoothHidProvider()) return
+        val dirKey = activeAdbLeftStickKey
+        if (dirKey != -1) {
+            onSendAdbKey(dirKey)
+        }
+    }
+
     private fun emitCombinedRightStick() {
         val ix = ((stickRightX + gyroRightX).coerceIn(-1f, 1f) * 127f).roundToInt()
         val iy = ((stickRightY + gyroRightY).coerceIn(-1f, 1f) * 127f).roundToInt()
@@ -280,10 +422,19 @@ class VirtualGamepadControllerState(
         rightY = iy
         if (isBluetoothHidProvider()) {
             emitHid()
+        } else {
+            dispatchAdbCameraTickIfNeeded()
         }
+        emitSnapshot()
     }
 
     fun resetAll() {
+        if (!isBluetoothHidProvider()) {
+            if (lastAdbStickDir != -1) emitAdbKey(lastAdbStickDir, false)
+            if (lastAdbHatDir != -1) emitAdbKey(lastAdbHatDir, false)
+            if (l3StickyLocked || l3ManualHeld || l3TapHeld) emitAdbKey(106, false)
+            if (r3StickyLocked || r3ManualHeld || r3TapHeld) emitAdbKey(107, false)
+        }
         buttonsMask = 0
         hat = BluetoothHidController.GAMEPAD_HAT_CENTER
         leftX = 0
@@ -292,12 +443,20 @@ class VirtualGamepadControllerState(
         rightY = 0
         leftTrigger = 0
         rightTrigger = 0
+        l3StickyLocked = false
+        r3StickyLocked = false
+        l3ManualHeld = false
+        r3ManualHeld = false
+        l3TapHeld = false
+        r3TapHeld = false
         stickRightX = 0f
         stickRightY = 0f
         gyroRightX = 0f
         gyroRightY = 0f
         lastAdbStickDir = -1
+        lastAdbHatDir = -1
         onResetHidGamepad()
+        emitSnapshot()
     }
 
     private fun emitHid() {
@@ -317,20 +476,53 @@ fun rememberVirtualGamepadState(
     isBluetoothHid: Boolean,
     onSendHidGamepad: (buttonsMask: Int, hat: Int, lx: Int, ly: Int, rx: Int, ry: Int, lt: Int, rt: Int) -> Unit,
     onResetHidGamepad: () -> Unit,
-    onSendAdbKey: (Int) -> Unit
+    onSendAdbKey: (Int) -> Unit,
+    onSendAdbKeyAction: ((Int, Boolean) -> Unit)? = null,
+    onSendAdbSwipe: ((Float, Float, Float, Float) -> Unit)? = null,
+    onGamepadSnapshot: ((Int, Int, Int, Int, Int, Int, Int, Int) -> Unit)? = null
 ): VirtualGamepadControllerState {
     val latestIsHid by rememberUpdatedState(isBluetoothHid)
     val latestSendHid by rememberUpdatedState(onSendHidGamepad)
     val latestResetHid by rememberUpdatedState(onResetHidGamepad)
     val latestSendAdb by rememberUpdatedState(onSendAdbKey)
+    val latestSendAdbAction by rememberUpdatedState(onSendAdbKeyAction)
+    val latestSendAdbSwipe by rememberUpdatedState(onSendAdbSwipe)
+    val latestSnapshot by rememberUpdatedState(onGamepadSnapshot)
 
     val state = remember {
         VirtualGamepadControllerState(
             isBluetoothHidProvider = { latestIsHid },
             onSendHidGamepad = { b, h, lx, ly, rx, ry, lt, rt -> latestSendHid(b, h, lx, ly, rx, ry, lt, rt) },
             onResetHidGamepad = { latestResetHid() },
-            onSendAdbKey = { key -> latestSendAdb(key) }
+            onSendAdbKey = { key -> latestSendAdb(key) },
+            onSendAdbKeyAction = { key, pressed ->
+                val cb = latestSendAdbAction
+                if (cb != null) cb(key, pressed) else if (pressed) latestSendAdb(key)
+            },
+            onSendAdbSwipe = { x1, y1, x2, y2 -> latestSendAdbSwipe?.invoke(x1, y1, x2, y2) },
+            onGamepadSnapshot = { b, h, lx, ly, rx, ry, lt, rt -> latestSnapshot?.invoke(b, h, lx, ly, rx, ry, lt, rt) }
         )
+    }
+
+    // Continuous directional repeat when Left Stick is held in Wireless ADB mode
+    val activeLeftDir = state.activeAdbLeftStickKey
+    LaunchedEffect(isBluetoothHid, activeLeftDir) {
+        if (!isBluetoothHid && activeLeftDir != -1) {
+            delay(260L)
+            while (true) {
+                state.dispatchAdbLeftStickRepeat()
+                delay(150L)
+            }
+        }
+    }
+
+    // Continuous right-half camera drag when Right Stick or Gyro Aim is active in Wireless ADB mode
+    val rightActive = !isBluetoothHid && (abs(state.rightX) > 22 || abs(state.rightY) > 22)
+    LaunchedEffect(rightActive) {
+        while (rightActive) {
+            state.dispatchAdbCameraTickIfNeeded()
+            delay(150L)
+        }
     }
 
     DisposableEffect(Unit) {
@@ -408,6 +600,7 @@ fun VirtualControllerPanel(
     analogTriggersEnabled: Boolean = false,
     freeSticksEnabled: Boolean = false,
     abxyHoldLockEnabled: Boolean = false,
+    stickClickL3R3Enabled: Boolean = false,
     showReadouts: Boolean = true,
     onCycleStyle: () -> Unit = {},
     onToggleGyro: () -> Unit = {},
@@ -420,6 +613,21 @@ fun VirtualControllerPanel(
 ) {
     val safeScale = controlScale.coerceIn(0.8f, 1.25f)
     val safeOpacity = controlOpacity.coerceIn(0.4f, 1.0f)
+    val stickClickScope = rememberCoroutineScope()
+    val pulseStickClick: (Boolean) -> Unit = remember(gamepadState, stickClickScope) {
+        { isLeft ->
+            val wasLocked = if (isLeft) gamepadState.l3StickyLocked else gamepadState.r3StickyLocked
+            if (wasLocked) {
+                gamepadState.setStickClickTap(isLeft, true)
+            } else {
+                stickClickScope.launch {
+                    gamepadState.setStickClickTap(isLeft, true)
+                    delay(85L)
+                    gamepadState.setStickClickTap(isLeft, false)
+                }
+            }
+        }
+    }
     val hasGyro = rememberGamepadGyroEffect(
         enabled = gyroEnabled,
         sensitivity = gyroSensitivity,
@@ -616,6 +824,25 @@ fun VirtualControllerPanel(
                     } else {
                         rawStickSize
                     }
+                    // Generous floating touch zone when Free Analog Sticks is enabled in portrait
+                    val portraitFreeZoneH = if (freeSticksEnabled) {
+                        val maxFreeH = ((maxHeight - (if (showTouchpad) 118.dp else 64.dp) - (if (showReadouts) 32.dp else 0.dp)) / 2f)
+                            .coerceAtLeast(stickSize + 24.dp)
+                        (stickSize + 40.dp).coerceAtMost(maxFreeH)
+                    } else {
+                        stickSize
+                    }
+                    val portraitFreeZoneW = if (freeSticksEnabled) {
+                        val maxRowW = if (useAsymmetricLayout) {
+                            (maxWidth - maxOf(abxySize, dpadSize) * 2.66f - (if (showL3R3) 56.dp else 0.dp) - 6.dp)
+                                .coerceAtLeast(stickSize)
+                        } else {
+                            ((maxWidth - (if (showL3R3) 64.dp else 8.dp)) / 2f).coerceAtLeast(stickSize)
+                        }
+                        (stickSize + 30.dp).coerceAtMost(maxRowW)
+                    } else {
+                        stickSize
+                    }
 
                     Column(
                         modifier = Modifier.fillMaxSize(),
@@ -734,6 +961,13 @@ fun VirtualControllerPanel(
                                     accent = palette.leftAccent,
                                     size = stickSize,
                                     freeStick = freeSticksEnabled,
+                                    freeZoneWidth = portraitFreeZoneW,
+                                    freeZoneHeight = portraitFreeZoneH,
+                                    stickClickEnabled = stickClickL3R3Enabled,
+                                    stickClickLocked = gamepadState.l3StickyLocked,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onStickClickTap = { pulseStickClick(true) },
+                                    onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(true) },
                                     onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) },
                                     modifier = Modifier.testTag("gamepad_left_stick")
                                 )
@@ -798,6 +1032,13 @@ fun VirtualControllerPanel(
                                     accent = palette.rightAccent,
                                     size = stickSize,
                                     freeStick = freeSticksEnabled,
+                                    freeZoneWidth = portraitFreeZoneW,
+                                    freeZoneHeight = portraitFreeZoneH,
+                                    stickClickEnabled = stickClickL3R3Enabled,
+                                    stickClickLocked = gamepadState.r3StickyLocked,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onStickClickTap = { pulseStickClick(false) },
+                                    onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(false) },
                                     onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) },
                                     modifier = Modifier.testTag("gamepad_right_stick")
                                 )
@@ -838,6 +1079,13 @@ fun VirtualControllerPanel(
                                 accent = palette.leftAccent,
                                 size = stickSize,
                                 freeStick = freeSticksEnabled,
+                                freeZoneWidth = portraitFreeZoneW,
+                                freeZoneHeight = portraitFreeZoneH,
+                                stickClickEnabled = stickClickL3R3Enabled,
+                                stickClickLocked = gamepadState.l3StickyLocked,
+                                hapticsEnabled = hapticsEnabled,
+                                onStickClickTap = { pulseStickClick(true) },
+                                onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(true) },
                                 onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) },
                                 modifier = Modifier.testTag("gamepad_left_stick")
                             )
@@ -875,6 +1123,13 @@ fun VirtualControllerPanel(
                                 accent = palette.rightAccent,
                                 size = stickSize,
                                 freeStick = freeSticksEnabled,
+                                freeZoneWidth = portraitFreeZoneW,
+                                freeZoneHeight = portraitFreeZoneH,
+                                stickClickEnabled = stickClickL3R3Enabled,
+                                stickClickLocked = gamepadState.r3StickyLocked,
+                                hapticsEnabled = hapticsEnabled,
+                                onStickClickTap = { pulseStickClick(false) },
+                                onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(false) },
                                 onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) },
                                 modifier = Modifier.testTag("gamepad_right_stick")
                             )
@@ -993,6 +1248,7 @@ fun FullScreenVirtualController(
     analogTriggersEnabled: Boolean = false,
     freeSticksEnabled: Boolean = false,
     abxyHoldLockEnabled: Boolean = false,
+    stickClickL3R3Enabled: Boolean = false,
     showReadouts: Boolean = true,
     onCycleStyle: () -> Unit = {},
     onToggleGyro: () -> Unit = {},
@@ -1009,6 +1265,21 @@ fun FullScreenVirtualController(
     val palette = rememberGamepadStylePalette(gamepadStyle)
     val useAsymmetricLayout = resolveAsymmetricLayout(gamepadStyle, layoutMode)
     val showTouchpad = resolveShowTouchpad(gamepadStyle, touchpadVisibility)
+    val stickClickScope = rememberCoroutineScope()
+    val pulseStickClick: (Boolean) -> Unit = remember(gamepadState, stickClickScope) {
+        { isLeft ->
+            val wasLocked = if (isLeft) gamepadState.l3StickyLocked else gamepadState.r3StickyLocked
+            if (wasLocked) {
+                gamepadState.setStickClickTap(isLeft, true)
+            } else {
+                stickClickScope.launch {
+                    gamepadState.setStickClickTap(isLeft, true)
+                    delay(85L)
+                    gamepadState.setStickClickTap(isLeft, false)
+                }
+            }
+        }
+    }
     val hasGyro = rememberGamepadGyroEffect(
         enabled = gyroEnabled,
         sensitivity = gyroSensitivity,
@@ -1019,14 +1290,15 @@ fun FullScreenVirtualController(
         modifier = Modifier
             .fillMaxSize()
             .background(bgColor)
+            .windowInsetsPadding(WindowInsets.displayCutout)
             .alpha(safeOpacity)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Top Row: L2/L1 + Center Controls (Select/Home/Start + AMOLED + Exit) + R1/R2
+        // Top Row: L2/L1 + Center Controls (Gyro + Tune + AMOLED + Style + Exit) + R1/R2
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (analogTriggersEnabled) {
@@ -1069,7 +1341,7 @@ fun FullScreenVirtualController(
 
             // Center utility bar
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 GyroToggleChip(
@@ -1178,238 +1450,335 @@ fun FullScreenVirtualController(
             }
         }
 
-        // Main Landscape Handheld Body: Left Thumb Zone | Center Menu | Right Thumb Zone
-        Row(
+        // Responsive Landscape Handheld Body: Left Thumb Zone | Center Menu | Right Thumb Zone
+        // Uses BoxWithConstraints so ABXY & D-Pad clusters stay strictly square and never collide or clip.
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .weight(1f)
         ) {
-            // Left Zone: Asymmetric = Left Stick outer + D-Pad inner; Symmetric = D-Pad outer + Left Stick inner
+            val availW = maxWidth
+            val availH = maxHeight
+            val centerBtnW = if (availW < 760.dp) 48.dp else 54.dp
+            val centerSpacing = 6.dp
+            val centerW = (centerBtnW * 3 + centerSpacing * 2 + 8.dp).coerceAtMost(availW * 0.26f)
+            val zoneOuterGap = 6.dp
+            val sideW = ((availW - centerW - zoneOuterGap * 2) / 2f).coerceAtLeast(160.dp)
+            val innerGap = if (sideW < 290.dp) 6.dp else 10.dp
+            val l3InlineReserve = 54.dp // 48dp button + 6dp spacing
+
+            // Keep L3/R3 beside sticks in asymmetric mode whenever width allows >= 92dp sticks + 128dp cluster;
+            // gracefully stack below stick on ultra-narrow split-screen so ABXY never compresses.
+            val placeL3Inline = useAsymmetricLayout && showL3R3 &&
+                (sideW - l3InlineReserve - innerGap - 129.dp) >= 92.dp
+            val verticalL3Reserve = if (showL3R3 && !placeL3Inline) 56.dp else 0.dp
+
+            val sideContentW = (sideW - (if (placeL3Inline) l3InlineReserve else 0.dp) - innerGap)
+                .coerceAtLeast(150.dp)
+
+            val maxClusterBtnByHeight = ((availH - 8.dp) / 2.68f).coerceAtLeast(48.dp)
+            val desiredClusterBtn = (50.dp * safeScale).coerceIn(48.dp, 58.dp)
+            val maxClusterBtnByWidth = ((sideContentW - 92.dp) / 2.68f).coerceAtLeast(48.dp)
+            val clusterBtnSize = minOf(desiredClusterBtn, maxClusterBtnByHeight, maxClusterBtnByWidth)
+                .coerceAtLeast(48.dp)
+            val clusterSpan = clusterBtnSize * 2.68f
+
+            val maxStickByWidth = (sideContentW - clusterSpan).coerceAtLeast(86.dp)
+            val maxStickByHeight = (availH - verticalL3Reserve - 8.dp).coerceAtLeast(86.dp)
+            val desiredStick = (126.dp * safeScale).coerceIn(94.dp, 152.dp)
+            val baseStickSize = minOf(desiredStick, maxStickByWidth, maxStickByHeight)
+            // In landscape Free Stick mode, expand the floating capture zone generously across
+            // the full vertical height and available horizontal width without crowding D-pad/ABXY.
+            val stickSize = if (freeSticksEnabled) {
+                minOf(baseStickSize, (maxStickByWidth - 28.dp).coerceAtLeast(92.dp))
+            } else {
+                baseStickSize
+            }
+            val landscapeFreeZoneW = if (freeSticksEnabled) {
+                maxStickByWidth.coerceIn(stickSize, stickSize + 72.dp)
+            } else {
+                stickSize
+            }
+            val landscapeFreeZoneH = if (freeSticksEnabled) {
+                (availH - verticalL3Reserve - 4.dp).coerceAtLeast(stickSize + 56.dp)
+            } else {
+                stickSize
+            }
+
             Row(
-                modifier = Modifier.fillMaxHeight(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(zoneOuterGap),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val leftStickBlock: @Composable () -> Unit = {
-                    if (useAsymmetricLayout) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AnalogStickPad(
-                                label = "L",
+                // Left Zone (equal weight with Right Zone so sides never crowd each other)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(innerGap),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val leftStickBlock: @Composable () -> Unit = {
+                            if (placeL3Inline) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AnalogStickPad(
+                                        label = "L",
+                                        accent = palette.leftAccent,
+                                        size = stickSize,
+                                        freeStick = freeSticksEnabled,
+                                        freeZoneWidth = landscapeFreeZoneW,
+                                        freeZoneHeight = landscapeFreeZoneH,
+                                        stickClickEnabled = stickClickL3R3Enabled,
+                                        stickClickLocked = gamepadState.l3StickyLocked,
+                                        hapticsEnabled = hapticsEnabled,
+                                        onStickClickTap = { pulseStickClick(true) },
+                                        onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(true) },
+                                        onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) }
+                                    )
+                                    HoldablePadButton(
+                                        label = "L3",
+                                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
+                                        accent = palette.leftAccent,
+                                        hapticsEnabled = hapticsEnabled,
+                                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                        modifier = Modifier
+                                            .width(48.dp)
+                                            .height(48.dp)
+                                            .testTag("fullscreen_gamepad_btn_l3")
+                                    )
+                                }
+                            } else {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AnalogStickPad(
+                                        label = "L",
+                                        accent = palette.leftAccent,
+                                        size = stickSize,
+                                        freeStick = freeSticksEnabled,
+                                        freeZoneWidth = landscapeFreeZoneW,
+                                        freeZoneHeight = landscapeFreeZoneH,
+                                        stickClickEnabled = stickClickL3R3Enabled,
+                                        stickClickLocked = gamepadState.l3StickyLocked,
+                                        hapticsEnabled = hapticsEnabled,
+                                        onStickClickTap = { pulseStickClick(true) },
+                                        onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(true) },
+                                        onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) }
+                                    )
+                                    if (showL3R3) {
+                                        HoldablePadButton(
+                                            label = "L3",
+                                            pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
+                                            accent = palette.leftAccent,
+                                            hapticsEnabled = hapticsEnabled,
+                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                            modifier = Modifier
+                                                .width(64.dp)
+                                                .height(48.dp)
+                                                .testTag("fullscreen_gamepad_btn_l3")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val dpadBlock: @Composable () -> Unit = {
+                            DpadCluster(
+                                hat = gamepadState.hat,
+                                onHatChanged = { nextHat -> gamepadState.updateHat(nextHat) },
+                                buttonSize = clusterBtnSize,
+                                hapticsEnabled = hapticsEnabled,
                                 accent = palette.leftAccent,
-                                size = (128.dp * safeScale).coerceIn(100.dp, 154.dp),
-                                freeStick = freeSticksEnabled,
-                                onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) }
+                                armCornerDp = palette.dpadCornerDp
                             )
-                            if (showL3R3) {
+                        }
+                        if (useAsymmetricLayout) {
+                            leftStickBlock()
+                            dpadBlock()
+                        } else {
+                            dpadBlock()
+                            leftStickBlock()
+                        }
+                    }
+                }
+
+                // Center Column: Optional DualSense Pad + SELECT / HOME / START + Macros + Live Coordinates
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                    modifier = Modifier
+                        .width(centerW)
+                        .fillMaxHeight()
+                ) {
+                    if (showTouchpad) {
+                        DualSenseTouchpadSurface(
+                            hapticsEnabled = hapticsEnabled,
+                            onMove = onTouchpadMove,
+                            onClick = onTouchpadClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (availH < 250.dp) 58.dp else 72.dp)
+                                .testTag("fullscreen_dualsense_touchpad")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(centerSpacing, Alignment.CenterHorizontally)
+                    ) {
+                        HoldablePadButton(
+                            label = gamepadStyle.selectShortLabel,
+                            pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_SELECT) != 0,
+                            accent = MaterialTheme.colorScheme.primary,
+                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, p) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        )
+                        HoldablePadButton(
+                            label = "HOME",
+                            icon = Icons.Filled.Home,
+                            pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_HOME) != 0,
+                            accent = MaterialTheme.colorScheme.secondary,
+                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_HOME, 3, p) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        )
+                        HoldablePadButton(
+                            label = gamepadStyle.startShortLabel,
+                            pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_START) != 0,
+                            accent = MaterialTheme.colorScheme.primary,
+                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_START, 108, p) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        )
+                    }
+                    if (macros.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                        ) {
+                            macros.take(2).forEach { macro ->
+                                val active = (gamepadState.buttonsMask and macro.buttonMask) == macro.buttonMask
                                 HoldablePadButton(
-                                    label = "L3",
-                                    pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
-                                    accent = palette.leftAccent,
+                                    label = macro.label,
+                                    pressed = active,
+                                    accent = MaterialTheme.colorScheme.tertiary,
                                     hapticsEnabled = hapticsEnabled,
-                                    onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                    turbo = macro.turbo,
+                                    onPressChanged = { p -> gamepadState.setMacroMask(macro.buttonMask, macro.adbKeyCodes, p) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (showReadouts) {
+                        Text(
+                            text = "L(${gamepadState.leftX},${gamepadState.leftY}) R(${gamepadState.rightX},${gamepadState.rightY})",
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("fullscreen_gamepad_live_readout")
+                        )
+                    }
+                }
+
+                // Right Zone: Right Stick + ABXY Diamond (guaranteed square, zero squish)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(innerGap),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (placeL3Inline) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                HoldablePadButton(
+                                    label = "R3",
+                                    pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
+                                    accent = palette.rightAccent,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
                                     modifier = Modifier
                                         .width(48.dp)
                                         .height(48.dp)
-                                        .testTag("fullscreen_gamepad_btn_l3")
+                                        .testTag("fullscreen_gamepad_btn_r3")
                                 )
-                            }
-                        }
-                    } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            AnalogStickPad(
-                                label = "L",
-                                accent = palette.leftAccent,
-                                size = (132.dp * safeScale).coerceIn(104.dp, 160.dp),
-                                freeStick = freeSticksEnabled,
-                                onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) }
-                            )
-                            if (showL3R3) {
-                                HoldablePadButton(
-                                    label = "L3",
-                                    pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
-                                    accent = palette.leftAccent,
+                                AnalogStickPad(
+                                    label = "R",
+                                    accent = palette.rightAccent,
+                                    size = stickSize,
+                                    freeStick = freeSticksEnabled,
+                                    freeZoneWidth = landscapeFreeZoneW,
+                                    freeZoneHeight = landscapeFreeZoneH,
+                                    stickClickEnabled = stickClickL3R3Enabled,
+                                    stickClickLocked = gamepadState.r3StickyLocked,
                                     hapticsEnabled = hapticsEnabled,
-                                    onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
-                                    modifier = Modifier
-                                        .width(68.dp)
-                                        .height(48.dp)
-                                        .testTag("fullscreen_gamepad_btn_l3")
+                                    onStickClickTap = { pulseStickClick(false) },
+                                    onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(false) },
+                                    onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) }
                                 )
                             }
+                        } else {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                AnalogStickPad(
+                                    label = "R",
+                                    accent = palette.rightAccent,
+                                    size = stickSize,
+                                    freeStick = freeSticksEnabled,
+                                    freeZoneWidth = landscapeFreeZoneW,
+                                    freeZoneHeight = landscapeFreeZoneH,
+                                    stickClickEnabled = stickClickL3R3Enabled,
+                                    stickClickLocked = gamepadState.r3StickyLocked,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onStickClickTap = { pulseStickClick(false) },
+                                    onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(false) },
+                                    onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) }
+                                )
+                                if (showL3R3) {
+                                    HoldablePadButton(
+                                        label = "R3",
+                                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
+                                        accent = palette.rightAccent,
+                                        hapticsEnabled = hapticsEnabled,
+                                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
+                                        modifier = Modifier
+                                            .width(64.dp)
+                                            .height(48.dp)
+                                            .testTag("fullscreen_gamepad_btn_r3")
+                                    )
+                                }
+                            }
                         }
-                    }
-                }
-                val dpadBlock: @Composable () -> Unit = {
-                    DpadCluster(
-                        hat = gamepadState.hat,
-                        onHatChanged = { nextHat -> gamepadState.updateHat(nextHat) },
-                        buttonSize = (48.dp * safeScale).coerceAtLeast(48.dp),
-                        hapticsEnabled = hapticsEnabled,
-                        accent = palette.leftAccent,
-                        armCornerDp = palette.dpadCornerDp
-                    )
-                }
-                if (useAsymmetricLayout) {
-                    leftStickBlock()
-                    dpadBlock()
-                } else {
-                    dpadBlock()
-                    leftStickBlock()
-                }
-            }
-
-            // Center Column: Optional DualSense Pad + SELECT / HOME / START + Live Coordinates
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 6.dp)
-            ) {
-                if (showTouchpad) {
-                    DualSenseTouchpadSurface(
-                        hapticsEnabled = hapticsEnabled,
-                        onMove = onTouchpadMove,
-                        onClick = onTouchpadClick,
-                        modifier = Modifier
-                            .width(172.dp)
-                            .height(78.dp)
-                            .testTag("fullscreen_dualsense_touchpad")
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HoldablePadButton(
-                        label = gamepadStyle.selectShortLabel,
-                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_SELECT) != 0,
-                        accent = MaterialTheme.colorScheme.primary,
-                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, p) },
-                        modifier = Modifier
-                            .width(58.dp)
-                            .height(48.dp)
-                    )
-                    HoldablePadButton(
-                        label = "HOME",
-                        icon = Icons.Filled.Home,
-                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_HOME) != 0,
-                        accent = MaterialTheme.colorScheme.secondary,
-                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_HOME, 3, p) },
-                        modifier = Modifier
-                            .width(56.dp)
-                            .height(48.dp)
-                    )
-                    HoldablePadButton(
-                        label = gamepadStyle.startShortLabel,
-                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_START) != 0,
-                        accent = MaterialTheme.colorScheme.primary,
-                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_START, 108, p) },
-                        modifier = Modifier
-                            .width(58.dp)
-                            .height(48.dp)
-                    )
-                }
-                if (macros.isNotEmpty()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        macros.take(3).forEach { macro ->
-                            val active = (gamepadState.buttonsMask and macro.buttonMask) == macro.buttonMask
-                            HoldablePadButton(
-                                label = macro.label,
-                                pressed = active,
-                                accent = MaterialTheme.colorScheme.tertiary,
-                                hapticsEnabled = hapticsEnabled,
-                                turbo = macro.turbo,
-                                onPressChanged = { p -> gamepadState.setMacroMask(macro.buttonMask, macro.adbKeyCodes, p) },
-                                modifier = Modifier
-                                    .width(if (macro.turbo) 80.dp else 72.dp)
-                                    .height(48.dp)
-                            )
-                        }
-                    }
-                }
-                if (showReadouts) {
-                    Text(
-                        text = "L(${gamepadState.leftX},${gamepadState.leftY}) R(${gamepadState.rightX},${gamepadState.rightY})",
-                        style = MonoTextStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("fullscreen_gamepad_live_readout")
-                    )
-                }
-            }
-
-            // Right Zone: Right Stick + ABXY Diamond
-            Row(
-                modifier = Modifier.fillMaxHeight(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (useAsymmetricLayout) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (showL3R3) {
-                            HoldablePadButton(
-                                label = "R3",
-                                pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
-                                accent = palette.rightAccent,
-                                hapticsEnabled = hapticsEnabled,
-                                onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
-                                modifier = Modifier
-                                    .width(48.dp)
-                                    .height(48.dp)
-                                    .testTag("fullscreen_gamepad_btn_r3")
-                            )
-                        }
-                        AnalogStickPad(
-                            label = "R",
-                            accent = palette.rightAccent,
-                            size = (128.dp * safeScale).coerceIn(100.dp, 154.dp),
-                            freeStick = freeSticksEnabled,
-                            onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) }
+                        AbxyCluster(
+                            buttonsMask = gamepadState.buttonsMask,
+                            onAbxyMaskChanged = { mask -> gamepadState.updateAbxyMask(mask) },
+                            buttonSize = clusterBtnSize,
+                            hapticsEnabled = hapticsEnabled,
+                            gamepadStyle = gamepadStyle,
+                            holdLockEnabled = abxyHoldLockEnabled
                         )
                     }
-                } else {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AnalogStickPad(
-                            label = "R",
-                            accent = palette.rightAccent,
-                            size = (132.dp * safeScale).coerceIn(104.dp, 160.dp),
-                            freeStick = freeSticksEnabled,
-                            onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) }
-                        )
-                        if (showL3R3) {
-                            HoldablePadButton(
-                                label = "R3",
-                                pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
-                                accent = palette.rightAccent,
-                                hapticsEnabled = hapticsEnabled,
-                                onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
-                                modifier = Modifier
-                                    .width(68.dp)
-                                    .height(48.dp)
-                                    .testTag("fullscreen_gamepad_btn_r3")
-                            )
-                        }
-                    }
                 }
-                AbxyCluster(
-                    buttonsMask = gamepadState.buttonsMask,
-                    onAbxyMaskChanged = { mask -> gamepadState.updateAbxyMask(mask) },
-                    buttonSize = (52.dp * safeScale).coerceAtLeast(48.dp),
-                    hapticsEnabled = hapticsEnabled,
-                    gamepadStyle = gamepadStyle,
-                    holdLockEnabled = abxyHoldLockEnabled
-                )
             }
         }
     }
@@ -2188,24 +2557,50 @@ private fun AnalogStickPad(
     accent: Color,
     size: Dp,
     freeStick: Boolean = false,
+    freeZoneWidth: Dp = size,
+    freeZoneHeight: Dp = size,
+    stickClickEnabled: Boolean = false,
+    stickClickLocked: Boolean = false,
+    hapticsEnabled: Boolean = true,
+    onStickClickTap: () -> Unit = {},
+    onStickClickDoubleTap: () -> Unit = {},
     onAxisChanged: (normX: Float, normY: Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
     var freeOrigin by remember { mutableStateOf<Offset?>(null) }
     var active by remember { mutableStateOf(false) }
     val latestAxisCallback by rememberUpdatedState(onAxisChanged)
+    val latestStickClickTap by rememberUpdatedState(onStickClickTap)
+    val latestStickClickDoubleTap by rememberUpdatedState(onStickClickDoubleTap)
+    val latestStickClickLocked by rememberUpdatedState(stickClickLocked)
+    val latestHaptics by rememberUpdatedState(hapticsEnabled)
     val ringBase = MaterialTheme.colorScheme.surfaceContainerHigh
     val outlineColor = MaterialTheme.colorScheme.outline
+    val lockedRingColor = MaterialTheme.colorScheme.tertiary
+
+    val boxW = if (freeStick) freeZoneWidth.coerceAtLeast(size) else size
+    val boxH = if (freeStick) freeZoneHeight.coerceAtLeast(size) else size
+    val hasExpandedFreeZone = freeStick && (boxW > size + 2.dp || boxH > size + 2.dp)
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(size)
-            .pointerInput(label, freeStick) {
-                val maxRadius = (this.size.width.coerceAtMost(this.size.height) * 0.34f).coerceAtLeast(1f)
+            .width(boxW)
+            .height(boxH)
+            .pointerInput(label, size, freeStick, stickClickEnabled) {
+                val stickDiamPx = size.toPx().coerceAtLeast(1f)
+                val maxRadius = (stickDiamPx * 0.34f).coerceAtLeast(1f)
+                val tapSlopPx = 14.dp.toPx()
+                var lastTapUpMs = 0L
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val downPos = down.position
+                    val downTimeMs = System.currentTimeMillis()
+                    var maxMovePx = 0f
+                    var releasedCleanly = false
+
                     val center = Offset(this.size.width / 2f, this.size.height / 2f)
                     val origin = if (freeStick) down.position else center
                     freeOrigin = if (freeStick) origin else null
@@ -2240,7 +2635,12 @@ private fun AnalogStickPad(
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             change.consume()
-                            if (!change.pressed) break
+                            val moveDist = hypot(change.position.x - downPos.x, change.position.y - downPos.y)
+                            if (moveDist > maxMovePx) maxMovePx = moveDist
+                            if (!change.pressed) {
+                                releasedCleanly = true
+                                break
+                            }
                             dispatch(change.position)
                         }
                     } finally {
@@ -2249,27 +2649,75 @@ private fun AnalogStickPad(
                         knobOffset = Offset.Zero
                         latestAxisCallback(0f, 0f)
                     }
+
+                    if (stickClickEnabled && releasedCleanly) {
+                        val upTimeMs = System.currentTimeMillis()
+                        val holdMs = upTimeMs - downTimeMs
+                        if (maxMovePx <= tapSlopPx && holdMs <= 240L) {
+                            if (latestStickClickLocked) {
+                                // Single tap while sticky-locked unlatches immediately
+                                lastTapUpMs = 0L
+                                if (latestHaptics) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                latestStickClickTap()
+                            } else if (upTimeMs - lastTapUpMs <= 310L) {
+                                // Quick double-tap latches Sticky L3/R3
+                                lastTapUpMs = 0L
+                                if (latestHaptics) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                latestStickClickDoubleTap()
+                            } else {
+                                // Single quick tap fires momentary L3/R3 press
+                                lastTapUpMs = upTimeMs
+                                if (latestHaptics) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                latestStickClickTap()
+                            }
+                        } else {
+                            lastTapUpMs = 0L
+                        }
+                    }
                 }
             }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(this.size.width / 2f, this.size.height / 2f)
-            val outerR = this.size.minDimension / 2f - 4.dp.toPx()
+            val stickDiamPx = size.toPx().coerceAtMost(this.size.minDimension)
+            val outerR = stickDiamPx / 2f - 4.dp.toPx()
             val knobR = outerR * 0.42f
 
+            // Subtle capture-zone frame when Free Analog Stick area is expanded
+            if (hasExpandedFreeZone) {
+                val pad = 2.dp.toPx()
+                drawRoundRect(
+                    color = (if (active) accent else outlineColor).copy(alpha = if (active) 0.24f else 0.14f),
+                    topLeft = Offset(pad, pad),
+                    size = androidx.compose.ui.geometry.Size(this.size.width - pad * 2f, this.size.height - pad * 2f),
+                    cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
+
             val drawCenter = if (freeStick && freeOrigin != null) {
-                val maxShift = outerR * 0.42f
-                val ox = (freeOrigin!!.x - center.x).coerceIn(-maxShift, maxShift)
-                val oy = (freeOrigin!!.y - center.y).coerceIn(-maxShift, maxShift)
-                Offset(center.x + ox, center.y + oy)
+                val minX = outerR + 3.dp.toPx()
+                val maxX = (this.size.width - outerR - 3.dp.toPx()).coerceAtLeast(minX)
+                val minY = outerR + 3.dp.toPx()
+                val maxY = (this.size.height - outerR - 3.dp.toPx()).coerceAtLeast(minY)
+                Offset(
+                    x = freeOrigin!!.x.coerceIn(minX, maxX),
+                    y = freeOrigin!!.y.coerceIn(minY, maxY)
+                )
             } else {
                 center
             }
 
-            // Resting boundary faint guide when stick is floating
+            // Resting boundary faint guide when stick is floating away from center
             if (freeStick && active && drawCenter != center) {
                 drawCircle(
-                    color = outlineColor.copy(alpha = 0.25f),
+                    color = outlineColor.copy(alpha = 0.22f),
                     radius = outerR,
                     center = center,
                     style = Stroke(width = 1.dp.toPx())
@@ -2279,10 +2727,20 @@ private fun AnalogStickPad(
             // Outer housing
             drawCircle(color = ringBase, radius = outerR, center = drawCenter)
             drawCircle(
-                color = if (active) accent else outlineColor,
+                color = when {
+                    stickClickLocked -> lockedRingColor
+                    active -> accent
+                    else -> outlineColor
+                },
                 radius = outerR,
                 center = drawCenter,
-                style = Stroke(width = if (active) 2.5.dp.toPx() else 1.5.dp.toPx())
+                style = Stroke(
+                    width = when {
+                        stickClickLocked -> 3.dp.toPx()
+                        active -> 2.5.dp.toPx()
+                        else -> 1.5.dp.toPx()
+                    }
+                )
             )
             // Inner deadzone guide ring
             drawCircle(
@@ -2296,7 +2754,7 @@ private fun AnalogStickPad(
             val puckCenter = drawCenter + knobOffset
             if (active) {
                 drawLine(
-                    color = accent.copy(alpha = 0.65f),
+                    color = (if (stickClickLocked) lockedRingColor else accent).copy(alpha = 0.65f),
                     start = drawCenter,
                     end = puckCenter,
                     strokeWidth = 3.dp.toPx()
@@ -2304,25 +2762,47 @@ private fun AnalogStickPad(
             }
 
             // Thumbstick puck
+            val puckAccent = if (stickClickLocked) lockedRingColor else accent
             drawCircle(
-                color = if (active) accent.copy(alpha = 0.35f) else accent.copy(alpha = 0.16f),
+                color = when {
+                    stickClickLocked -> lockedRingColor.copy(alpha = 0.42f)
+                    active -> accent.copy(alpha = 0.35f)
+                    else -> accent.copy(alpha = 0.16f)
+                },
                 radius = knobR,
                 center = puckCenter
             )
             drawCircle(
-                color = accent,
+                color = puckAccent,
                 radius = knobR,
                 center = puckCenter,
-                style = Stroke(width = 2.dp.toPx())
+                style = Stroke(width = if (stickClickLocked) 2.5.dp.toPx() else 2.dp.toPx())
             )
         }
         if (!active) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = accent
-            )
+            if (stickClickLocked) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = "${label}3 sticky locked",
+                        tint = lockedRingColor,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = "${label}3",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = lockedRingColor
+                    )
+                }
+            } else {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+            }
         }
     }
 }

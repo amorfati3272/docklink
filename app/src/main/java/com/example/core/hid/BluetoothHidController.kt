@@ -1042,11 +1042,16 @@ class BluetoothHidController(private val context: Context) {
             0x75, 0x08,       //   Report Size (8)
             0x95.toByte(), 0x04, // Report Count (4) -> 4 bytes
             0x81.toByte(), 0x02, // Input (Data, Variable, Absolute)
-            0x05, 0x02,       //   Usage Page (Simulation Controls)
-            0x09, 0xC5.toByte(), // Usage (Brake - Left Trigger L2/LT/ZL)
-            0x09, 0xC4.toByte(), // Usage (Accelerator - Right Trigger R2/RT/ZR)
+            // Use Generic Desktop Rx (Left Trigger) & Ry (Right Trigger) instead of
+            // Simulation Controls Brake/Accelerator so Windows DirectInput, Steam Input,
+            // Linux evdev, and Android natively read true 0..255 analog trigger axes.
+            0x05, 0x01,       //   Usage Page (Generic Desktop)
+            0x09, 0x33,       //   Usage (Rx - Left Trigger L2/LT/ZL)
+            0x09, 0x34,       //   Usage (Ry - Right Trigger R2/RT/ZR)
             0x15, 0x00,       //   Logical Minimum (0)
             0x26, 0xFF.toByte(), 0x00, // Logical Maximum (255)
+            0x35, 0x00,       //   Physical Minimum (0)
+            0x46, 0xFF.toByte(), 0x00, // Physical Maximum (255)
             0x75, 0x08,       //   Report Size (8)
             0x95.toByte(), 0x02, // Report Count (2) -> 2 bytes
             0x81.toByte(), 0x02, // Input (Data, Variable, Absolute)

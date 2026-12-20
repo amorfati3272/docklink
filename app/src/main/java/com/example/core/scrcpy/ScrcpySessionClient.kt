@@ -306,6 +306,22 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         }
     }
 
+    /**
+     * Injects separate ACTION_DOWN (0) / ACTION_UP (1) key packets over the binary scrcpy
+     * control socket when active so Wireless ADB controller buttons can be held continuously;
+     * falls back to a standard ADB keyevent press when only raw ADB shell is connected.
+     */
+    fun sendKeyAction(androidKeyCode: Int, pressed: Boolean) {
+        scope.launch {
+            val out = controlOut
+            if (out != null && controlSocket?.isClosed == false) {
+                sendScrcpyKeyPacket(out, if (pressed) 0 else 1, androidKeyCode)
+            } else if (pressed && adbClient.isConnected()) {
+                adbClient.injectKeyEvent(androidKeyCode)
+            }
+        }
+    }
+
     fun sendText(text: String) {
         if (text.isBlank()) return
         scope.launch {

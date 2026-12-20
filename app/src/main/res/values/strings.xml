@@ -301,4 +301,14 @@
     <string name="share_activity_standby">STANDBY</string>
     <string name="share_activity_waiting">Move a connected mouse, keyboard, or controller to verify input</string>
     <string name="share_activity_last_event">Live input: %1$s (%2$d events)</string>
+    <string name="gamepad_stick_click_title">Stick Tap &amp; Sticky L3 / R3</string>
+    <string name="gamepad_stick_click_desc">Single tap on L/R stick clicks L3/R3; quick double-tap locks L3/R3 held while moving</string>
+    <string name="gamepad_dsu_server_title">6-Axis Motion Server (DSU / UDP)</string>
+    <string name="gamepad_dsu_server_desc">Streams real 6-axis gyro + accelerometer + analog controls over Wi-Fi UDP 26760 for Cemu, Dolphin, Ryujinx, DS4Windows &amp; Steam</string>
+    <string name="gamepad_dsu_status_running">Live • %1$s:%2$d • %3$d client(s)</string>
+    <string name="gamepad_dsu_status_stopped">Off • Enable to stream real 6-axis IMU over Wi-Fi</string>
+    <string name="gamepad_dsu_copy_ip">Copy IP</string>
+    <string name="gamepad_dsu_copied">Copied %1$s</string>
+    <string name="gamepad_dsu_no_imu">Phone lacks gyro/accel sensors</string>
+    <string name="gamepad_bt_trigger_hint">BT HID analog triggers use standard DirectInput Rx/Ry axes. Unpair &amp; re-pair Bluetooth once if triggers were cached from an older build.</string>
 </resources>

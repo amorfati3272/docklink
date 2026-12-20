@@ -102,6 +102,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.core.camera.CameraRotationHelper
+import com.example.core.hid.DsuServerStatus
 import com.example.core.model.AspectRatioOption
 import com.example.core.model.AudioSourceType
 import com.example.core.model.CameraFacing
@@ -161,7 +162,9 @@ fun StreamScreen(
     onLaunchGameApp: (TargetAppEntry) -> Unit,
     onTogglePinApp: (TargetAppEntry) -> Unit,
     onSendTouch: (Int, Float, Float) -> Unit,
+    onSendSwipe: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onSendKey: (Int) -> Unit,
+    onSendKeyAction: (Int, Boolean) -> Unit = { key, pressed -> if (pressed) onSendKey(key) },
     onSendText: (String) -> Unit,
     onTogglePower: (Boolean) -> Unit,
     showKeyboardModifiers: Boolean = true,
@@ -179,6 +182,10 @@ fun StreamScreen(
     gamepadAnalogTriggersEnabled: Boolean = false,
     gamepadFreeSticksEnabled: Boolean = false,
     gamepadAbxyHoldLockEnabled: Boolean = false,
+    gamepadStickClickL3R3Enabled: Boolean = false,
+    gamepadDsuServerEnabled: Boolean = false,
+    dsuServerStatus: DsuServerStatus = DsuServerStatus(),
+    onUpdateDsuGamepadState: (Int, Int, Int, Int, Int, Int, Int, Int) -> Unit = { _, _, _, _, _, _, _, _ -> },
     gamepadShowReadouts: Boolean = true,
     gamepadMacros: List<GamepadComboMacro> = emptyList(),
     onSetGamepadAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit = { _, _, _ -> },
@@ -188,6 +195,8 @@ fun StreamScreen(
     onSetGamepadAnalogTriggers: (Boolean) -> Unit = {},
     onSetGamepadFreeSticks: (Boolean) -> Unit = {},
     onSetGamepadAbxyHoldLock: (Boolean) -> Unit = {},
+    onSetGamepadStickClickL3R3: (Boolean) -> Unit = {},
+    onSetGamepadDsuServerEnabled: (Boolean) -> Unit = {},
     onSetGamepadShowReadouts: (Boolean) -> Unit = {},
     onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean) -> Unit = { _, _, _, _ -> },
     onRenameGamepadMacro: (id: String, newLabel: String) -> Unit = { _, _ -> },
@@ -229,6 +238,9 @@ fun StreamScreen(
             initialAnalogTriggers = gamepadAnalogTriggersEnabled,
             initialFreeSticks = gamepadFreeSticksEnabled,
             initialAbxyHoldLock = gamepadAbxyHoldLockEnabled,
+            initialStickClickL3R3 = gamepadStickClickL3R3Enabled,
+            initialDsuServerEnabled = gamepadDsuServerEnabled,
+            dsuServerStatus = dsuServerStatus,
             initialShowReadouts = gamepadShowReadouts,
             macros = gamepadMacros,
             onSaveAppearance = onSetGamepadAppearance,
@@ -238,6 +250,8 @@ fun StreamScreen(
             onSaveAnalogTriggers = onSetGamepadAnalogTriggers,
             onSaveFreeSticks = onSetGamepadFreeSticks,
             onSaveAbxyHoldLock = onSetGamepadAbxyHoldLock,
+            onSaveStickClickL3R3 = onSetGamepadStickClickL3R3,
+            onSaveDsuServerEnabled = onSetGamepadDsuServerEnabled,
             onSaveShowReadouts = onSetGamepadShowReadouts,
             onAddMacro = onAddGamepadMacro,
             onRenameMacro = onRenameGamepadMacro,
@@ -252,7 +266,10 @@ fun StreamScreen(
         isBluetoothHid = false,
         onSendHidGamepad = { _, _, _, _, _, _, _, _ -> },
         onResetHidGamepad = {},
-        onSendAdbKey = onSendKey
+        onSendAdbKey = onSendKey,
+        onSendAdbKeyAction = onSendKeyAction,
+        onSendAdbSwipe = onSendSwipe,
+        onGamepadSnapshot = onUpdateDsuGamepadState
     )
 
     DisposableEffect(Unit) {
@@ -518,6 +535,7 @@ fun StreamScreen(
                                 gamepadAnalogTriggersEnabled = gamepadAnalogTriggersEnabled,
                                 gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
                                 gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                                gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
                                 gamepadShowReadouts = gamepadShowReadouts,
                                 onCycleGamepadStyle = cycleGamepadStyle,
                                 onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
@@ -678,6 +696,7 @@ fun StreamScreen(
                             gamepadAnalogTriggersEnabled = gamepadAnalogTriggersEnabled,
                             gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
                             gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                            gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
                             gamepadShowReadouts = gamepadShowReadouts,
                             onCycleGamepadStyle = cycleGamepadStyle,
                             onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
@@ -827,6 +846,7 @@ private fun StreamActiveInputDeck(
     gamepadAnalogTriggersEnabled: Boolean = false,
     gamepadFreeSticksEnabled: Boolean = false,
     gamepadAbxyHoldLockEnabled: Boolean = false,
+    gamepadStickClickL3R3Enabled: Boolean = false,
     gamepadShowReadouts: Boolean = true,
     onCycleGamepadStyle: () -> Unit = {},
     onToggleGamepadGyro: () -> Unit = {},
@@ -941,6 +961,7 @@ private fun StreamActiveInputDeck(
                     analogTriggersEnabled = gamepadAnalogTriggersEnabled,
                     freeSticksEnabled = gamepadFreeSticksEnabled,
                     abxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                    stickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
                     showReadouts = gamepadShowReadouts,
                     onCycleStyle = onCycleGamepadStyle,
                     onToggleGyro = onToggleGamepadGyro,

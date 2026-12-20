@@ -12,6 +12,8 @@ import com.example.core.adb.ShizukuBridge
 import com.example.core.adb.ShizukuStatus
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
+import com.example.core.hid.DsuMotionServer
+import com.example.core.hid.DsuServerStatus
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.integrations.HomeServerClient
 import com.example.core.integrations.WakeOnLanClient
@@ -127,6 +129,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val networkInspector = app.networkInspector
     private val ecosystemLauncher = app.ecosystemLauncher
     private val bluetoothHidController = app.bluetoothHidController
+    private val dsuMotionServer = DsuMotionServer(app)
     private val homeServerClient = HomeServerClient()
     private val shizukuBridge = ShizukuBridge(app)
 
@@ -167,6 +170,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val isMdnsScanning: StateFlow<Boolean> = mdnsDiscovery.isScanning
     val discoveredServices: StateFlow<List<DiscoveredAdbService>> = mdnsDiscovery.discoveredServices
     val hidState: StateFlow<BluetoothHidState> = bluetoothHidController.state
+    val dsuServerStatus: StateFlow<DsuServerStatus> = dsuMotionServer.status
     val shizukuStatus: StateFlow<ShizukuStatus> = shizukuBridge.status
 
     private val webHubServer = WebHubServer(
@@ -415,6 +419,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 pendingHidAutoConnectAddress = savedSettings.lastHidHostAddress
                 bluetoothHidController.registerHidProfile()
+            }
+
+            if (savedSettings.gamepadDsuServerEnabled) {
+                dsuMotionServer.start()
             }
         }
 
@@ -1497,6 +1505,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         logEvent("SCRCPY", "Sent keyevent $keyCode")
     }
 
+    fun sendRemoteKeyAction(keyCode: Int, pressed: Boolean) {
+        scrcpyClient.sendKeyAction(keyCode, pressed)
+    }
+
     fun sendRemoteText(text: String) {
         scrcpyClient.sendText(text)
         logEvent("SCRCPY", "Sent text input")
@@ -1573,10 +1585,43 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             leftTrigger = leftTrigger,
             rightTrigger = rightTrigger
         )
+        dsuMotionServer.updateGamepadState(
+            buttonsMask = buttonsMask,
+            hat = hat,
+            leftX = leftX,
+            leftY = leftY,
+            rightX = rightX,
+            rightY = rightY,
+            leftTrigger = leftTrigger,
+            rightTrigger = rightTrigger
+        )
+    }
+
+    fun updateDsuGamepadState(
+        buttonsMask: Int,
+        hat: Int,
+        leftX: Int,
+        leftY: Int,
+        rightX: Int,
+        rightY: Int,
+        leftTrigger: Int = 0,
+        rightTrigger: Int = 0
+    ) {
+        dsuMotionServer.updateGamepadState(
+            buttonsMask = buttonsMask,
+            hat = hat,
+            leftX = leftX,
+            leftY = leftY,
+            rightX = rightX,
+            rightY = rightY,
+            leftTrigger = leftTrigger,
+            rightTrigger = rightTrigger
+        )
     }
 
     fun resetHidGamepad() {
         bluetoothHidController.resetGamepad()
+        dsuMotionServer.resetGamepadState()
     }
 
     fun releaseAllHidInputs() {
@@ -1804,6 +1849,32 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setGamepadStickClickL3R3(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadStickClickL3R3(enabled)
+        }
+    }
+
+    fun setGamepadDsuServerEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadDsuServerEnabled(enabled)
+            if (enabled) {
+                val res = dsuMotionServer.start()
+                res.onSuccess { port ->
+                    val ip = dsuMotionServer.status.value.localIp
+                    logEvent("HID", "DSU 6-Axis UDP server started on $ip:$port")
+                    showBanner("6-Axis DSU server live on $ip:$port")
+                }.onFailure { err ->
+                    logEvent("HID", "DSU server failed: ${err.message}")
+                    showBanner(err.message ?: "Could not start DSU UDP server")
+                }
+            } else {
+                dsuMotionServer.stop()
+                logEvent("HID", "DSU 6-Axis UDP server stopped")
+            }
+        }
+    }
+
     fun setGamepadShowReadouts(show: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setGamepadShowReadouts(show)
@@ -1873,6 +1944,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun resetGamepadCustomization() {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.resetGamepadCustomization()
+            dsuMotionServer.stop()
             showBanner("Gamepad layout & macros reset")
         }
     }
@@ -2585,6 +2657,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         stopLiveTelemetryPolling()
         stopHomeServerPerformancePolling()
         bluetoothHidController.stopMonitoring()
+        dsuMotionServer.stop()
         mdnsDiscovery.stopDiscovery()
         scrcpyClient.stopSession()
         shizukuBridge.release()

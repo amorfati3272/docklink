@@ -13,13 +13,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -27,6 +30,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -42,12 +46,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.hid.BluetoothHidController
+import com.example.core.hid.DsuServerStatus
 import com.example.core.model.GamepadComboMacro
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
@@ -90,6 +97,9 @@ fun GamepadCustomizeDialog(
     initialAnalogTriggers: Boolean = false,
     initialFreeSticks: Boolean = false,
     initialAbxyHoldLock: Boolean = false,
+    initialStickClickL3R3: Boolean = false,
+    initialDsuServerEnabled: Boolean = false,
+    dsuServerStatus: DsuServerStatus = DsuServerStatus(),
     initialShowReadouts: Boolean = true,
     macros: List<GamepadComboMacro>,
     onSaveAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit,
@@ -99,6 +109,8 @@ fun GamepadCustomizeDialog(
     onSaveAnalogTriggers: (Boolean) -> Unit = {},
     onSaveFreeSticks: (Boolean) -> Unit = {},
     onSaveAbxyHoldLock: (Boolean) -> Unit = {},
+    onSaveStickClickL3R3: (Boolean) -> Unit = {},
+    onSaveDsuServerEnabled: (Boolean) -> Unit = {},
     onSaveShowReadouts: (Boolean) -> Unit = {},
     onAddMacro: (label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean) -> Unit,
     onToggleMacroTurbo: (String) -> Unit = {},
@@ -107,6 +119,7 @@ fun GamepadCustomizeDialog(
     onResetAll: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
     var scale by remember(initialScale) { mutableFloatStateOf(initialScale) }
     var opacity by remember(initialOpacity) { mutableFloatStateOf(initialOpacity) }
     var haptics by remember(initialHaptics) { mutableStateOf(initialHaptics) }
@@ -119,6 +132,9 @@ fun GamepadCustomizeDialog(
     var analogTriggers by remember(initialAnalogTriggers) { mutableStateOf(initialAnalogTriggers) }
     var freeSticks by remember(initialFreeSticks) { mutableStateOf(initialFreeSticks) }
     var abxyHoldLock by remember(initialAbxyHoldLock) { mutableStateOf(initialAbxyHoldLock) }
+    var stickClickL3R3 by remember(initialStickClickL3R3) { mutableStateOf(initialStickClickL3R3) }
+    var dsuServerEnabled by remember(initialDsuServerEnabled) { mutableStateOf(initialDsuServerEnabled) }
+    var copiedEndpoint by remember { mutableStateOf(false) }
     var showReadouts by remember(initialShowReadouts) { mutableStateOf(initialShowReadouts) }
     var macroLabel by remember { mutableStateOf("") }
     var macroMask by remember { mutableIntStateOf(0) }
@@ -431,6 +447,119 @@ fun GamepadCustomizeDialog(
                         modifier = Modifier.testTag("gamepad_analog_triggers_switch")
                     )
                 }
+                if (analogTriggers) {
+                    Text(
+                        text = stringResource(R.string.gamepad_bt_trigger_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // Real 6-Axis IMU over Wi-Fi UDP (Cemuhook / DSU v1001)
+                Surface(
+                    color = if (dsuServerStatus.isRunning) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(
+                        1.dp,
+                        if (dsuServerStatus.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Sensors,
+                                    contentDescription = null,
+                                    tint = if (dsuServerStatus.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.gamepad_dsu_server_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.gamepad_dsu_server_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = dsuServerEnabled,
+                                onCheckedChange = { enabled ->
+                                    dsuServerEnabled = enabled
+                                    onSaveDsuServerEnabled(enabled)
+                                },
+                                modifier = Modifier.testTag("gamepad_dsu_server_switch")
+                            )
+                        }
+                        val endpointText = "${dsuServerStatus.localIp.ifBlank { "127.0.0.1" }}:${dsuServerStatus.port}"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = when {
+                                    !dsuServerStatus.hasGyroscope && !dsuServerStatus.hasAccelerometer ->
+                                        stringResource(R.string.gamepad_dsu_no_imu)
+                                    dsuServerStatus.isRunning ->
+                                        stringResource(
+                                            R.string.gamepad_dsu_status_running,
+                                            dsuServerStatus.localIp.ifBlank { "127.0.0.1" },
+                                            dsuServerStatus.port,
+                                            dsuServerStatus.connectedClients
+                                        )
+                                    else -> stringResource(R.string.gamepad_dsu_status_stopped)
+                                },
+                                style = MonoTextStyle,
+                                color = if (dsuServerStatus.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (dsuServerStatus.isRunning) {
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(endpointText))
+                                        copiedEndpoint = true
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("gamepad_dsu_copy_ip_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = stringResource(R.string.gamepad_dsu_copy_ip),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (copiedEndpoint) "Copied" else stringResource(R.string.gamepad_dsu_copy_ip),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -489,6 +618,30 @@ fun GamepadCustomizeDialog(
                         checked = abxyHoldLock,
                         onCheckedChange = { abxyHoldLock = it },
                         modifier = Modifier.testTag("gamepad_abxy_hold_lock_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.gamepad_stick_click_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = stringResource(R.string.gamepad_stick_click_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = stickClickL3R3,
+                        onCheckedChange = { stickClickL3R3 = it },
+                        modifier = Modifier.testTag("gamepad_stick_click_l3r3_switch")
                     )
                 }
 
@@ -725,6 +878,8 @@ fun GamepadCustomizeDialog(
                     onSaveAnalogTriggers(analogTriggers)
                     onSaveFreeSticks(freeSticks)
                     onSaveAbxyHoldLock(abxyHoldLock)
+                    onSaveStickClickL3R3(stickClickL3R3)
+                    onSaveDsuServerEnabled(dsuServerEnabled)
                     onSaveShowReadouts(showReadouts)
                     onDismiss()
                 },
@@ -750,6 +905,8 @@ fun GamepadCustomizeDialog(
                         analogTriggers = false
                         freeSticks = false
                         abxyHoldLock = false
+                        stickClickL3R3 = false
+                        dsuServerEnabled = false
                         showReadouts = true
                     },
                     modifier = Modifier.testTag("gamepad_customize_reset_button")

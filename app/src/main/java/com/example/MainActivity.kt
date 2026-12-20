@@ -254,6 +254,7 @@ private fun DockLinkApp(
     val webHubClientCount by viewModel.webHubClientCount.collectAsStateWithLifecycle()
     val webHubLastError by viewModel.webHubLastError.collectAsStateWithLifecycle()
     val hidState by viewModel.hidState.collectAsStateWithLifecycle()
+    val dsuServerStatus by viewModel.dsuServerStatus.collectAsStateWithLifecycle()
     val homeServerState by viewModel.homeServerState.collectAsStateWithLifecycle()
     val shizukuStatus by viewModel.shizukuStatus.collectAsStateWithLifecycle()
 
@@ -660,6 +661,8 @@ private fun DockLinkApp(
                                 onHidText = viewModel::sendHidText,
                                 onHidConsumerKey = viewModel::sendHidConsumerKey,
                                 onHidGamepadReport = viewModel::sendHidGamepadReport,
+                                onUpdateDsuGamepadState = viewModel::updateDsuGamepadState,
+                                dsuServerStatus = dsuServerStatus,
                                 onResetHidGamepad = viewModel::resetHidGamepad,
                                 onAdbTap = { x, y ->
                                     viewModel.sendRemoteTouch(android.view.MotionEvent.ACTION_DOWN, x, y)
@@ -667,6 +670,7 @@ private fun DockLinkApp(
                                 },
                                 onAdbSwipe = viewModel::sendRemoteSwipe,
                                 onAdbKey = viewModel::sendRemoteKey,
+                                onAdbKeyAction = viewModel::sendRemoteKeyAction,
                                 onAdbText = viewModel::sendRemoteText,
                                 onSetGamepadAppearance = viewModel::setGamepadAppearance,
                                 onSetGamepadStyle = viewModel::setGamepadStyle,
@@ -674,6 +678,8 @@ private fun DockLinkApp(
                                 onSetGamepadAnalogTriggers = viewModel::setGamepadAnalogTriggers,
                                 onSetGamepadFreeSticks = viewModel::setGamepadFreeSticks,
                                 onSetGamepadAbxyHoldLock = viewModel::setGamepadAbxyHoldLock,
+                                onSetGamepadStickClickL3R3 = viewModel::setGamepadStickClickL3R3,
+                                onSetGamepadDsuServerEnabled = viewModel::setGamepadDsuServerEnabled,
                                 onSetGamepadShowReadouts = viewModel::setGamepadShowReadouts,
                                 onSetGamepadLayoutConfig = viewModel::setGamepadLayoutConfig,
                                 onAddGamepadMacro = viewModel::addGamepadMacro,
@@ -725,7 +731,9 @@ private fun DockLinkApp(
                                 onLaunchGameApp = viewModel::launchGameApp,
                                 onTogglePinApp = viewModel::togglePinTargetApp,
                                 onSendTouch = viewModel::sendRemoteTouch,
+                                onSendSwipe = viewModel::sendRemoteSwipe,
                                 onSendKey = viewModel::sendRemoteKey,
+                                onSendKeyAction = viewModel::sendRemoteKeyAction,
                                 onSendText = viewModel::sendRemoteText,
                                 onTogglePower = viewModel::toggleTargetScreenPower,
                                 showKeyboardModifiers = settings.showKeyboardModifiers,
@@ -743,6 +751,10 @@ private fun DockLinkApp(
                                 gamepadAnalogTriggersEnabled = settings.gamepadAnalogTriggersEnabled,
                                 gamepadFreeSticksEnabled = settings.gamepadFreeSticksEnabled,
                                 gamepadAbxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
+                                gamepadStickClickL3R3Enabled = settings.gamepadStickClickL3R3Enabled,
+                                gamepadDsuServerEnabled = settings.gamepadDsuServerEnabled,
+                                dsuServerStatus = dsuServerStatus,
+                                onUpdateDsuGamepadState = viewModel::updateDsuGamepadState,
                                 gamepadShowReadouts = settings.gamepadShowReadouts,
                                 gamepadMacros = settings.gamepadMacros,
                                 onSetGamepadAppearance = viewModel::setGamepadAppearance,
@@ -752,6 +764,8 @@ private fun DockLinkApp(
                                 onSetGamepadAnalogTriggers = viewModel::setGamepadAnalogTriggers,
                                 onSetGamepadFreeSticks = viewModel::setGamepadFreeSticks,
                                 onSetGamepadAbxyHoldLock = viewModel::setGamepadAbxyHoldLock,
+                                onSetGamepadStickClickL3R3 = viewModel::setGamepadStickClickL3R3,
+                                onSetGamepadDsuServerEnabled = viewModel::setGamepadDsuServerEnabled,
                                 onSetGamepadShowReadouts = viewModel::setGamepadShowReadouts,
                                 onAddGamepadMacro = viewModel::addGamepadMacro,
                                 onRenameGamepadMacro = viewModel::renameGamepadMacro,
