@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.DockLinkApplication
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
@@ -12,6 +13,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -100,15 +102,35 @@ class WearDataLayerTransport(
                     if (cont.isActive) cont.resume(emptyList())
                 }
         }
+        val capableNodeIds = runCatching {
+            val capClient = Wearable.getCapabilityClient(appContext)
+            suspendCancellableCoroutine<Set<String>> { cont ->
+                capClient.getCapability(CAPABILITY_WEAR_LINK, CapabilityClient.FILTER_REACHABLE)
+                    .addOnSuccessListener { info ->
+                        val ids = info?.nodes?.map { it.id }?.toSet().orEmpty()
+                        if (cont.isActive) cont.resume(ids)
+                    }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(emptySet())
+                    }
+            }
+        }.getOrDefault(emptySet())
+
         val discovered = nodes.map { node ->
             val label = node.displayName.ifBlank { "Wear Node" }
             nodeNames[node.id] = label
+            val hasMatchingApp = node.id in capableNodeIds
+            val detailText = when {
+                hasMatchingApp && node.isNearby -> "Wear Data Layer • DockLink Ready"
+                hasMatchingApp -> "Wear Data Layer • DockLink Cloud"
+                else -> "Wear Data Layer • Install matching DockLink (${appContext.packageName})"
+            }
             DiscoveredLinkPeer(
                 id = "wear:${node.id}",
                 name = label,
                 transport = LinkTransportType.WEAR_DATA_LAYER,
                 address = node.id,
-                detail = if (node.isNearby) "Wear Data Layer • Paired nearby" else "Wear Data Layer • Cloud sync",
+                detail = detailText,
                 isPlayServicesFree = false
             )
         }
@@ -189,6 +211,14 @@ class WearDataLayerTransport(
             val resp = withTimeout(timeoutMs) { deferred.await() }
             if (resp.ok) Result.success(resp)
             else Result.failure(IllegalStateException(resp.error.ifBlank { "Wear RPC failed" }))
+        } catch (_: TimeoutCancellationException) {
+            pendingResponses.remove(reqId)
+            val msg = if (op == "ping") {
+                "Watch did not respond. Ensure DockLink is installed on the watch with the same package ID (${appContext.packageName}) and signing key."
+            } else {
+                "Wear Link request timed out ($op)"
+            }
+            Result.failure(IllegalStateException(msg))
         } catch (t: Throwable) {
             pendingResponses.remove(reqId)
             Result.failure(t)
@@ -234,6 +264,7 @@ class WearDataLayerTransport(
     }
 
     companion object {
+        const val CAPABILITY_WEAR_LINK = "docklink_wear_link"
         const val PATH_RPC_REQ = "/docklink/link_rpc/req"
         const val PATH_RPC_RESP = "/docklink/link_rpc/resp"
     }

@@ -66,6 +66,17 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  bundle {
+    abi {
+      enableSplit = false
+    }
+    density {
+      enableSplit = false
+    }
+    language {
+      enableSplit = false
+    }
+  }
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files

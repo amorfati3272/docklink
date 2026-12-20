@@ -48,9 +48,9 @@ Localized `strings.xml` resources are included for:
 The workflow at `.github/workflows/android-build.yml` automatically:
 
 1. Runs unit tests (`:app:testDebugUnitTest`) on every push and pull request to `main` or `master`
-2. Only on **version tags** (e.g. `git tag v11.0 && git push origin v11.0`), builds **two separate APKs** without modifying the repo's Play Store package ID:
+2. Only on **version tags** (e.g. `git tag v11.0 && git push origin v11.0`), builds **two separate universal APKs** (including both `arm64-v8a` and `armeabi-v7a`) without modifying the repo's Play Store package ID:
    - **`docklink-phone-*.apk`** — `com.dock.link` (Phone / Tablet / Android TV)
-   - **`docklink-wear-*.apk`** — `com.dock.link.wear` (Standalone Wear OS build labeled `DockLink Wear`)
+   - **`docklink-wear-*.apk`** — `com.dock.link` (Standalone Wear OS build labeled `DockLink Wear`)
 3. Uploads both APKs as the **`docklink-apks`** artifact, and attaches both to a **GitHub Release** on `v*` tags
 
 ### Optional Release Signing Secrets
@@ -71,9 +71,10 @@ If these secrets are not set, tagged releases fall back to debug-signed APKs so 
 | :--- | :--- |
 | Google Play (repo default) | `com.aistudio.docklink.v7k2mx` |
 | GitHub Phone / Tablet / TV | `com.dock.link` |
-| GitHub Wear OS (standalone) | `com.dock.link.wear` |
+| GitHub Wear OS (standalone) | `com.dock.link` |
 
-The repo's `app/build.gradle.kts` always stays on `com.aistudio.docklink.v7k2mx` so Google Play publishing never breaks. GitHub Actions swaps the `applicationId` (and adds the standalone Wear OS manifest tags) temporarily during each CI build, so all three builds can even coexist without signature conflicts.
+- **Play Store vs. GitHub separation:** The repo's `app/build.gradle.kts` always stays on `com.aistudio.docklink.v7k2mx` so Google Play publishing never breaks. GitHub Actions swaps the `applicationId` to `com.dock.link` during CI builds, so GitHub installs stay completely separate from Google Play "My Apps" updates and can even coexist side-by-side.
+- **Wear Data Layer Link:** Phone and Wear OS builds share the exact same `applicationId` (`com.dock.link` on GitHub, or `com.aistudio.docklink.v7k2mx` on Google Play) and signing key, which Google Play Services Wearable requires for phone ↔ watch Wear Link communication.
 
 `ShizukuProvider` uses `${applicationId}.shizuku` in `AndroidManifest.xml`, so it adapts automatically to every build.
 

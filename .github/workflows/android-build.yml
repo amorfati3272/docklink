@@ -53,8 +53,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
 
     env:
+      # Both Phone and Wear OS GitHub APKs MUST share the same applicationId + signing key
+      # so Google Play Services Wearable Data Layer (Wear Link) can pair them, while staying
+      # separate from Google Play's com.aistudio.docklink.v7k2mx listing.
       PHONE_APP_ID: com.dock.link
-      WEAR_APP_ID: com.dock.link.wear
+      WEAR_APP_ID: com.dock.link
 
     steps:
       - name: Checkout repository

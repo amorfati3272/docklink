@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.zip.ZipFile
 
 /**
  * Handles remote APK sideloading (self-install and custom APK push), self-launch,
@@ -90,7 +91,20 @@ class AdbRemoteInstallDelegate(
                     .filter { it.exists() && it.isFile && it.canRead() && it.length() > 0L && it.absolutePath != baseApk.absolutePath }
 
                 val allApks = listOf(baseApk) + splitApks
+                val apkAbis = inspectApkAbis(allApks)
                 appendShellOutput("APK files (${allApks.size}): ${allApks.joinToString { "${it.name} (${it.length() / 1024} KB)" }}")
+                if (apkAbis.isNotEmpty()) {
+                    appendShellOutput("APK native ABIs: ${apkAbis.joinToString(", ")}")
+                }
+
+                if (apkAbis.isNotEmpty() && targetAbis.isNotEmpty() && apkAbis.none { it in targetAbis }) {
+                    val msg = "ABI mismatch: this phone's installed APK only contains [${apkAbis.joinToString(", ")}] but target requires [$abiLabel]. Update to a universal build (arm64-v8a + armeabi-v7a) or use 'Push .APK' with the universal Wear APK."
+                    appendShellOutput("error: $msg")
+                    logEvent("ADB", msg)
+                    showBanner(msg)
+                    return@launch
+                }
+
                 logEvent("ADB", "Installing DockLink (${allApks.size} APK file(s)) to target ($abiLabel)...")
 
                 val result = adbClient.installApks(allApks) { progress ->
@@ -146,8 +160,23 @@ class AdbRemoteInstallDelegate(
                     app.packageManager.getPackageArchiveInfo(tempApk.absolutePath, 0)?.packageName
                 }.getOrNull()
 
+                val targetAbis = adbClient.getTargetAbis()
+                val apkAbis = inspectApkAbis(listOf(tempApk))
                 val sizeKb = (tempApk.length() / 1024L).coerceAtLeast(1L)
                 appendShellOutput("$ adb install selected.apk ($sizeKb KB${parsedPkg?.let { ", $it" }.orEmpty()})")
+                if (apkAbis.isNotEmpty()) {
+                    appendShellOutput("APK native ABIs: ${apkAbis.joinToString(", ")} • Target: ${targetAbis.joinToString(", ").ifBlank { "unknown" }}")
+                }
+                if (apkAbis.isNotEmpty() && targetAbis.isNotEmpty() && apkAbis.none { it in targetAbis }) {
+                    val msg = "ABI mismatch: selected APK only contains [${apkAbis.joinToString(", ")}] but target requires [${targetAbis.joinToString(", ")}]."
+                    appendShellOutput("error: $msg")
+                    logEvent("ADB", msg)
+                    showBanner(msg)
+                    return@launch
+                }
+                if (!parsedPkg.isNullOrBlank() && parsedPkg in KNOWN_DOCKLINK_PACKAGES && parsedPkg != app.packageName) {
+                    appendShellOutput("note: Target APK package ($parsedPkg) differs from this phone (${app.packageName}); Wear Data Layer requires matching package IDs.")
+                }
                 logEvent("ADB", "Pushing custom APK ($sizeKb KB) to target...")
 
                 val result = adbClient.installApks(listOf(tempApk)) { progress ->
@@ -192,16 +221,49 @@ class AdbRemoteInstallDelegate(
     }
 
     private suspend fun launchSelfInternal() {
-        val pkg = app.packageName
-        appendShellOutput("$ adb shell am start -n $pkg/com.example.MainActivity")
-        adbClient.verifyAndLaunchPackage(pkg, "com.example.MainActivity")
-            .onSuccess { out ->
-                appendShellOutput(out.ifBlank { "Launched DockLink on target" })
+        val candidates = (listOf(app.packageName) + KNOWN_DOCKLINK_PACKAGES).distinct()
+        var lastError: String? = null
+        for (pkg in candidates) {
+            appendShellOutput("$ adb shell am start -n $pkg/com.example.MainActivity")
+            val res = adbClient.verifyAndLaunchPackage(pkg, "com.example.MainActivity")
+            if (res.isSuccess) {
+                val out = res.getOrNull().orEmpty()
+                appendShellOutput(out.ifBlank { "Launched $pkg on target" })
                 showBanner("Launched DockLink on target")
+                return
             }
-            .onFailure { err ->
-                appendShellOutput("error: ${err.message ?: "launch failed"}")
-                showBanner(err.message ?: "DockLink not found on target yet")
+            lastError = res.exceptionOrNull()?.message
+        }
+        appendShellOutput("error: ${lastError ?: "launch failed"}")
+        showBanner(lastError ?: "DockLink not found on target yet")
+    }
+
+    private fun inspectApkAbis(apkFiles: List<File>): Set<String> {
+        val abis = LinkedHashSet<String>()
+        apkFiles.forEach { file ->
+            runCatching {
+                ZipFile(file).use { zip ->
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val name = entries.nextElement().name
+                        if (name.startsWith("lib/") && name.endsWith(".so")) {
+                            val parts = name.split('/')
+                            if (parts.size >= 3 && parts[1].isNotBlank()) {
+                                abis.add(parts[1])
+                            }
+                        }
+                    }
+                }
             }
+        }
+        return abis
+    }
+
+    companion object {
+        private val KNOWN_DOCKLINK_PACKAGES = listOf(
+            "com.aistudio.docklink.v7k2mx",
+            "com.dock.link",
+            "com.dock.link.wear"
+        )
     }
 }
