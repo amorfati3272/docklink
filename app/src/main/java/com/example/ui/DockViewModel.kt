@@ -26,6 +26,8 @@ import com.example.core.model.DiscoveredAdbService
 import com.example.core.model.GamepadComboMacro
 import com.example.core.model.HardwareCodecInfo
 import com.example.core.model.InputSubset
+import com.example.core.model.MediaMacroActionType
+import com.example.core.model.MediaRemoteMacro
 import com.example.core.model.NetworkSnapshot
 import com.example.core.model.PinnedRemoteApp
 import com.example.core.model.RemoteMode
@@ -46,6 +48,8 @@ import com.example.core.webhub.WebHubServer
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
 import com.example.data.DockSettings
+import com.example.data.GamepadLayoutMode
+import com.example.data.GamepadTouchpadVisibility
 import com.example.data.StreamPreset
 import com.example.data.TrackpadAccelCurve
 import com.example.data.local.AppShortcutEntity
@@ -1107,6 +1111,16 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun renamePinnedRemoteApp(appEntry: PinnedRemoteApp, newLabel: String) {
+        val clean = newLabel.trim().take(32)
+        if (clean.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.renamePinnedRemoteApp(appEntry.uniqueKey, clean)
+            logEvent("SHORTCUT", "Renamed pinned app ${appEntry.label} -> $clean")
+            showBanner("Renamed to $clean")
+        }
+    }
+
     fun launchPinnedRemoteApp(appEntry: PinnedRemoteApp) {
         viewModelScope.launch(Dispatchers.IO) {
             val targetEndpoint = "${appEntry.deviceHost}:${appEntry.adbPort}"
@@ -1545,7 +1559,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         leftX: Int,
         leftY: Int,
         rightX: Int,
-        rightY: Int
+        rightY: Int,
+        leftTrigger: Int = 0,
+        rightTrigger: Int = 0
     ) {
         bluetoothHidController.sendGamepadReport(
             buttonsMask = buttonsMask,
@@ -1553,7 +1569,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             leftX = leftX,
             leftY = leftY,
             rightX = rightX,
-            rightY = rightY
+            rightY = rightY,
+            leftTrigger = leftTrigger,
+            rightTrigger = rightTrigger
         )
     }
 
@@ -1756,7 +1774,59 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addGamepadMacro(label: String, mask: Int, adbKeys: List<Int>) {
+    fun setGamepadStyle(style: com.example.data.GamepadStyle) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadStyle(style)
+        }
+    }
+
+    fun setGamepadGyro(enabled: Boolean, sensitivity: Float) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadGyro(enabled, sensitivity)
+        }
+    }
+
+    fun setGamepadAnalogTriggers(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadAnalogTriggers(enabled)
+        }
+    }
+
+    fun setGamepadFreeSticks(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadFreeSticks(enabled)
+        }
+    }
+
+    fun setGamepadAbxyHoldLock(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadAbxyHoldLock(enabled)
+        }
+    }
+
+    fun setGamepadShowReadouts(show: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadShowReadouts(show)
+        }
+    }
+
+    fun setGamepadLayoutConfig(
+        layoutMode: GamepadLayoutMode,
+        touchpadVisibility: GamepadTouchpadVisibility,
+        showL3R3: Boolean
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadLayoutConfig(layoutMode, touchpadVisibility, showL3R3)
+        }
+    }
+
+    fun setNaturalScroll(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setNaturalScroll(enabled)
+        }
+    }
+
+    fun addGamepadMacro(label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean = false) {
         val cleanLabel = label.trim().take(16)
         if (cleanLabel.isBlank() || mask == 0) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -1764,10 +1834,32 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 id = "macro_${System.currentTimeMillis()}",
                 label = cleanLabel,
                 buttonMask = mask,
-                adbKeyCodes = adbKeys
+                adbKeyCodes = adbKeys,
+                turbo = turbo
             )
             preferences.setGamepadMacros(next)
-            showBanner("Saved macro $cleanLabel")
+            showBanner(if (turbo) "Saved turbo macro $cleanLabel" else "Saved macro $cleanLabel")
+        }
+    }
+
+    fun toggleGamepadMacroTurbo(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val next = settings.value.gamepadMacros.map { existing ->
+                if (existing.id == id) existing.copy(turbo = !existing.turbo) else existing
+            }
+            preferences.setGamepadMacros(next)
+        }
+    }
+
+    fun renameGamepadMacro(id: String, newLabel: String) {
+        val cleanLabel = newLabel.trim().take(16)
+        if (cleanLabel.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val next = settings.value.gamepadMacros.map { existing ->
+                if (existing.id == id) existing.copy(label = cleanLabel) else existing
+            }
+            preferences.setGamepadMacros(next)
+            showBanner("Renamed macro to $cleanLabel")
         }
     }
 
@@ -1782,6 +1874,156 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.resetGamepadCustomization()
             showBanner("Gamepad layout & macros reset")
+        }
+    }
+
+    fun addMediaMacro(label: String, actionType: MediaMacroActionType, payload: String) {
+        val cleanLabel = label.trim().take(18)
+        val cleanPayload = payload.trim().take(180)
+        if (cleanLabel.isBlank() || cleanPayload.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val next = settings.value.mediaMacros + MediaRemoteMacro(
+                id = "media_${System.currentTimeMillis()}",
+                label = cleanLabel,
+                actionType = actionType,
+                payload = cleanPayload
+            )
+            preferences.setMediaMacros(next)
+            showBanner("Saved media macro $cleanLabel")
+        }
+    }
+
+    fun updateMediaMacro(macro: MediaRemoteMacro) {
+        val cleanLabel = macro.label.trim().take(18)
+        val cleanPayload = macro.payload.trim().take(180)
+        if (cleanLabel.isBlank() || cleanPayload.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val next = settings.value.mediaMacros.map { existing ->
+                if (existing.id == macro.id) {
+                    existing.copy(label = cleanLabel, actionType = macro.actionType, payload = cleanPayload)
+                } else {
+                    existing
+                }
+            }
+            preferences.setMediaMacros(next)
+            showBanner("Updated $cleanLabel")
+        }
+    }
+
+    fun deleteMediaMacro(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val next = settings.value.mediaMacros.filterNot { it.id == id }
+            preferences.setMediaMacros(next)
+        }
+    }
+
+    fun resetMediaMacros() {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.resetMediaMacros()
+            showBanner("Media macros restored to defaults")
+        }
+    }
+
+    fun executeMediaMacro(macro: MediaRemoteMacro, useBluetoothHid: Boolean) {
+        when (macro.actionType) {
+            MediaMacroActionType.MEDIA_KEY -> {
+                val keyId = macro.payload.trim().uppercase()
+                when (keyId) {
+                    "CAPTIONS" -> {
+                        if (useBluetoothHid) bluetoothHidController.sendKeyTap(0x06.toByte(), 0.toByte())
+                        else sendRemoteKey(175)
+                    }
+                    "REWIND" -> {
+                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x00B4)
+                        else sendRemoteKey(89)
+                    }
+                    "FAST_FORWARD" -> {
+                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x00B3)
+                        else sendRemoteKey(90)
+                    }
+                    "STOP" -> {
+                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x00B7)
+                        else sendRemoteKey(86)
+                    }
+                    "TV_INPUT" -> {
+                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x00B8)
+                        else sendRemoteKey(178)
+                    }
+                    "MENU" -> {
+                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x0040)
+                        else sendRemoteKey(82)
+                    }
+                    "SEARCH" -> {
+                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x0221)
+                        else sendRemoteKey(84)
+                    }
+                    "FULLSCREEN" -> {
+                        if (useBluetoothHid) bluetoothHidController.sendKeyTap(0x09.toByte(), 0.toByte())
+                        else sendRemoteKey(141)
+                    }
+                    "POWER" -> {
+                        if (useBluetoothHid) bluetoothHidController.sendConsumerKey(0x0030)
+                        else sendRemoteKey(26)
+                    }
+                    else -> {
+                        val numericKey = keyId.toIntOrNull()
+                        if (numericKey != null && !useBluetoothHid) {
+                            sendRemoteKey(numericKey)
+                        }
+                    }
+                }
+                logEvent("MEDIA", "Triggered ${macro.label} ($keyId)")
+            }
+            MediaMacroActionType.LAUNCH_APP -> {
+                val pkgRegex = Regex("^[a-zA-Z0-9._]+$")
+                val candidates = macro.payload.split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && pkgRegex.matches(it) }
+                if (candidates.isEmpty()) {
+                    showBanner("Invalid package ID for ${macro.label}")
+                    return
+                }
+                if (!adbClient.isConnected()) {
+                    showBanner("Connect Wireless ADB to launch ${macro.label} on TV/target")
+                    return
+                }
+                viewModelScope.launch(Dispatchers.IO) {
+                    val launchChain = candidates.joinToString(" || ") { pkg ->
+                        "monkey -p $pkg -c android.intent.category.LEANBACK_LAUNCHER 1 || monkey -p $pkg -c android.intent.category.LAUNCHER 1"
+                    }
+                    adbClient.shell(launchChain)
+                        .onSuccess {
+                            logEvent("MEDIA", "Launched ${macro.label} (${candidates.first()})")
+                            showBanner("Opening ${macro.label}")
+                        }
+                        .onFailure {
+                            showBanner("Could not launch ${macro.label}")
+                        }
+                }
+            }
+            MediaMacroActionType.OPEN_URL -> {
+                val url = macro.payload.trim()
+                val hasUnsafeChars = url.any { it in listOf('\'', '"', ';', '|', '&', '`', '$', '\n', '\r', ' ') }
+                val validScheme = url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+                if (!validScheme || hasUnsafeChars) {
+                    showBanner("Enter a valid http(s) URL for ${macro.label}")
+                    return
+                }
+                if (adbClient.isConnected()) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        adbClient.shell("am start -a android.intent.action.VIEW -d '$url'")
+                            .onSuccess {
+                                logEvent("MEDIA", "Opened URL macro ${macro.label}")
+                                showBanner("Opening ${macro.label}")
+                            }
+                            .onFailure {
+                                showBanner("Could not open ${macro.label}")
+                            }
+                    }
+                } else {
+                    showBanner("Connect Wireless ADB to open ${macro.label} on target")
+                }
+            }
         }
     }
 
@@ -1929,6 +2171,25 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             logEvent("SHORTCUT", "Added custom shortcut: $cleanTitle")
+        }
+    }
+
+    fun updateCustomShortcut(shortcut: AppShortcutEntity, title: String, subtitle: String, urlOrPackage: String) {
+        val cleanTitle = title.trim()
+        val target = urlOrPackage.trim()
+        if (cleanTitle.isBlank() || target.isBlank()) return
+        val isUrl = target.startsWith("http://") || target.startsWith("https://")
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.updateShortcut(
+                shortcut.copy(
+                    title = cleanTitle,
+                    subtitle = subtitle.trim().ifBlank { target },
+                    packageName = if (!isUrl) target else "",
+                    launchUrl = if (isUrl) target else ""
+                )
+            )
+            logEvent("SHORTCUT", "Updated custom shortcut: $cleanTitle")
+            showBanner("Saved $cleanTitle")
         }
     }
 
@@ -2216,18 +2477,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun setTrackpadAccelCurve(curve: TrackpadAccelCurve) {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setTrackpadAccelCurve(curve)
-        }
-    }
-
-    fun setTrackpadEdgeScrollEnabled(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setTrackpadEdgeScrollEnabled(enabled)
-        }
-    }
-
-    fun setEdgeScrollOnLeft(onLeft: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setEdgeScrollOnLeft(onLeft)
         }
     }
 

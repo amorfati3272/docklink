@@ -10,9 +10,12 @@
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.aistudio.docklink.v7k2mx"
             android:targetClass="com.example.MainActivity">
-            <extra android:name="wear_surface" android:value="touchpad" />
+            <extra
+                android:name="wear_surface"
+                android:value="touchpad" />
         </intent>
     </shortcut>
+
     <shortcut
         android:shortcutId="docklink_air_mouse"
         android:enabled="true"
@@ -23,9 +26,12 @@
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.aistudio.docklink.v7k2mx"
             android:targetClass="com.example.MainActivity">
-            <extra android:name="wear_surface" android:value="air_mouse" />
+            <extra
+                android:name="wear_surface"
+                android:value="air_mouse" />
         </intent>
     </shortcut>
+
     <shortcut
         android:shortcutId="docklink_dock"
         android:enabled="true"
@@ -36,9 +42,12 @@
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.aistudio.docklink.v7k2mx"
             android:targetClass="com.example.MainActivity">
-            <extra android:name="wear_surface" android:value="dock" />
+            <extra
+                android:name="wear_surface"
+                android:value="dock" />
         </intent>
     </shortcut>
+
     <shortcut
         android:shortcutId="docklink_mirror"
         android:enabled="true"
@@ -49,7 +58,9 @@
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.aistudio.docklink.v7k2mx"
             android:targetClass="com.example.MainActivity">
-            <extra android:name="wear_surface" android:value="mirror" />
+            <extra
+                android:name="wear_surface"
+                android:value="mirror" />
         </intent>
     </shortcut>
 </shortcuts>

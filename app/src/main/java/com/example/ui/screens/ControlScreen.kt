@@ -11,11 +11,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,9 +36,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
@@ -42,8 +51,10 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.BluetoothSearching
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -54,7 +65,6 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -63,10 +73,13 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -81,13 +94,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -96,68 +109,77 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
 import com.example.core.hid.HidKeyMap
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.CursorMode
 import com.example.core.model.InputSubset
+import com.example.core.model.MediaMacroActionType
+import com.example.core.model.MediaRemoteMacro
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
 import com.example.core.wear.AirMouseSensorController
 import com.example.data.DockSettings
+import com.example.data.GamepadLayoutMode
+import com.example.data.GamepadStyle
+import com.example.data.GamepadTouchpadVisibility
 import com.example.data.VolumeKeyClickMode
 import com.example.ui.components.FullScreenVirtualController
 import com.example.ui.components.GamepadCustomizeDialog
+import com.example.ui.components.MediaMacrosCustomizeDialog
 import com.example.ui.components.RemoteKeyboardDeck
 import com.example.ui.components.VirtualControllerPanel
 import com.example.ui.components.rememberVirtualGamepadState
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.TelemetryAmber
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 private enum class ControlTransport(val label: String) {
     BLUETOOTH_HID("Bluetooth HID"),
     WIRELESS_ADB("Wireless ADB")
 }
 
-private enum class ControlPane(val label: String, val icon: ImageVector) {
-    TRACKPAD("Mouse", Icons.Filled.Mouse),
-    GAMEPAD("Controller", Icons.Filled.SportsEsports),
-    KEYBOARD("Keyboard", Icons.Filled.Keyboard),
-    MEDIA("Media & TV", Icons.Filled.Tv),
-    PASSTHROUGH("Share Input", Icons.Filled.Gamepad)
+private enum class ControlPane(val labelRes: Int, val icon: ImageVector) {
+    TRACKPAD(R.string.control_pane_mouse, Icons.Filled.Mouse),
+    GAMEPAD(R.string.control_pane_gamepad, Icons.Filled.SportsEsports),
+    KEYBOARD(R.string.control_pane_keyboard, Icons.Filled.Keyboard),
+    MEDIA(R.string.control_pane_media, Icons.Filled.Tv),
+    PASSTHROUGH(R.string.control_pane_share, Icons.Filled.Gamepad)
 }
 
 /**
@@ -165,6 +187,7 @@ private enum class ControlPane(val label: String, val icon: ImageVector) {
  * Mouse, Multi-Touch Trackpad, Keyboard with sticky modifiers, Media/TV Presenter Remote,
  * and USB/Bluetooth UHID Input Pass-Through to share connected peripherals with an ADB target.
  */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ControlScreen(
     settings: DockSettings,
@@ -184,6 +207,7 @@ fun ControlScreen(
     onReleaseAllHidInputs: () -> Unit,
     onSetTrackpadSensitivity: (Float) -> Unit,
     onSetAirMouseSensitivity: (Float) -> Unit = {},
+    onSetNaturalScroll: (Boolean) -> Unit = {},
     onSetShowTrackpadButtons: (Boolean) -> Unit,
     onSetAmoledFullScreen: (Boolean) -> Unit,
     onSetPinchCalibration: (Float, Float) -> Unit,
@@ -194,16 +218,30 @@ fun ControlScreen(
     onHidKeyTap: (usage: Byte, modifiers: Byte) -> Unit,
     onHidText: (String) -> Unit,
     onHidConsumerKey: (Int) -> Unit,
-    onHidGamepadReport: (buttonsMask: Int, hat: Int, lx: Int, ly: Int, rx: Int, ry: Int) -> Unit,
+    onHidGamepadReport: (buttonsMask: Int, hat: Int, lx: Int, ly: Int, rx: Int, ry: Int, lt: Int, rt: Int) -> Unit,
     onResetHidGamepad: () -> Unit,
     onAdbTap: (Float, Float) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit,
     onAdbKey: (Int) -> Unit,
     onAdbText: (String) -> Unit,
     onSetGamepadAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit = { _, _, _ -> },
-    onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>) -> Unit = { _, _, _ -> },
+    onSetGamepadStyle: (GamepadStyle) -> Unit = {},
+    onSetGamepadGyro: (enabled: Boolean, sensitivity: Float) -> Unit = { _, _ -> },
+    onSetGamepadAnalogTriggers: (Boolean) -> Unit = {},
+    onSetGamepadFreeSticks: (Boolean) -> Unit = {},
+    onSetGamepadAbxyHoldLock: (Boolean) -> Unit = {},
+    onSetGamepadShowReadouts: (Boolean) -> Unit = {},
+    onSetGamepadLayoutConfig: (GamepadLayoutMode, GamepadTouchpadVisibility, Boolean) -> Unit = { _, _, _ -> },
+    onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean) -> Unit = { _, _, _, _ -> },
+    onRenameGamepadMacro: (id: String, newLabel: String) -> Unit = { _, _ -> },
+    onToggleGamepadMacroTurbo: (String) -> Unit = {},
     onDeleteGamepadMacro: (String) -> Unit = {},
     onResetGamepadCustomization: () -> Unit = {},
+    onExecuteMediaMacro: (MediaRemoteMacro, Boolean) -> Unit = { _, _ -> },
+    onAddMediaMacro: (String, MediaMacroActionType, String) -> Unit = { _, _, _ -> },
+    onUpdateMediaMacro: (MediaRemoteMacro) -> Unit = {},
+    onDeleteMediaMacro: (String) -> Unit = {},
+    onResetMediaMacros: () -> Unit = {},
     onSetShowKeyboardModifiers: (Boolean) -> Unit = {},
     openSharePaneInitially: Boolean = false,
     onConsumedInitialPane: () -> Unit = {},
@@ -213,7 +251,15 @@ fun ControlScreen(
     isFullScreen: Boolean = false,
     onFullScreenChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit = { _, _ -> }
 ) {
-    var transport by remember { mutableStateOf(ControlTransport.BLUETOOTH_HID) }
+    var transport by remember {
+        mutableStateOf(
+            if (openSharePaneInitially || initialControlMode == "passthrough") {
+                ControlTransport.WIRELESS_ADB
+            } else {
+                ControlTransport.BLUETOOTH_HID
+            }
+        )
+    }
     var activePane by remember { mutableStateOf(if (openSharePaneInitially) ControlPane.PASSTHROUGH else ControlPane.TRACKPAD) }
     var airMouseMode by remember { mutableStateOf(false) }
     var longPressHeld by remember { mutableStateOf(false) }
@@ -230,6 +276,25 @@ fun ControlScreen(
     var showPhysicalButtons by remember { mutableStateOf(settings.showTrackpadButtons) }
     var amoledBlack by remember { mutableStateOf(settings.amoledFullScreen) }
     var showGamepadCustomize by remember { mutableStateOf(false) }
+    var showMediaMacrosDialog by remember { mutableStateOf(false) }
+    var showMediaQuickKeyboard by remember { mutableStateOf(false) }
+    var recenteredFeedbackNonce by remember { mutableIntStateOf(0) }
+    var showRecenteredBadge by remember { mutableStateOf(false) }
+
+    LaunchedEffect(recenteredFeedbackNonce) {
+        if (recenteredFeedbackNonce > 0) {
+            showRecenteredBadge = true
+            delay(1400L)
+            showRecenteredBadge = false
+        }
+    }
+
+    // Share Input (UHID passthrough) is ADB-only; return to Mouse when switching back to Bluetooth HID
+    LaunchedEffect(transport) {
+        if (transport == ControlTransport.BLUETOOTH_HID && activePane == ControlPane.PASSTHROUGH) {
+            activePane = ControlPane.TRACKPAD
+        }
+    }
 
     LaunchedEffect(settings.trackpadSensitivity) {
         trackpadSensitivity = settings.trackpadSensitivity
@@ -246,6 +311,7 @@ fun ControlScreen(
 
     LaunchedEffect(openSharePaneInitially) {
         if (openSharePaneInitially) {
+            transport = ControlTransport.WIRELESS_ADB
             activePane = ControlPane.PASSTHROUGH
             onConsumedInitialPane()
         }
@@ -266,7 +332,10 @@ fun ControlScreen(
                 "gamepad" -> activePane = ControlPane.GAMEPAD
                 "keyboard" -> activePane = ControlPane.KEYBOARD
                 "media" -> activePane = ControlPane.MEDIA
-                "passthrough" -> activePane = ControlPane.PASSTHROUGH
+                "passthrough" -> {
+                    transport = ControlTransport.WIRELESS_ADB
+                    activePane = ControlPane.PASSTHROUGH
+                }
             }
             onConsumedInitialControlMode()
         }
@@ -340,7 +409,6 @@ fun ControlScreen(
     var altHeld by remember { mutableStateOf(false) }
     var shiftHeld by remember { mutableStateOf(false) }
     var metaHeld by remember { mutableStateOf(false) }
-    var textDraft by remember { mutableStateOf("") }
 
     // Air Mouse sensor controller (reused inside Trackpad -> Air Mouse mode)
     val context = LocalContext.current
@@ -352,6 +420,7 @@ fun ControlScreen(
     val latestOnAdbSwipe by rememberUpdatedState(onAdbSwipe)
     val latestOnAdbKey by rememberUpdatedState(onAdbKey)
     val latestVolumeClickMode by rememberUpdatedState(settings.volumeKeyClickMode)
+    val latestNaturalScroll by rememberUpdatedState(settings.naturalScroll)
     val haptics = LocalHapticFeedback.current
 
     val sensorController = remember(context) {
@@ -515,17 +584,168 @@ fun ControlScreen(
         onSendAdbKey = onAdbKey
     )
 
+    val cycleGamepadStyle = {
+        val styles = GamepadStyle.entries
+        onSetGamepadStyle(styles[(settings.gamepadStyle.ordinal + 1) % styles.size])
+    }
+
     if (showGamepadCustomize) {
         GamepadCustomizeDialog(
             initialScale = settings.gamepadScale,
             initialOpacity = settings.gamepadOpacity,
             initialHaptics = settings.gamepadHapticsEnabled,
+            initialStyle = settings.gamepadStyle,
+            initialLayoutMode = settings.gamepadLayoutMode,
+            initialTouchpadVisibility = settings.gamepadTouchpadVisibility,
+            initialShowL3R3 = settings.gamepadShowL3R3,
+            initialGyroEnabled = settings.gamepadGyroEnabled,
+            initialGyroSensitivity = settings.gamepadGyroSensitivity,
+            initialAnalogTriggers = settings.gamepadAnalogTriggersEnabled,
+            initialFreeSticks = settings.gamepadFreeSticksEnabled,
+            initialAbxyHoldLock = settings.gamepadAbxyHoldLockEnabled,
+            initialShowReadouts = settings.gamepadShowReadouts,
             macros = settings.gamepadMacros,
             onSaveAppearance = onSetGamepadAppearance,
+            onSaveStyle = onSetGamepadStyle,
+            onSaveLayoutConfig = onSetGamepadLayoutConfig,
+            onSaveGyro = onSetGamepadGyro,
+            onSaveAnalogTriggers = onSetGamepadAnalogTriggers,
+            onSaveFreeSticks = onSetGamepadFreeSticks,
+            onSaveAbxyHoldLock = onSetGamepadAbxyHoldLock,
+            onSaveShowReadouts = onSetGamepadShowReadouts,
             onAddMacro = onAddGamepadMacro,
+            onRenameMacro = onRenameGamepadMacro,
+            onToggleMacroTurbo = onToggleGamepadMacroTurbo,
             onDeleteMacro = onDeleteGamepadMacro,
             onResetAll = onResetGamepadCustomization,
             onDismiss = { showGamepadCustomize = false }
+        )
+    }
+
+    if (showMediaMacrosDialog) {
+        MediaMacrosCustomizeDialog(
+            macros = settings.mediaMacros,
+            isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+            onAddMacro = onAddMediaMacro,
+            onUpdateMacro = { id, label, actionType, payload ->
+                onUpdateMediaMacro(MediaRemoteMacro(id = id, label = label, actionType = actionType, payload = payload))
+            },
+            onDeleteMacro = onDeleteMediaMacro,
+            onResetDefaults = onResetMediaMacros,
+            onDismiss = { showMediaMacrosDialog = false }
+        )
+    }
+
+    if (showMediaQuickKeyboard) {
+        val clipboard = LocalClipboardManager.current
+        var quickText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showMediaQuickKeyboard = false },
+            title = {
+                Text(
+                    text = stringResource(R.string.media_quick_type_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = quickText,
+                        onValueChange = { quickText = it },
+                        placeholder = { Text(stringResource(R.string.media_quick_type_hint)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("media_quick_type_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val clip = clipboard.getText()?.text.orEmpty()
+                                if (clip.isNotEmpty()) {
+                                    if (transport == ControlTransport.BLUETOOTH_HID) {
+                                        onHidText(clip)
+                                    } else {
+                                        onAdbText(clip)
+                                    }
+                                    showMediaQuickKeyboard = false
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("media_quick_type_paste_btn")
+                        ) {
+                            Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Paste", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            onClick = { sendKeyWithStickyMods(HidKeyMap.KEY_BACKSPACE, 67) },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(0.8f)
+                                .heightIn(min = 48.dp)
+                                .testTag("media_quick_type_bksp_btn")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Backspace,
+                                contentDescription = "Backspace",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { sendKeyWithStickyMods(HidKeyMap.KEY_ENTER, 66) },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(0.8f)
+                                .heightIn(min = 48.dp)
+                                .testTag("media_quick_type_enter_btn")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardReturn,
+                                contentDescription = "Enter",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (quickText.isNotEmpty()) {
+                            if (transport == ControlTransport.BLUETOOTH_HID) {
+                                onHidText(quickText)
+                            } else {
+                                onAdbText(quickText)
+                            }
+                            quickText = ""
+                        }
+                        showMediaQuickKeyboard = false
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("media_quick_type_send_btn")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Send")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showMediaQuickKeyboard = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
         )
     }
 
@@ -538,6 +758,31 @@ fun ControlScreen(
                 controlScale = settings.gamepadScale,
                 controlOpacity = settings.gamepadOpacity,
                 hapticsEnabled = settings.gamepadHapticsEnabled,
+                gamepadStyle = settings.gamepadStyle,
+                layoutMode = settings.gamepadLayoutMode,
+                touchpadVisibility = settings.gamepadTouchpadVisibility,
+                showL3R3 = settings.gamepadShowL3R3,
+                gyroEnabled = settings.gamepadGyroEnabled,
+                gyroSensitivity = settings.gamepadGyroSensitivity,
+                analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled,
+                freeSticksEnabled = settings.gamepadFreeSticksEnabled,
+                abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
+                showReadouts = settings.gamepadShowReadouts,
+                onCycleStyle = cycleGamepadStyle,
+                onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },
+                onTouchpadMove = { dx, dy ->
+                    if (transport == ControlTransport.BLUETOOTH_HID) {
+                        onHidMouseMove(dx, dy, 0)
+                    }
+                },
+                onTouchpadClick = {
+                    if (transport == ControlTransport.BLUETOOTH_HID) {
+                        onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
+                    } else {
+                        gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, true)
+                        gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, false)
+                    }
+                },
                 macros = settings.gamepadMacros,
                 onOpenCustomize = { showGamepadCustomize = true },
                 onToggleAmoled = {
@@ -556,6 +801,12 @@ fun ControlScreen(
                 volumeClickMode = settings.volumeKeyClickMode,
                 isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
                 leftHeld = airMouseLeftHeld,
+                naturalScroll = settings.naturalScroll,
+                amoledBlack = amoledBlack,
+                onRecenter = {
+                    sensorController.recenter()
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                },
                 onHidMove = onHidMouseMove,
                 onAdbSwipe = onAdbSwipe,
                 onExitFullScreen = {
@@ -568,6 +819,7 @@ fun ControlScreen(
             FullScreenMousePad(
                 isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
                 sensitivity = trackpadSensitivity,
+                naturalScroll = settings.naturalScroll,
                 dragLocked = dragLocked,
                 amoledBlack = amoledBlack,
                 landscapeLocked = fullScreenLandscapeLocked,
@@ -607,18 +859,20 @@ fun ControlScreen(
         ControlTransport.WIRELESS_ADB -> adbState == AdbConnectionState.CONNECTED
     }
     val statusDotColor = when {
-        transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> MeshEmerald
-        transport == ControlTransport.WIRELESS_ADB && adbState == AdbConnectionState.CONNECTED -> SignalCyan
-        transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> TelemetryAmber
+        transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> MaterialTheme.colorScheme.secondary
+        transport == ControlTransport.WIRELESS_ADB && adbState == AdbConnectionState.CONNECTED -> MaterialTheme.colorScheme.primary
+        transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.outline
     }
     val compactConnectionTitle = when (transport) {
         ControlTransport.BLUETOOTH_HID -> hidState.connectedHostName
-            ?: if (hidState.isRegistered) "BT HID Ready • Tap to connect" else "BT HID Standby • Tap to enable"
+            ?: stringResource(
+                if (hidState.isRegistered) R.string.control_hid_ready_tap else R.string.control_hid_standby_tap
+            )
         ControlTransport.WIRELESS_ADB -> if (adbState == AdbConnectionState.CONNECTED) {
-            "ADB • ${connectedEndpoint ?: "Connected"}"
+            stringResource(R.string.control_adb_connected, connectedEndpoint ?: stringResource(R.string.action_connect))
         } else {
-            "Wireless ADB • Not connected"
+            stringResource(R.string.control_adb_not_connected)
         }
     }
 
@@ -688,7 +942,7 @@ fun ControlScreen(
                                         transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> "HID LIVE"
                                         transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> "HID READY"
                                         transport == ControlTransport.WIRELESS_ADB && adbState == AdbConnectionState.CONNECTED -> "ADB LIVE"
-                                        else -> "Tap for pairing & hosts"
+                                        else -> stringResource(R.string.control_tap_pairing_hosts)
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isLiveConnected) statusDotColor else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -704,29 +958,73 @@ fun ControlScreen(
                         }
                     }
 
-                    // Compact Transport Toggle Pills (BT / ADB)
-                    FilterChip(
-                        selected = transport == ControlTransport.BLUETOOTH_HID,
-                        onClick = { transport = ControlTransport.BLUETOOTH_HID },
-                        label = { Text("BT") },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
+                    // Merged single BT / ADB toggle pill — tap to switch transport
+                    val isBtTransport = transport == ControlTransport.BLUETOOTH_HID
+                    Surface(
+                        onClick = {
+                            transport = if (isBtTransport) {
+                                ControlTransport.WIRELESS_ADB
+                            } else {
+                                ControlTransport.BLUETOOTH_HID
+                            }
                         },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isBtTransport) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isBtTransport) {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                            }
+                        ),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .testTag("control_transport_hid")
-                    )
-                    FilterChip(
-                        selected = transport == ControlTransport.WIRELESS_ADB,
-                        onClick = { transport = ControlTransport.WIRELESS_ADB },
-                        label = { Text("ADB") },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("control_transport_adb")
-                    )
+                            .testTag("control_transport_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isBtTransport) Icons.Filled.Bluetooth else Icons.Filled.Wifi,
+                                contentDescription = stringResource(R.string.control_toggle_transport_cd),
+                                tint = if (isBtTransport) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isBtTransport) "BT" else "ADB",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isBtTransport) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.SwapHoriz,
+                                contentDescription = null,
+                                tint = (if (isBtTransport) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }).copy(alpha = 0.72f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Expandable Connection Panel (stays collapsed during active play/control so layout stays locked)
@@ -758,20 +1056,20 @@ fun ControlScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Wifi,
                                     contentDescription = null,
-                                    tint = if (adbState == AdbConnectionState.CONNECTED) SignalCyan else TelemetryAmber
+                                    tint = if (adbState == AdbConnectionState.CONNECTED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = if (adbState == AdbConnectionState.CONNECTED) {
-                                            "Wireless ADB Target: ${connectedEndpoint ?: "Connected"}"
+                                            stringResource(R.string.control_adb_target_prefix, connectedEndpoint ?: "")
                                         } else {
-                                            "No Wireless ADB Target Connected"
+                                            stringResource(R.string.control_no_adb_target)
                                         },
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "Pair & connect on the Dock tab, or switch to BT for zero-setup PC, Mac, TV & phone control.",
+                                        text = stringResource(R.string.control_adb_hint_switch_bt),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -781,35 +1079,61 @@ fun ControlScreen(
                     }
                 }
 
-                // 2. PINNED SUB-MODE SWITCHER STRIP
+                // 2. PINNED SUB-MODE SWITCHER BAR (no horizontal sliding; Share Input shown only in ADB mode)
+                val visiblePanes = remember(transport) {
+                    if (transport == ControlTransport.BLUETOOTH_HID) {
+                        ControlPane.entries.filter { it != ControlPane.PASSTHROUGH }
+                    } else {
+                        ControlPane.entries
+                    }
+                }
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ControlPane.entries.forEach { pane ->
+                    visiblePanes.forEach { pane ->
                         val selected = activePane == pane
-                        FilterChip(
-                            selected = selected,
+                        Surface(
                             onClick = {
                                 activePane = pane
                                 connectionExpanded = false
                             },
-                            label = {
-                                Text(
-                                    text = pane.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(pane.icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
                             modifier = Modifier
+                                .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("control_pane_${pane.name.lowercase()}")
-                        )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = pane.icon,
+                                    contentDescription = null,
+                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(pane.labelRes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -830,79 +1154,151 @@ fun ControlScreen(
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Compact Pinned Trackpad / Air Mouse Toolbar
+                            // Compact Pinned Trackpad / Air Mouse Toolbar (fitted full-width row, no horizontal sliding)
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                FilterChip(
-                                    selected = !airMouseMode,
-                                    onClick = { airMouseMode = false },
-                                    label = { Text("Trackpad") },
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    },
+                                // Merged Trackpad / Air Mouse mode chip — tap to switch
+                                Surface(
+                                    onClick = { airMouseMode = !airMouseMode },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (airMouseMode) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (airMouseMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
                                     modifier = Modifier
+                                        .weight(1.15f)
                                         .heightIn(min = 48.dp)
-                                        .testTag("control_trackpad_mode_chip")
-                                )
-                                FilterChip(
-                                    selected = airMouseMode,
-                                    onClick = { airMouseMode = true },
-                                    label = { Text("Air Mouse") },
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.Mouse, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("control_air_mouse_mode_chip")
-                                )
+                                        .testTag("control_mode_toggle_chip")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (airMouseMode) Icons.Filled.Mouse else Icons.Filled.TouchApp,
+                                            contentDescription = null,
+                                            tint = if (airMouseMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                if (airMouseMode) R.string.control_mode_air_mouse else R.string.control_mode_trackpad
+                                            ),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (airMouseMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Filled.SwapHoriz,
+                                            contentDescription = stringResource(R.string.control_switch_mouse_mode_cd),
+                                            tint = if (airMouseMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                                 val activeSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity
-                                FilterChip(
-                                    selected = speedPanelExpanded,
+                                Surface(
                                     onClick = { speedPanelExpanded = !speedPanelExpanded },
-                                    label = { Text("${"%.1f".format(activeSensitivity)}x", style = MonoTextStyle) },
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (speedPanelExpanded) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (speedPanelExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
                                     modifier = Modifier
+                                        .weight(0.95f)
                                         .heightIn(min = 48.dp)
                                         .testTag("control_speed_toggle_chip")
-                                )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Tune,
+                                            contentDescription = null,
+                                            tint = if (speedPanelExpanded) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "${"%.1f".format(activeSensitivity)}x",
+                                            style = MonoTextStyle,
+                                            color = if (speedPanelExpanded) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                if (!airMouseMode) {
+                                    Surface(
+                                        onClick = {
+                                            val next = !showPhysicalButtons
+                                            showPhysicalButtons = next
+                                            onSetShowTrackpadButtons(next)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (showPhysicalButtons) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (showPhysicalButtons) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .weight(0.9f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("control_buttons_toggle")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(
+                                                    if (showPhysicalButtons) R.string.control_buttons_shown else R.string.control_buttons_hidden
+                                                ),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (showPhysicalButtons) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
                                 Button(
                                     onClick = {
                                         enteredFullScreenByRotation = false
                                         fullScreenLandscapeLocked = false
                                         onFullScreenChanged(true, false)
                                     },
+                                    shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = SignalCyan,
-                                        contentColor = ObsidianBg
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
                                     ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                     modifier = Modifier
+                                        .weight(1f)
                                         .heightIn(min = 48.dp)
                                         .testTag("control_fullscreen_rotate_btn")
                                 ) {
-                                    Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Full", fontWeight = FontWeight.Bold)
-                                }
-                                if (!airMouseMode) {
-                                    FilterChip(
-                                        selected = showPhysicalButtons,
-                                        onClick = {
-                                            val next = !showPhysicalButtons
-                                            showPhysicalButtons = next
-                                            onSetShowTrackpadButtons(next)
-                                        },
-                                        label = { Text(if (showPhysicalButtons) "Buttons" else "No Buttons") },
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("control_buttons_toggle")
+                                    Text(
+                                        text = stringResource(R.string.control_fullscreen_btn),
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -912,81 +1308,217 @@ fun ControlScreen(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        val activeSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity
-                                        Text(
-                                            text = "${if (airMouseMode) "Air" else "Pad"} Speed ${"%.1f".format(activeSensitivity)}x",
-                                            style = MonoTextStyle,
-                                            color = SignalCyan
-                                        )
-                                        Slider(
-                                            value = activeSensitivity,
-                                            onValueChange = { value ->
-                                                if (airMouseMode) {
-                                                    airMouseSensitivity = value
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            val activeSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity
+                                            Text(
+                                                text = stringResource(
+                                                    if (airMouseMode) R.string.control_speed_air else R.string.control_speed_pad,
+                                                    "%.1f".format(activeSensitivity)
+                                                ),
+                                                style = MonoTextStyle,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Slider(
+                                                value = activeSensitivity,
+                                                onValueChange = { value ->
+                                                    if (airMouseMode) {
+                                                        airMouseSensitivity = value
+                                                    } else {
+                                                        trackpadSensitivity = value
+                                                    }
+                                                },
+                                                onValueChangeFinished = {
+                                                    if (airMouseMode) {
+                                                        onSetAirMouseSensitivity(airMouseSensitivity)
+                                                    } else {
+                                                        onSetTrackpadSensitivity(trackpadSensitivity)
+                                                    }
+                                                },
+                                                valueRange = 0.6f..3.0f,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("control_sensitivity_slider")
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                onClick = { onSetNaturalScroll(!settings.naturalScroll) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (settings.naturalScroll) {
+                                                    MaterialTheme.colorScheme.secondaryContainer
                                                 } else {
-                                                    trackpadSensitivity = value
+                                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                                },
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (settings.naturalScroll) {
+                                                        MaterialTheme.colorScheme.secondary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.outlineVariant
+                                                    }
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("control_natural_scroll_toggle")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.SwapVert,
+                                                        contentDescription = null,
+                                                        tint = if (settings.naturalScroll) {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = stringResource(R.string.control_natural_scroll),
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (settings.naturalScroll) {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        },
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
                                                 }
-                                            },
-                                            onValueChangeFinished = {
-                                                if (airMouseMode) {
-                                                    onSetAirMouseSensitivity(airMouseSensitivity)
-                                                } else {
-                                                    onSetTrackpadSensitivity(trackpadSensitivity)
+                                            }
+                                            if (airMouseMode) {
+                                                Surface(
+                                                    onClick = {
+                                                        sensorController.recenter()
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        recenteredFeedbackNonce += 1
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("control_airmouse_recenter_btn")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.CenterFocusStrong,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Text(
+                                                            text = stringResource(R.string.control_recenter),
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
                                                 }
-                                            },
-                                            valueRange = 0.6f..3.0f,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("control_sensitivity_slider")
-                                        )
+                                            }
+                                        }
                                     }
                                 }
                             }
 
                             if (airMouseMode) {
                                 val isLeftHeld = dragLocked || airMouseLeftHeld
-                                // Air Mouse active stage: 1-finger vertical swipe scrolls wheel + volume button hint
+                                val accentColor = MaterialTheme.colorScheme.primary
+                                val holdColor = MaterialTheme.colorScheme.tertiary
+                                val padCenterColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                val padEdgeColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                val dotGridColor = MaterialTheme.colorScheme.outlineVariant
+                                val hintTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                // Air Mouse stage matched 1:1 with TrackpadSurface: rounded 22dp, 1.5dp border, radial gradient, 36dp dot grid
                                 Surface(
                                     shape = RoundedCornerShape(22.dp),
-                                    border = BorderStroke(1.5.dp, if (isLeftHeld) TelemetryAmber else SignalCyan.copy(alpha = 0.65f)),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    border = BorderStroke(
+                                        width = 1.5.dp,
+                                        color = if (isLeftHeld) holdColor else accentColor.copy(alpha = 0.55f)
+                                    ),
+                                    color = padEdgeColor,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f)
+                                        .clip(RoundedCornerShape(22.dp))
                                         .pointerInput(Unit) {
-                                            var scrollAccum = 0f
-                                            var totalDy = 0f
-                                            detectVerticalDragGestures(
-                                                onDragStart = {
-                                                    scrollAccum = 0f
-                                                    totalDy = 0f
-                                                },
-                                                onDragEnd = {
-                                                    if (latestTransport != ControlTransport.BLUETOOTH_HID && kotlin.math.abs(totalDy) > 36f) {
-                                                        val endY = (0.5f + (totalDy / size.height.coerceAtLeast(1)).coerceIn(-0.35f, 0.35f))
-                                                        latestOnAdbSwipe(0.5f, 0.5f, 0.5f, endY)
-                                                    }
-                                                },
-                                                onVerticalDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    totalDy += dragAmount
-                                                    if (latestTransport == ControlTransport.BLUETOOTH_HID) {
-                                                        scrollAccum += dragAmount
-                                                        val steps = (scrollAccum / 28f).toInt()
-                                                        if (steps != 0) {
-                                                            scrollAccum -= steps * 28f
-                                                            latestOnHidMove(0, 0, steps.coerceIn(-6, 6))
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                val downPos = down.position
+                                                var prevPos = downPos
+                                                val downTime = android.os.SystemClock.uptimeMillis()
+                                                var maxTravel = 0f
+                                                var isDragging = false
+                                                var scrollAccum = 0f
+                                                var totalDy = 0f
+
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                                        ?: event.changes.firstOrNull()
+                                                        ?: break
+                                                    val deltaY = change.position.y - prevPos.y
+                                                    prevPos = change.position
+                                                    val distFromDown = (change.position - downPos).getDistance()
+                                                    if (distFromDown > maxTravel) maxTravel = distFromDown
+                                                    if (maxTravel > 18f) isDragging = true
+
+                                                    if (isDragging) {
+                                                        change.consume()
+                                                        totalDy += deltaY
+                                                        if (latestTransport == ControlTransport.BLUETOOTH_HID) {
+                                                            scrollAccum += deltaY
+                                                            val rawSteps = (scrollAccum / 28f).toInt()
+                                                            if (rawSteps != 0) {
+                                                                scrollAccum -= rawSteps * 28f
+                                                                val wheelSteps = if (latestNaturalScroll) -rawSteps else rawSteps
+                                                                latestOnHidMove(0, 0, wheelSteps.coerceIn(-6, 6))
+                                                            }
                                                         }
                                                     }
+
+                                                    if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                                        val elapsed = android.os.SystemClock.uptimeMillis() - downTime
+                                                        if (!isDragging && maxTravel <= 18f && elapsed <= 320L) {
+                                                            // Quick single tap with no slide -> recenter gyro
+                                                            sensorController.recenter()
+                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            recenteredFeedbackNonce += 1
+                                                        } else if (isDragging && latestTransport != ControlTransport.BLUETOOTH_HID && kotlin.math.abs(totalDy) > 36f) {
+                                                            val dirDy = if (latestNaturalScroll) -totalDy else totalDy
+                                                            val endY = (0.5f + (dirDy / size.height.coerceAtLeast(1)).coerceIn(-0.35f, 0.35f))
+                                                            latestOnAdbSwipe(0.5f, 0.5f, 0.5f, endY)
+                                                        }
+                                                        break
+                                                    }
                                                 }
-                                            )
+                                            }
                                         }
                                         .testTag("control_air_mouse_surface")
                                 ) {
@@ -995,78 +1527,144 @@ fun ControlScreen(
                                             .fillMaxSize()
                                             .background(
                                                 Brush.radialGradient(
-                                                    colors = listOf(Color(0xFF152538), Color(0xFF0A0F18))
+                                                    colors = listOf(padCenterColor, padEdgeColor)
                                                 )
-                                            ),
-                                        contentAlignment = Alignment.Center
+                                            )
                                     ) {
+                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                            val step = 36.dp.toPx()
+                                            val dotColor = dotGridColor.copy(alpha = 0.72f)
+                                            var x = step
+                                            while (x < size.width) {
+                                                var y = step
+                                                while (y < size.height) {
+                                                    drawCircle(color = dotColor, radius = 1.5.dp.toPx(), center = Offset(x, y))
+                                                    y += step
+                                                }
+                                                x += step
+                                            }
+                                        }
+
+                                        // Active Drag / Recentered status badge at top center
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = isLeftHeld || showRecenteredBadge,
+                                            enter = fadeIn(),
+                                            exit = fadeOut(),
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(top = 12.dp)
+                                        ) {
+                                            val showingDrag = isLeftHeld
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (showingDrag) {
+                                                    holdColor.copy(alpha = 0.18f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.secondaryContainer
+                                                },
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (showingDrag) holdColor else MaterialTheme.colorScheme.secondary
+                                                )
+                                            ) {
+                                                Text(
+                                                    text = stringResource(
+                                                        if (showingDrag) R.string.control_dragging_badge else R.string.control_recentered_badge
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (showingDrag) holdColor else MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+
                                         Column(
-                                            modifier = Modifier.padding(20.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .padding(horizontal = 24.dp, vertical = 16.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.Mouse,
                                                 contentDescription = null,
-                                                tint = if (isLeftHeld) TelemetryAmber else SignalCyan,
-                                                modifier = Modifier.size(48.dp)
+                                                tint = if (isLeftHeld) holdColor else accentColor.copy(alpha = 0.75f),
+                                                modifier = Modifier.size(34.dp)
                                             )
                                             Text(
-                                                text = if (isLeftHeld) "AIR MOUSE • HOLDING LEFT" else "AIR MOUSE ACTIVE",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (isLeftHeld) TelemetryAmber else SignalCyan
+                                                text = stringResource(
+                                                    if (isLeftHeld) R.string.airmouse_title_holding else R.string.airmouse_title_default
+                                                ),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                textAlign = TextAlign.Center,
+                                                color = if (isLeftHeld) holdColor else hintTextColor
                                             )
                                             Text(
-                                                text = "Tilt to move cursor • Swipe up/down to scroll • Hold Left Click to drag.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                text = stringResource(R.string.airmouse_tap_recenter_hint),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                textAlign = TextAlign.Center,
+                                                color = hintTextColor.copy(alpha = 0.85f)
                                             )
-                                            val volHint = when (settings.volumeKeyClickMode) {
-                                                VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT -> "Vol+ = Left (Hold)  •  Vol− = Right"
-                                                VolumeKeyClickMode.UP_RIGHT_DOWN_LEFT -> "Vol+ = Right  •  Vol− = Left (Hold)"
-                                                VolumeKeyClickMode.OFF -> "Volume button clicks are Off in Settings"
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                            ) {
-                                                Text(
-                                                    text = volHint,
-                                                    style = MonoTextStyle,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                                )
-                                            }
+                                        }
+
+                                        val volHint = when (settings.volumeKeyClickMode) {
+                                            VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT -> stringResource(R.string.airmouse_vol_up_left_down_right)
+                                            VolumeKeyClickMode.UP_RIGHT_DOWN_LEFT -> stringResource(R.string.airmouse_vol_up_right_down_left)
+                                            VolumeKeyClickMode.OFF -> stringResource(R.string.airmouse_vol_off)
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                        ) {
+                                            Text(
+                                                text = volHint,
+                                                style = MonoTextStyle,
+                                                textAlign = TextAlign.Center,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                            )
                                         }
                                     }
                                 }
 
-                                // Two bottom buttons for Air Mouse (tap clicks; hold >= 280ms drags; volume keys mirror pressed state)
+                                // Bottom buttons for Air Mouse matched 1:1 with Trackpad (52.dp height, 26.dp pill corners)
                                 val rightScale by animateFloatAsState(
                                     targetValue = if (volumeRightPressed) 0.95f else 1f,
                                     label = "air_mouse_right_scale"
                                 )
                                 val rightContainerColor by animateColorAsState(
-                                    targetValue = if (volumeRightPressed) SignalCyan else MaterialTheme.colorScheme.surfaceVariant,
+                                    targetValue = if (volumeRightPressed) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
                                     label = "air_mouse_right_bg"
                                 )
                                 val rightContentColor by animateColorAsState(
-                                    targetValue = if (volumeRightPressed) ObsidianBg else MaterialTheme.colorScheme.onSurface,
+                                    targetValue = if (volumeRightPressed) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                                     label = "air_mouse_right_fg"
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     HoldableLeftClickButton(
                                         isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
                                         dragLocked = dragLocked,
                                         isExternallyPressed = volumeLeftPressed,
                                         isExternallyHeld = dragLocked || airMouseLeftHeld,
-                                        cornerRadiusDp = 32,
-                                        minHeightDp = 64,
+                                        cornerRadiusDp = 26,
+                                        minHeightDp = 52,
                                         testTagName = "air_mouse_left_click_btn",
                                         onHeldChanged = { airMouseLeftHeld = it },
                                         onUnlockDrag = { dragLocked = false },
@@ -1074,6 +1672,13 @@ fun ControlScreen(
                                         onSetHidButton = onSetHidMouseButton,
                                         onAdbTap = onAdbTap,
                                         modifier = Modifier.weight(1f)
+                                    )
+                                    CompactMiddleClickButton(
+                                        enabled = transport == ControlTransport.BLUETOOTH_HID,
+                                        minHeightDp = 52,
+                                        cornerRadiusDp = 26,
+                                        testTagName = "air_mouse_middle_click_btn",
+                                        onClick = { onHidMouseClick(BluetoothHidController.MOUSE_MIDDLE) }
                                     )
                                     Button(
                                         onClick = {
@@ -1083,13 +1688,14 @@ fun ControlScreen(
                                                 onAdbKey(4)
                                             }
                                         },
+                                        shape = RoundedCornerShape(26.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = rightContainerColor,
                                             contentColor = rightContentColor
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 64.dp)
+                                            .heightIn(min = 52.dp)
                                             .graphicsLayer {
                                                 scaleX = rightScale
                                                 scaleY = rightScale
@@ -1097,8 +1703,10 @@ fun ControlScreen(
                                             .testTag("air_mouse_right_click_btn")
                                     ) {
                                         Text(
-                                            text = if (volumeRightPressed) "Right • Pressed" else "Right Click",
-                                            fontWeight = FontWeight.Bold,
+                                            text = stringResource(
+                                                if (volumeRightPressed) R.string.control_right_pressed else R.string.control_right_click
+                                            ),
+                                            fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -1109,6 +1717,7 @@ fun ControlScreen(
                                 TrackpadSurface(
                                     isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
                                     sensitivity = trackpadSensitivity,
+                                    naturalScroll = settings.naturalScroll,
                                     dragLocked = dragLocked || longPressHeld || touchpadLeftHeld,
                                     amoledBlack = false,
                                     accelCurve = settings.trackpadAccelCurve,
@@ -1132,7 +1741,8 @@ fun ControlScreen(
                                 if (showPhysicalButtons) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         HoldableLeftClickButton(
                                             isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
@@ -1150,22 +1760,15 @@ fun ControlScreen(
                                             onHidClick = onHidMouseClick,
                                             onSetHidButton = onSetHidMouseButton,
                                             onAdbTap = onAdbTap,
-                                            modifier = Modifier.weight(1.3f)
+                                            modifier = Modifier.weight(1f)
                                         )
-                                        OutlinedButton(
-                                            onClick = {
-                                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                    onHidMouseClick(BluetoothHidController.MOUSE_MIDDLE)
-                                                }
-                                            },
+                                        CompactMiddleClickButton(
                                             enabled = transport == ControlTransport.BLUETOOTH_HID,
-                                            modifier = Modifier
-                                                .weight(0.8f)
-                                                .heightIn(min = 52.dp)
-                                                .testTag("control_middle_click_btn")
-                                        ) {
-                                            Text("Mid")
-                                        }
+                                            minHeightDp = 52,
+                                            cornerRadiusDp = 26,
+                                            testTagName = "control_middle_click_btn",
+                                            onClick = { onHidMouseClick(BluetoothHidController.MOUSE_MIDDLE) }
+                                        )
                                         Button(
                                             onClick = {
                                                 if (transport == ControlTransport.BLUETOOTH_HID) {
@@ -1174,16 +1777,22 @@ fun ControlScreen(
                                                     onAdbKey(4)
                                                 }
                                             },
+                                            shape = RoundedCornerShape(26.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                                 contentColor = MaterialTheme.colorScheme.onSurface
                                             ),
                                             modifier = Modifier
-                                                .weight(1.3f)
+                                                .weight(1f)
                                                 .heightIn(min = 52.dp)
                                                 .testTag("control_right_click_btn")
                                         ) {
-                                            Text("Right Click", fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                text = stringResource(R.string.control_right_click),
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
                                         }
                                     }
                                 }
@@ -1204,6 +1813,31 @@ fun ControlScreen(
                                 controlScale = settings.gamepadScale,
                                 controlOpacity = settings.gamepadOpacity,
                                 hapticsEnabled = settings.gamepadHapticsEnabled,
+                                gamepadStyle = settings.gamepadStyle,
+                                layoutMode = settings.gamepadLayoutMode,
+                                touchpadVisibility = settings.gamepadTouchpadVisibility,
+                                showL3R3 = settings.gamepadShowL3R3,
+                                gyroEnabled = settings.gamepadGyroEnabled,
+                                gyroSensitivity = settings.gamepadGyroSensitivity,
+                                analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled,
+                                freeSticksEnabled = settings.gamepadFreeSticksEnabled,
+                                abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
+                                showReadouts = settings.gamepadShowReadouts,
+                                onCycleStyle = cycleGamepadStyle,
+                                onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },
+                                onTouchpadMove = { dx, dy ->
+                                    if (transport == ControlTransport.BLUETOOTH_HID) {
+                                        onHidMouseMove(dx, dy, 0)
+                                    }
+                                },
+                                onTouchpadClick = {
+                                    if (transport == ControlTransport.BLUETOOTH_HID) {
+                                        onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
+                                    } else {
+                                        gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, true)
+                                        gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, false)
+                                    }
+                                },
                                 macros = settings.gamepadMacros,
                                 onOpenCustomize = { showGamepadCustomize = true },
                                 onEnterFullScreenLandscape = { onFullScreenChanged(true, true) },
@@ -1213,219 +1847,648 @@ fun ControlScreen(
                     }
 
                     ControlPane.KEYBOARD -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            item {
-                                RemoteKeyboardDeck(
-                                    isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
-                                    showModifiers = settings.showKeyboardModifiers,
-                                    onToggleShowModifiers = onSetShowKeyboardModifiers,
-                                    onSendText = { payload ->
-                                        if (transport == ControlTransport.BLUETOOTH_HID) {
-                                            onHidText(payload)
-                                        } else {
-                                            onAdbText(payload)
-                                        }
-                                    },
-                                    onSendKey = { hidUsage, hidMods, adbKey ->
-                                        if (transport == ControlTransport.BLUETOOTH_HID && hidUsage != null) {
-                                            onHidKeyTap(hidUsage, hidMods)
-                                        } else if (adbKey != null) {
-                                            onAdbKey(adbKey)
-                                        }
-                                    }
-                                )
+                        RemoteKeyboardDeck(
+                            isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                            showModifiers = settings.showKeyboardModifiers,
+                            onToggleShowModifiers = onSetShowKeyboardModifiers,
+                            stageMode = true,
+                            onSendText = { payload ->
+                                if (transport == ControlTransport.BLUETOOTH_HID) {
+                                    onHidText(payload)
+                                } else {
+                                    onAdbText(payload)
+                                }
+                            },
+                            onSendKey = { hidUsage, hidMods, adbKey ->
+                                if (transport == ControlTransport.BLUETOOTH_HID && hidUsage != null) {
+                                    onHidKeyTap(hidUsage, hidMods)
+                                } else if (adbKey != null) {
+                                    onAdbKey(adbKey)
+                                }
                             }
-                        }
+                        )
                     }
 
                     ControlPane.MEDIA -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        // 3-tier Mouse-matched stage: Top Prev / Play-Pause / Next bar + Center D-pad & Volume stage + Bottom nav/slide pills
+                        val stageAccent = MaterialTheme.colorScheme.primary
+                        val stageCenterColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        val stageEdgeColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        val dotGridColor = MaterialTheme.colorScheme.outlineVariant
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            item {
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            // 1. Pinned Top Transport Bar: Previous | Play / Pause | Next
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (transport == ControlTransport.BLUETOOTH_HID) {
+                                            onHidConsumerKey(BluetoothHidController.CONSUMER_PREV_TRACK)
+                                        } else onAdbKey(88)
+                                    },
+                                    shape = RoundedCornerShape(24.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("media_prev")
                                 ) {
+                                    Icon(Icons.Filled.SkipPrevious, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.media_prev),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        if (transport == ControlTransport.BLUETOOTH_HID) {
+                                            onHidConsumerKey(BluetoothHidController.CONSUMER_PLAY_PAUSE)
+                                        } else onAdbKey(85)
+                                    },
+                                    shape = RoundedCornerShape(24.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1.35f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("media_play_pause")
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.media_play_pause),
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (transport == ControlTransport.BLUETOOTH_HID) {
+                                            onHidConsumerKey(BluetoothHidController.CONSUMER_NEXT_TRACK)
+                                        } else onAdbKey(87)
+                                    },
+                                    shape = RoundedCornerShape(24.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("media_next")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.media_next),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(Icons.Filled.SkipNext, contentDescription = null, modifier = Modifier.size(20.dp))
+                                }
+                            }
+
+                            // 2. Center Remote Focal Stage (matches Mouse rounded 22dp radial dot-grid canvas)
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                border = BorderStroke(1.5.dp, stageAccent.copy(alpha = 0.55f)),
+                                color = stageEdgeColor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(22.dp))
+                            ) {
+                                BoxWithConstraints(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Brush.radialGradient(colors = listOf(stageCenterColor, stageEdgeColor)))
+                                ) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        val step = 36.dp.toPx()
+                                        val dotColor = dotGridColor.copy(alpha = 0.72f)
+                                        var x = step
+                                        while (x < size.width) {
+                                            var y = step
+                                            while (y < size.height) {
+                                                drawCircle(color = dotColor, radius = 1.5.dp.toPx(), center = Offset(x, y))
+                                                y += step
+                                            }
+                                            x += step
+                                        }
+                                    }
+
+                                    val dpadScale = when {
+                                        maxHeight < 320.dp -> 0.78f
+                                        maxHeight < 390.dp -> 0.90f
+                                        else -> 1.0f
+                                    }
+                                    val petalLong = (88.dp * dpadScale).coerceAtLeast(66.dp)
+                                    val petalShort = (68.dp * dpadScale).coerceAtLeast(54.dp)
+                                    val okSize = (78.dp * dpadScale).coerceAtLeast(60.dp)
+                                    val dpadGap = (10.dp * dpadScale).coerceAtLeast(6.dp)
+
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(
-                                            text = "Media Playback & Volume",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceEvenly
+                                        // Ergonomic, friendly soft-rounded D-pad cluster
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            RemoteIconButton(Icons.Filled.SkipPrevious, "Previous Track", "media_prev") {
-                                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                    onHidConsumerKey(BluetoothHidController.CONSUMER_PREV_TRACK)
-                                                } else onAdbKey(88)
-                                            }
-                                            RemoteIconButton(Icons.Filled.PlayArrow, "Play / Pause", "media_play_pause", primary = true) {
-                                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                    onHidConsumerKey(BluetoothHidController.CONSUMER_PLAY_PAUSE)
-                                                } else onAdbKey(85)
-                                            }
-                                            RemoteIconButton(Icons.Filled.SkipNext, "Next Track", "media_next") {
-                                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                    onHidConsumerKey(BluetoothHidController.CONSUMER_NEXT_TRACK)
-                                                } else onAdbKey(87)
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(dpadGap)
+                                            ) {
+                                                MediaDpadButton(
+                                                    icon = Icons.Filled.KeyboardArrowUp,
+                                                    contentDescription = "Up",
+                                                    tag = "dpad_up",
+                                                    width = petalLong,
+                                                    height = petalShort,
+                                                    shape = RoundedCornerShape(
+                                                        topStart = 32.dp,
+                                                        topEnd = 32.dp,
+                                                        bottomStart = 18.dp,
+                                                        bottomEnd = 18.dp
+                                                    ),
+                                                    repeatable = true
+                                                ) {
+                                                    sendKeyWithStickyMods(HidKeyMap.KEY_UP, 19)
+                                                }
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(dpadGap),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    MediaDpadButton(
+                                                        icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                                        contentDescription = "Left",
+                                                        tag = "dpad_left",
+                                                        width = petalShort,
+                                                        height = petalLong,
+                                                        shape = RoundedCornerShape(
+                                                            topStart = 32.dp,
+                                                            bottomStart = 32.dp,
+                                                            topEnd = 18.dp,
+                                                            bottomEnd = 18.dp
+                                                        ),
+                                                        repeatable = true
+                                                    ) {
+                                                        sendKeyWithStickyMods(HidKeyMap.KEY_LEFT, 21)
+                                                    }
+                                                    MediaDpadButton(
+                                                        icon = Icons.AutoMirrored.Filled.KeyboardReturn,
+                                                        label = "OK",
+                                                        contentDescription = "Select / Enter",
+                                                        tag = "dpad_ok",
+                                                        width = okSize,
+                                                        height = okSize,
+                                                        shape = RoundedCornerShape(28.dp),
+                                                        primary = true
+                                                    ) {
+                                                        sendKeyWithStickyMods(HidKeyMap.KEY_ENTER, 66)
+                                                    }
+                                                    MediaDpadButton(
+                                                        icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                        contentDescription = "Right",
+                                                        tag = "dpad_right",
+                                                        width = petalShort,
+                                                        height = petalLong,
+                                                        shape = RoundedCornerShape(
+                                                            topStart = 18.dp,
+                                                            bottomStart = 18.dp,
+                                                            topEnd = 32.dp,
+                                                            bottomEnd = 32.dp
+                                                        ),
+                                                        repeatable = true
+                                                    ) {
+                                                        sendKeyWithStickyMods(HidKeyMap.KEY_RIGHT, 22)
+                                                    }
+                                                }
+                                                MediaDpadButton(
+                                                    icon = Icons.Filled.KeyboardArrowDown,
+                                                    contentDescription = "Down",
+                                                    tag = "dpad_down",
+                                                    width = petalLong,
+                                                    height = petalShort,
+                                                    shape = RoundedCornerShape(
+                                                        topStart = 18.dp,
+                                                        topEnd = 18.dp,
+                                                        bottomStart = 32.dp,
+                                                        bottomEnd = 32.dp
+                                                    ),
+                                                    repeatable = true
+                                                ) {
+                                                    sendKeyWithStickyMods(HidKeyMap.KEY_DOWN, 20)
+                                                }
                                             }
                                         }
-                                        Row(
+
+                                        // Custom Media Macros Row (placed directly on top of Volume keys) + Tune button
+                                        // In BT HID mode only BT-compatible Media Key macros are shown; ADB mode shows TV app launchers & URLs too.
+                                        val visibleMediaMacros = remember(settings.mediaMacros, transport) {
+                                            if (transport == ControlTransport.BLUETOOTH_HID) {
+                                                settings.mediaMacros.filter { it.actionType == MediaMacroActionType.MEDIA_KEY }
+                                            } else {
+                                                settings.mediaMacros
+                                            }
+                                        }
+                                        Column(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceEvenly
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            RemoteIconButton(Icons.AutoMirrored.Filled.VolumeDown, "Volume Down", "media_vol_down") {
-                                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                    onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_DOWN)
-                                                } else onAdbKey(25)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                FlowRow(
+                                                    modifier = Modifier.weight(1f),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    if (visibleMediaMacros.isEmpty()) {
+                                                        Surface(
+                                                            onClick = { showMediaMacrosDialog = true },
+                                                            shape = RoundedCornerShape(18.dp),
+                                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                            modifier = Modifier
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("media_macros_add_empty")
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.Tune,
+                                                                    contentDescription = null,
+                                                                    tint = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                                Text(
+                                                                    text = stringResource(R.string.media_macros_add_chip),
+                                                                    style = MaterialTheme.typography.labelLarge,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                        }
+                                                    } else {
+                                                        visibleMediaMacros.forEach { macro ->
+                                                            val accentBg = when (macro.actionType) {
+                                                                MediaMacroActionType.LAUNCH_APP -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                                                MediaMacroActionType.MEDIA_KEY -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                                                MediaMacroActionType.OPEN_URL -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                                                            }
+                                                            val accentFg = when (macro.actionType) {
+                                                                MediaMacroActionType.LAUNCH_APP -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                                MediaMacroActionType.MEDIA_KEY -> MaterialTheme.colorScheme.onSurface
+                                                                MediaMacroActionType.OPEN_URL -> MaterialTheme.colorScheme.onTertiaryContainer
+                                                            }
+                                                            val accentBorder = when (macro.actionType) {
+                                                                MediaMacroActionType.LAUNCH_APP -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                                                MediaMacroActionType.MEDIA_KEY -> MaterialTheme.colorScheme.outlineVariant
+                                                                MediaMacroActionType.OPEN_URL -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+                                                            }
+                                                            Surface(
+                                                                onClick = {
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    onExecuteMediaMacro(macro, transport == ControlTransport.BLUETOOTH_HID)
+                                                                },
+                                                                shape = RoundedCornerShape(18.dp),
+                                                                color = accentBg,
+                                                                border = BorderStroke(1.dp, accentBorder),
+                                                                modifier = Modifier
+                                                                    .heightIn(min = 48.dp)
+                                                                    .testTag("media_macro_btn_${macro.id}")
+                                                            ) {
+                                                                Box(
+                                                                    contentAlignment = Alignment.Center,
+                                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = macro.label,
+                                                                        style = MaterialTheme.typography.labelLarge,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        color = accentFg,
+                                                                        maxLines = 1,
+                                                                        softWrap = false
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Surface(
+                                                    onClick = { showMediaQuickKeyboard = true },
+                                                    shape = RoundedCornerShape(18.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .testTag("media_quick_type_btn")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Keyboard,
+                                                            contentDescription = stringResource(R.string.media_quick_type_cd),
+                                                            tint = MaterialTheme.colorScheme.secondary,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    onClick = { showMediaMacrosDialog = true },
+                                                    shape = RoundedCornerShape(18.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .testTag("media_macros_tune_btn")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Tune,
+                                                            contentDescription = stringResource(R.string.media_macros_tune_cd),
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
-                                            RemoteIconButton(Icons.AutoMirrored.Filled.VolumeOff, "Mute", "media_mute") {
-                                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                    onHidConsumerKey(BluetoothHidController.CONSUMER_MUTE)
-                                                } else onAdbKey(164)
+
+                                            // Volume Rocker Bar on the main screen of the remote (hold Vol-/Vol+ to repeat, hold Mute for TV Input)
+                                            Surface(
+                                                shape = RoundedCornerShape(26.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                RepeatableMediaSurface(
+                                                    onStep = {
+                                                        if (transport == ControlTransport.BLUETOOTH_HID) {
+                                                            onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_DOWN)
+                                                        } else onAdbKey(25)
+                                                    },
+                                                    shape = RoundedCornerShape(20.dp),
+                                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                    pressedColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("media_vol_down")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                                        horizontalArrangement = Arrangement.Center,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            Icons.AutoMirrored.Filled.VolumeDown,
+                                                            contentDescription = stringResource(R.string.media_vol_down),
+                                                            tint = MaterialTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text(
+                                                            text = stringResource(R.string.media_vol_down),
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(20.dp),
+                                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                                                    modifier = Modifier
+                                                        .weight(0.9f)
+                                                        .heightIn(min = 48.dp)
+                                                        .clip(RoundedCornerShape(20.dp))
+                                                        .combinedClickable(
+                                                            onClick = {
+                                                                if (transport == ControlTransport.BLUETOOTH_HID) {
+                                                                    onHidConsumerKey(BluetoothHidController.CONSUMER_MUTE)
+                                                                } else onAdbKey(164)
+                                                            },
+                                                            onLongClick = {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                onExecuteMediaMacro(
+                                                                    MediaRemoteMacro("quick_input", "Input", MediaMacroActionType.MEDIA_KEY, "TV_INPUT"),
+                                                                    transport == ControlTransport.BLUETOOTH_HID
+                                                                )
+                                                            }
+                                                        )
+                                                        .testTag("media_mute")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                                        horizontalArrangement = Arrangement.Center,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            Icons.AutoMirrored.Filled.VolumeOff,
+                                                            contentDescription = stringResource(R.string.media_mute),
+                                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text(
+                                                            text = stringResource(R.string.media_mute),
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
+                                                }
+                                                RepeatableMediaSurface(
+                                                    onStep = {
+                                                        if (transport == ControlTransport.BLUETOOTH_HID) {
+                                                            onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_UP)
+                                                        } else onAdbKey(24)
+                                                    },
+                                                    shape = RoundedCornerShape(20.dp),
+                                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                    pressedColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("media_vol_up")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                                        horizontalArrangement = Arrangement.Center,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            Icons.AutoMirrored.Filled.VolumeUp,
+                                                            contentDescription = stringResource(R.string.media_vol_up),
+                                                            tint = MaterialTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text(
+                                                            text = stringResource(R.string.media_vol_up),
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
+                                                }
                                             }
-                                            RemoteIconButton(Icons.AutoMirrored.Filled.VolumeUp, "Volume Up", "media_vol_up") {
-                                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                    onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_UP)
-                                                } else onAdbKey(24)
                                             }
+                                            Text(
+                                                text = "${stringResource(R.string.media_hold_input_hint)}  •  ${stringResource(R.string.media_hold_power_hint)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
                                         }
                                     }
                                 }
                             }
 
-                            item {
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            // 3. Pinned Bottom Action Row (matches Mouse 52.dp pill row; hold Home for Power)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (transport == ControlTransport.BLUETOOTH_HID) {
+                                            onHidConsumerKey(BluetoothHidController.CONSUMER_BACK)
+                                        } else onAdbKey(4)
+                                    },
+                                    shape = RoundedCornerShape(26.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 52.dp)
                                 ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Text(
-                                            text = "TV & Presenter D-Pad",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.fillMaxWidth()
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(stringResource(R.string.media_back), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(26.dp),
+                                    color = Color.Transparent,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 52.dp)
+                                        .clip(RoundedCornerShape(26.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (transport == ControlTransport.BLUETOOTH_HID) {
+                                                    onHidConsumerKey(BluetoothHidController.CONSUMER_HOME)
+                                                } else onAdbKey(3)
+                                            },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onExecuteMediaMacro(
+                                                    MediaRemoteMacro("quick_power", "Power", MediaMacroActionType.MEDIA_KEY, "POWER"),
+                                                    transport == ControlTransport.BLUETOOTH_HID
+                                                )
+                                            }
                                         )
-                                        RemoteIconButton(Icons.Filled.KeyboardArrowUp, "Up", "dpad_up") {
-                                            sendKeyWithStickyMods(HidKeyMap.KEY_UP, 19)
-                                        }
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(20.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            RemoteIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Left", "dpad_left") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_LEFT, 21)
-                                            }
-                                            RemoteIconButton(Icons.AutoMirrored.Filled.KeyboardReturn, "Select / Enter", "dpad_ok", primary = true) {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_ENTER, 66)
-                                            }
-                                            RemoteIconButton(Icons.AutoMirrored.Filled.ArrowForward, "Right", "dpad_right") {
-                                                sendKeyWithStickyMods(HidKeyMap.KEY_RIGHT, 22)
-                                            }
-                                        }
-                                        RemoteIconButton(Icons.Filled.KeyboardArrowDown, "Down", "dpad_down") {
-                                            sendKeyWithStickyMods(HidKeyMap.KEY_DOWN, 20)
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                        onHidConsumerKey(BluetoothHidController.CONSUMER_BACK)
-                                                    } else onAdbKey(4)
-                                                },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                            ) {
-                                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Back")
-                                            }
-                                            OutlinedButton(
-                                                onClick = {
-                                                    if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                        onHidConsumerKey(BluetoothHidController.CONSUMER_HOME)
-                                                    } else onAdbKey(3)
-                                                },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                            ) {
-                                                Icon(Icons.Filled.Home, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Home")
-                                            }
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            OutlinedButton(
-                                                onClick = { sendKeyWithStickyMods(HidKeyMap.KEY_PAGE_UP, 92) },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                            ) {
-                                                Text("Prev Slide")
-                                            }
-                                            OutlinedButton(
-                                                onClick = { sendKeyWithStickyMods(HidKeyMap.KEY_PAGE_DOWN, 93) },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                            ) {
-                                                Text("Next Slide")
-                                            }
-                                        }
+                                        .testTag("media_home_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Home,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.media_home),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
+                                }
+                                OutlinedButton(
+                                    onClick = { sendKeyWithStickyMods(HidKeyMap.KEY_PAGE_UP, 92) },
+                                    shape = RoundedCornerShape(26.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 52.dp)
+                                ) {
+                                    Text(stringResource(R.string.media_prev_slide), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedButton(
+                                    onClick = { sendKeyWithStickyMods(HidKeyMap.KEY_PAGE_DOWN, 93) },
+                                    shape = RoundedCornerShape(26.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 52.dp)
+                                ) {
+                                    Text(stringResource(R.string.media_next_slide), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
                     }
 
                     ControlPane.PASSTHROUGH -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            item {
-                                InputDeviceShareCard(
-                                    adbState = adbState,
-                                    connectedEndpoint = connectedEndpoint,
-                                    streamConfig = streamConfig,
-                                    streamTelemetry = streamTelemetry,
-                                    onUpdateStreamConfig = onUpdateStreamConfig,
-                                    onStartPassthrough = onStartInputPassthrough,
-                                    onStopPassthrough = onStopInputPassthrough
-                                )
-                            }
-                        }
+                        InputDeviceShareCard(
+                            adbState = adbState,
+                            connectedEndpoint = connectedEndpoint,
+                            streamConfig = streamConfig,
+                            streamTelemetry = streamTelemetry,
+                            onUpdateStreamConfig = onUpdateStreamConfig,
+                            onStartPassthrough = onStartInputPassthrough,
+                            onStopPassthrough = onStopInputPassthrough
+                        )
                     }
                 }
             }
@@ -1443,112 +2506,127 @@ private fun BluetoothHidConnectionCard(
     onDisconnectHost: () -> Unit
 ) {
     Card(
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         border = BorderStroke(
             1.dp,
-            if (hidState.connectedHostName != null) MeshEmerald else MaterialTheme.colorScheme.outlineVariant
+            if (hidState.connectedHostName != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
         )
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Icon(
+                    imageVector = when {
+                        hidState.connectedHostName != null -> Icons.Filled.BluetoothConnected
+                        hidState.isRegistered -> Icons.Filled.BluetoothSearching
+                        else -> Icons.Filled.Bluetooth
+                    },
+                    contentDescription = null,
+                    tint = if (hidState.connectedHostName != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = hidState.connectedHostName ?: stringResource(R.string.control_bt_peripheral),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "• ${hidState.statusDetail}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = when {
-                            hidState.connectedHostName != null -> Icons.Filled.BluetoothConnected
-                            hidState.isRegistered -> Icons.Filled.BluetoothSearching
-                            else -> Icons.Filled.Bluetooth
-                        },
-                        contentDescription = null,
-                        tint = if (hidState.connectedHostName != null) MeshEmerald else SignalCyan
-                    )
-                    Column {
-                        Text(
-                            text = hidState.connectedHostName ?: "Bluetooth HID Peripheral",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = hidState.statusDetail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                )
                 IconButton(
                     onClick = onRefreshHosts,
                     modifier = Modifier.testTag("hid_refresh_hosts_btn")
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh paired Bluetooth hosts")
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = "Refresh paired Bluetooth hosts",
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (!hidState.isRegistered) {
                     Button(
                         onClick = onEnableHid,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("hid_enable_btn")
                     ) {
-                        Icon(Icons.Filled.Bluetooth, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Enable BT HID")
+                        Icon(Icons.Filled.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.control_enable_bt_hid),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 } else if (hidState.connectedHostName != null) {
                     OutlinedButton(
                         onClick = onDisconnectHost,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AlertCoral),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("hid_disconnect_btn")
                     ) {
-                        Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Disconnect")
+                        Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_disconnect),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
                 OutlinedButton(
                     onClick = onMakeDiscoverable,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("hid_discoverable_btn")
                 ) {
-                    Text("Pair New Host")
+                    Text(
+                        text = stringResource(R.string.control_pair_new_host),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
             if (hidState.bondedHosts.isNotEmpty()) {
-                Text(
-                    text = "Paired Hosts (tap to connect)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     hidState.bondedHosts.forEach { host ->
                         val isConnected = hidState.connectedHostAddress == host.address
@@ -1581,6 +2659,12 @@ private fun InputDeviceShareCard(
 ) {
     val clipboard = LocalClipboardManager.current
     var scanNonce by remember { mutableIntStateOf(0) }
+    var liveEventCount by remember { mutableIntStateOf(0) }
+    var lastEventSource by remember { mutableStateOf<String?>(null) }
+    val activityFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { activityFocusRequester.requestFocus() }
+    }
     val attachedPeripherals = remember(scanNonce) {
         InputDevice.getDeviceIds().toList().mapNotNull { id ->
             val dev = InputDevice.getDevice(id) ?: return@mapNotNull null
@@ -1607,172 +2691,425 @@ private fun InputDeviceShareCard(
     val uhidCommand = remember(streamConfig, serial) { streamConfig.buildUhidShareCommand(serial) }
     val isSharingActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share")
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = BorderStroke(1.dp, if (isSharingActive) MeshEmerald else MaterialTheme.colorScheme.outlineVariant)
+    val stageAccent = if (isSharingActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+    val stageCenterColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val stageEdgeColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val dotGridColor = MaterialTheme.colorScheme.outlineVariant
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .focusRequester(activityFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown) {
+                    val nativeDev = keyEvent.nativeKeyEvent.device
+                    val sourceLabel = when {
+                        nativeDev != null && !nativeDev.isVirtual -> nativeDev.name.take(22)
+                        else -> "Key #${keyEvent.nativeKeyEvent.keyCode}"
+                    }
+                    liveEventCount += 1
+                    lastEventSource = sourceLabel
+                }
+                false
+            }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.changes.any { it.type == PointerType.Mouse }) {
+                            liveEventCount += 1
+                            lastEventSource = "Mouse"
+                        }
+                    }
+                }
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // 1. Pinned Top Toolbar (fixed non-scrolling rows: Input subset + Cursor mode / Rescan)
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "SHARE CONNECTED INPUT DEVICES",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SignalCyan
-                    )
-                    Text(
-                        text = "Forward USB or Bluetooth controllers, mice, and keyboards attached to this phone to your Wireless ADB target over UHID.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = { scanNonce += 1 },
-                    modifier = Modifier.testTag("refresh_attached_inputs_btn")
-                ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Rescan attached input devices")
-                }
-            }
-
-            // Live detected hardware peripherals
-            Surface(
-                color = ObsidianBg,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "ATTACHED CONTROLLERS / KEYBOARDS / MICE (${attachedPeripherals.size})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (attachedPeripherals.isNotEmpty()) MeshEmerald else TelemetryAmber
-                    )
-                    if (attachedPeripherals.isEmpty()) {
-                        Text(
-                            text = "No external USB/BT controller, mouse, or keyboard detected yet. Plug in or pair one and tap refresh.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        attachedPeripherals.forEach { label ->
+                InputSubset.entries.forEach { subset ->
+                    val selected = streamConfig.inputSubset == subset
+                    Surface(
+                        onClick = { onUpdateStreamConfig { it.copy(inputSubset = subset) } },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("control_input_subset_${subset.id}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                        ) {
                             Text(
-                                text = "• $label",
-                                style = MonoTextStyle,
-                                color = MaterialTheme.colorScheme.onSurface
+                                text = subset.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             }
-
-            Text(
-                text = "Input Subset (Zero-Video UHID)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                InputSubset.entries.forEach { subset ->
-                    FilterChip(
-                        selected = streamConfig.inputSubset == subset,
-                        onClick = { onUpdateStreamConfig { it.copy(inputSubset = subset) } },
-                        label = { Text(subset.label) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("control_input_subset_${subset.id}")
-                    )
-                }
-            }
-
-            Text(
-                text = "Pointer Mode",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CursorMode.entries.forEach { cursor ->
-                    FilterChip(
-                        selected = streamConfig.cursorMode == cursor,
-                        onClick = { onUpdateStreamConfig { it.copy(cursorMode = cursor) } },
-                        label = { Text(cursor.label) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("control_cursor_mode_${cursor.id}")
-                    )
-                }
-            }
-
-            // Generated scrcpy UHID pass-through command
-            Surface(
-                color = ObsidianBg,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    onClick = {
+                        val modes = CursorMode.entries
+                        val next = modes[(streamConfig.cursorMode.ordinal + 1) % modes.size]
+                        onUpdateStreamConfig { it.copy(cursorMode = next) }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("control_cursor_mode_toggle")
                 ) {
-                    Text(
-                        text = uhidCommand,
-                        style = MonoTextStyle,
-                        color = SignalCyan,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { clipboard.setText(AnnotatedString(uhidCommand)) },
-                        modifier = Modifier.testTag("copy_uhid_command_btn")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy UHID scrcpy command")
+                        Text(
+                            text = streamConfig.cursorMode.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.SwapHoriz,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Surface(
+                    onClick = { scanNonce += 1 },
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("refresh_attached_inputs_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.share_rescan),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
+        }
 
-            Button(
-                onClick = { if (isSharingActive) onStopPassthrough() else onStartPassthrough() },
-                enabled = isSharingActive || adbState == AdbConnectionState.CONNECTED,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isSharingActive) AlertCoral else MeshEmerald,
-                    contentColor = if (isSharingActive) Color.White else ObsidianBg
-                ),
+        // 2. Center Stage Surface (matches Mouse rounded 22dp radial dot-grid stage)
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.5.dp, stageAccent.copy(alpha = if (isSharingActive) 0.9f else 0.55f)),
+            color = stageEdgeColor,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(22.dp))
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp)
-                    .testTag("toggle_input_passthrough_btn")
+                    .fillMaxSize()
+                    .background(Brush.radialGradient(colors = listOf(stageCenterColor, stageEdgeColor)))
             ) {
-                Icon(
-                    imageVector = if (isSharingActive) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = when {
-                        isSharingActive -> "Stop Sharing Input"
-                        adbState == AdbConnectionState.CONNECTED -> "Share to ${connectedEndpoint ?: "Target"}"
-                        else -> "Connect Wireless ADB Target First"
-                    },
-                    fontWeight = FontWeight.Bold
-                )
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val step = 36.dp.toPx()
+                    val dotColor = dotGridColor.copy(alpha = 0.72f)
+                    var x = step
+                    while (x < size.width) {
+                        var y = step
+                        while (y < size.height) {
+                            drawCircle(color = dotColor, radius = 1.5.dp.toPx(), center = Offset(x, y))
+                            y += step
+                        }
+                        x += step
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Gamepad,
+                        contentDescription = null,
+                        tint = stageAccent.copy(alpha = 0.8f),
+                        modifier = Modifier.size(34.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.share_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = stageAccent,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = stringResource(R.string.share_subtitle),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+
+                    // Live Peripheral Activity Monitor Card
+                    Surface(
+                        color = if (isSharingActive) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSharingActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("share_live_activity_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSharingActive) MaterialTheme.colorScheme.secondary
+                                                else MaterialTheme.colorScheme.outline
+                                            )
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            if (isSharingActive) R.string.share_activity_live else R.string.share_activity_standby
+                                        ),
+                                        style = MonoTextStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSharingActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "${attachedPeripherals.size} USB/BT",
+                                    style = MonoTextStyle,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Text(
+                                text = if (liveEventCount > 0 && lastEventSource != null) {
+                                    stringResource(R.string.share_activity_last_event, lastEventSource!!, liveEventCount)
+                                } else {
+                                    stringResource(R.string.share_activity_waiting)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (liveEventCount > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.share_attached_header, attachedPeripherals.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (attachedPeripherals.isNotEmpty()) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary
+                            )
+                            if (attachedPeripherals.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.share_no_devices),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                attachedPeripherals.forEach { label ->
+                                    Text(
+                                        text = "• $label",
+                                        style = MonoTextStyle,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = uhidCommand,
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { clipboard.setText(AnnotatedString(uhidCommand)) },
+                                modifier = Modifier.testTag("copy_uhid_command_btn")
+                            ) {
+                                Icon(
+                                    Icons.Filled.ContentCopy,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
             }
+        }
+
+        // 3. Pinned Bottom Primary CTA (matches Mouse bottom action bar)
+        Button(
+            onClick = { if (isSharingActive) onStopPassthrough() else onStartPassthrough() },
+            enabled = isSharingActive || adbState == AdbConnectionState.CONNECTED,
+            shape = RoundedCornerShape(26.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (isSharingActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                contentColor = if (isSharingActive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSecondary
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .testTag("toggle_input_passthrough_btn")
+        ) {
+            Icon(
+                imageVector = if (isSharingActive) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = when {
+                    isSharingActive -> stringResource(R.string.share_stop)
+                    adbState == AdbConnectionState.CONNECTED -> stringResource(
+                        R.string.share_start_target,
+                        connectedEndpoint ?: ""
+                    )
+                    else -> stringResource(R.string.share_connect_adb_first)
+                },
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactMiddleClickButton(
+    enabled: Boolean,
+    minHeightDp: Int,
+    cornerRadiusDp: Int,
+    testTagName: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val contentTint = if (enabled) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+    }
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(cornerRadiusDp.dp),
+        contentPadding = PaddingValues(0.dp),
+        modifier = modifier
+            .width(52.dp)
+            .heightIn(min = minHeightDp.dp)
+            .semantics { contentDescription = "Middle click" }
+            .testTag(testTagName)
+    ) {
+        // Minimal scroll-wheel glyph (no "Mid" text label)
+        Box(
+            modifier = Modifier
+                .width(10.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(contentTint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(contentTint)
+            )
         }
     }
 }
@@ -1832,15 +3169,16 @@ private fun HoldableLeftClickButton(
     )
     val containerColor by animateColorAsState(
         targetValue = when {
-            showHeld -> TelemetryAmber
-            showPressed -> SignalCyan
+            showHeld -> MaterialTheme.colorScheme.tertiary
+            showPressed -> MaterialTheme.colorScheme.primaryContainer
             else -> MaterialTheme.colorScheme.primary
         },
         label = "${testTagName}_bg"
     )
     val contentColor by animateColorAsState(
         targetValue = when {
-            showHeld || showPressed -> ObsidianBg
+            showHeld -> MaterialTheme.colorScheme.onTertiary
+            showPressed -> MaterialTheme.colorScheme.onPrimaryContainer
             else -> MaterialTheme.colorScheme.onPrimary
         },
         label = "${testTagName}_fg"
@@ -1929,11 +3267,13 @@ private fun HoldableLeftClickButton(
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Text(
-                text = when {
-                    showHeld -> "Holding Left…"
-                    showPressed -> "Left • Pressed"
-                    else -> "Left Click"
-                },
+                text = stringResource(
+                    when {
+                        showHeld -> R.string.control_holding_left
+                        showPressed -> R.string.control_left_pressed
+                        else -> R.string.control_left_click
+                    }
+                ),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -1947,6 +3287,7 @@ private fun HoldableLeftClickButton(
 private fun FullScreenMousePad(
     isBluetoothHid: Boolean,
     sensitivity: Float,
+    naturalScroll: Boolean = false,
     dragLocked: Boolean,
     amoledBlack: Boolean,
     landscapeLocked: Boolean,
@@ -1976,12 +3317,13 @@ private fun FullScreenMousePad(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (amoledBlack) Color.Black else ObsidianBg)
+            .background(if (amoledBlack) Color.Black else MaterialTheme.colorScheme.background)
             .testTag("control_fullscreen_container")
     ) {
         TrackpadSurface(
             isBluetoothHid = isBluetoothHid,
             sensitivity = sensitivity,
+            naturalScroll = naturalScroll,
             dragLocked = dragLocked || longPressHeld,
             amoledBlack = amoledBlack,
             isEdgeToEdge = true,
@@ -2011,7 +3353,7 @@ private fun FullScreenMousePad(
                 .padding(bottom = 24.dp)
         ) {
             Text(
-                text = "Triple-tap anywhere for AMOLED & X",
+                text = stringResource(R.string.trackpad_fs_hint),
                 style = MonoTextStyle,
                 color = if (amoledBlack) Color(0xFF4A4A4A) else MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -2044,7 +3386,9 @@ private fun FullScreenMousePad(
                         Icon(
                             imageVector = Icons.Filled.ScreenRotation,
                             contentDescription = "Rotate full screen",
-                            tint = if (landscapeLocked) SignalCyan else Color.White
+                            tint = if (landscapeLocked) MaterialTheme.colorScheme.primary
+                            else if (amoledBlack) Color.White
+                            else MaterialTheme.colorScheme.onSurface
                         )
                     }
                     IconButton(
@@ -2054,7 +3398,7 @@ private fun FullScreenMousePad(
                         Icon(
                             imageVector = Icons.Filled.DarkMode,
                             contentDescription = "Toggle AMOLED Black mode",
-                            tint = if (amoledBlack) TelemetryAmber else Color.White
+                            tint = if (amoledBlack) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                         )
                     }
                     IconButton(
@@ -2064,7 +3408,7 @@ private fun FullScreenMousePad(
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Exit Full Screen",
-                            tint = if (amoledBlack) Color(0xFFB5B5B5) else Color.White
+                            tint = if (amoledBlack) Color(0xFFB5B5B5) else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -2078,6 +3422,9 @@ private fun FullScreenAirMousePad(
     volumeClickMode: VolumeKeyClickMode,
     isBluetoothHid: Boolean,
     leftHeld: Boolean,
+    naturalScroll: Boolean = false,
+    amoledBlack: Boolean = false,
+    onRecenter: () -> Unit = {},
     onHidMove: (dx: Int, dy: Int, wheel: Int) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit,
     onExitFullScreen: () -> Unit
@@ -2092,6 +3439,8 @@ private fun FullScreenAirMousePad(
     }
 
     val latestIsHid by rememberUpdatedState(isBluetoothHid)
+    val latestNaturalScroll by rememberUpdatedState(naturalScroll)
+    val latestOnRecenter by rememberUpdatedState(onRecenter)
     val latestOnHidMove by rememberUpdatedState(onHidMove)
     val latestOnAdbSwipe by rememberUpdatedState(onAdbSwipe)
 
@@ -2099,6 +3448,16 @@ private fun FullScreenAirMousePad(
     var showInitialHint by remember { mutableStateOf(true) }
     var tapStreak by remember { mutableIntStateOf(0) }
     var lastTapMs by remember { mutableStateOf(0L) }
+    var recenteredNonce by remember { mutableIntStateOf(0) }
+    var showRecentered by remember { mutableStateOf(false) }
+
+    LaunchedEffect(recenteredNonce) {
+        if (recenteredNonce > 0) {
+            showRecentered = true
+            delay(1300L)
+            showRecentered = false
+        }
+    }
 
     LaunchedEffect(Unit) {
         delay(2800L)
@@ -2113,64 +3472,121 @@ private fun FullScreenAirMousePad(
     }
 
     val volHint = when (volumeClickMode) {
-        VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT -> "Vol+ Left (hold) • Vol− Right"
-        VolumeKeyClickMode.UP_RIGHT_DOWN_LEFT -> "Vol+ Right • Vol− Left (hold)"
-        VolumeKeyClickMode.OFF -> "Volume clicks Off in Settings"
+        VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT -> stringResource(R.string.airmouse_vol_up_left_down_right)
+        VolumeKeyClickMode.UP_RIGHT_DOWN_LEFT -> stringResource(R.string.airmouse_vol_up_right_down_left)
+        VolumeKeyClickMode.OFF -> stringResource(R.string.airmouse_vol_off)
     }
+    val dotGridColor = MaterialTheme.colorScheme.outlineVariant
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(if (amoledBlack) Color.Black else MaterialTheme.colorScheme.background)
             .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = {
-                        val now = android.os.SystemClock.uptimeMillis()
-                        if (now - lastTapMs <= 450L) {
-                            tapStreak += 1
-                        } else {
-                            tapStreak = 1
-                        }
-                        lastTapMs = now
-                        if (tapStreak >= 3) {
-                            tapStreak = 0
-                            lastTapMs = 0L
-                            showInitialHint = false
-                            showExitControl = !showExitControl
-                        }
-                    }
-                )
-            }
-            .pointerInput(Unit) {
-                var scrollAccum = 0f
-                var totalDy = 0f
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        scrollAccum = 0f
-                        totalDy = 0f
-                    },
-                    onDragEnd = {
-                        if (!latestIsHid && kotlin.math.abs(totalDy) > 36f) {
-                            val endY = (0.5f + (totalDy / size.height.coerceAtLeast(1)).coerceIn(-0.35f, 0.35f))
-                            latestOnAdbSwipe(0.5f, 0.5f, 0.5f, endY)
-                        }
-                    },
-                    onVerticalDrag = { change, dragAmount ->
-                        change.consume()
-                        totalDy += dragAmount
-                        if (latestIsHid) {
-                            scrollAccum += dragAmount
-                            val steps = (scrollAccum / 28f).toInt()
-                            if (steps != 0) {
-                                scrollAccum -= steps * 28f
-                                latestOnHidMove(0, 0, steps.coerceIn(-6, 6))
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downPos = down.position
+                    var prevPos = downPos
+                    val downTime = android.os.SystemClock.uptimeMillis()
+                    var maxTravel = 0f
+                    var isDragging = false
+                    var scrollAccum = 0f
+                    var totalDy = 0f
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                            ?: event.changes.firstOrNull()
+                            ?: break
+                        val deltaY = change.position.y - prevPos.y
+                        prevPos = change.position
+                        val distFromDown = (change.position - downPos).getDistance()
+                        if (distFromDown > maxTravel) maxTravel = distFromDown
+                        if (maxTravel > 18f) isDragging = true
+
+                        if (isDragging) {
+                            change.consume()
+                            totalDy += deltaY
+                            if (latestIsHid) {
+                                scrollAccum += deltaY
+                                val rawSteps = (scrollAccum / 28f).toInt()
+                                if (rawSteps != 0) {
+                                    scrollAccum -= rawSteps * 28f
+                                    val wheelSteps = if (latestNaturalScroll) -rawSteps else rawSteps
+                                    latestOnHidMove(0, 0, wheelSteps.coerceIn(-6, 6))
+                                }
                             }
                         }
+
+                        if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (!isDragging && maxTravel <= 18f && (now - downTime) <= 320L) {
+                                if (now - lastTapMs <= 450L) {
+                                    tapStreak += 1
+                                } else {
+                                    tapStreak = 1
+                                }
+                                lastTapMs = now
+                                if (tapStreak >= 3) {
+                                    tapStreak = 0
+                                    lastTapMs = 0L
+                                    showInitialHint = false
+                                    showExitControl = !showExitControl
+                                } else if (tapStreak == 1) {
+                                    latestOnRecenter()
+                                    recenteredNonce += 1
+                                }
+                            } else if (isDragging && !latestIsHid && kotlin.math.abs(totalDy) > 36f) {
+                                val dirDy = if (latestNaturalScroll) -totalDy else totalDy
+                                val endY = (0.5f + (dirDy / size.height.coerceAtLeast(1)).coerceIn(-0.35f, 0.35f))
+                                latestOnAdbSwipe(0.5f, 0.5f, 0.5f, endY)
+                            }
+                            break
+                        }
                     }
-                )
+                }
             }
             .testTag("air_mouse_fullscreen_container")
     ) {
+        if (!amoledBlack) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val step = 36.dp.toPx()
+                val dotColor = dotGridColor.copy(alpha = 0.45f)
+                var x = step
+                while (x < size.width) {
+                    var y = step
+                    while (y < size.height) {
+                        drawCircle(color = dotColor, radius = 1.5.dp.toPx(), center = Offset(x, y))
+                        y += step
+                    }
+                    x += step
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showRecentered && !leftHeld,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 20.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (amoledBlack) Color(0xFF1A1A1A) else MaterialTheme.colorScheme.secondaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
+            ) {
+                Text(
+                    text = stringResource(R.string.control_recentered_badge),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (amoledBlack) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
+        }
+
         AnimatedVisibility(
             visible = leftHeld,
             enter = fadeIn(),
@@ -2180,9 +3596,9 @@ private fun FullScreenAirMousePad(
                 .padding(bottom = 28.dp)
         ) {
             Text(
-                text = "HOLDING LEFT",
+                text = stringResource(R.string.airmouse_title_holding),
                 style = MonoTextStyle,
-                color = TelemetryAmber.copy(alpha = 0.55f)
+                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.75f)
             )
         }
 
@@ -2195,9 +3611,9 @@ private fun FullScreenAirMousePad(
                 .padding(bottom = 28.dp)
         ) {
             Text(
-                text = "$volHint • Swipe scroll • Triple-tap X",
+                text = stringResource(R.string.airmouse_fs_hint, volHint),
                 style = MonoTextStyle,
-                color = Color(0xFF4A4A4A)
+                color = if (amoledBlack) Color(0xFF4A4A4A) else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -2211,8 +3627,11 @@ private fun FullScreenAirMousePad(
         ) {
             Surface(
                 shape = RoundedCornerShape(28.dp),
-                color = Color(0xFF141414),
-                border = BorderStroke(1.dp, Color(0xFF2E2E2E))
+                color = if (amoledBlack) Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+                border = BorderStroke(
+                    1.dp,
+                    if (amoledBlack) Color(0xFF2E2E2E) else MaterialTheme.colorScheme.outlineVariant
+                )
             ) {
                 IconButton(
                     onClick = onExitFullScreen,
@@ -2221,7 +3640,7 @@ private fun FullScreenAirMousePad(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Exit Full Screen",
-                        tint = Color(0xFFB5B5B5)
+                        tint = if (amoledBlack) Color(0xFFB5B5B5) else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -2229,78 +3648,139 @@ private fun FullScreenAirMousePad(
     }
 }
 
-
 @Composable
-private fun ModifierChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    tag: String
-) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label, maxLines = 1) },
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .testTag(tag)
-    )
-}
-
-@Composable
-private fun KeyButton(
-    label: String,
-    modifier: Modifier = Modifier,
-    tag: String,
-    onClick: () -> Unit
-) {
-    OutlinedButton(
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .testTag(tag)
-    ) {
-        Text(label, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
-}
-
-@Composable
-private fun ComboChip(label: String, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        modifier = Modifier.heightIn(min = 48.dp)
-    ) {
-        Text(label, style = MaterialTheme.typography.labelLarge)
-    }
-}
-
-@Composable
-private fun RemoteIconButton(
+private fun MediaDpadButton(
     icon: ImageVector,
     contentDescription: String,
     tag: String,
+    width: Dp,
+    height: Dp,
+    shape: Shape,
+    label: String? = null,
     primary: Boolean = false,
+    repeatable: Boolean = false,
     onClick: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (primary) SignalCyan else MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, if (primary) SignalCyan else MaterialTheme.colorScheme.outline),
-        modifier = Modifier
-            .size(56.dp)
-            .testTag(tag)
-    ) {
+    val content: @Composable () -> Unit = {
         Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(24.dp)
-            )
+            if (label != null) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
         }
     }
+
+    if (repeatable) {
+        RepeatableMediaSurface(
+            onStep = onClick,
+            shape = shape,
+            containerColor = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+            pressedColor = MaterialTheme.colorScheme.primaryContainer,
+            borderColor = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            borderWidth = if (primary) 2.dp else 1.5.dp,
+            tonalElevation = if (primary) 4.dp else 2.dp,
+            modifier = Modifier
+                .width(width)
+                .height(height)
+                .testTag(tag),
+            content = content
+        )
+    } else {
+        Surface(
+            onClick = onClick,
+            shape = shape,
+            color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(
+                width = if (primary) 2.dp else 1.5.dp,
+                color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+            ),
+            tonalElevation = if (primary) 4.dp else 2.dp,
+            modifier = Modifier
+                .width(width)
+                .height(height)
+                .testTag(tag),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun RepeatableMediaSurface(
+    onStep: () -> Unit,
+    shape: Shape,
+    containerColor: Color,
+    pressedColor: Color,
+    borderColor: Color,
+    borderWidth: Dp = 1.dp,
+    tonalElevation: Dp = 0.dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val latestOnStep by rememberUpdatedState(onStep)
+    var isPressed by remember { mutableStateOf(false) }
+    var repeatJob by remember { mutableStateOf<Job?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            repeatJob?.cancel()
+            repeatJob = null
+        }
+    }
+
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        label = "repeatable_media_scale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (isPressed) pressedColor else containerColor,
+        label = "repeatable_media_bg"
+    )
+
+    Surface(
+        shape = shape,
+        color = bgColor,
+        border = BorderStroke(borderWidth, if (isPressed) MaterialTheme.colorScheme.primary else borderColor),
+        tonalElevation = tonalElevation,
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    isPressed = true
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    latestOnStep()
+                    repeatJob?.cancel()
+                    repeatJob = scope.launch {
+                        delay(360L)
+                        while (true) {
+                            latestOnStep()
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            delay(115L)
+                        }
+                    }
+                    waitForUpOrCancellation()
+                    repeatJob?.cancel()
+                    repeatJob = null
+                    isPressed = false
+                }
+            },
+        content = content
+    )
 }

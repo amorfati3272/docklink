@@ -6,7 +6,8 @@ data class GamepadComboMacro(
     val id: String,
     val label: String,
     val buttonMask: Int,
-    val adbKeyCodes: List<Int> = emptyList()
+    val adbKeyCodes: List<Int> = emptyList(),
+    val turbo: Boolean = false
 ) {
     fun buttonLabels(): String = buildList {
         if ((buttonMask and BluetoothHidController.GAMEPAD_BTN_L2) != 0) add("L2")
@@ -46,16 +47,23 @@ data class GamepadComboMacro(
             )
         )
 
-        fun serializeList(list: List<GamepadComboMacro>): String = list.joinToString(";;") { m ->
-            val safeId = m.id.replace("|", "").replace(";;", "")
-            val safeLabel = m.label.replace("|", "").replace(";;", "").take(16)
-            val keys = m.adbKeyCodes.joinToString(",")
-            "$safeId|$safeLabel|${m.buttonMask}|$keys"
+        const val EMPTY_SENTINEL = "__EMPTY__"
+
+        fun serializeList(list: List<GamepadComboMacro>): String {
+            if (list.isEmpty()) return EMPTY_SENTINEL
+            return list.joinToString(";;") { m ->
+                val safeId = m.id.replace("|", "").replace(";;", "")
+                val safeLabel = m.label.replace("|", "").replace(";;", "").take(16)
+                val keys = m.adbKeyCodes.joinToString(",")
+                val turboFlag = if (m.turbo) "1" else "0"
+                "$safeId|$safeLabel|${m.buttonMask}|$keys|$turboFlag"
+            }
         }
 
-        fun deserializeList(raw: String): List<GamepadComboMacro> {
-            if (raw.isBlank()) return DEFAULT_MACROS
-            val parsed = raw.split(";;").mapNotNull { chunk ->
+        fun deserializeList(raw: String?): List<GamepadComboMacro> {
+            if (raw == null) return DEFAULT_MACROS
+            if (raw.isBlank() || raw == EMPTY_SENTINEL) return emptyList()
+            return raw.split(";;").mapNotNull { chunk ->
                 val parts = chunk.split("|")
                 if (parts.size < 3) return@mapNotNull null
                 val id = parts[0].trim()
@@ -66,9 +74,119 @@ data class GamepadComboMacro(
                     ?.split(",")
                     ?.mapNotNull { it.trim().toIntOrNull() }
                     ?: emptyList()
-                GamepadComboMacro(id = id, label = label, buttonMask = mask, adbKeyCodes = keys)
+                val turbo = parts.getOrNull(4)?.trim() == "1"
+                GamepadComboMacro(id = id, label = label, buttonMask = mask, adbKeyCodes = keys, turbo = turbo)
             }
-            return if (parsed.isEmpty()) DEFAULT_MACROS else parsed
+        }
+    }
+}
+
+enum class MediaMacroActionType(val id: String, val label: String) {
+    LAUNCH_APP("app", "TV / Android App"),
+    MEDIA_KEY("key", "Media / TV Key"),
+    OPEN_URL("url", "Open URL");
+
+    companion object {
+        fun fromId(id: String?): MediaMacroActionType =
+            entries.firstOrNull { it.id == id } ?: LAUNCH_APP
+    }
+}
+
+data class MediaRemoteMacro(
+    val id: String,
+    val label: String,
+    val actionType: MediaMacroActionType,
+    val payload: String
+) {
+    fun summary(): String = when (actionType) {
+        MediaMacroActionType.LAUNCH_APP -> payload.substringBefore(',')
+        MediaMacroActionType.MEDIA_KEY -> KEY_PRESETS.firstOrNull { it.first == payload }?.second ?: payload
+        MediaMacroActionType.OPEN_URL -> payload
+    }
+
+    companion object {
+        const val EMPTY_SENTINEL = "__EMPTY__"
+
+        // Key ID -> Display Label
+        val KEY_PRESETS: List<Pair<String, String>> = listOf(
+            "CAPTIONS" to "Captions (CC)",
+            "REWIND" to "Rewind",
+            "FAST_FORWARD" to "Fast Forward",
+            "STOP" to "Stop",
+            "TV_INPUT" to "TV Input / Source",
+            "MENU" to "Menu",
+            "SEARCH" to "Search",
+            "FULLSCREEN" to "Fullscreen (F)",
+            "POWER" to "Power / Sleep"
+        )
+
+        val DEFAULT_MACROS: List<MediaRemoteMacro> = listOf(
+            MediaRemoteMacro(
+                id = "media_netflix",
+                label = "Netflix",
+                actionType = MediaMacroActionType.LAUNCH_APP,
+                payload = "com.netflix.ninja,com.netflix.mediaclient"
+            ),
+            MediaRemoteMacro(
+                id = "media_prime",
+                label = "Prime",
+                actionType = MediaMacroActionType.LAUNCH_APP,
+                payload = "com.amazon.amazonvideo.livingroom,com.amazon.avod.thirdpartyclient"
+            ),
+            MediaRemoteMacro(
+                id = "media_youtube",
+                label = "YouTube",
+                actionType = MediaMacroActionType.LAUNCH_APP,
+                payload = "com.google.android.youtube.tv,com.google.android.youtube"
+            ),
+            MediaRemoteMacro(
+                id = "media_captions",
+                label = "CC",
+                actionType = MediaMacroActionType.MEDIA_KEY,
+                payload = "CAPTIONS"
+            )
+        )
+
+        val PRESET_TEMPLATES: List<MediaRemoteMacro> = listOf(
+            MediaRemoteMacro("tpl_netflix", "Netflix", MediaMacroActionType.LAUNCH_APP, "com.netflix.ninja,com.netflix.mediaclient"),
+            MediaRemoteMacro("tpl_prime", "Prime", MediaMacroActionType.LAUNCH_APP, "com.amazon.amazonvideo.livingroom,com.amazon.avod.thirdpartyclient"),
+            MediaRemoteMacro("tpl_youtube", "YouTube", MediaMacroActionType.LAUNCH_APP, "com.google.android.youtube.tv,com.google.android.youtube"),
+            MediaRemoteMacro("tpl_disney", "Disney+", MediaMacroActionType.LAUNCH_APP, "com.disney.disneyplus"),
+            MediaRemoteMacro("tpl_spotify", "Spotify", MediaMacroActionType.LAUNCH_APP, "com.spotify.tv.android,com.spotify.music"),
+            MediaRemoteMacro("tpl_plex", "Plex", MediaMacroActionType.LAUNCH_APP, "com.plexapp.android"),
+            MediaRemoteMacro("tpl_twitch", "Twitch", MediaMacroActionType.LAUNCH_APP, "tv.twitch.android.app"),
+            MediaRemoteMacro("tpl_captions", "CC", MediaMacroActionType.MEDIA_KEY, "CAPTIONS"),
+            MediaRemoteMacro("tpl_rewind", "Rewind", MediaMacroActionType.MEDIA_KEY, "REWIND"),
+            MediaRemoteMacro("tpl_ffwd", "Fast Fwd", MediaMacroActionType.MEDIA_KEY, "FAST_FORWARD"),
+            MediaRemoteMacro("tpl_input", "Input", MediaMacroActionType.MEDIA_KEY, "TV_INPUT"),
+            MediaRemoteMacro("tpl_menu", "Menu", MediaMacroActionType.MEDIA_KEY, "MENU"),
+            MediaRemoteMacro("tpl_search", "Search", MediaMacroActionType.MEDIA_KEY, "SEARCH"),
+            MediaRemoteMacro("tpl_power", "Power", MediaMacroActionType.MEDIA_KEY, "POWER")
+        )
+
+        fun serializeList(list: List<MediaRemoteMacro>): String {
+            if (list.isEmpty()) return EMPTY_SENTINEL
+            return list.joinToString(";;") { m ->
+                val safeId = m.id.replace("|", "").replace(";;", "")
+                val safeLabel = m.label.replace("|", "").replace(";;", "").take(18)
+                val safePayload = m.payload.replace("|", "").replace(";;", "").take(180)
+                "$safeId|$safeLabel|${m.actionType.id}|$safePayload"
+            }
+        }
+
+        fun deserializeList(raw: String?): List<MediaRemoteMacro> {
+            if (raw == null) return DEFAULT_MACROS
+            if (raw.isBlank() || raw == EMPTY_SENTINEL) return emptyList()
+            return raw.split(";;").mapNotNull { chunk ->
+                val parts = chunk.split("|")
+                if (parts.size < 4) return@mapNotNull null
+                val id = parts[0].trim()
+                val label = parts[1].trim()
+                val type = MediaMacroActionType.fromId(parts[2].trim())
+                val payload = parts[3].trim()
+                if (id.isBlank() || label.isBlank() || payload.isBlank()) return@mapNotNull null
+                MediaRemoteMacro(id = id, label = label, actionType = type, payload = payload)
+            }
         }
     }
 }

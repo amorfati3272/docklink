@@ -340,7 +340,7 @@ data class StreamConfig(
     val height: Int = 1080,
     val dpi: Int = 240,
     val maxFps: Int = 60,
-    val bitrateMbps: Float = 12f,
+    val bitrateMbps: Float = 0f,
     val videoCodec: VideoCodecType = VideoCodecType.AUTO,
     val audioCodec: AudioCodecType = AudioCodecType.OPUS,
     val audioSource: AudioSourceType = AudioSourceType.OUTPUT,

@@ -38,14 +38,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.integrations.EcosystemLauncher
-import com.example.ui.theme.MeshEmerald
+import com.example.data.local.AppShortcutEntity
 import com.example.ui.theme.MonoTextStyle
-import com.example.ui.theme.SignalCyan
 
 @Composable
 fun MoonlightAppPickerDialog(
@@ -90,7 +91,7 @@ fun MoonlightAppPickerDialog(
                     Icon(
                         imageVector = Icons.Filled.Refresh,
                         contentDescription = "Rescan installed apps",
-                        tint = SignalCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -153,7 +154,7 @@ fun MoonlightAppPickerDialog(
                                 Text(
                                     text = "INSTALLED COM.LIMELIGHT APPS (${limelightApps.size})",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MeshEmerald,
+                                    color = MaterialTheme.colorScheme.secondary,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(vertical = 2.dp)
                                 )
@@ -225,15 +226,15 @@ private fun PickerAppRow(
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = when {
-            isSelected -> SignalCyan.copy(alpha = 0.14f)
-            isLimelight -> MeshEmerald.copy(alpha = 0.08f)
+            isSelected -> MaterialTheme.colorScheme.primaryContainer
+            isLimelight -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
             else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
         },
         border = BorderStroke(
             width = 1.dp,
             color = when {
-                isSelected -> SignalCyan
-                isLimelight -> MeshEmerald.copy(alpha = 0.45f)
+                isSelected -> MaterialTheme.colorScheme.primary
+                isLimelight -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
                 else -> MaterialTheme.colorScheme.outlineVariant
             }
         ),
@@ -254,7 +255,7 @@ private fun PickerAppRow(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(if (isLimelight) MeshEmerald else SignalCyan.copy(alpha = 0.6f))
+                    .background(if (isLimelight) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -276,7 +277,7 @@ private fun PickerAppRow(
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = "Selected Moonlight app",
-                    tint = SignalCyan,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -485,6 +486,70 @@ fun AddHubShortcutDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun EditHubShortcutDialog(
+    shortcut: AppShortcutEntity,
+    onSave: (title: String, subtitle: String, target: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var title by remember(shortcut.id) { mutableStateOf(shortcut.title) }
+    var subtitle by remember(shortcut.id) { mutableStateOf(shortcut.subtitle) }
+    var target by remember(shortcut.id) {
+        mutableStateOf(shortcut.launchUrl.ifBlank { shortcut.packageName })
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.shortcut_edit_title), style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Shortcut Name") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_shortcut_title_input")
+                )
+                OutlinedTextField(
+                    value = subtitle,
+                    onValueChange = { subtitle = it },
+                    label = { Text("Description (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_shortcut_subtitle_input")
+                )
+                OutlinedTextField(
+                    value = target,
+                    onValueChange = { target = it },
+                    label = { Text("App Package or URL") },
+                    placeholder = { Text("http://{host}:8096 or com.termux") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_shortcut_target_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(title, subtitle, target)
+                    onDismiss()
+                },
+                enabled = title.trim().isNotBlank() && target.trim().isNotBlank(),
+                modifier = Modifier.testTag("confirm_edit_shortcut_button")
+            ) {
+                Text(stringResource(R.string.shortcut_save_changes))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }

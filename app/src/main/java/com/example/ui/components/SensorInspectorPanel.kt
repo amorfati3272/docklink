@@ -211,7 +211,7 @@ fun SensorLabPanel(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             border = BorderStroke(
                 1.dp,
-                if (isLeftHeld) MeshEmerald else MaterialTheme.colorScheme.outlineVariant
+                if (isLeftHeld) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
             )
         ) {
             Column(
@@ -230,21 +230,21 @@ fun SensorLabPanel(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Cyan: |a| Linear Accel • Amber: |ω| Gyro • Dashed: Threshold",
+                            text = "Primary: |a| Linear Accel • Tertiary: |ω| Gyro • Dashed: Threshold",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(99.dp),
-                        color = if (isLeftHeld) MeshEmerald.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, if (isLeftHeld) MeshEmerald else MaterialTheme.colorScheme.outline)
+                        color = if (isLeftHeld) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, if (isLeftHeld) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline)
                     ) {
                         Text(
                             text = if (isLeftHeld) "HELD" else "EVT: $eventCount",
                             style = MonoTextStyle,
                             fontSize = 11.sp,
-                            color = if (isLeftHeld) MeshEmerald else SignalCyan,
+                            color = if (isLeftHeld) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -273,7 +273,7 @@ fun SensorLabPanel(
                             latest.linAy,
                             latest.linAz
                         ),
-                        accent = SignalCyan,
+                        accent = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f)
                     )
                     SensorMetricBox(
@@ -286,7 +286,7 @@ fun SensorLabPanel(
                             latest.gyroY,
                             latest.gyroZ
                         ),
-                        accent = TelemetryAmber,
+                        accent = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -301,7 +301,7 @@ fun SensorLabPanel(
                         latest.gravZ
                     ),
                     axes = "Use gravity tilt + linear spikes to design custom pinch-and-hold gestures",
-                    accent = MeshEmerald,
+                    accent = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -417,8 +417,8 @@ fun SensorLabPanel(
                     Button(
                         onClick = onForceReleaseHold,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = AlertCoral,
-                            contentColor = Color.White
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -439,7 +439,7 @@ fun SensorLabPanel(
                         Text(
                             text = String.format(Locale.US, "%.2f m/s²", thresholdMs2),
                             style = MonoTextStyle,
-                            color = MeshEmerald
+                            color = MaterialTheme.colorScheme.secondary
                         )
                     }
                     Slider(
@@ -460,7 +460,7 @@ fun SensorLabPanel(
                         Text(
                             text = String.format(Locale.US, "%.1f rad/s", maxGyroGate),
                             style = MonoTextStyle,
-                            color = TelemetryAmber
+                            color = MaterialTheme.colorScheme.tertiary
                         )
                     }
                     Slider(
@@ -496,7 +496,7 @@ fun SensorLabPanel(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.Sensors, contentDescription = null, tint = SignalCyan)
+                            Icon(Icons.Filled.Sensors, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 text = "Device Hardware Sensors (${hardwareSensors.size})",
                                 style = MaterialTheme.typography.titleSmall,
@@ -516,7 +516,7 @@ fun SensorLabPanel(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(Color(0xFF0C121D), RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(10.dp))
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
@@ -525,7 +525,7 @@ fun SensorLabPanel(
                                     Text(
                                         text = info.typeName,
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = SignalCyan,
+                                        color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -542,7 +542,7 @@ fun SensorLabPanel(
                                         text = "${info.maxHz} Hz",
                                         style = MonoTextStyle,
                                         fontSize = 11.sp,
-                                        color = MeshEmerald
+                                        color = MaterialTheme.colorScheme.secondary
                                     )
                                 }
                             }
@@ -688,7 +688,7 @@ private fun SensorMetricBox(
 ) {
     Column(
         modifier = modifier
-            .background(Color(0xFF0A0F18), RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(12.dp))
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
@@ -704,7 +704,7 @@ private fun SensorMetricBox(
             text = primary,
             style = MonoTextStyle,
             fontSize = 12.sp,
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

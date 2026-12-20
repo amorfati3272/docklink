@@ -74,12 +74,7 @@ import com.example.ui.HomeServerUiState
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.TelemetryAmber
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -136,7 +131,7 @@ fun HomeServerFavoritesCard(
     }
     if (pinned.isEmpty()) return
 
-    MachinedCard(borderColor = TelemetryAmber.copy(alpha = 0.45f)) {
+    MachinedCard(borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)) {
         SectionHeader(
             title = "Pinned Favorites",
             icon = Icons.Filled.Star
@@ -196,7 +191,7 @@ fun HomeServerDashboardSection(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 1. Home Server Connection & Summary Card
         MachinedCard(
-            borderColor = if (snap != null) MeshEmerald.copy(alpha = 0.5f) else SignalCyan.copy(alpha = 0.35f)
+            borderColor = if (snap != null) MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -208,7 +203,7 @@ fun HomeServerDashboardSection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Filled.Dns, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Filled.Dns, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                     Column {
                         Text(
                             text = snap?.deviceName ?: "Tailscale Home Server",
@@ -240,7 +235,7 @@ fun HomeServerDashboardSection(
                             if (homeState.isRefreshingHome) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             } else {
-                                Icon(Icons.Filled.Refresh, contentDescription = "Refresh Home Server", tint = SignalCyan)
+                                Icon(Icons.Filled.Refresh, contentDescription = "Refresh Home Server", tint = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -263,7 +258,10 @@ fun HomeServerDashboardSection(
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = onConfigureHost,
-                    colors = ButtonDefaults.buttonColors(containerColor = SignalCyan, contentColor = ObsidianBg),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
@@ -279,7 +277,7 @@ fun HomeServerDashboardSection(
                     Text(
                         text = homeState.homeError,
                         style = MaterialTheme.typography.bodySmall,
-                        color = AlertCoral
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
 
@@ -334,7 +332,10 @@ fun HomeServerDashboardSection(
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = onWakePc,
-                        colors = ButtonDefaults.buttonColors(containerColor = MeshEmerald, contentColor = ObsidianBg),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -451,7 +452,7 @@ fun HomeServerDashboardSection(
                                         shape = MaterialTheme.shapes.medium,
                                         border = BorderStroke(
                                             1.dp,
-                                            if (widget.isOk) MeshEmerald.copy(alpha = 0.35f)
+                                            if (widget.isOk) MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
                                             else MaterialTheme.colorScheme.outlineVariant
                                         ),
                                         modifier = Modifier.weight(1f)
@@ -460,7 +461,7 @@ fun HomeServerDashboardSection(
                                             Text(
                                                 text = widget.title,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = SignalCyan
+                                                color = MaterialTheme.colorScheme.primary
                                             )
                                             Text(
                                                 text = widget.headline,
@@ -508,7 +509,7 @@ fun HomeServerDashboardSection(
                                 Icon(
                                     imageVector = if (homeState.performancePaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                                     contentDescription = if (homeState.performancePaused) "Resume polling" else "Pause polling",
-                                    tint = TelemetryAmber
+                                    tint = MaterialTheme.colorScheme.tertiary
                                 )
                             }
                         }
@@ -519,7 +520,7 @@ fun HomeServerDashboardSection(
                     Spacer(Modifier.height(10.dp))
                     val t = homeState.telemetry
                     if (!homeState.telemetryError.isNullOrBlank()) {
-                        Text(homeState.telemetryError, style = MaterialTheme.typography.bodySmall, color = AlertCoral)
+                        Text(homeState.telemetryError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                     if (t == null) {
                         Text(
@@ -583,7 +584,7 @@ fun HomeServerDashboardSection(
                             LinearProgressIndicator(
                                 progress = { ratio },
                                 modifier = Modifier.fillMaxWidth(),
-                                color = SignalCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                         if (t.drives.isNotEmpty()) {
@@ -704,7 +705,7 @@ fun HomeServerDashboardSection(
                                 if (homeState.isLoadingNetwork) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 } else {
-                                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh network ports", tint = SignalCyan)
+                                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh network ports", tint = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
@@ -714,7 +715,7 @@ fun HomeServerDashboardSection(
                 if (showNetwork) {
                     Spacer(Modifier.height(10.dp))
                     if (!homeState.networkError.isNullOrBlank()) {
-                        Text(homeState.networkError, style = MaterialTheme.typography.bodySmall, color = AlertCoral)
+                        Text(homeState.networkError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                     val net = homeState.networkSnapshot
                     if (net != null) {
@@ -802,7 +803,7 @@ fun HomeServerDashboardSection(
                                                     Icon(
                                                         imageVector = Icons.Filled.Add,
                                                         contentDescription = "Add port ${row.port} as shortcut",
-                                                        tint = SignalCyan
+                                                        tint = MaterialTheme.colorScheme.primary
                                                     )
                                                 }
                                             }
@@ -839,10 +840,10 @@ private fun ServiceCardGrid(
                     val url = svc.resolveUrl(host, homeSnapshot?.qbitPort)
                     val isFav = svc.key in favorites
                     val dotColor = when (portState) {
-                        "listening" -> MeshEmerald
-                        "loopback" -> TelemetryAmber
+                        "listening" -> MaterialTheme.colorScheme.secondary
+                        "loopback" -> MaterialTheme.colorScheme.tertiary
                         "not-listening" -> MaterialTheme.colorScheme.outline
-                        else -> if (svc.fixedUrl != null) SignalCyan else MaterialTheme.colorScheme.outlineVariant
+                        else -> if (svc.fixedUrl != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                     }
                     val statusLabel = when (portState) {
                         "listening" -> "Listening"
@@ -856,7 +857,7 @@ private fun ServiceCardGrid(
                         shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(
                             1.dp,
-                            if (portState == "listening") MeshEmerald.copy(alpha = 0.4f)
+                            if (portState == "listening") MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
                             else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
@@ -887,7 +888,7 @@ private fun ServiceCardGrid(
                                     Icon(
                                         imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
                                         contentDescription = if (isFav) "Unpin ${svc.title}" else "Pin ${svc.title}",
-                                        tint = if (isFav) TelemetryAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (isFav) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -914,7 +915,7 @@ private fun ServiceCardGrid(
                                 Text(
                                     text = statusLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (portState == "listening") MeshEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (portState == "listening") MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -970,7 +971,7 @@ private fun CollapsibleCardHeader(
                 .heightIn(min = 48.dp)
                 .clickable(onClick = onToggle)
         ) {
-            Icon(icon, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
             Column {
                 Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(

@@ -41,11 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.TargetAppEntry
-import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.TelemetryAmber
 
 @Composable
 fun GameModeAppPickerCard(
@@ -75,7 +71,7 @@ fun GameModeAppPickerCard(
 
     MachinedCard(
         modifier = modifier,
-        borderColor = SignalCyan.copy(alpha = 0.4f)
+        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
     ) {
         SectionHeader(
             title = "Game Mode Target App Picker",
@@ -92,7 +88,7 @@ fun GameModeAppPickerCard(
                         Icon(
                             imageVector = Icons.Filled.Refresh,
                             contentDescription = "Refresh target apps",
-                            tint = SignalCyan
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -161,7 +157,7 @@ fun GameModeAppPickerCard(
             }
             targetApps.isEmpty() -> {
                 Surface(
-                    color = ObsidianBg,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = MaterialTheme.shapes.small,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
@@ -204,16 +200,16 @@ fun GameModeAppPickerCard(
                     visibleApps.forEach { entry ->
                         val isSelected = entry.packageName == selectedPackage
                         val catColor = when (entry.category) {
-                            TargetAppEntry.Category.GAME -> MeshEmerald
-                            TargetAppEntry.Category.LAUNCHER -> TelemetryAmber
-                            TargetAppEntry.Category.OTHER -> SignalCyan
+                            TargetAppEntry.Category.GAME -> MaterialTheme.colorScheme.secondary
+                            TargetAppEntry.Category.LAUNCHER -> MaterialTheme.colorScheme.tertiary
+                            TargetAppEntry.Category.OTHER -> MaterialTheme.colorScheme.primary
                         }
                         Surface(
-                            color = ObsidianBg,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = MaterialTheme.shapes.medium,
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) SignalCyan else MaterialTheme.colorScheme.outlineVariant
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                             )
                         ) {
                             Row(
@@ -257,7 +253,7 @@ fun GameModeAppPickerCard(
                                     Icon(
                                         imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                                         contentDescription = if (isPinned) stringResource(R.string.cd_unpin_app) else stringResource(R.string.cd_pin_app),
-                                        tint = if (isPinned) TelemetryAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (isPinned) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }

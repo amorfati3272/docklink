@@ -40,12 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.adb.ShizukuStatus
 import com.example.core.model.DeviceTelemetry
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.TelemetryAmber
 
 /**
  * Ephemeral live target telemetry card. Shown only while connected and cleared on disconnect —
@@ -60,7 +55,7 @@ fun LiveTargetTelemetryCard(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.4f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -77,7 +72,7 @@ fun LiveTargetTelemetryCard(
                 Text(
                     text = stringResource(R.string.section_live_telemetry),
                     style = MaterialTheme.typography.labelLarge,
-                    color = MeshEmerald
+                    color = MaterialTheme.colorScheme.secondary
                 )
                 Text(
                     text = "Live only • not saved",
@@ -96,9 +91,9 @@ fun LiveTargetTelemetryCard(
                     label = if (telemetry.isCharging) "CHG" else "BAT",
                     value = battLabel,
                     accent = when {
-                        telemetry.batteryLevel in 0..19 -> AlertCoral
-                        telemetry.isCharging -> MeshEmerald
-                        else -> SignalCyan
+                        telemetry.batteryLevel in 0..19 -> MaterialTheme.colorScheme.error
+                        telemetry.isCharging -> MaterialTheme.colorScheme.secondary
+                        else -> MaterialTheme.colorScheme.primary
                     },
                     modifier = Modifier.weight(1f)
                 )
@@ -107,9 +102,9 @@ fun LiveTargetTelemetryCard(
                     label = "TEMP",
                     value = telemetry.tempC?.let { "${"%.1f".format(it)}°C" } ?: "--",
                     accent = when {
-                        (telemetry.tempC ?: 0f) >= 43f -> AlertCoral
-                        (telemetry.tempC ?: 0f) >= 38f -> TelemetryAmber
-                        else -> SignalCyan
+                        (telemetry.tempC ?: 0f) >= 43f -> MaterialTheme.colorScheme.error
+                        (telemetry.tempC ?: 0f) >= 38f -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.primary
                     },
                     modifier = Modifier.weight(1f)
                 )
@@ -118,9 +113,9 @@ fun LiveTargetTelemetryCard(
                     label = "CPU",
                     value = telemetry.cpuUsagePct?.let { "$it%" } ?: "--",
                     accent = when {
-                        (telemetry.cpuUsagePct ?: 0) >= 85 -> AlertCoral
-                        (telemetry.cpuUsagePct ?: 0) >= 60 -> TelemetryAmber
-                        else -> MeshEmerald
+                        (telemetry.cpuUsagePct ?: 0) >= 85 -> MaterialTheme.colorScheme.error
+                        (telemetry.cpuUsagePct ?: 0) >= 60 -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.secondary
                     },
                     modifier = Modifier.weight(1f)
                 )
@@ -139,7 +134,7 @@ fun LiveTargetTelemetryCard(
                 } else null
 
                 Surface(
-                    color = ObsidianBg,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1.6f)
                 ) {
@@ -156,7 +151,7 @@ fun LiveTargetTelemetryCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Filled.Memory, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Filled.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
                                 Text("RAM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(
@@ -171,9 +166,9 @@ fun LiveTargetTelemetryCard(
                             LinearProgressIndicator(
                                 progress = { ramPct },
                                 color = when {
-                                    ramPct >= 0.9f -> AlertCoral
-                                    ramPct >= 0.75f -> TelemetryAmber
-                                    else -> SignalCyan
+                                    ramPct >= 0.9f -> MaterialTheme.colorScheme.error
+                                    ramPct >= 0.75f -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.primary
                                 },
                                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 modifier = Modifier
@@ -188,7 +183,7 @@ fun LiveTargetTelemetryCard(
                     icon = Icons.Filled.Timer,
                     label = "UP",
                     value = telemetry.uptimeLabel,
-                    accent = SignalCyan,
+                    accent = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(0.9f)
                 )
             }
@@ -213,7 +208,7 @@ private fun TelemetryMetricTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = ObsidianBg,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.small,
         modifier = modifier
     ) {
@@ -253,14 +248,14 @@ fun ShizukuStatusCard(
         else -> "NOT INSTALLED"
     }
     val stateColor = when {
-        status.isReady -> MeshEmerald
-        status.isBinderAlive -> TelemetryAmber
+        status.isReady -> MaterialTheme.colorScheme.secondary
+        status.isBinderAlive -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.outline
     }
 
     MachinedCard(
         modifier = modifier,
-        borderColor = if (status.isReady) MeshEmerald.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+        borderColor = if (status.isReady) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
     ) {
         SectionHeader(
             title = stringResource(R.string.section_shizuku_bridge),
@@ -272,7 +267,7 @@ fun ShizukuStatusCard(
                         onClick = onRefresh,
                         modifier = Modifier.testTag("shizuku_refresh_button")
                     ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh Shizuku status", tint = SignalCyan)
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh Shizuku status", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -292,7 +287,10 @@ fun ShizukuStatusCard(
             Spacer(Modifier.height(10.dp))
             Button(
                 onClick = onRequestPermission,
-                colors = ButtonDefaults.buttonColors(containerColor = TelemetryAmber, contentColor = ObsidianBg),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.tertiary,
+                    contentColor = MaterialTheme.colorScheme.onTertiary
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)

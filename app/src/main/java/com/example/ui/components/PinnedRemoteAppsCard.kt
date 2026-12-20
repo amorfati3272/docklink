@@ -15,22 +15,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,11 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.PinnedRemoteApp
-import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.TelemetryAmber
 
 @Composable
 fun PinnedRemoteAppsCard(
@@ -54,10 +55,58 @@ fun PinnedRemoteAppsCard(
     connectedEndpoint: String?,
     onLaunchApp: (PinnedRemoteApp) -> Unit,
     onStreamApp: (PinnedRemoteApp) -> Unit,
+    onRenameApp: (PinnedRemoteApp, String) -> Unit = { _, _ -> },
     onUnpinApp: (PinnedRemoteApp) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var emptyExpanded by rememberSaveable { mutableStateOf(false) }
+    var renamingApp by remember { mutableStateOf<PinnedRemoteApp?>(null) }
+
+    renamingApp?.let { targetApp ->
+        var labelDraft by remember(targetApp.uniqueKey) { mutableStateOf(targetApp.label) }
+        AlertDialog(
+            onDismissRequest = { renamingApp = null },
+            title = { Text(stringResource(R.string.shortcut_edit_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${targetApp.deviceName} • ${targetApp.packageName}",
+                        style = MonoTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = labelDraft,
+                        onValueChange = { labelDraft = it.take(32) },
+                        label = { Text("Shortcut Name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("rename_pinned_app_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val clean = labelDraft.trim()
+                        if (clean.isNotBlank()) {
+                            onRenameApp(targetApp, clean)
+                            renamingApp = null
+                        }
+                    },
+                    enabled = labelDraft.trim().isNotBlank(),
+                    modifier = Modifier.testTag("confirm_rename_pinned_app_btn")
+                ) {
+                    Text(stringResource(R.string.shortcut_save_changes))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingApp = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
 
     if (pinnedApps.isEmpty()) {
         Surface(
@@ -126,7 +175,7 @@ fun PinnedRemoteAppsCard(
 
     MachinedCard(
         modifier = modifier,
-        borderColor = TelemetryAmber.copy(alpha = 0.45f)
+        borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
     ) {
         SectionHeader(
             title = stringResource(R.string.section_pinned_remote_apps),
@@ -134,7 +183,7 @@ fun PinnedRemoteAppsCard(
             trailing = {
                 TelemetryPill(
                     label = "${pinnedApps.size} PINNED",
-                    dotColor = TelemetryAmber
+                    dotColor = MaterialTheme.colorScheme.tertiary
                 )
             }
         )
@@ -144,11 +193,11 @@ fun PinnedRemoteAppsCard(
                 pinnedApps.forEach { app ->
                     val isTargetOnline = connectedEndpoint == "${app.deviceHost}:${app.adbPort}"
                     Surface(
-                        color = ObsidianBg,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(
                             1.dp,
-                            if (isTargetOnline) MeshEmerald.copy(alpha = 0.55f)
+                            if (isTargetOnline) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
                             else MaterialTheme.colorScheme.outlineVariant
                         )
                     ) {
@@ -179,7 +228,7 @@ fun PinnedRemoteAppsCard(
                                             Text(
                                                 text = "ONLINE",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MeshEmerald
+                                                color = MaterialTheme.colorScheme.secondary
                                             )
                                         }
                                     }
@@ -191,16 +240,29 @@ fun PinnedRemoteAppsCard(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                IconButton(
-                                    onClick = { onUnpinApp(app) },
-                                    modifier = Modifier.testTag("unpin_remote_app_${app.packageName}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = stringResource(R.string.cd_unpin_app),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { renamingApp = app },
+                                        modifier = Modifier.testTag("rename_remote_app_${app.packageName}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = stringResource(R.string.shortcut_rename_cd),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onUnpinApp(app) },
+                                        modifier = Modifier.testTag("unpin_remote_app_${app.packageName}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = stringResource(R.string.cd_unpin_app),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                             Row(
@@ -221,8 +283,8 @@ fun PinnedRemoteAppsCard(
                                 Button(
                                     onClick = { onStreamApp(app) },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = SignalCyan,
-                                        contentColor = ObsidianBg
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
                                     ),
                                     modifier = Modifier
                                         .weight(1f)

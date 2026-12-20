@@ -84,12 +84,7 @@ import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.components.TelemetryPill
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.TelemetryAmber
 import com.example.ui.theme.accentPreviewColor
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -150,7 +145,10 @@ fun SettingsScreen(
                         onResetAllSettings()
                         showResetConfirm = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = AlertCoral, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
                     modifier = Modifier.testTag("confirm_reset_settings_button")
                 ) {
                     Text("Reset Defaults", fontWeight = FontWeight.Bold)
@@ -686,7 +684,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Filled.VpnKey,
                             contentDescription = null,
-                            tint = TelemetryAmber,
+                            tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
@@ -758,9 +756,9 @@ fun SettingsScreen(
                                                 else -> "SW FALLBACK"
                                             },
                                             dotColor = when {
-                                                info.supportsLowLatency -> MeshEmerald
-                                                info.isHardwareAccelerated -> SignalCyan
-                                                else -> TelemetryAmber
+                                                info.supportsLowLatency -> MaterialTheme.colorScheme.secondary
+                                                info.isHardwareAccelerated -> MaterialTheme.colorScheme.primary
+                                                else -> MaterialTheme.colorScheme.tertiary
                                             }
                                         )
                                     }
@@ -801,7 +799,7 @@ fun SettingsScreen(
                     )
                     AnimatedVisibility(visible = logsExpanded) {
                         Surface(
-                            color = ObsidianBg,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = MaterialTheme.shapes.small,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
@@ -818,9 +816,9 @@ fun SettingsScreen(
                                     sessionLogs.take(20).forEach { log ->
                                         val ts = timeFormatter.format(Date(log.timestampMs))
                                         val catColor = when (log.category) {
-                                            "ADB" -> SignalCyan
-                                            "SCRCPY" -> MeshEmerald
-                                            "HUB" -> TelemetryAmber
+                                            "ADB" -> MaterialTheme.colorScheme.primary
+                                            "SCRCPY" -> MaterialTheme.colorScheme.secondary
+                                            "HUB" -> MaterialTheme.colorScheme.tertiary
                                             else -> MaterialTheme.colorScheme.onSurface
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -868,9 +866,9 @@ fun SettingsScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag("settings_reset_defaults_button")
                         ) {
-                            Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp), tint = AlertCoral)
+                            Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
                             Spacer(Modifier.width(6.dp))
-                            Text("Reset Defaults", color = AlertCoral)
+                            Text("Reset Defaults", color = MaterialTheme.colorScheme.error)
                         }
                     }
 

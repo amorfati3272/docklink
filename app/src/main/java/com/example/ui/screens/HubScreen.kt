@@ -89,13 +89,8 @@ import com.example.ui.components.MachinedCard
 import com.example.ui.components.QrCodeCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
-import com.example.ui.theme.AlertCoral
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.TelemetryAmber
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -136,6 +131,7 @@ fun HubScreen(
     onUpdateSunshineEndpoint: (String, Int) -> Unit,
     onSelectMoonlightFork: (String) -> Unit,
     onAddCustomShortcut: (String, String, String) -> Unit,
+    onUpdateCustomShortcut: (AppShortcutEntity, String, String, String) -> Unit = { _, _, _, _ -> },
     onDeleteCustomShortcut: (Long) -> Unit,
     onRefreshEnvironment: () -> Unit,
     onUpdateHomeServerConfig: (url: String, mac: String, broadcast: String, port: Int) -> Unit,
@@ -159,6 +155,7 @@ fun HubScreen(
     var showMoonlightPicker by remember { mutableStateOf(false) }
     var showSunshineDialog by remember { mutableStateOf(false) }
     var showAddShortcutDialog by remember { mutableStateOf(false) }
+    var editingShortcut by remember { mutableStateOf<AppShortcutEntity?>(null) }
     var showHomeServerDialog by remember { mutableStateOf(false) }
     var showQrCard by rememberSaveable { mutableStateOf(false) }
     var qrForWatch by rememberSaveable { mutableStateOf(false) }
@@ -202,6 +199,16 @@ fun HubScreen(
         )
     }
 
+    editingShortcut?.let { targetShortcut ->
+        EditHubShortcutDialog(
+            shortcut = targetShortcut,
+            onSave = { title, subtitle, target ->
+                onUpdateCustomShortcut(targetShortcut, title, subtitle, target)
+            },
+            onDismiss = { editingShortcut = null }
+        )
+    }
+
     if (showHomeServerDialog) {
         ConfigureHomeServerDialog(
             initialUrl = settings.homeServerUrl,
@@ -236,7 +243,7 @@ fun HubScreen(
                         Text(
                             text = "HUB COMMAND",
                             style = MaterialTheme.typography.labelMedium,
-                            color = SignalCyan
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Text(
                             text = "Apps, Home PC & Watch",
@@ -246,7 +253,7 @@ fun HubScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TelemetryPill(
                             label = if (isRunning) "HUB :$activePort" else "HUB OFF",
-                            dotColor = if (isRunning) MeshEmerald else MaterialTheme.colorScheme.outline
+                            dotColor = if (isRunning) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
                         )
                         IconButton(
                             onClick = {
@@ -255,7 +262,7 @@ fun HubScreen(
                             },
                             modifier = Modifier.testTag("refresh_hub_all_button")
                         ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh Hub", tint = SignalCyan)
+                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh Hub", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -319,7 +326,7 @@ fun HubScreen(
                     builtIn.forEach { item ->
                         when (item.category) {
                             "MOONLIGHT" -> {
-                                MachinedCard(borderColor = SignalCyan.copy(alpha = 0.4f)) {
+                                MachinedCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -330,7 +337,7 @@ fun HubScreen(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Icon(Icons.Filled.SportsEsports, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(24.dp))
+                                            Icon(Icons.Filled.SportsEsports, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                                             Column {
                                                 Text(moonlightDisplayName, style = MaterialTheme.typography.titleMedium)
                                                 Text(
@@ -344,7 +351,7 @@ fun HubScreen(
                                         }
                                         TelemetryPill(
                                             label = if (isMoonlightInstalled) "READY" else "GET APP",
-                                            dotColor = if (isMoonlightInstalled) MeshEmerald else TelemetryAmber
+                                            dotColor = if (isMoonlightInstalled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary
                                         )
                                     }
 
@@ -356,7 +363,10 @@ fun HubScreen(
                                     ) {
                                         Button(
                                             onClick = { onLaunchShortcut(item) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = SignalCyan, contentColor = ObsidianBg),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                            ),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 48.dp)
@@ -380,7 +390,7 @@ fun HubScreen(
                                                 .heightIn(min = 48.dp)
                                                 .testTag("edit_moonlight_fork_button")
                                         ) {
-                                            Icon(Icons.Filled.Apps, contentDescription = "Pick Moonlight app", tint = SignalCyan, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Filled.Apps, contentDescription = "Pick Moonlight app", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
                                             Text("Pick App")
                                         }
@@ -392,7 +402,7 @@ fun HubScreen(
                                 val rtt = uiState.probeLatenciesMs[item.id]
                                 val probed = uiState.probeLatenciesMs.containsKey(item.id)
                                 val probing = item.id in uiState.probingShortcutIds
-                                MachinedCard(borderColor = TelemetryAmber.copy(alpha = 0.35f)) {
+                                MachinedCard(borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -403,7 +413,7 @@ fun HubScreen(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Icon(Icons.Filled.WbSunny, contentDescription = null, tint = TelemetryAmber, modifier = Modifier.size(22.dp))
+                                            Icon(Icons.Filled.WbSunny, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(22.dp))
                                             Column {
                                                 Text(item.title, style = MaterialTheme.typography.titleMedium)
                                                 Text(
@@ -420,9 +430,9 @@ fun HubScreen(
                                                 else -> "OFFLINE"
                                             },
                                             dotColor = when {
-                                                !probed -> SignalCyan
-                                                rtt != null -> MeshEmerald
-                                                else -> AlertCoral
+                                                !probed -> MaterialTheme.colorScheme.primary
+                                                rtt != null -> MaterialTheme.colorScheme.secondary
+                                                else -> MaterialTheme.colorScheme.error
                                             }
                                         )
                                     }
@@ -434,7 +444,10 @@ fun HubScreen(
                                     ) {
                                         Button(
                                             onClick = { onLaunchShortcut(item) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = TelemetryAmber, contentColor = ObsidianBg),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.tertiary,
+                                                contentColor = MaterialTheme.colorScheme.onTertiary
+                                            ),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 48.dp)
@@ -470,7 +483,7 @@ fun HubScreen(
                             }
 
                             else -> {
-                                MachinedCard(borderColor = MeshEmerald.copy(alpha = 0.35f)) {
+                                MachinedCard(borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -481,7 +494,7 @@ fun HubScreen(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Icon(Icons.Filled.VpnLock, contentDescription = null, tint = MeshEmerald, modifier = Modifier.size(22.dp))
+                                            Icon(Icons.Filled.VpnLock, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
                                             Column {
                                                 Text(item.title, style = MaterialTheme.typography.titleMedium)
                                                 Text(
@@ -495,7 +508,10 @@ fun HubScreen(
                                         }
                                         Button(
                                             onClick = { onLaunchShortcut(item) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = MeshEmerald, contentColor = ObsidianBg),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.secondary,
+                                                contentColor = MaterialTheme.colorScheme.onSecondary
+                                            ),
                                             modifier = Modifier
                                                 .heightIn(min = 48.dp)
                                                 .testTag("launch_shortcut_${item.slug}")
@@ -538,6 +554,16 @@ fun HubScreen(
                                                 .testTag("launch_custom_${shortcut.id}")
                                         ) {
                                             Text("Open")
+                                        }
+                                        IconButton(
+                                            onClick = { editingShortcut = shortcut },
+                                            modifier = Modifier.testTag("edit_custom_${shortcut.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Edit,
+                                                contentDescription = stringResource(R.string.shortcut_rename_cd),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
                                         }
                                         IconButton(
                                             onClick = { onDeleteCustomShortcut(shortcut.id) },
@@ -591,7 +617,7 @@ fun HubScreen(
 
                     // Local Web Hub Card
                     MachinedCard(
-                        borderColor = if (isRunning) MeshEmerald else MaterialTheme.colorScheme.outlineVariant
+                        borderColor = if (isRunning) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -612,13 +638,13 @@ fun HubScreen(
                             Spacer(Modifier.width(8.dp))
                             TelemetryPill(
                                 label = if (isRunning) "$clientCount LIVE" else "OFF",
-                                dotColor = if (isRunning) MeshEmerald else MaterialTheme.colorScheme.outline
+                                dotColor = if (isRunning) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
                             )
                         }
 
                         if (!lastError.isNullOrBlank()) {
                             Spacer(Modifier.height(6.dp))
-                            Text(lastError, style = MaterialTheme.typography.bodySmall, color = AlertCoral)
+                            Text(lastError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
 
                         Spacer(Modifier.height(12.dp))
@@ -629,8 +655,8 @@ fun HubScreen(
                             Button(
                                 onClick = onToggleHub,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isRunning) AlertCoral else SignalCyan,
-                                    contentColor = if (isRunning) Color.White else ObsidianBg
+                                    containerColor = if (isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    contentColor = if (isRunning) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -667,19 +693,19 @@ fun HubScreen(
                         }
 
                         Spacer(Modifier.height(10.dp))
-                        HubEndpointRow("LAN", SignalCyan, lanUrl ?: "Connect Wi-Fi", lanUrl != null, { lanUrl?.let { clipboard.setText(AnnotatedString(it)) } }, "copy_lan_url_button")
+                        HubEndpointRow("LAN", MaterialTheme.colorScheme.primary, lanUrl ?: "Connect Wi-Fi", lanUrl != null, { lanUrl?.let { clipboard.setText(AnnotatedString(it)) } }, "copy_lan_url_button")
                         Spacer(Modifier.height(6.dp))
-                        HubEndpointRow("WATCH (/watch)", TelemetryAmber, watchUrl ?: "Connect Wi-Fi", watchUrl != null, { watchUrl?.let { clipboard.setText(AnnotatedString(it)) } }, "copy_watch_url_button")
+                        HubEndpointRow("WATCH (/watch)", MaterialTheme.colorScheme.tertiary, watchUrl ?: "Connect Wi-Fi", watchUrl != null, { watchUrl?.let { clipboard.setText(AnnotatedString(it)) } }, "copy_watch_url_button")
                         if (tailscaleUrl != null) {
                             Spacer(Modifier.height(6.dp))
-                            HubEndpointRow("TAILSCALE", MeshEmerald, tailscaleUrl, true, { clipboard.setText(AnnotatedString(tailscaleUrl)) }, "copy_tailscale_url_button")
+                            HubEndpointRow("TAILSCALE", MaterialTheme.colorScheme.secondary, tailscaleUrl, true, { clipboard.setText(AnnotatedString(tailscaleUrl)) }, "copy_tailscale_url_button")
                         }
 
                         Spacer(Modifier.height(10.dp))
                         Surface(
-                            color = ObsidianBg,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = MaterialTheme.shapes.medium,
-                            border = BorderStroke(1.dp, TelemetryAmber.copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -690,14 +716,14 @@ fun HubScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Filled.Lock, contentDescription = null, tint = TelemetryAmber, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(16.dp))
                                     Text(
                                         text = settings.webHubPin.ifBlank { "------" },
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 20.sp,
                                         letterSpacing = 3.sp,
-                                        color = Color.White,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.testTag("web_hub_pin_text")
                                     )
                                 }
@@ -706,13 +732,13 @@ fun HubScreen(
                                         onClick = { clipboard.setText(AnnotatedString(settings.webHubPin)) },
                                         modifier = Modifier.testTag("copy_pin_button")
                                     ) {
-                                        Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.cd_copy_token), tint = SignalCyan)
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.cd_copy_token), tint = MaterialTheme.colorScheme.primary)
                                     }
                                     IconButton(
                                         onClick = onRotatePin,
                                         modifier = Modifier.testTag("rotate_pin_button")
                                     ) {
-                                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.cd_rotate_token), tint = TelemetryAmber)
+                                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.cd_rotate_token), tint = MaterialTheme.colorScheme.tertiary)
                                     }
                                     if (lanUrl != null && settings.webHubPin.isNotBlank()) {
                                         IconButton(
@@ -722,7 +748,7 @@ fun HubScreen(
                                             Icon(
                                                 imageVector = Icons.Filled.QrCode2,
                                                 contentDescription = "Toggle Auto-PIN QR code",
-                                                tint = if (showQrCard) MeshEmerald else SignalCyan
+                                                tint = if (showQrCard) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                                             )
                                         }
                                     }
@@ -787,14 +813,14 @@ fun HubScreen(
                     }
 
                     // ADB Remote Install Card
-                    MachinedCard(borderColor = SignalCyan.copy(alpha = 0.35f)) {
+                    MachinedCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) {
                         SectionHeader(
                             title = "ADB Remote Install",
                             icon = Icons.Filled.Download,
                             trailing = {
                                 TelemetryPill(
                                     label = if (adbState == AdbConnectionState.CONNECTED) "ADB READY" else "CONNECT ADB",
-                                    dotColor = if (adbState == AdbConnectionState.CONNECTED) MeshEmerald else MaterialTheme.colorScheme.outline
+                                    dotColor = if (adbState == AdbConnectionState.CONNECTED) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
                                 )
                             }
                         )
@@ -806,7 +832,10 @@ fun HubScreen(
                             Button(
                                 onClick = onInstallSelfToTarget,
                                 enabled = adbState == AdbConnectionState.CONNECTED && !uiState.isInstallingSelf,
-                                colors = ButtonDefaults.buttonColors(containerColor = MeshEmerald, contentColor = ObsidianBg),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
@@ -908,7 +937,7 @@ fun HubScreen(
                                 Spacer(Modifier.height(8.dp))
 
                                 Surface(
-                                    color = ObsidianBg,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     shape = MaterialTheme.shapes.small,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier.fillMaxWidth()
@@ -921,9 +950,9 @@ fun HubScreen(
                                             Text(
                                                 text = line,
                                                 style = MonoTextStyle,
-                                                color = if (line.startsWith("$")) SignalCyan
-                                                else if (line.startsWith("error:") || line.startsWith("pair error:")) AlertCoral
-                                                else if (line.startsWith("Successfully paired")) MeshEmerald
+                                                color = if (line.startsWith("$")) MaterialTheme.colorScheme.primary
+                                                else if (line.startsWith("error:") || line.startsWith("pair error:")) MaterialTheme.colorScheme.error
+                                                else if (line.startsWith("Successfully paired")) MaterialTheme.colorScheme.secondary
                                                 else MaterialTheme.colorScheme.onSurface
                                             )
                                         }
@@ -995,7 +1024,7 @@ private fun HubEndpointRow(
             }
             if (canCopy) {
                 IconButton(onClick = onCopy, modifier = Modifier.testTag(testTag)) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.cd_copy_url), tint = SignalCyan, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.cd_copy_url), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                 }
             }
         }

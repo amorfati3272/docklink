@@ -52,7 +52,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.MonoTextStyle
-import com.example.ui.theme.SignalCyan
 
 @Composable
 fun rememberIsAndroidTv(): Boolean {
@@ -82,9 +81,10 @@ fun rememberIsWearOs(): Boolean {
  */
 fun Modifier.tvFocusHighlight(
     shape: Shape = RoundedCornerShape(18.dp),
-    focusColor: Color = SignalCyan
+    focusColor: Color? = null
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
+    val resolvedFocusColor = focusColor ?: MaterialTheme.colorScheme.primary
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.03f else 1f,
         animationSpec = spring(),
@@ -96,7 +96,7 @@ fun Modifier.tvFocusHighlight(
             scaleY = scale
         }
         .then(
-            if (isFocused) Modifier.border(2.5.dp, focusColor, shape)
+            if (isFocused) Modifier.border(2.5.dp, resolvedFocusColor, shape)
             else Modifier
         )
         .onFocusChanged { isFocused = it.isFocused }

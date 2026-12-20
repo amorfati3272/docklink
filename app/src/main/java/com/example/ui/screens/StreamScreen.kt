@@ -34,11 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Gamepad
@@ -52,16 +49,13 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.ScreenRotation
-import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.StayCurrentLandscape
 import androidx.compose.material.icons.filled.StayCurrentPortrait
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ViewCarousel
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -69,10 +63,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -112,10 +103,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.core.camera.CameraRotationHelper
 import com.example.core.model.AspectRatioOption
-import com.example.core.model.AudioCodecType
 import com.example.core.model.AudioSourceType
 import com.example.core.model.CameraFacing
-import com.example.core.model.CursorMode
 import com.example.core.model.DisplayOrientation
 import com.example.core.model.RemoteMode
 import com.example.core.model.ResolutionLabelStyle
@@ -123,8 +112,10 @@ import com.example.core.model.ResolutionTier
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
 import com.example.core.model.TargetAppEntry
-import com.example.core.model.VideoCodecType
 import com.example.core.model.GamepadComboMacro
+import com.example.data.GamepadLayoutMode
+import com.example.data.GamepadStyle
+import com.example.data.GamepadTouchpadVisibility
 import com.example.ui.DockUiState
 import com.example.ui.components.GameModeAppPickerCard
 import com.example.ui.components.GamepadCustomizeDialog
@@ -135,12 +126,7 @@ import com.example.ui.components.TelemetryPill
 import com.example.ui.components.TrackpadSurface
 import com.example.ui.components.VirtualControllerPanel
 import com.example.ui.components.rememberVirtualGamepadState
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.TelemetryAmber
 import kotlin.math.roundToInt
 
 private enum class StreamInputMode(val label: String) {
@@ -184,9 +170,28 @@ fun StreamScreen(
     gamepadScale: Float = 1.0f,
     gamepadOpacity: Float = 1.0f,
     gamepadHapticsEnabled: Boolean = true,
+    gamepadStyle: GamepadStyle = GamepadStyle.XBOX,
+    gamepadLayoutMode: GamepadLayoutMode = GamepadLayoutMode.AUTO,
+    gamepadTouchpadVisibility: GamepadTouchpadVisibility = GamepadTouchpadVisibility.AUTO,
+    gamepadShowL3R3: Boolean = true,
+    gamepadGyroEnabled: Boolean = false,
+    gamepadGyroSensitivity: Float = 1.6f,
+    gamepadAnalogTriggersEnabled: Boolean = false,
+    gamepadFreeSticksEnabled: Boolean = false,
+    gamepadAbxyHoldLockEnabled: Boolean = false,
+    gamepadShowReadouts: Boolean = true,
     gamepadMacros: List<GamepadComboMacro> = emptyList(),
     onSetGamepadAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit = { _, _, _ -> },
-    onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>) -> Unit = { _, _, _ -> },
+    onSetGamepadStyle: (GamepadStyle) -> Unit = {},
+    onSetGamepadLayoutConfig: (GamepadLayoutMode, GamepadTouchpadVisibility, Boolean) -> Unit = { _, _, _ -> },
+    onSetGamepadGyro: (enabled: Boolean, sensitivity: Float) -> Unit = { _, _ -> },
+    onSetGamepadAnalogTriggers: (Boolean) -> Unit = {},
+    onSetGamepadFreeSticks: (Boolean) -> Unit = {},
+    onSetGamepadAbxyHoldLock: (Boolean) -> Unit = {},
+    onSetGamepadShowReadouts: (Boolean) -> Unit = {},
+    onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean) -> Unit = { _, _, _, _ -> },
+    onRenameGamepadMacro: (id: String, newLabel: String) -> Unit = { _, _ -> },
+    onToggleGamepadMacroTurbo: (String) -> Unit = {},
     onDeleteGamepadMacro: (String) -> Unit = {},
     onResetGamepadCustomization: () -> Unit = {},
     isFullScreen: Boolean = false,
@@ -205,14 +210,38 @@ fun StreamScreen(
     var virtualDragHeld by remember { mutableStateOf(false) }
     var targetScreenOn by remember { mutableStateOf(true) }
 
+    val cycleGamepadStyle = {
+        val styles = GamepadStyle.entries
+        onSetGamepadStyle(styles[(gamepadStyle.ordinal + 1) % styles.size])
+    }
+
     if (showGamepadCustomize) {
         GamepadCustomizeDialog(
             initialScale = gamepadScale,
             initialOpacity = gamepadOpacity,
             initialHaptics = gamepadHapticsEnabled,
+            initialStyle = gamepadStyle,
+            initialLayoutMode = gamepadLayoutMode,
+            initialTouchpadVisibility = gamepadTouchpadVisibility,
+            initialShowL3R3 = gamepadShowL3R3,
+            initialGyroEnabled = gamepadGyroEnabled,
+            initialGyroSensitivity = gamepadGyroSensitivity,
+            initialAnalogTriggers = gamepadAnalogTriggersEnabled,
+            initialFreeSticks = gamepadFreeSticksEnabled,
+            initialAbxyHoldLock = gamepadAbxyHoldLockEnabled,
+            initialShowReadouts = gamepadShowReadouts,
             macros = gamepadMacros,
             onSaveAppearance = onSetGamepadAppearance,
+            onSaveStyle = onSetGamepadStyle,
+            onSaveLayoutConfig = onSetGamepadLayoutConfig,
+            onSaveGyro = onSetGamepadGyro,
+            onSaveAnalogTriggers = onSetGamepadAnalogTriggers,
+            onSaveFreeSticks = onSetGamepadFreeSticks,
+            onSaveAbxyHoldLock = onSetGamepadAbxyHoldLock,
+            onSaveShowReadouts = onSetGamepadShowReadouts,
             onAddMacro = onAddGamepadMacro,
+            onRenameMacro = onRenameGamepadMacro,
+            onToggleMacroTurbo = onToggleGamepadMacroTurbo,
             onDeleteMacro = onDeleteGamepadMacro,
             onResetAll = onResetGamepadCustomization,
             onDismiss = { showGamepadCustomize = false }
@@ -221,7 +250,7 @@ fun StreamScreen(
 
     val gamepadState = rememberVirtualGamepadState(
         isBluetoothHid = false,
-        onSendHidGamepad = { _, _, _, _, _, _ -> },
+        onSendHidGamepad = { _, _, _, _, _, _, _, _ -> },
         onResetHidGamepad = {},
         onSendAdbKey = onSendKey
     )
@@ -282,7 +311,7 @@ fun StreamScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(ObsidianBg)
+                .background(Color.Black)
                 .testTag("stream_fullscreen_container")
         ) {
             StreamViewportCard(
@@ -330,8 +359,8 @@ fun StreamScreen(
             // Sleek floating top-right pill: Touch / Touchpad + Exit Fullscreen
             Surface(
                 shape = RoundedCornerShape(28.dp),
-                color = ObsidianBg.copy(alpha = 0.82f),
-                border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.45f)),
+                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(12.dp)
@@ -348,7 +377,7 @@ fun StreamScreen(
                             setVirtualDragHeld(false)
                             fullScreenTouchpad = false
                         },
-                        label = { Text("Touch") },
+                        label = { Text(stringResource(R.string.stream_input_touch)) },
                         leadingIcon = {
                             Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
@@ -359,7 +388,7 @@ fun StreamScreen(
                     FilterChip(
                         selected = fullScreenTouchpad,
                         onClick = { fullScreenTouchpad = true },
-                        label = { Text("Touchpad") },
+                        label = { Text(stringResource(R.string.stream_input_touchpad)) },
                         leadingIcon = {
                             Icon(Icons.Filled.Mouse, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
@@ -377,7 +406,7 @@ fun StreamScreen(
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Exit Fullscreen",
-                            tint = Color.White
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -480,6 +509,18 @@ fun StreamScreen(
                                 gamepadScale = gamepadScale,
                                 gamepadOpacity = gamepadOpacity,
                                 gamepadHapticsEnabled = gamepadHapticsEnabled,
+                                gamepadStyle = gamepadStyle,
+                                gamepadLayoutMode = gamepadLayoutMode,
+                                gamepadTouchpadVisibility = gamepadTouchpadVisibility,
+                                gamepadShowL3R3 = gamepadShowL3R3,
+                                gamepadGyroEnabled = gamepadGyroEnabled,
+                                gamepadGyroSensitivity = gamepadGyroSensitivity,
+                                gamepadAnalogTriggersEnabled = gamepadAnalogTriggersEnabled,
+                                gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
+                                gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                                gamepadShowReadouts = gamepadShowReadouts,
+                                onCycleGamepadStyle = cycleGamepadStyle,
+                                onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
                                 gamepadMacros = gamepadMacros,
                                 onRelativeMove = ::moveVirtualCursor,
                                 onRelativeTap = ::tapAtVirtualCursor,
@@ -628,6 +669,18 @@ fun StreamScreen(
                             gamepadScale = gamepadScale,
                             gamepadOpacity = gamepadOpacity,
                             gamepadHapticsEnabled = gamepadHapticsEnabled,
+                            gamepadStyle = gamepadStyle,
+                            gamepadLayoutMode = gamepadLayoutMode,
+                            gamepadTouchpadVisibility = gamepadTouchpadVisibility,
+                            gamepadShowL3R3 = gamepadShowL3R3,
+                            gamepadGyroEnabled = gamepadGyroEnabled,
+                            gamepadGyroSensitivity = gamepadGyroSensitivity,
+                            gamepadAnalogTriggersEnabled = gamepadAnalogTriggersEnabled,
+                            gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
+                            gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                            gamepadShowReadouts = gamepadShowReadouts,
+                            onCycleGamepadStyle = cycleGamepadStyle,
+                            onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
                             gamepadMacros = gamepadMacros,
                             onRelativeMove = ::moveVirtualCursor,
                             onRelativeTap = ::tapAtVirtualCursor,
@@ -720,11 +773,17 @@ private fun StreamInputModeStrip(
                 StreamInputMode.KEYBOARD -> Icons.Filled.Keyboard
                 StreamInputMode.GAMEPAD -> Icons.Filled.Gamepad
             }
+            val labelRes = when (mode) {
+                StreamInputMode.TOUCH -> R.string.stream_input_touch
+                StreamInputMode.TOUCHPAD -> R.string.stream_input_touchpad
+                StreamInputMode.KEYBOARD -> R.string.stream_input_keyboard
+                StreamInputMode.GAMEPAD -> R.string.stream_input_gamepad
+            }
             FilterChip(
                 selected = activeInput == mode,
                 onClick = { onSelectInput(mode) },
                 leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = { Text(mode.label, maxLines = 1) },
+                label = { Text(stringResource(labelRes), maxLines = 1) },
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("stream_input_${mode.name.lowercase()}")
@@ -733,8 +792,8 @@ private fun StreamInputModeStrip(
         Button(
             onClick = onEnterFullScreen,
             colors = ButtonDefaults.buttonColors(
-                containerColor = SignalCyan,
-                contentColor = ObsidianBg
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
             ),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             modifier = Modifier
@@ -743,7 +802,7 @@ private fun StreamInputModeStrip(
         ) {
             Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Full", fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.control_fullscreen_btn), fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -759,6 +818,18 @@ private fun StreamActiveInputDeck(
     gamepadScale: Float,
     gamepadOpacity: Float,
     gamepadHapticsEnabled: Boolean,
+    gamepadStyle: GamepadStyle,
+    gamepadLayoutMode: GamepadLayoutMode = GamepadLayoutMode.AUTO,
+    gamepadTouchpadVisibility: GamepadTouchpadVisibility = GamepadTouchpadVisibility.AUTO,
+    gamepadShowL3R3: Boolean = true,
+    gamepadGyroEnabled: Boolean = false,
+    gamepadGyroSensitivity: Float = 1.6f,
+    gamepadAnalogTriggersEnabled: Boolean = false,
+    gamepadFreeSticksEnabled: Boolean = false,
+    gamepadAbxyHoldLockEnabled: Boolean = false,
+    gamepadShowReadouts: Boolean = true,
+    onCycleGamepadStyle: () -> Unit = {},
+    onToggleGamepadGyro: () -> Unit = {},
     gamepadMacros: List<GamepadComboMacro>,
     onRelativeMove: (Float, Float) -> Unit,
     onRelativeTap: () -> Unit,
@@ -781,11 +852,11 @@ private fun StreamActiveInputDeck(
                     Icon(
                         imageVector = Icons.Filled.TouchApp,
                         contentDescription = null,
-                        tint = SignalCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Direct touch is active on the video feed above. Switch to Touchpad, Keyboard, Gamepad, or tap Full for landscape fullscreen.",
+                        text = stringResource(R.string.stream_direct_touch_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
@@ -799,8 +870,10 @@ private fun StreamActiveInputDeck(
                     isBluetoothHid = false,
                     sensitivity = trackpadSensitivity,
                     dragLocked = virtualDragHeld,
-                    hintTitle = if (virtualDragHeld) "DRAGGING CURSOR" else "STREAM TOUCHPAD",
-                    hintSubtitle = "Drag to move cursor • Tap to click • Long-press to hold & drag",
+                    hintTitle = stringResource(
+                        if (virtualDragHeld) R.string.stream_touchpad_holding else R.string.stream_touchpad_title
+                    ),
+                    hintSubtitle = stringResource(R.string.stream_touchpad_subtitle),
                     testTagName = "stream_inline_touchpad",
                     modifier = Modifier
                         .fillMaxWidth()
@@ -820,7 +893,7 @@ private fun StreamActiveInputDeck(
                             .heightIn(min = 50.dp)
                             .testTag("stream_touchpad_click_btn")
                     ) {
-                        Text("Click", fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.stream_touchpad_click_btn), fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedButton(
                         onClick = { onSendKey(4) },
@@ -829,7 +902,7 @@ private fun StreamActiveInputDeck(
                             .heightIn(min = 50.dp)
                             .testTag("stream_touchpad_back_btn")
                     ) {
-                        Text("Back / Right")
+                        Text(stringResource(R.string.stream_touchpad_back_btn))
                     }
                 }
             }
@@ -851,7 +924,7 @@ private fun StreamActiveInputDeck(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height((padHeightDp + 50).dp)
+                    .height((padHeightDp + 160).dp)
             ) {
                 VirtualControllerPanel(
                     gamepadState = gamepadState,
@@ -859,6 +932,20 @@ private fun StreamActiveInputDeck(
                     controlScale = gamepadScale,
                     controlOpacity = gamepadOpacity,
                     hapticsEnabled = gamepadHapticsEnabled,
+                    gamepadStyle = gamepadStyle,
+                    layoutMode = gamepadLayoutMode,
+                    touchpadVisibility = gamepadTouchpadVisibility,
+                    showL3R3 = gamepadShowL3R3,
+                    gyroEnabled = gamepadGyroEnabled,
+                    gyroSensitivity = gamepadGyroSensitivity,
+                    analogTriggersEnabled = gamepadAnalogTriggersEnabled,
+                    freeSticksEnabled = gamepadFreeSticksEnabled,
+                    abxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                    showReadouts = gamepadShowReadouts,
+                    onCycleStyle = onCycleGamepadStyle,
+                    onToggleGyro = onToggleGamepadGyro,
+                    onTouchpadMove = { dx, dy -> onRelativeMove(dx * 0.0025f, dy * 0.0025f) },
+                    onTouchpadClick = { onSendKey(109) },
                     macros = gamepadMacros,
                     onOpenCustomize = onOpenGamepadCustomize,
                     onEnterFullScreenLandscape = onEnterFullScreen,
@@ -945,13 +1032,13 @@ private fun StreamViewportCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = if (isFullScreen) RectangleShape else MaterialTheme.shapes.extraLarge,
-        color = ObsidianBg,
+        color = if (isFullScreen || (telemetry.isStreaming && isVideoMode)) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow,
         border = if (isFullScreen) {
             null
         } else {
             BorderStroke(
                 1.5.dp,
-                if (telemetry.isStreaming) SignalCyan else MaterialTheme.colorScheme.outlineVariant
+                if (telemetry.isStreaming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
             )
         }
     ) {
@@ -978,26 +1065,26 @@ private fun StreamViewportCard(
                         ) {
                             TelemetryPill(
                                 label = telemetry.transportLabel,
-                                dotColor = if (telemetry.isStreaming) MeshEmerald else MaterialTheme.colorScheme.outline
+                                dotColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
                             )
                             if (isCameraMode) {
                                 TelemetryPill(
                                     label = if (autoRotateCamera) "ROT ${effectiveRemoteRotationDeg}° AUTO" else "ROT ${effectiveRemoteRotationDeg}°",
-                                    dotColor = if (autoRotateCamera) SignalCyan else TelemetryAmber
+                                    dotColor = if (autoRotateCamera) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
                                 )
                             }
                             if (telemetry.isStreaming && isVideoMode) {
                                 TelemetryPill(
                                     label = "${"%.1f".format(telemetry.fps)} FPS",
-                                    dotColor = SignalCyan
+                                    dotColor = MaterialTheme.colorScheme.primary
                                 )
                                 TelemetryPill(
                                     label = "${"%.1f".format(telemetry.decodeLatencyMs)} ms",
-                                    dotColor = if (telemetry.decodeLatencyMs <= 16f) MeshEmerald else TelemetryAmber
+                                    dotColor = if (telemetry.decodeLatencyMs <= 16f) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary
                                 )
                                 TelemetryPill(
                                     label = "${"%.1f".format(telemetry.bitrateMbps)} Mbps",
-                                    dotColor = SignalCyan
+                                    dotColor = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -1012,7 +1099,7 @@ private fun StreamViewportCard(
                                         Icon(
                                             imageVector = Icons.Filled.Fullscreen,
                                             contentDescription = "Fullscreen stream",
-                                            tint = Color.White
+                                            tint = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -1023,7 +1110,7 @@ private fun StreamViewportCard(
                                     Icon(
                                         imageVector = Icons.Filled.Tune,
                                         contentDescription = stringResource(R.string.cd_stream_quick_overlay),
-                                        tint = if (quickOverlayOpen) SignalCyan else Color.White
+                                        tint = if (quickOverlayOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                                 IconButton(
@@ -1033,7 +1120,7 @@ private fun StreamViewportCard(
                                     Icon(
                                         imageVector = Icons.Filled.Stop,
                                         contentDescription = stringResource(R.string.action_stop_stream),
-                                        tint = AlertCoral
+                                        tint = MaterialTheme.colorScheme.error
                                     )
                                 }
                             }
@@ -1142,7 +1229,7 @@ private fun StreamViewportCard(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(ObsidianBg.copy(alpha = if (telemetry.isStreaming) 0.88f else 0.72f))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (telemetry.isStreaming) 0.92f else 0.96f))
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -1150,7 +1237,7 @@ private fun StreamViewportCard(
                         if (uiState.streamConfig.mode == RemoteMode.MIC_AUDIO) {
                             val audioSrc = uiState.streamConfig.audioSource
                             val isMic = audioSrc == AudioSourceType.MIC
-                            val audioAccent = if (isMic) TelemetryAmber else SignalCyan
+                            val audioAccent = if (isMic) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
                             Icon(
                                 imageVector = if (isMic) Icons.Filled.Mic else Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = null,
@@ -1181,7 +1268,7 @@ private fun StreamViewportCard(
                             Text(
                                 text = uiState.streamConfig.mode.title.uppercase(),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = SignalCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
@@ -1191,9 +1278,9 @@ private fun StreamViewportCard(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = connectedEndpoint?.let { "Target: $it" }
-                                    ?: uiState.selectedDevice?.let { "Selected: ${it.host}:${it.adbPort}" }
-                                    ?: "Select or connect a device in the Dock tab",
+                                text = connectedEndpoint?.let { stringResource(R.string.stream_target_label, it) }
+                                    ?: uiState.selectedDevice?.let { stringResource(R.string.stream_selected_label, "${it.host}:${it.adbPort}") }
+                                    ?: stringResource(R.string.stream_select_device_hint),
                                 style = MonoTextStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1204,8 +1291,8 @@ private fun StreamViewportCard(
                         Button(
                             onClick = if (telemetry.isStreaming) onStopStream else onStartStream,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (telemetry.isStreaming) AlertCoral else SignalCyan,
-                                contentColor = if (telemetry.isStreaming) Color.White else ObsidianBg
+                                containerColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                contentColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier.testTag("stream_toggle_button")
                         ) {
@@ -1226,10 +1313,12 @@ private fun StreamViewportCard(
 
                 // Glowing virtual cursor reticle when Stream Touchpad mode is active
                 if (showVirtualCursor && isVideoMode) {
+                    val primaryTint = MaterialTheme.colorScheme.primary
+                    val tertiaryTint = MaterialTheme.colorScheme.tertiary
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val cx = cursorX.coerceIn(0f, 1f) * size.width
                         val cy = cursorY.coerceIn(0f, 1f) * size.height
-                        val tint = if (cursorHeld) TelemetryAmber else SignalCyan
+                        val tint = if (cursorHeld) tertiaryTint else primaryTint
                         drawCircle(
                             color = tint.copy(alpha = 0.25f),
                             radius = (if (cursorHeld) 22.dp else 18.dp).toPx(),
@@ -1316,7 +1405,9 @@ private fun StreamViewportCard(
                             leadingIcon = {
                                 Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
-                            label = { Text(if (targetScreenOn) "Screen Off" else "Wake") },
+                            label = {
+                                Text(stringResource(if (targetScreenOn) R.string.stream_screen_off_chip else R.string.stream_wake_chip))
+                            },
                             modifier = Modifier.testTag("overlay_screen_power")
                         )
                         FilterChip(
@@ -1338,6 +1429,10 @@ private fun StreamViewportCard(
 @Composable
 private fun AudioLevelMeter(db: Float) {
     val norm = ((db + 60f) / 60f).coerceIn(0f, 1f)
+    val barError = MaterialTheme.colorScheme.error
+    val barTertiary = MaterialTheme.colorScheme.tertiary
+    val barSecondary = MaterialTheme.colorScheme.secondary
+    val barInactive = MaterialTheme.colorScheme.surfaceContainerHighest
     Canvas(
         modifier = Modifier
             .fillMaxWidth(0.75f)
@@ -1349,10 +1444,10 @@ private fun AudioLevelMeter(db: Float) {
         val activeBars = (norm * barCount).roundToInt()
         for (i in 0 until barCount) {
             val color = when {
-                i >= activeBars -> Color(0xFF1E293B)
-                i > 19 -> AlertCoral
-                i > 14 -> TelemetryAmber
-                else -> MeshEmerald
+                i >= activeBars -> barInactive
+                i > 19 -> barError
+                i > 14 -> barTertiary
+                else -> barSecondary
             }
             drawRoundRect(
                 color = color,
@@ -1402,7 +1497,7 @@ private fun RemoteControlBar(
                 Icon(
                     Icons.Filled.Keyboard,
                     contentDescription = stringResource(R.string.cd_keyboard_input),
-                    tint = if (keyboardActive) TelemetryAmber else SignalCyan
+                    tint = if (keyboardActive) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
                 )
             }
             IconButton(
@@ -1421,7 +1516,7 @@ private fun RemoteControlBar(
                 onClick = onTogglePower,
                 modifier = Modifier.testTag("remote_key_power")
             ) {
-                Icon(Icons.Filled.PowerSettingsNew, contentDescription = stringResource(R.string.cd_remote_power), tint = TelemetryAmber)
+                Icon(Icons.Filled.PowerSettingsNew, contentDescription = stringResource(R.string.cd_remote_power), tint = MaterialTheme.colorScheme.tertiary)
             }
         }
     }
@@ -1452,12 +1547,6 @@ private fun StreamTuningCard(
     var showCustomDisplayPanel by remember { mutableStateOf(false) }
     var showScrcpyCommand by remember { mutableStateOf(true) }
 
-    LaunchedEffect(config.mode) {
-        if (config.mode == RemoteMode.MIRROR || config.mode == RemoteMode.MIC_AUDIO) {
-            showCustomDisplayPanel = false
-        }
-    }
-
     MachinedCard {
         SectionHeader(
             title = stringResource(R.string.section_hardware_pipeline),
@@ -1471,13 +1560,13 @@ private fun StreamTuningCard(
                         Icon(
                             imageVector = Icons.Filled.RestartAlt,
                             contentDescription = null,
-                            tint = TelemetryAmber,
+                            tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = stringResource(R.string.action_reset_device_profile),
-                            color = TelemetryAmber
+                            color = MaterialTheme.colorScheme.tertiary
                         )
                     }
                 }
@@ -1487,9 +1576,9 @@ private fun StreamTuningCard(
             Spacer(Modifier.height(2.dp))
             Text(
                 text = if (hasSavedDeviceProfile) {
-                    "Saved per-device profile active for $activeDeviceName"
+                    stringResource(R.string.stream_saved_profile_active, activeDeviceName)
                 } else {
-                    "Changes auto-save for $activeDeviceName"
+                    stringResource(R.string.stream_changes_autosave, activeDeviceName)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1497,7 +1586,7 @@ private fun StreamTuningCard(
         }
         Spacer(Modifier.height(10.dp))
 
-        // Mode Switcher Chips
+        // Remote Mode selector row (short labels without "Mode", styled to match Pipeline preset boxes)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1505,490 +1594,355 @@ private fun StreamTuningCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             RemoteMode.entries.forEach { mode ->
-                val modeIcon = when (mode) {
-                    RemoteMode.VIRTUAL_DISPLAY -> Icons.Filled.DesktopWindows
-                    RemoteMode.MIRROR -> Icons.Filled.Cast
-                    RemoteMode.GAME_MODE -> Icons.Filled.SportsEsports
-                    RemoteMode.REMOTE_CAM -> Icons.Filled.Videocam
-                    RemoteMode.MIC_AUDIO -> Icons.Filled.Mic
+                val modeTitleRes = when (mode) {
+                    RemoteMode.VIRTUAL_DISPLAY -> R.string.stream_mode_short_dock
+                    RemoteMode.MIRROR -> R.string.stream_mode_short_mirror
+                    RemoteMode.MIC_AUDIO -> R.string.stream_mode_short_audio
+                    RemoteMode.REMOTE_CAM -> R.string.stream_mode_short_cam
+                    RemoteMode.GAME_MODE -> R.string.stream_mode_short_game
                 }
                 FilterChip(
                     selected = config.mode == mode,
                     onClick = { onSelectMode(mode) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = modeIcon,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
                     label = {
                         Text(
-                            text = mode.shortLabel,
+                            text = stringResource(modeTitleRes),
+                            style = MonoTextStyle,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false
                         )
                     },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("stream_mode_chip_${mode.id}")
+                    modifier = Modifier.testTag("stream_mode_${mode.id}")
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // Unified Header Row with Tune badge (opens QuickCustomDisplayPanel in ALL modes)
+        val isMirrorMode = config.mode == RemoteMode.MIRROR
+        val isAudioMode = config.mode == RemoteMode.MIC_AUDIO
+        val tuneBadgeLabel = when {
+            isAudioMode -> "${config.audioCodec.label} • ${stringResource(R.string.stream_tune_badge)}"
+            isMirrorMode -> "Native • ${stringResource(R.string.stream_tune_badge)}"
+            else -> "${config.width}×${config.height}"
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(if (isAudioMode) R.string.stream_audio_source_label else R.string.stream_display_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                color = if (showCustomDisplayPanel || config.isCustomResolution || config.aspectRatioOption.isCustom) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                } else {
+                    Color.Transparent
+                },
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(
+                    1.dp,
+                    if (showCustomDisplayPanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clickable {
+                        showCustomDisplayPanel = !showCustomDisplayPanel
+                    }
+                    .testTag("resolution_readout_quick_edit")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = tuneBadgeLabel,
+                        style = MonoTextStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = stringResource(R.string.custom_panel_title_tune),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+
+        if (isAudioMode) {
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AudioSourceType.entries.forEach { src ->
+                    FilterChip(
+                        selected = config.audioSource == src,
+                        onClick = { onUpdateConfig { it.copy(audioSource = src) } },
+                        label = { Text(src.label) },
+                        modifier = Modifier.testTag("audio_source_chip_${src.id}")
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = config.audioSource.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Spacer(Modifier.height(4.dp))
+            // Base Resolution Tiers (labeled according to Settings: 480p-2160p, SD-UHD, or 1K-4K)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ResolutionTier.entries.forEach { tier ->
+                    FilterChip(
+                        selected = !config.isCustomResolution && config.resolutionTier == tier,
+                        onClick = { onUpdateConfig { it.withDisplayGeometry(tier = tier) } },
+                        label = { Text(tier.labelFor(resolutionLabelStyle), style = MonoTextStyle) },
+                        modifier = Modifier.testTag("resolution_chip_${tier.id}")
+                    )
+                }
+            }
+
+            // Aspect Ratio (or single "Target ratio" chip in Mirror mode) & Orientation
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (isMirrorMode) {
+                    FilterChip(
+                        selected = true,
+                        onClick = {},
+                        label = { Text(stringResource(R.string.stream_target_ratio_chip), style = MonoTextStyle) },
+                        modifier = Modifier.testTag("aspect_ratio_chip_target")
+                    )
+                } else {
+                    aspectRatioOptions.forEach { ratioOpt ->
+                        FilterChip(
+                            selected = config.aspectRatioOption.id == ratioOpt.id,
+                            onClick = { onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) } },
+                            label = { Text(ratioOpt.label, style = MonoTextStyle) },
+                            modifier = Modifier.testTag("aspect_ratio_chip_${ratioOpt.id}")
+                        )
+                    }
+                }
+                DisplayOrientation.entries.forEach { orient ->
+                    FilterChip(
+                        selected = config.orientation == orient,
+                        onClick = { onUpdateConfig { it.withOrientation(orient) } },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (orient == DisplayOrientation.HORIZONTAL) {
+                                    Icons.Filled.StayCurrentLandscape
+                                } else {
+                                    Icons.Filled.StayCurrentPortrait
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                stringResource(
+                                    if (orient == DisplayOrientation.HORIZONTAL) R.string.custom_orient_landscape
+                                    else R.string.custom_orient_portrait
+                                )
+                            )
+                        },
+                        modifier = Modifier.testTag("orientation_chip_${orient.id}")
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = showCustomDisplayPanel) {
+            Column {
+                Spacer(Modifier.height(6.dp))
+                QuickCustomDisplayPanel(
+                    config = config,
+                    onApplyCustomResolution = { w, h, alignStep ->
+                        onUpdateConfig { it.withCustomResolution(w, h, alignStep) }
+                    },
+                    onApplyCustomRatio = { wPart, hPart, alignStep ->
+                        onUpdateConfig { it.withCustomAspectRatio(wPart, hPart, alignStep) }
+                    },
+                    onSetDpi = { dpi ->
+                        onUpdateConfig { it.copy(dpi = dpi) }
+                    },
+                    onSetMaxFps = { fps ->
+                        onUpdateConfig { it.copy(maxFps = fps) }
+                    },
+                    onSetBitrate = { mbps ->
+                        onUpdateConfig { it.copy(bitrateMbps = mbps) }
+                    },
+                    onSetVideoCodec = { codec ->
+                        onUpdateConfig { it.copy(videoCodec = codec) }
+                    },
+                    onSetAudioCodec = { codec ->
+                        onUpdateConfig { it.copy(audioCodec = codec) }
+                    },
+                    onSetCursorMode = { cursor ->
+                        onUpdateConfig { it.copy(cursorMode = cursor) }
+                    },
+                    onSetScrcpyPort = { port ->
+                        onUpdateConfig { it.copy(scrcpyPort = port) }
+                    },
+                    onResetToStandard = {
+                        onUpdateConfig {
+                            it.withDisplayGeometry(
+                                ratioOption = AspectRatioOption.DEFAULT_16_9
+                            ).copy(maxFps = 60, dpi = 0, bitrateMbps = 0f, scrcpyPort = 27183)
+                        }
+                    },
+                    onClose = { showCustomDisplayPanel = false }
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+
+        if (!isAudioMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(30, 60, 90, 120).forEach { fps ->
+                    FilterChip(
+                        selected = config.maxFps == fps,
+                        onClick = { onUpdateConfig { it.copy(maxFps = fps) } },
+                        label = { Text("${fps}fps", style = MonoTextStyle) }
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(0f, 4f, 8f, 12f, 20f, 32f).forEach { mbps ->
+                    val selected = if (mbps == 0f) {
+                        config.bitrateMbps <= 0f
+                    } else {
+                        kotlin.math.abs(config.bitrateMbps - mbps) < 0.25f
+                    }
+                    val label = if (mbps == 0f) {
+                        stringResource(R.string.custom_bitrate_auto)
+                    } else {
+                        "${mbps.roundToInt()}M"
+                    }
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onUpdateConfig { it.copy(bitrateMbps = mbps) } },
+                        label = { Text(label, style = MonoTextStyle) },
+                        modifier = Modifier.testTag("bitrate_preset_${mbps.roundToInt()}")
+                    )
+                }
+            }
+        }
+
+        if (config.mode == RemoteMode.REMOTE_CAM) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CameraFacing.entries.forEach { facing ->
+                    FilterChip(
+                        selected = config.cameraFacing == facing,
+                        onClick = { onUpdateConfig { it.copy(cameraFacing = facing) } },
+                        label = { Text(facing.label) },
+                        modifier = Modifier.testTag("camera_facing_${facing.id}")
+                    )
+                }
+                FilterChip(
+                    selected = autoRotateCamera,
+                    onClick = onToggleAutoRotateCamera,
+                    leadingIcon = {
+                        Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text(stringResource(R.string.action_auto_rotate_camera)) },
+                    modifier = Modifier.testTag("tuning_auto_rotate_chip")
+                )
+                FilterChip(
+                    selected = manualRotationOffsetDeg != 0,
+                    onClick = onRotateCamera90,
+                    leadingIcon = {
+                        Icon(Icons.Filled.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text(stringResource(R.string.action_rotate_camera)) },
+                    modifier = Modifier.testTag("tuning_rotate_90_chip")
                 )
             }
         }
 
-        Spacer(Modifier.height(10.dp))
-
-        when (config.mode) {
-            RemoteMode.MIC_AUDIO -> {
-                Text("Audio Source", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AudioSourceType.entries.forEach { src ->
-                        FilterChip(
-                            selected = config.audioSource == src,
-                            onClick = { onUpdateConfig { it.copy(audioSource = src) } },
-                            label = { Text(src.label) },
-                            modifier = Modifier.testTag("audio_source_chip_${src.id}")
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = config.audioSource.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(10.dp))
-                Text("Audio Codec", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AudioCodecType.entries.forEach { codec ->
-                        FilterChip(
-                            selected = config.audioCodec == codec,
-                            onClick = { onUpdateConfig { it.copy(audioCodec = codec) } },
-                            label = { Text(codec.label) }
-                        )
-                    }
-                }
-            }
-            else -> {
-                val isMirrorMode = config.mode == RemoteMode.MIRROR
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = !config.turnScreenOff,
+                onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = false) } },
+                label = { Text(stringResource(R.string.stream_keep_screen_on)) },
+                modifier = Modifier.testTag("target_screen_keep_on_chip")
+            )
+            FilterChip(
+                selected = config.turnScreenOff,
+                onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = true) } },
+                label = { Text(stringResource(R.string.stream_turn_screen_off)) },
+                modifier = Modifier.testTag("turn_target_screen_off_chip")
+            )
+            FilterChip(
+                selected = showScrcpyCommand,
+                onClick = { showScrcpyCommand = !showScrcpyCommand },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Terminal,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = {
                     Text(
-                        text = "Display",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        stringResource(
+                            if (showScrcpyCommand) R.string.stream_hide_command else R.string.stream_show_command
+                        )
                     )
-                    Spacer(Modifier.width(8.dp))
-                    if (isMirrorMode) {
-                        Box(
-                            contentAlignment = Alignment.CenterEnd,
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Surface(
-                                color = SignalCyan.copy(alpha = 0.12f),
-                                shape = MaterialTheme.shapes.small,
-                                border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.35f))
-                            ) {
-                                Text(
-                                    text = "Native • ${maxOf(config.width, config.height)}px max",
-                                    style = MonoTextStyle,
-                                    color = SignalCyan,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(
-                            color = if (showCustomDisplayPanel || config.isCustomResolution || config.aspectRatioOption.isCustom) {
-                                SignalCyan.copy(alpha = 0.16f)
-                            } else {
-                                Color.Transparent
-                            },
-                            shape = MaterialTheme.shapes.small,
-                            border = BorderStroke(
-                                1.dp,
-                                if (showCustomDisplayPanel) SignalCyan else SignalCyan.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clickable {
-                                    showCustomDisplayPanel = !showCustomDisplayPanel
-                                }
-                                .testTag("resolution_readout_quick_edit")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "${config.width}×${config.height}",
-                                    style = MonoTextStyle,
-                                    color = SignalCyan,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = stringResource(R.string.custom_display_merged_title),
-                                    tint = SignalCyan,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                // Base Resolution Tiers (labeled according to Settings: 480p-2160p, SD-UHD, or 1K-4K)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ResolutionTier.entries.forEach { tier ->
-                        FilterChip(
-                            selected = !config.isCustomResolution && config.resolutionTier == tier,
-                            onClick = { onUpdateConfig { it.withDisplayGeometry(tier = tier) } },
-                            label = { Text(tier.labelFor(resolutionLabelStyle), style = MonoTextStyle) },
-                            modifier = Modifier.testTag("resolution_chip_${tier.id}")
-                        )
-                    }
-                }
-
-                // Aspect Ratio (or single "Target ratio" chip in Mirror mode) & Orientation (kept in all modes)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (isMirrorMode) {
-                        FilterChip(
-                            selected = true,
-                            onClick = {},
-                            label = { Text("Target ratio", style = MonoTextStyle) },
-                            modifier = Modifier.testTag("aspect_ratio_chip_target")
-                        )
-                    } else {
-                        aspectRatioOptions.forEach { ratioOpt ->
-                            FilterChip(
-                                selected = config.aspectRatioOption.id == ratioOpt.id,
-                                onClick = { onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) } },
-                                label = { Text(ratioOpt.label, style = MonoTextStyle) },
-                                modifier = Modifier.testTag("aspect_ratio_chip_${ratioOpt.id}")
-                            )
-                        }
-                    }
-                    DisplayOrientation.entries.forEach { orient ->
-                        FilterChip(
-                            selected = config.orientation == orient,
-                            onClick = { onUpdateConfig { it.withOrientation(orient) } },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (orient == DisplayOrientation.HORIZONTAL) {
-                                        Icons.Filled.StayCurrentLandscape
-                                    } else {
-                                        Icons.Filled.StayCurrentPortrait
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text(orient.label) },
-                            modifier = Modifier.testTag("orientation_chip_${orient.id}")
-                        )
-                    }
-                }
-
-                if (!isMirrorMode) {
-                    AnimatedVisibility(visible = showCustomDisplayPanel) {
-                        Column {
-                            Spacer(Modifier.height(6.dp))
-                            QuickCustomDisplayPanel(
-                                config = config,
-                                onApplyCustomResolution = { w, h, alignStep ->
-                                    onUpdateConfig { it.withCustomResolution(w, h, alignStep) }
-                                },
-                                onApplyCustomRatio = { wPart, hPart, alignStep ->
-                                    onUpdateConfig { it.withCustomAspectRatio(wPart, hPart, alignStep) }
-                                },
-                                onApplyPresetRatio = { ratioOpt ->
-                                    onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) }
-                                },
-                                onSetDpi = { dpi ->
-                                    onUpdateConfig { it.copy(dpi = dpi) }
-                                },
-                                onSetMaxFps = { fps ->
-                                    onUpdateConfig { it.copy(maxFps = fps) }
-                                },
-                                onResetToStandard = {
-                                    onUpdateConfig {
-                                        it.withDisplayGeometry(
-                                            ratioOption = AspectRatioOption.DEFAULT_16_9
-                                        ).copy(maxFps = 60, dpi = 0)
-                                    }
-                                },
-                                onClose = { showCustomDisplayPanel = false },
-                                lastCustomWidth = lastCustomWidth,
-                                lastCustomHeight = lastCustomHeight,
-                                lastCustomRatioW = lastCustomRatioW,
-                                lastCustomRatioH = lastCustomRatioH
-                            )
-                            Spacer(Modifier.height(6.dp))
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(30, 60, 90, 120).forEach { fps ->
-                        FilterChip(
-                            selected = config.maxFps == fps,
-                            onClick = { onUpdateConfig { it.copy(maxFps = fps) } },
-                            label = { Text("${fps}fps", style = MonoTextStyle) }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Video Bitrate", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        text = StreamConfig.formatBitrateLabel(config.bitrateMbps),
-                        style = MonoTextStyle,
-                        color = SignalCyan
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = config.bitrateMbps <= 0f,
-                        onClick = { onUpdateConfig { cfg -> cfg.copy(bitrateMbps = 0f) } },
-                        label = { Text("Auto", style = MonoTextStyle) },
-                        modifier = Modifier.testTag("bitrate_chip_auto")
-                    )
-                    listOf(4f, 8f, 12f, 16f, 24f, 32f).forEach { mbps ->
-                        FilterChip(
-                            selected = config.bitrateMbps == mbps,
-                            onClick = { onUpdateConfig { cfg -> cfg.copy(bitrateMbps = mbps) } },
-                            label = { Text("${mbps.toInt()}M", style = MonoTextStyle) },
-                            modifier = Modifier.testTag("bitrate_chip_${mbps.toInt()}m")
-                        )
-                    }
-                }
-                val bitrateStops = StreamConfig.BITRATE_STOPS_MBPS
-                val currentStopIndex = remember(config.bitrateMbps) {
-                    bitrateStops.indices.minByOrNull { kotlin.math.abs(bitrateStops[it] - config.bitrateMbps) } ?: 9
-                }
-                Slider(
-                    value = currentStopIndex.toFloat(),
-                    onValueChange = { idx ->
-                        val stop = bitrateStops[idx.roundToInt().coerceIn(0, bitrateStops.lastIndex)]
-                        onUpdateConfig { cfg -> cfg.copy(bitrateMbps = stop) }
-                    },
-                    valueRange = 0f..bitrateStops.lastIndex.toFloat(),
-                    steps = (bitrateStops.size - 2).coerceAtLeast(0),
-                    modifier = Modifier.testTag("bitrate_slider")
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    VideoCodecType.entries.forEach { codec ->
-                        FilterChip(
-                            selected = config.videoCodec == codec,
-                            onClick = { onUpdateConfig { it.copy(videoCodec = codec) } },
-                            label = { Text(codec.label) },
-                            modifier = Modifier.testTag("video_codec_chip_${codec.id}")
-                        )
-                    }
-                }
-
-                // Mode-specific controls anchored in a fixed-height bottom slot so Display/FPS/Bitrate/Codec
-                // never jump vertically when switching between Virtual Display, Mirror, Game, and Remote Cam
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 96.dp),
-                    verticalArrangement = Arrangement.Top
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE) {
-                            FilterChip(
-                                selected = config.dpi <= 0,
-                                onClick = { onUpdateConfig { it.copy(dpi = 0) } },
-                                label = { Text("Auto DPI", style = MonoTextStyle) },
-                                modifier = Modifier.testTag("dpi_chip_auto")
-                            )
-                            listOf(160, 240, 320, 420).forEach { dpi ->
-                                FilterChip(
-                                    selected = config.dpi == dpi,
-                                    onClick = { onUpdateConfig { it.copy(dpi = dpi) } },
-                                    label = { Text("${dpi} DPI", style = MonoTextStyle) },
-                                    modifier = Modifier.testTag("dpi_chip_$dpi")
-                                )
-                            }
-                        } else {
-                            FilterChip(
-                                selected = false,
-                                onClick = {},
-                                enabled = false,
-                                label = {
-                                    Text(
-                                        text = when (config.mode) {
-                                            RemoteMode.MIRROR -> "Target DPI (no custom DPI)"
-                                            RemoteMode.MIC_AUDIO -> "No DPI (audio only)"
-                                            RemoteMode.REMOTE_CAM -> "No DPI (camera sensor)"
-                                            else -> "Target DPI"
-                                        },
-                                        style = MonoTextStyle
-                                    )
-                                },
-                                modifier = Modifier.testTag("dpi_target_chip")
-                            )
-                        }
-                    }
-
-                    // UHID / SDK cursor option for all modes that support pointer input
-                    if (config.mode == RemoteMode.VIRTUAL_DISPLAY ||
-                        config.mode == RemoteMode.MIRROR ||
-                        config.mode == RemoteMode.GAME_MODE
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CursorMode.entries.forEach { cursor ->
-                                FilterChip(
-                                    selected = config.cursorMode == cursor,
-                                    onClick = { onUpdateConfig { it.copy(cursorMode = cursor) } },
-                                    label = { Text(cursor.label) },
-                                    modifier = Modifier.testTag("cursor_mode_${cursor.id}")
-                                )
-                            }
-                        }
-                    }
-
-                    if (config.mode == RemoteMode.REMOTE_CAM) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CameraFacing.entries.forEach { facing ->
-                                FilterChip(
-                                    selected = config.cameraFacing == facing,
-                                    onClick = { onUpdateConfig { it.copy(cameraFacing = facing) } },
-                                    label = { Text(facing.label) },
-                                    modifier = Modifier.testTag("camera_facing_${facing.id}")
-                                )
-                            }
-                            FilterChip(
-                                selected = autoRotateCamera,
-                                onClick = onToggleAutoRotateCamera,
-                                leadingIcon = {
-                                    Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                label = { Text(stringResource(R.string.action_auto_rotate_camera)) },
-                                modifier = Modifier.testTag("tuning_auto_rotate_chip")
-                            )
-                            FilterChip(
-                                selected = manualRotationOffsetDeg != 0,
-                                onClick = onRotateCamera90,
-                                leadingIcon = {
-                                    Icon(Icons.Filled.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                label = { Text(stringResource(R.string.action_rotate_camera)) },
-                                modifier = Modifier.testTag("tuning_rotate_90_chip")
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = !config.turnScreenOff,
-                            onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = false) } },
-                            label = { Text("Keep Screen On") },
-                            modifier = Modifier.testTag("target_screen_keep_on_chip")
-                        )
-                        FilterChip(
-                            selected = config.turnScreenOff,
-                            onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = true) } },
-                            label = { Text("Turn Screen Off") },
-                            modifier = Modifier.testTag("turn_target_screen_off_chip")
-                        )
-                        FilterChip(
-                            selected = showScrcpyCommand,
-                            onClick = { showScrcpyCommand = !showScrcpyCommand },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Terminal,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text(if (showScrcpyCommand) "Hide Command" else "Command") },
-                            modifier = Modifier.testTag("toggle_scrcpy_cmd_chip")
-                        )
-                    }
-                }
-            }
+                },
+                modifier = Modifier.testTag("toggle_scrcpy_cmd_chip")
+            )
         }
 
         AnimatedVisibility(visible = showScrcpyCommand) {
             Surface(
-                color = ObsidianBg,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = MaterialTheme.shapes.small,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.padding(top = 6.dp)
@@ -2002,7 +1956,7 @@ private fun StreamTuningCard(
                     Text(
                         text = cmd,
                         style = MonoTextStyle,
-                        color = SignalCyan,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(
@@ -2012,6 +1966,7 @@ private fun StreamTuningCard(
                         Icon(
                             imageVector = Icons.Filled.ContentCopy,
                             contentDescription = "Copy scrcpy profile command",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }

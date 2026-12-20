@@ -70,6 +70,8 @@ class BluetoothHidController(private val context: Context) {
     @Volatile private var activeGamepadLy: Int = 0
     @Volatile private var activeGamepadRx: Int = 0
     @Volatile private var activeGamepadRy: Int = 0
+    @Volatile private var activeGamepadL2: Int = 0
+    @Volatile private var activeGamepadR2: Int = 0
 
     private val mouseLock = Any()
     private val mouseReportBuffer = ByteArray(4)
@@ -90,6 +92,8 @@ class BluetoothHidController(private val context: Context) {
     private var lastSentGamepadLy: Int = 0
     private var lastSentGamepadRx: Int = 0
     private var lastSentGamepadRy: Int = 0
+    private var lastSentGamepadL2: Int = 0
+    private var lastSentGamepadR2: Int = 0
 
     @Volatile private var isMonitoringBluetooth: Boolean = false
     @Volatile private var wasRegisteredBeforeBtOff: Boolean = false
@@ -117,12 +121,16 @@ class BluetoothHidController(private val context: Context) {
                                 activeGamepadLy = 0
                                 activeGamepadRx = 0
                                 activeGamepadRy = 0
+                                activeGamepadL2 = 0
+                                activeGamepadR2 = 0
                                 lastSentGamepadButtons = 0
                                 lastSentGamepadHat = GAMEPAD_HAT_CENTER
                                 lastSentGamepadLx = 0
                                 lastSentGamepadLy = 0
                                 lastSentGamepadRx = 0
                                 lastSentGamepadRy = 0
+                                lastSentGamepadL2 = 0
+                                lastSentGamepadR2 = 0
                             }
                             hidDevice = null
                             connectedDevice = null
@@ -573,7 +581,9 @@ class BluetoothHidController(private val context: Context) {
         leftX: Int = activeGamepadLx,
         leftY: Int = activeGamepadLy,
         rightX: Int = activeGamepadRx,
-        rightY: Int = activeGamepadRy
+        rightY: Int = activeGamepadRy,
+        leftTrigger: Int = activeGamepadL2,
+        rightTrigger: Int = activeGamepadR2
     ): Boolean {
         val nextButtons = buttonsMask and 0xFFFF
         val nextHat = hat and 0x0F
@@ -581,6 +591,8 @@ class BluetoothHidController(private val context: Context) {
         val nextLy = leftY.coerceIn(-127, 127)
         val nextRx = rightX.coerceIn(-127, 127)
         val nextRy = rightY.coerceIn(-127, 127)
+        val nextL2 = leftTrigger.coerceIn(0, 255)
+        val nextR2 = rightTrigger.coerceIn(0, 255)
 
         synchronized(gamepadLock) {
             activeGamepadButtons = nextButtons
@@ -589,6 +601,8 @@ class BluetoothHidController(private val context: Context) {
             activeGamepadLy = nextLy
             activeGamepadRx = nextRx
             activeGamepadRy = nextRy
+            activeGamepadL2 = nextL2
+            activeGamepadR2 = nextR2
 
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
             if (hidDevice == null || connectedDevice == null) return false
@@ -599,12 +613,14 @@ class BluetoothHidController(private val context: Context) {
                 nextLx == lastSentGamepadLx &&
                 nextLy == lastSentGamepadLy &&
                 nextRx == lastSentGamepadRx &&
-                nextRy == lastSentGamepadRy
+                nextRy == lastSentGamepadRy &&
+                nextL2 == lastSentGamepadL2 &&
+                nextR2 == lastSentGamepadR2
             if (unchangedFromSent) return true
 
             val isPriorityEvent = (nextButtons != lastSentGamepadButtons) ||
                 (nextHat != lastSentGamepadHat) ||
-                (nextLx == 0 && nextLy == 0 && nextRx == 0 && nextRy == 0)
+                (nextLx == 0 && nextLy == 0 && nextRx == 0 && nextRy == 0 && nextL2 == 0 && nextR2 == 0)
 
             val now = SystemClock.elapsedRealtime()
             val elapsed = now - lastGamepadSendMs
@@ -642,7 +658,9 @@ class BluetoothHidController(private val context: Context) {
             activeGamepadLx.toByte(),
             activeGamepadLy.toByte(),
             activeGamepadRx.toByte(),
-            activeGamepadRy.toByte()
+            activeGamepadRy.toByte(),
+            (activeGamepadL2 and 0xFF).toByte(),
+            (activeGamepadR2 and 0xFF).toByte()
         )
         val result = runCatching { proxy.sendReport(dev, REPORT_ID_GAMEPAD, report) }
         val sent = result.getOrDefault(false)
@@ -655,6 +673,8 @@ class BluetoothHidController(private val context: Context) {
             lastSentGamepadLy = activeGamepadLy
             lastSentGamepadRx = activeGamepadRx
             lastSentGamepadRy = activeGamepadRy
+            lastSentGamepadL2 = activeGamepadL2
+            lastSentGamepadR2 = activeGamepadR2
         }
         return sent
     }
@@ -664,7 +684,7 @@ class BluetoothHidController(private val context: Context) {
             pendingGamepadFlushJob?.cancel()
             pendingGamepadFlushJob = null
         }
-        sendGamepadReport(0, GAMEPAD_HAT_CENTER, 0, 0, 0, 0)
+        sendGamepadReport(0, GAMEPAD_HAT_CENTER, 0, 0, 0, 0, 0, 0)
     }
 
     /**
@@ -801,7 +821,7 @@ class BluetoothHidController(private val context: Context) {
                 REPORT_ID_MOUSE -> ByteArray(4)
                 REPORT_ID_KEYBOARD -> ByteArray(8)
                 REPORT_ID_CONSUMER -> ByteArray(2)
-                REPORT_ID_GAMEPAD -> byteArrayOf(0, 0, GAMEPAD_HAT_CENTER.toByte(), 0, 0, 0, 0)
+                REPORT_ID_GAMEPAD -> byteArrayOf(0, 0, GAMEPAD_HAT_CENTER.toByte(), 0, 0, 0, 0, 0, 0)
                 else -> null
             }
             if (payload != null) {
@@ -1021,6 +1041,14 @@ class BluetoothHidController(private val context: Context) {
             0x25, 0x7F,       //   Logical Maximum (127)
             0x75, 0x08,       //   Report Size (8)
             0x95.toByte(), 0x04, // Report Count (4) -> 4 bytes
+            0x81.toByte(), 0x02, // Input (Data, Variable, Absolute)
+            0x05, 0x02,       //   Usage Page (Simulation Controls)
+            0x09, 0xC5.toByte(), // Usage (Brake - Left Trigger L2/LT/ZL)
+            0x09, 0xC4.toByte(), // Usage (Accelerator - Right Trigger R2/RT/ZR)
+            0x15, 0x00,       //   Logical Minimum (0)
+            0x26, 0xFF.toByte(), 0x00, // Logical Maximum (255)
+            0x75, 0x08,       //   Report Size (8)
+            0x95.toByte(), 0x02, // Report Count (2) -> 2 bytes
             0x81.toByte(), 0x02, // Input (Data, Variable, Absolute)
             0xC0.toByte()     // End Collection
         )

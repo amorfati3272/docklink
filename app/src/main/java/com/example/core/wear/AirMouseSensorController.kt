@@ -279,6 +279,8 @@ class AirMouseSensorController(
     private var lastImpulseValue = -1f
     private var residualX = 0f
     private var residualY = 0f
+    @Volatile private var gyroBiasX = 0f
+    @Volatile private var gyroBiasZ = 0f
 
     // High-pass gravity estimator used when TYPE_LINEAR_ACCELERATION is unavailable
     private val gravity = FloatArray(3)
@@ -322,6 +324,8 @@ class AirMouseSensorController(
     fun recenter() {
         residualX = 0f
         residualY = 0f
+        gyroBiasX = latestGyroX.coerceIn(-0.45f, 0.45f)
+        gyroBiasZ = latestGyroZ.coerceIn(-0.45f, 0.45f)
         pinchDetector.reset()
     }
 
@@ -344,6 +348,8 @@ class AirMouseSensorController(
         gravityInitialized = false
         residualX = 0f
         residualY = 0f
+        gyroBiasX = 0f
+        gyroBiasZ = 0f
         lastTelemetryEmitMs = 0L
         gyroSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
         val accel = linearAccelSensor ?: rawAccelSensor
@@ -371,8 +377,10 @@ class AirMouseSensorController(
 
                 if (airMouseEnabled) {
                     val deadzone = 0.08f
-                    val yaw = if (abs(latestGyroZ) > deadzone) -latestGyroZ else 0f
-                    val pitch = if (abs(latestGyroX) > deadzone) -latestGyroX else 0f
+                    val adjZ = latestGyroZ - gyroBiasZ
+                    val adjX = latestGyroX - gyroBiasX
+                    val yaw = if (abs(adjZ) > deadzone) -adjZ else 0f
+                    val pitch = if (abs(adjX) > deadzone) -adjX else 0f
                     if (yaw != 0f || pitch != 0f) {
                         residualX += yaw * pointerSensitivity
                         residualY += pitch * pointerSensitivity

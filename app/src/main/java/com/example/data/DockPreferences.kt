@@ -13,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.model.DeviceStreamProfile
 import com.example.core.model.DeviceStreamProfileCodec
 import com.example.core.model.GamepadComboMacro
+import com.example.core.model.MediaRemoteMacro
 import com.example.core.model.PinnedRemoteApp
 import com.example.core.model.RemoteMode
 import com.example.core.model.ResolutionLabelStyle
@@ -180,6 +181,106 @@ data class SyncedWatchShortcut(
     }
 }
 
+enum class GamepadStyle(
+    val id: String,
+    val label: String,
+    val topLabel: String,
+    val leftLabel: String,
+    val rightLabel: String,
+    val bottomLabel: String,
+    val l1Label: String,
+    val l2Label: String,
+    val r1Label: String,
+    val r2Label: String,
+    val selectLabel: String,
+    val startLabel: String,
+    val selectShortLabel: String,
+    val startShortLabel: String
+) {
+    XBOX(
+        id = "xbox",
+        label = "Xbox",
+        topLabel = "Y",
+        leftLabel = "X",
+        rightLabel = "B",
+        bottomLabel = "A",
+        l1Label = "LB",
+        l2Label = "LT",
+        r1Label = "RB",
+        r2Label = "RT",
+        selectLabel = "VIEW",
+        startLabel = "MENU",
+        selectShortLabel = "VIEW",
+        startShortLabel = "MENU"
+    ),
+    DUALSENSE(
+        id = "dualsense",
+        label = "DualSense",
+        topLabel = "△",
+        leftLabel = "□",
+        rightLabel = "○",
+        bottomLabel = "×",
+        l1Label = "L1",
+        l2Label = "L2",
+        r1Label = "R1",
+        r2Label = "R2",
+        selectLabel = "CREATE",
+        startLabel = "OPTIONS",
+        selectShortLabel = "SHR",
+        startShortLabel = "OPT"
+    ),
+    NINTENDO(
+        id = "nintendo",
+        label = "Nintendo",
+        topLabel = "X",
+        leftLabel = "Y",
+        rightLabel = "A",
+        bottomLabel = "B",
+        l1Label = "L",
+        l2Label = "ZL",
+        r1Label = "R",
+        r2Label = "ZR",
+        selectLabel = "−",
+        startLabel = "+",
+        selectShortLabel = "−",
+        startShortLabel = "+"
+    );
+
+    companion object {
+        fun fromId(id: String?): GamepadStyle =
+            entries.firstOrNull { it.id == id } ?: XBOX
+    }
+}
+
+enum class GamepadLayoutMode(
+    val id: String,
+    val label: String,
+    val description: String
+) {
+    AUTO("auto", "Auto (Style)", "Xbox & Nintendo use asymmetric sticks; DualSense uses symmetric sticks"),
+    ASYMMETRIC("asymmetric", "Asymmetric", "Left stick high & D-pad low (Xbox / Nintendo layout)"),
+    SYMMETRIC("symmetric", "Symmetric", "D-pad & face buttons high, both sticks low (DualSense layout)");
+
+    companion object {
+        fun fromId(id: String?): GamepadLayoutMode =
+            entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
+enum class GamepadTouchpadVisibility(
+    val id: String,
+    val label: String
+) {
+    AUTO("auto", "Auto"),
+    ALWAYS("always", "Always"),
+    HIDDEN("hidden", "Off");
+
+    companion object {
+        fun fromId(id: String?): GamepadTouchpadVisibility =
+            entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 data class DockSettings(
     val webHubPort: Int = 8765,
     val webHubPin: String = "",
@@ -207,6 +308,7 @@ data class DockSettings(
     val trackpadSensitivity: Float = 1.4f,
     val airMouseSensitivity: Float = 1.6f,
     val showTrackpadButtons: Boolean = true,
+    val naturalScroll: Boolean = false,
     val amoledFullScreen: Boolean = false,
     val pinchThresholdMs2: Float = 2.8f,
     val pinchGyroGate: Float = 3.2f,
@@ -228,13 +330,22 @@ data class DockSettings(
     val gamepadScale: Float = 1.0f,
     val gamepadOpacity: Float = 1.0f,
     val gamepadHapticsEnabled: Boolean = true,
+    val gamepadStyle: GamepadStyle = GamepadStyle.XBOX,
+    val gamepadLayoutMode: GamepadLayoutMode = GamepadLayoutMode.AUTO,
+    val gamepadTouchpadVisibility: GamepadTouchpadVisibility = GamepadTouchpadVisibility.AUTO,
+    val gamepadShowL3R3: Boolean = true,
+    val gamepadGyroEnabled: Boolean = false,
+    val gamepadGyroSensitivity: Float = 1.6f,
+    val gamepadAnalogTriggersEnabled: Boolean = false,
+    val gamepadFreeSticksEnabled: Boolean = false,
+    val gamepadAbxyHoldLockEnabled: Boolean = false,
+    val gamepadShowReadouts: Boolean = true,
     val gamepadMacros: List<GamepadComboMacro> = GamepadComboMacro.DEFAULT_MACROS,
+    val mediaMacros: List<MediaRemoteMacro> = MediaRemoteMacro.DEFAULT_MACROS,
     val pinnedRemoteApps: List<PinnedRemoteApp> = emptyList(),
     val showKeyboardModifiers: Boolean = true,
     val volumeKeyClickMode: VolumeKeyClickMode = VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT,
     val trackpadAccelCurve: TrackpadAccelCurve = TrackpadAccelCurve.BALANCED,
-    val trackpadEdgeScrollEnabled: Boolean = true,
-    val edgeScrollOnLeft: Boolean = false,
     val customStreamPresets: List<StreamPreset> = emptyList(),
     val syncedWatchShortcuts: List<SyncedWatchShortcut> = emptyList(),
     val wearShowClockHeader: Boolean = true
@@ -272,6 +383,7 @@ class DockPreferences(private val context: Context) {
             trackpadSensitivity = prefs[KEY_TRACKPAD_SENSITIVITY] ?: 1.4f,
             airMouseSensitivity = prefs[KEY_AIR_MOUSE_SENSITIVITY] ?: 1.6f,
             showTrackpadButtons = prefs[KEY_SHOW_TRACKPAD_BUTTONS] ?: true,
+            naturalScroll = prefs[KEY_NATURAL_SCROLL] ?: false,
             amoledFullScreen = prefs[KEY_AMOLED_FULLSCREEN] ?: false,
             pinchThresholdMs2 = prefs[KEY_PINCH_THRESHOLD] ?: 2.8f,
             pinchGyroGate = prefs[KEY_PINCH_GYRO_GATE] ?: 3.2f,
@@ -297,13 +409,22 @@ class DockPreferences(private val context: Context) {
             gamepadScale = (prefs[KEY_GAMEPAD_SCALE] ?: 1.0f).coerceIn(0.8f, 1.25f),
             gamepadOpacity = (prefs[KEY_GAMEPAD_OPACITY] ?: 1.0f).coerceIn(0.4f, 1.0f),
             gamepadHapticsEnabled = prefs[KEY_GAMEPAD_HAPTICS] ?: true,
-            gamepadMacros = GamepadComboMacro.deserializeList(prefs[KEY_GAMEPAD_MACROS] ?: ""),
+            gamepadStyle = GamepadStyle.fromId(prefs[KEY_GAMEPAD_STYLE]),
+            gamepadLayoutMode = GamepadLayoutMode.fromId(prefs[KEY_GAMEPAD_LAYOUT_MODE]),
+            gamepadTouchpadVisibility = GamepadTouchpadVisibility.fromId(prefs[KEY_GAMEPAD_TOUCHPAD_VIS]),
+            gamepadShowL3R3 = prefs[KEY_GAMEPAD_SHOW_L3_R3] ?: true,
+            gamepadGyroEnabled = prefs[KEY_GAMEPAD_GYRO_ENABLED] ?: false,
+            gamepadGyroSensitivity = (prefs[KEY_GAMEPAD_GYRO_SENSITIVITY] ?: 1.6f).coerceIn(0.5f, 3.5f),
+            gamepadAnalogTriggersEnabled = prefs[KEY_GAMEPAD_ANALOG_TRIGGERS] ?: false,
+            gamepadFreeSticksEnabled = prefs[KEY_GAMEPAD_FREE_STICKS] ?: false,
+            gamepadAbxyHoldLockEnabled = prefs[KEY_GAMEPAD_ABXY_HOLD_LOCK] ?: false,
+            gamepadShowReadouts = prefs[KEY_GAMEPAD_SHOW_READOUTS] ?: true,
+            gamepadMacros = GamepadComboMacro.deserializeList(prefs[KEY_GAMEPAD_MACROS]),
+            mediaMacros = MediaRemoteMacro.deserializeList(prefs[KEY_MEDIA_MACROS]),
             pinnedRemoteApps = PinnedRemoteApp.deserializeList(prefs[KEY_PINNED_REMOTE_APPS] ?: ""),
             showKeyboardModifiers = prefs[KEY_SHOW_KEYBOARD_MODIFIERS] ?: true,
             volumeKeyClickMode = VolumeKeyClickMode.fromId(prefs[KEY_VOLUME_KEY_CLICK_MODE]),
             trackpadAccelCurve = TrackpadAccelCurve.fromId(prefs[KEY_TRACKPAD_ACCEL_CURVE]),
-            trackpadEdgeScrollEnabled = prefs[KEY_TRACKPAD_EDGE_SCROLL] ?: true,
-            edgeScrollOnLeft = prefs[KEY_EDGE_SCROLL_ON_LEFT] ?: false,
             customStreamPresets = StreamPreset.deserializeCustomList(prefs[KEY_CUSTOM_STREAM_PRESETS] ?: ""),
             syncedWatchShortcuts = SyncedWatchShortcut.deserializeList(prefs[KEY_SYNCED_WATCH_SHORTCUTS] ?: ""),
             wearShowClockHeader = prefs[KEY_WEAR_SHOW_CLOCK] ?: true
@@ -435,14 +556,6 @@ class DockPreferences(private val context: Context) {
         context.dockDataStore.edit { it[KEY_TRACKPAD_ACCEL_CURVE] = curve.id }
     }
 
-    suspend fun setTrackpadEdgeScrollEnabled(enabled: Boolean) {
-        context.dockDataStore.edit { it[KEY_TRACKPAD_EDGE_SCROLL] = enabled }
-    }
-
-    suspend fun setEdgeScrollOnLeft(onLeft: Boolean) {
-        context.dockDataStore.edit { it[KEY_EDGE_SCROLL_ON_LEFT] = onLeft }
-    }
-
     suspend fun setCustomStreamPresets(presets: List<StreamPreset>) {
         context.dockDataStore.edit { it[KEY_CUSTOM_STREAM_PRESETS] = StreamPreset.serializeList(presets) }
     }
@@ -568,9 +681,76 @@ class DockPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setGamepadStyle(style: GamepadStyle) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_STYLE] = style.id
+        }
+    }
+
+    suspend fun setGamepadLayoutConfig(
+        layoutMode: GamepadLayoutMode,
+        touchpadVisibility: GamepadTouchpadVisibility,
+        showL3R3: Boolean
+    ) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_LAYOUT_MODE] = layoutMode.id
+            it[KEY_GAMEPAD_TOUCHPAD_VIS] = touchpadVisibility.id
+            it[KEY_GAMEPAD_SHOW_L3_R3] = showL3R3
+        }
+    }
+
+    suspend fun setGamepadGyro(enabled: Boolean, sensitivity: Float) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_GYRO_ENABLED] = enabled
+            it[KEY_GAMEPAD_GYRO_SENSITIVITY] = sensitivity.coerceIn(0.5f, 3.5f)
+        }
+    }
+
+    suspend fun setGamepadAnalogTriggers(enabled: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_ANALOG_TRIGGERS] = enabled
+        }
+    }
+
+    suspend fun setGamepadFreeSticks(enabled: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_FREE_STICKS] = enabled
+        }
+    }
+
+    suspend fun setGamepadAbxyHoldLock(enabled: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_ABXY_HOLD_LOCK] = enabled
+        }
+    }
+
+    suspend fun setGamepadShowReadouts(show: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_SHOW_READOUTS] = show
+        }
+    }
+
+    suspend fun setNaturalScroll(enabled: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_NATURAL_SCROLL] = enabled
+        }
+    }
+
     suspend fun setGamepadMacros(macros: List<GamepadComboMacro>) {
         context.dockDataStore.edit {
             it[KEY_GAMEPAD_MACROS] = GamepadComboMacro.serializeList(macros)
+        }
+    }
+
+    suspend fun setMediaMacros(macros: List<MediaRemoteMacro>) {
+        context.dockDataStore.edit {
+            it[KEY_MEDIA_MACROS] = MediaRemoteMacro.serializeList(macros)
+        }
+    }
+
+    suspend fun resetMediaMacros() {
+        context.dockDataStore.edit {
+            it[KEY_MEDIA_MACROS] = MediaRemoteMacro.serializeList(MediaRemoteMacro.DEFAULT_MACROS)
         }
     }
 
@@ -579,6 +759,16 @@ class DockPreferences(private val context: Context) {
             it[KEY_GAMEPAD_SCALE] = 1.0f
             it[KEY_GAMEPAD_OPACITY] = 1.0f
             it[KEY_GAMEPAD_HAPTICS] = true
+            it[KEY_GAMEPAD_STYLE] = GamepadStyle.XBOX.id
+            it[KEY_GAMEPAD_LAYOUT_MODE] = GamepadLayoutMode.AUTO.id
+            it[KEY_GAMEPAD_TOUCHPAD_VIS] = GamepadTouchpadVisibility.AUTO.id
+            it[KEY_GAMEPAD_SHOW_L3_R3] = true
+            it[KEY_GAMEPAD_GYRO_ENABLED] = false
+            it[KEY_GAMEPAD_GYRO_SENSITIVITY] = 1.6f
+            it[KEY_GAMEPAD_ANALOG_TRIGGERS] = false
+            it[KEY_GAMEPAD_FREE_STICKS] = false
+            it[KEY_GAMEPAD_ABXY_HOLD_LOCK] = false
+            it[KEY_GAMEPAD_SHOW_READOUTS] = true
             it[KEY_GAMEPAD_MACROS] = GamepadComboMacro.serializeList(GamepadComboMacro.DEFAULT_MACROS)
         }
     }
@@ -604,6 +794,16 @@ class DockPreferences(private val context: Context) {
         }
     }
 
+    suspend fun renamePinnedRemoteApp(uniqueKey: String, newLabel: String) {
+        val clean = newLabel.trim().take(36)
+        if (clean.isBlank()) return
+        context.dockDataStore.edit { prefs ->
+            val current = PinnedRemoteApp.deserializeList(prefs[KEY_PINNED_REMOTE_APPS] ?: "")
+                .map { app -> if (app.uniqueKey == uniqueKey) app.copy(label = clean) else app }
+            prefs[KEY_PINNED_REMOTE_APPS] = PinnedRemoteApp.serializeList(current)
+        }
+    }
+
     suspend fun resetSettingsToDefaults() {
         context.dockDataStore.edit { prefs ->
             prefs[KEY_WEB_HUB_PORT] = 8765
@@ -620,6 +820,7 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_AUTO_RECONNECT_HID] = false
             prefs[KEY_TRACKPAD_SENSITIVITY] = 1.4f
             prefs[KEY_SHOW_TRACKPAD_BUTTONS] = true
+            prefs[KEY_NATURAL_SCROLL] = false
             prefs[KEY_AMOLED_FULLSCREEN] = false
             prefs[KEY_PINCH_THRESHOLD] = 2.8f
             prefs[KEY_PINCH_GYRO_GATE] = 3.2f
@@ -627,8 +828,6 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_SHOW_KEYBOARD_MODIFIERS] = true
             prefs[KEY_VOLUME_KEY_CLICK_MODE] = VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT.id
             prefs[KEY_TRACKPAD_ACCEL_CURVE] = TrackpadAccelCurve.BALANCED.id
-            prefs[KEY_TRACKPAD_EDGE_SCROLL] = true
-            prefs[KEY_EDGE_SCROLL_ON_LEFT] = false
             prefs[KEY_WEAR_SHOW_CLOCK] = true
             prefs[KEY_LAST_REMOTE_MODE_ID] = RemoteMode.VIRTUAL_DISPLAY.id
             prefs[KEY_LAST_CONTROL_INPUT_MODE] = "mouse"
@@ -667,6 +866,7 @@ class DockPreferences(private val context: Context) {
         private val KEY_TRACKPAD_SENSITIVITY = floatPreferencesKey("trackpad_sensitivity")
         private val KEY_AIR_MOUSE_SENSITIVITY = floatPreferencesKey("air_mouse_sensitivity")
         private val KEY_SHOW_TRACKPAD_BUTTONS = booleanPreferencesKey("show_trackpad_buttons")
+        private val KEY_NATURAL_SCROLL = booleanPreferencesKey("natural_scroll")
         private val KEY_AMOLED_FULLSCREEN = booleanPreferencesKey("amoled_fullscreen")
         private val KEY_PINCH_THRESHOLD = floatPreferencesKey("pinch_threshold_ms2")
         private val KEY_PINCH_GYRO_GATE = floatPreferencesKey("pinch_gyro_gate")
@@ -688,13 +888,22 @@ class DockPreferences(private val context: Context) {
         private val KEY_GAMEPAD_SCALE = floatPreferencesKey("gamepad_scale")
         private val KEY_GAMEPAD_OPACITY = floatPreferencesKey("gamepad_opacity")
         private val KEY_GAMEPAD_HAPTICS = booleanPreferencesKey("gamepad_haptics_enabled")
+        private val KEY_GAMEPAD_STYLE = stringPreferencesKey("gamepad_style")
+        private val KEY_GAMEPAD_LAYOUT_MODE = stringPreferencesKey("gamepad_layout_mode")
+        private val KEY_GAMEPAD_TOUCHPAD_VIS = stringPreferencesKey("gamepad_touchpad_vis")
+        private val KEY_GAMEPAD_SHOW_L3_R3 = booleanPreferencesKey("gamepad_show_l3_r3")
+        private val KEY_GAMEPAD_GYRO_ENABLED = booleanPreferencesKey("gamepad_gyro_enabled")
+        private val KEY_GAMEPAD_GYRO_SENSITIVITY = floatPreferencesKey("gamepad_gyro_sensitivity")
+        private val KEY_GAMEPAD_ANALOG_TRIGGERS = booleanPreferencesKey("gamepad_analog_triggers_enabled")
+        private val KEY_GAMEPAD_FREE_STICKS = booleanPreferencesKey("gamepad_free_sticks_enabled")
+        private val KEY_GAMEPAD_ABXY_HOLD_LOCK = booleanPreferencesKey("gamepad_abxy_hold_lock_enabled")
+        private val KEY_GAMEPAD_SHOW_READOUTS = booleanPreferencesKey("gamepad_show_readouts")
         private val KEY_GAMEPAD_MACROS = stringPreferencesKey("gamepad_macros")
+        private val KEY_MEDIA_MACROS = stringPreferencesKey("media_macros")
         private val KEY_PINNED_REMOTE_APPS = stringPreferencesKey("pinned_remote_apps")
         private val KEY_SHOW_KEYBOARD_MODIFIERS = booleanPreferencesKey("show_keyboard_modifiers")
         private val KEY_VOLUME_KEY_CLICK_MODE = stringPreferencesKey("volume_key_click_mode")
         private val KEY_TRACKPAD_ACCEL_CURVE = stringPreferencesKey("trackpad_accel_curve")
-        private val KEY_TRACKPAD_EDGE_SCROLL = booleanPreferencesKey("trackpad_edge_scroll_enabled")
-        private val KEY_EDGE_SCROLL_ON_LEFT = booleanPreferencesKey("edge_scroll_on_left")
         private val KEY_CUSTOM_STREAM_PRESETS = stringPreferencesKey("custom_stream_presets")
         private val KEY_SYNCED_WATCH_SHORTCUTS = stringPreferencesKey("synced_watch_shortcuts")
         private val KEY_WEAR_SHOW_CLOCK = booleanPreferencesKey("wear_show_clock_header")

@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -41,8 +42,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.data.TrackpadAccelCurve
 import com.example.ui.theme.SignalCyan
@@ -78,6 +82,7 @@ fun TrackpadSurface(
     hintSubtitle: String? = null,
     testTagName: String = "control_trackpad_surface",
     accelCurve: TrackpadAccelCurve = TrackpadAccelCurve.BALANCED,
+    naturalScroll: Boolean = false,
     modifier: Modifier = Modifier
         .fillMaxWidth()
         .height(270.dp),
@@ -106,11 +111,13 @@ fun TrackpadSurface(
     val latestRelativeTap by rememberUpdatedState(onRelativeTap)
     val latestRelativeHoldChanged by rememberUpdatedState(onRelativeLongPressChanged)
     val latestDragLocked by rememberUpdatedState(dragLocked)
+    val latestNaturalScroll by rememberUpdatedState(naturalScroll)
 
     // Live visual touch state drawn on the Canvas overlay
     val activePointers = remember { mutableStateMapOf<Int, Offset>() }
     val trailPoints = remember { mutableStateListOf<TouchTrailPoint>() }
     var animNowMs by remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
+    var longPressHoldingVisual by remember { mutableStateOf(false) }
 
     val trailLifetimeMs = 260L
     LaunchedEffect(activePointers.size, trailPoints.size) {
@@ -123,6 +130,14 @@ fun TrackpadSurface(
         }
     }
 
+    val accentColor = MaterialTheme.colorScheme.primary
+    val holdColor = MaterialTheme.colorScheme.tertiary
+    val padCenterColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val padEdgeColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val dotGridColor = MaterialTheme.colorScheme.outlineVariant
+    val amoledBorderColor = MaterialTheme.colorScheme.outlineVariant
+    val hintTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+
     val surfaceShape = if (isEdgeToEdge || translucentOverlay) RectangleShape else RoundedCornerShape(22.dp)
     val surfaceBorder = if (isEdgeToEdge || translucentOverlay) {
         null
@@ -130,9 +145,9 @@ fun TrackpadSurface(
         BorderStroke(
             width = if (amoledBlack) 1.dp else 1.5.dp,
             color = when {
-                dragLocked -> TelemetryAmber
-                amoledBlack -> Color(0xFF1A1A1A)
-                else -> SignalCyan.copy(alpha = 0.45f)
+                dragLocked -> holdColor
+                amoledBlack -> amoledBorderColor.copy(alpha = 0.4f)
+                else -> accentColor.copy(alpha = 0.55f)
             }
         )
     }
@@ -140,7 +155,7 @@ fun TrackpadSurface(
     val bgColor = when {
         translucentOverlay -> Color.Transparent
         amoledBlack -> Color.Black
-        else -> MaterialTheme.colorScheme.surfaceContainerLowest
+        else -> padEdgeColor
     }
 
     Surface(
@@ -156,11 +171,11 @@ fun TrackpadSurface(
                 .fillMaxSize()
                 .then(
                     when {
-                        translucentOverlay -> Modifier.background(Color.Black.copy(alpha = 0.14f))
+                        translucentOverlay -> Modifier.background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.16f))
                         amoledBlack -> Modifier.background(Color.Black)
                         else -> Modifier.background(
                             Brush.radialGradient(
-                                colors = listOf(Color(0xFF1F2127), Color(0xFF111214))
+                                colors = listOf(padCenterColor, padEdgeColor)
                             )
                         )
                     }
@@ -170,7 +185,7 @@ fun TrackpadSurface(
             if (!amoledBlack && !translucentOverlay) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val step = 36.dp.toPx()
-                    val dotColor = Color(0xFF333640)
+                    val dotColor = dotGridColor.copy(alpha = 0.72f)
                     var x = step
                     while (x < size.width) {
                         var y = step
@@ -188,55 +203,82 @@ fun TrackpadSurface(
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(16.dp),
+                        .padding(horizontal = 24.dp, vertical = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (!amoledBlack) {
                         Icon(
                             imageVector = Icons.Filled.TouchApp,
                             contentDescription = null,
-                            tint = if (dragLocked) TelemetryAmber else SignalCyan.copy(alpha = 0.45f),
+                            tint = if (dragLocked) holdColor else accentColor.copy(alpha = 0.75f),
                             modifier = Modifier.size(34.dp)
                         )
                         Text(
-                            text = hintTitle ?: if (dragLocked) "HOLDING LEFT CLICK" else "MULTI-TOUCH TRACKPAD",
+                            text = hintTitle ?: stringResource(
+                                if (dragLocked) R.string.trackpad_title_holding else R.string.trackpad_title_default
+                            ),
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (dragLocked) TelemetryAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                            textAlign = TextAlign.Center,
+                            color = if (dragLocked) holdColor else hintTextColor
                         )
                         Text(
-                            text = hintSubtitle ?: if (isBluetoothHid) {
-                                "Move/tap • Long-press drag • 2-finger scroll/right-click • Pinch zoom"
-                            } else {
-                                "Tap or drag to inject normalized touch on Wireless ADB target"
-                            },
+                            text = hintSubtitle ?: stringResource(
+                                if (isBluetoothHid) R.string.trackpad_subtitle_hid else R.string.trackpad_subtitle_adb
+                            ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                            textAlign = TextAlign.Center,
+                            color = hintTextColor.copy(alpha = 0.85f)
                         )
                     } else {
                         Text(
-                            text = if (dragLocked) "HOLDING" else "AMOLED BLACK TRACKPAD",
+                            text = stringResource(
+                                if (dragLocked) R.string.trackpad_amoled_holding else R.string.trackpad_amoled_title
+                            ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (dragLocked) TelemetryAmber.copy(alpha = 0.7f) else Color(0xFF262626)
+                            textAlign = TextAlign.Center,
+                            color = if (dragLocked) TelemetryAmber.copy(alpha = 0.7f) else hintTextColor.copy(alpha = 0.25f)
                         )
                     }
                 }
             }
 
+            val anyDragActive = dragLocked || longPressHoldingVisual
+            if (anyDragActive && !translucentOverlay) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = holdColor.copy(alpha = if (amoledBlack) 0.25f else 0.18f),
+                    border = BorderStroke(1.dp, holdColor.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .testTag("trackpad_drag_active_badge")
+                ) {
+                    Text(
+                        text = stringResource(R.string.control_dragging_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = holdColor,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
             // Live glowing touch indicator dots & fading motion trails
             if (!amoledBlack || activePointers.isNotEmpty() || trailPoints.isNotEmpty()) {
+                val activeRingTint = if (amoledBlack) SignalCyan else accentColor
+                val activeHoldTint = if (amoledBlack) TelemetryAmber else holdColor
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val now = animNowMs
                     val trailBaseAlpha = when {
                         amoledBlack -> 0.12f
                         isEdgeToEdge -> 0.18f
-                        else -> 0.48f
+                        else -> 0.42f
                     }
                     trailPoints.forEach { pt ->
                         val age = (now - pt.timestampMs).coerceAtLeast(0L)
                         val life = (1f - age.toFloat() / trailLifetimeMs.toFloat()).coerceIn(0f, 1f)
                         if (life > 0f) {
-                            val tint = if (pt.isHold) TelemetryAmber else SignalCyan
+                            val tint = if (pt.isHold) activeHoldTint else activeRingTint
                             drawCircle(
                                 color = tint.copy(alpha = life * trailBaseAlpha),
                                 radius = (4f + life * 10f).dp.toPx(),
@@ -247,7 +289,7 @@ fun TrackpadSurface(
 
                     activePointers.values.forEach { pos ->
                         val isHold = latestDragLocked
-                        val tint = if (isHold) TelemetryAmber else SignalCyan
+                        val tint = if (isHold) activeHoldTint else activeRingTint
                         val haloAlpha = when {
                             amoledBlack -> 0.08f
                             isEdgeToEdge -> 0.12f
@@ -358,10 +400,12 @@ fun TrackpadSurface(
                                             val relHold = latestRelativeHoldChanged
                                             if (latestRelativeMove != null && relHold != null) {
                                                 longPressHolding = true
+                                                longPressHoldingVisual = true
                                                 v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                                 relHold(true)
                                             } else if (latestIsHid) {
                                                 longPressHolding = true
+                                                longPressHoldingVisual = true
                                                 v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                                 latestSetHidButton(BluetoothHidController.MOUSE_LEFT, true)
                                             }
@@ -417,7 +461,8 @@ fun TrackpadSurface(
                                                 val steps = (scrollAccum / 28f).toInt()
                                                 if (steps != 0) {
                                                     scrollAccum -= steps * 28f
-                                                    latestHidMove(0, 0, steps.coerceIn(-6, 6))
+                                                    val signedSteps = if (latestNaturalScroll) -steps else steps
+                                                    latestHidMove(0, 0, signedSteps.coerceIn(-6, 6))
                                                 }
                                             }
                                         } else {
@@ -440,6 +485,7 @@ fun TrackpadSurface(
                                     cancelPendingLongPress(v)
                                     if (longPressHolding) {
                                         longPressHolding = false
+                                        longPressHoldingVisual = false
                                         val relHold = latestRelativeHoldChanged
                                         if (latestRelativeMove != null && relHold != null) {
                                             relHold(false)
@@ -512,6 +558,7 @@ fun TrackpadSurface(
                                     cancelPendingLongPress(v)
                                     if (longPressHolding) {
                                         longPressHolding = false
+                                        longPressHoldingVisual = false
                                         val relHold = latestRelativeHoldChanged
                                         if (latestRelativeMove != null && relHold != null) {
                                             relHold(false)

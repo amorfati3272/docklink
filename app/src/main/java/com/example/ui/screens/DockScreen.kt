@@ -96,12 +96,8 @@ import com.example.ui.components.PinnedRemoteAppsCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
 import com.example.ui.components.tvFocusHighlight
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.TelemetryAmber
 
 @Composable
 fun DockScreen(
@@ -139,6 +135,7 @@ fun DockScreen(
     onResetDeviceProfile: (String) -> Unit = {},
     onLaunchPinnedApp: (PinnedRemoteApp) -> Unit = {},
     onStreamPinnedApp: (PinnedRemoteApp) -> Unit = {},
+    onRenamePinnedApp: (PinnedRemoteApp, String) -> Unit = { _, _ -> },
     onUnpinRemoteApp: (PinnedRemoteApp) -> Unit = {},
     onResetTargetDisplay: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -324,10 +321,10 @@ fun DockScreen(
                         Surface(
                             onClick = { onApplyStreamPreset(preset) },
                             shape = RoundedCornerShape(14.dp),
-                            color = if (active) SignalCyan.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = BorderStroke(
                                 1.dp,
-                                if (active) SignalCyan else MaterialTheme.colorScheme.outlineVariant
+                                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
@@ -343,7 +340,7 @@ fun DockScreen(
                                         text = preset.label,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (active) SignalCyan else MaterialTheme.colorScheme.onSurface,
+                                        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1
                                     )
                                     Text(
@@ -361,7 +358,7 @@ fun DockScreen(
                                         Icon(
                                             imageVector = Icons.Filled.Delete,
                                             contentDescription = "Delete ${preset.label}",
-                                            tint = AlertCoral,
+                                            tint = MaterialTheme.colorScheme.error,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -379,7 +376,7 @@ fun DockScreen(
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.tertiaryContainer,
-                    border = BorderStroke(1.dp, TelemetryAmber),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -394,7 +391,7 @@ fun DockScreen(
                             Text(
                                 text = "RECOVERY JOURNAL ACTIVE",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = TelemetryAmber
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                             Text(
                                 text = if (snapSummary != null) {
@@ -410,8 +407,8 @@ fun DockScreen(
                         Button(
                             onClick = onResetTargetDisplay,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = TelemetryAmber,
-                                contentColor = ObsidianBg
+                                containerColor = MaterialTheme.colorScheme.tertiary,
+                                contentColor = MaterialTheme.colorScheme.onTertiary
                             ),
                             modifier = Modifier.testTag("recovery_reset_button")
                         ) {
@@ -431,6 +428,7 @@ fun DockScreen(
                 connectedEndpoint = connectedEndpoint,
                 onLaunchApp = onLaunchPinnedApp,
                 onStreamApp = onStreamPinnedApp,
+                onRenameApp = onRenamePinnedApp,
                 onUnpinApp = onUnpinRemoteApp
             )
         }
@@ -439,10 +437,10 @@ fun DockScreen(
         item {
             MachinedCard {
                 val (adbLabel, adbDot) = when (adbState) {
-                    AdbConnectionState.CONNECTED -> "ADB ONLINE" to MeshEmerald
-                    AdbConnectionState.CONNECTING -> "TLS / HANDSHAKE" to TelemetryAmber
-                    AdbConnectionState.AWAITING_AUTHORIZATION -> "APPROVE" to TelemetryAmber
-                    AdbConnectionState.ERROR -> "ERROR" to AlertCoral
+                    AdbConnectionState.CONNECTED -> "ADB ONLINE" to MaterialTheme.colorScheme.secondary
+                    AdbConnectionState.CONNECTING -> "TLS / HANDSHAKE" to MaterialTheme.colorScheme.tertiary
+                    AdbConnectionState.AWAITING_AUTHORIZATION -> "APPROVE" to MaterialTheme.colorScheme.tertiary
+                    AdbConnectionState.ERROR -> "ERROR" to MaterialTheme.colorScheme.error
                     AdbConnectionState.DISCONNECTED -> "OFFLINE" to MaterialTheme.colorScheme.outline
                 }
                 SectionHeader(
@@ -468,8 +466,8 @@ fun DockScreen(
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = TelemetryAmber,
-                            contentColor = ObsidianBg
+                            containerColor = MaterialTheme.colorScheme.tertiary,
+                            contentColor = MaterialTheme.colorScheme.onTertiary
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -533,7 +531,7 @@ fun DockScreen(
                     Icon(
                         imageVector = Icons.Filled.VpnKey,
                         contentDescription = null,
-                        tint = TelemetryAmber,
+                        tint = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
@@ -566,7 +564,7 @@ fun DockScreen(
                     Text(
                         text = adbLastError,
                         style = MaterialTheme.typography.bodySmall,
-                        color = AlertCoral
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
 
@@ -622,13 +620,13 @@ fun DockScreen(
                             Icon(
                                 imageVector = Icons.Filled.Wifi,
                                 contentDescription = null,
-                                tint = SignalCyan,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = if (isMdnsScanning) "Scanning mDNS (_adb-tls-pairing / _adb-tls-connect)..." else "Discovered Wireless Debugging Targets",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = SignalCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                         if (discoveredServices.isEmpty()) {
@@ -644,8 +642,8 @@ fun DockScreen(
                                     shape = MaterialTheme.shapes.small,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (svc.isPairingService) TelemetryAmber.copy(alpha = 0.5f)
-                                        else SignalCyan.copy(alpha = 0.35f)
+                                        if (svc.isPairingService) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                                     )
                                 ) {
                                     Row(
@@ -668,7 +666,7 @@ fun DockScreen(
                                             Text(
                                                 text = "${svc.host}:${svc.port}",
                                                 style = MonoTextStyle,
-                                                color = if (svc.isPairingService) TelemetryAmber else SignalCyan,
+                                                color = if (svc.isPairingService) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -688,8 +686,8 @@ fun DockScreen(
                                                 },
                                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                                 colors = ButtonDefaults.buttonColors(
-                                                    containerColor = TelemetryAmber,
-                                                    contentColor = ObsidianBg
+                                                    containerColor = MaterialTheme.colorScheme.tertiary,
+                                                    contentColor = MaterialTheme.colorScheme.onTertiary
                                                 ),
                                                 modifier = Modifier
                                                     .heightIn(min = 48.dp)
@@ -825,7 +823,7 @@ private fun DockHeroBanner(
                     ) {
                         TelemetryPill(
                             label = if (uiState.networkSnapshot.isTailscaleActive) "TAILSCALE" else "LAN ONLY",
-                            dotColor = if (uiState.networkSnapshot.isTailscaleActive) MeshEmerald else TelemetryAmber
+                            dotColor = if (uiState.networkSnapshot.isTailscaleActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary
                         )
                         IconButton(
                             onClick = onOpenSettings,
@@ -848,24 +846,24 @@ private fun DockHeroBanner(
                 ) {
                     TelemetryPill(
                         label = "LAN ${uiState.networkSnapshot.lanIp ?: "Offline"}",
-                        dotColor = if (uiState.networkSnapshot.lanIp != null) SignalCyan else AlertCoral
+                        dotColor = if (uiState.networkSnapshot.lanIp != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                     )
                     if (uiState.networkSnapshot.tailscaleIp != null) {
                         TelemetryPill(
                             label = "TS ${uiState.networkSnapshot.tailscaleIp}",
-                            dotColor = MeshEmerald
+                            dotColor = MaterialTheme.colorScheme.secondary
                         )
                     }
                     if (isTv) {
                         TelemetryPill(
                             label = "TV D-PAD",
-                            dotColor = SignalCyan
+                            dotColor = MaterialTheme.colorScheme.primary
                         )
                     }
                     if (uiState.networkSnapshot.dockBatteryPct >= 0) {
                         TelemetryPill(
                             label = "DOCK ${uiState.networkSnapshot.dockBatteryPct}% • ${"%.1f".format(uiState.networkSnapshot.dockTempC)}°C",
-                            dotColor = TelemetryAmber
+                            dotColor = MaterialTheme.colorScheme.tertiary
                         )
                     }
                 }
@@ -879,7 +877,7 @@ private fun DockHeroBanner(
                         onClick = onCycleMode,
                         shape = RoundedCornerShape(14.dp),
                         color = ObsidianBg.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -905,7 +903,7 @@ private fun DockHeroBanner(
                                 Icon(
                                     imageVector = modeIcon,
                                     contentDescription = null,
-                                    tint = SignalCyan,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
@@ -921,7 +919,7 @@ private fun DockHeroBanner(
                             Icon(
                                 imageVector = Icons.Filled.SwapHoriz,
                                 contentDescription = "Switch mode",
-                                tint = SignalCyan,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -930,8 +928,8 @@ private fun DockHeroBanner(
                     Button(
                         onClick = onLaunchStream,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = SignalCyan,
-                            contentColor = ObsidianBg
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -963,7 +961,7 @@ private fun SavedDeviceRow(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             1.dp,
-            if (isConnected) MeshEmerald else MaterialTheme.colorScheme.outlineVariant
+            if (isConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
         )
     ) {
         Column(
@@ -993,7 +991,7 @@ private fun SavedDeviceRow(
                         Text(
                             text = "TAILSCALE",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MeshEmerald,
+                            color = MaterialTheme.colorScheme.secondary,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -1002,7 +1000,7 @@ private fun SavedDeviceRow(
                         Text(
                             text = "PROFILE",
                             style = MaterialTheme.typography.labelSmall,
-                            color = SignalCyan,
+                            color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -1058,7 +1056,7 @@ private fun SavedDeviceRow(
                         Icon(
                             imageVector = Icons.Filled.RestartAlt,
                             contentDescription = stringResource(R.string.action_reset_device_profile),
-                            tint = TelemetryAmber,
+                            tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1147,7 +1145,7 @@ private enum class ControlLaunchOption(
     MOUSE("mouse", "Mouse", "Trackpad & Air Mouse pointer", Icons.Filled.Mouse),
     GAMEPAD("gamepad", "Controller", "Virtual gamepad & macros", Icons.Filled.SportsEsports),
     KEYBOARD("keyboard", "Keyboard", "Live typing & OS modifiers", Icons.Filled.Keyboard),
-    MEDIA("media", "Media & TV", "Playback, volume & D-pad", Icons.Filled.Tv),
+    MEDIA("media", "Media", "Playback, volume & D-pad", Icons.Filled.Tv),
     PASSTHROUGH("passthrough", "Share Input", "Forward USB/BT peripherals", Icons.Filled.Gamepad);
 
     companion object {
@@ -1168,7 +1166,8 @@ private fun ControlDeckBanner(
 
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
-        border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.35f)),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Box(
@@ -1177,8 +1176,8 @@ private fun ControlDeckBanner(
                 .background(
                     Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFF172220),
-                            ObsidianBg.copy(alpha = 0.96f)
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.38f),
+                            MaterialTheme.colorScheme.surfaceContainer
                         )
                     )
                 )
@@ -1198,18 +1197,18 @@ private fun ControlDeckBanner(
                         Text(
                             text = "CONTROL DECK",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MeshEmerald
+                            color = MaterialTheme.colorScheme.secondary
                         )
                         Text(
                             text = "Wireless Mouse, Gamepad & Input",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     TelemetryPill(
                         label = "BT / ADB",
-                        dotColor = MeshEmerald
+                        dotColor = MaterialTheme.colorScheme.secondary
                     )
                 }
 
@@ -1225,8 +1224,8 @@ private fun ControlDeckBanner(
                             onCycleInputMode(entries[nextIdx].id)
                         },
                         shape = RoundedCornerShape(14.dp),
-                        color = ObsidianBg.copy(alpha = 0.6f),
-                        border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.45f)),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -1245,14 +1244,14 @@ private fun ControlDeckBanner(
                                 Icon(
                                     imageVector = activeOption.icon,
                                     contentDescription = null,
-                                    tint = MeshEmerald,
+                                    tint = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = activeOption.label,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1261,7 +1260,7 @@ private fun ControlDeckBanner(
                             Icon(
                                 imageVector = Icons.Filled.SwapHoriz,
                                 contentDescription = "Switch input",
-                                tint = MeshEmerald,
+                                tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1270,8 +1269,8 @@ private fun ControlDeckBanner(
                     Button(
                         onClick = { onOpenControl(activeOption.id) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MeshEmerald,
-                            contentColor = ObsidianBg
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
                         ),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
