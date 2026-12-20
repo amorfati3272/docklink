@@ -22,9 +22,12 @@ class WakePcReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         val appContext = context.applicationContext
         val mainHandler = Handler(Looper.getMainLooper())
-        CoroutineScope(Dispatchers.IO).launch {
+        val receiverScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+        receiverScope.launch {
             try {
-                val settings = DockPreferences(appContext).settingsFlow.first()
+                val prefs = (appContext as? com.example.DockLinkApplication)?.preferences
+                    ?: DockPreferences(appContext)
+                val settings = prefs.settingsFlow.first()
                 val mac = settings.homePcMacAddress.trim()
                 if (mac.isBlank()) {
                     mainHandler.post {
@@ -50,6 +53,7 @@ class WakePcReceiver : BroadcastReceiver() {
                 }
             } finally {
                 pendingResult.finish()
+                receiverScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
             }
         }
     }

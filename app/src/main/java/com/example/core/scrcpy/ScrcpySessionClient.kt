@@ -365,7 +365,9 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
             add("audio=$isAudioOnly")
             if (!isAudioOnly) {
                 add("max_size=$maxSize")
-                add("max_fps=${config.maxFps.coerceIn(15, 120)}")
+                if (config.maxFps > 0) {
+                    add("max_fps=${config.maxFps.coerceIn(15, 144)}")
+                }
                 add("video_bit_rate=$bitRateBps")
                 add("video_codec=$codecArg")
                 if (config.mode == RemoteMode.REMOTE_CAM) {
@@ -392,9 +394,9 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         }
         delay(220L)
         managedRemoteServerPid = adbClient.shell(
-            "pidof app_process || pgrep -f com.genymobile.scrcpy.Server",
+            "pgrep -f com.genymobile.scrcpy.Server 2>/dev/null || ps -A -o PID,ARGS 2>/dev/null | grep com.genymobile.scrcpy.Server | grep -v grep | awk '{print \$1}'",
             timeoutMs = 2_000L
-        ).getOrNull()?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.takeIf { it.all(Char::isDigit) }
+        ).getOrNull()?.trim()?.split(Regex("\\s+"))?.lastOrNull()?.takeIf { it.all(Char::isDigit) }
         return true
     }
 

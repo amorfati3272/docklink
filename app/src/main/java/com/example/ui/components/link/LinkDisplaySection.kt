@@ -1,9 +1,12 @@
 package com.example.ui.components.link
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,10 +53,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.link.DarkModeState
@@ -124,34 +129,34 @@ fun LinkDisplaySection(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Brightness & Screen Power
-        MachinedCard {
-            SectionHeader(
-                title = stringResource(R.string.link_brightness_power),
-                icon = Icons.Filled.BrightnessHigh,
-                trailing = {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (state.isScreenAwake) MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = if (state.isScreenAwake) stringResource(R.string.link_screen_awake_badge)
-                            else stringResource(R.string.link_screen_asleep_badge),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (state.isScreenAwake) MaterialTheme.colorScheme.onSecondaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+        var localBright by remember(state.brightness) { mutableFloatStateOf(state.brightness.toFloat()) }
+        val pct = ((localBright / 255f) * 100f).roundToInt().coerceIn(0, 100)
+        CollapsibleLinkCard(
+            title = stringResource(R.string.link_brightness_power),
+            icon = Icons.Filled.BrightnessHigh,
+            testTag = "link_card_brightness_power",
+            initiallyExpanded = true,
+            collapsedSummary = "$pct% • ${if (state.autoBrightness) "Auto" else "Manual"}",
+            trailing = {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (state.isScreenAwake) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = if (state.isScreenAwake) stringResource(R.string.link_screen_awake_badge)
+                        else stringResource(R.string.link_screen_asleep_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.isScreenAwake) MaterialTheme.colorScheme.onSecondaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
-            )
-            Spacer(Modifier.height(10.dp))
-
-            var localBright by remember(state.brightness) { mutableFloatStateOf(state.brightness.toFloat()) }
-            val pct = ((localBright / 255f) * 100f).roundToInt().coerceIn(0, 100)
+            }
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -185,6 +190,7 @@ fun LinkDisplaySection(
             ) {
                 FilledTonalButton(
                     onClick = { onSetScreenAwake(true) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -192,10 +198,16 @@ fun LinkDisplaySection(
                 ) {
                     Icon(Icons.Filled.WbSunny, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.link_wake_screen))
+                    Text(
+                        text = stringResource(R.string.link_wake_screen),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 OutlinedButton(
                     onClick = { onSetScreenAwake(false) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -203,7 +215,12 @@ fun LinkDisplaySection(
                 ) {
                     Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.link_sleep_screen))
+                    Text(
+                        text = stringResource(R.string.link_sleep_screen),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -218,12 +235,15 @@ fun LinkDisplaySection(
         }
 
         // 2. Screen Timeout & Orientation
-        MachinedCard {
-            SectionHeader(
-                title = stringResource(R.string.link_timeout_rotation),
-                icon = Icons.Filled.Timer
-            )
-            Spacer(Modifier.height(10.dp))
+        val timeoutLabel = TIMEOUT_OPTIONS.firstOrNull { it.first == state.screenTimeoutMs }?.second
+            ?: "${(state.screenTimeoutMs / 1000L).coerceAtLeast(0L)}s"
+        CollapsibleLinkCard(
+            title = stringResource(R.string.link_timeout_rotation),
+            icon = Icons.Filled.Timer,
+            testTag = "link_card_timeout_rotation",
+            initiallyExpanded = true,
+            collapsedSummary = "$timeoutLabel • ${if (state.autoRotation) "Auto-rotate" else state.forcedOrientation.shortLabel}"
+        ) {
             Text(
                 text = stringResource(R.string.link_screen_timeout_label),
                 style = MaterialTheme.typography.labelMedium,
@@ -232,16 +252,14 @@ fun LinkDisplaySection(
             Spacer(Modifier.height(6.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 TIMEOUT_OPTIONS.forEach { (ms, label) ->
                     FilterChip(
                         selected = state.screenTimeoutMs == ms,
                         onClick = { onSetScreenTimeout(ms) },
-                        label = { Text(label) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("link_timeout_$label")
+                        label = { Text(label, maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("link_timeout_$label")
                     )
                 }
             }
@@ -262,51 +280,112 @@ fun LinkDisplaySection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                ForcedOrientation.entries.forEach { orient ->
-                    FilterChip(
-                        selected = !state.autoRotation && state.forcedOrientation == orient,
-                        onClick = { onSetForcedOrientation(orient) },
-                        label = { Text(orient.shortLabel) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("link_orient_${orient.rotationValue}")
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ForcedOrientation.entries.forEach { orient ->
+                        val selected = !state.autoRotation && state.forcedOrientation == orient
+                        Surface(
+                            onClick = { onSetForcedOrientation(orient) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                            else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("link_orient_${orient.rotationValue}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = orient.shortLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
         // 3. Appearance & Eye Comfort (Dark Mode, Night Light, Extra Dim, AOD)
-        MachinedCard {
-            SectionHeader(
-                title = stringResource(R.string.link_appearance_comfort),
-                icon = Icons.Filled.DarkMode
-            )
-            Spacer(Modifier.height(10.dp))
+        val appearanceSummary = buildList {
+            add(state.darkMode.label)
+            if (state.nightLightEnabled) add("Night Light")
+            if (state.extraDimEnabled) add("Extra Dim")
+            if (state.aodSupported && state.aodEnabled) add("AOD")
+        }.joinToString(" • ")
+        CollapsibleLinkCard(
+            title = stringResource(R.string.link_appearance_comfort),
+            icon = Icons.Filled.DarkMode,
+            testTag = "link_card_appearance_comfort",
+            initiallyExpanded = true,
+            collapsedSummary = appearanceSummary
+        ) {
             Text(
                 text = stringResource(R.string.link_dark_mode_label),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                DarkModeState.entries.forEach { mode ->
-                    FilterChip(
-                        selected = state.darkMode == mode,
-                        onClick = { onSetDarkMode(mode) },
-                        label = { Text(mode.label) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("link_dark_mode_${mode.cmdArg}")
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DarkModeState.entries.forEach { mode ->
+                        val selected = state.darkMode == mode
+                        Surface(
+                            onClick = { onSetDarkMode(mode) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                            else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("link_dark_mode_${mode.cmdArg}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -375,22 +454,33 @@ fun LinkDisplaySection(
             }
         }
 
-        // 4. Resolution, Density & Refresh Rate
-        MachinedCard {
-            SectionHeader(
-                title = stringResource(R.string.link_geometry_refresh),
-                icon = Icons.Filled.AspectRatio
-            )
-            Spacer(Modifier.height(10.dp))
-
+        // 4. Resolution, Density & Refresh Rate (collapsed by default)
+        val geometrySummary = buildList {
+            if (state.effectiveResolution.isNotBlank()) add(state.effectiveResolution)
+            if (state.effectiveDensity > 0) add("${state.effectiveDensity}dpi")
+            add("${state.activeRefreshRateHz.roundToInt()}Hz")
+        }.joinToString(" • ")
+        CollapsibleLinkCard(
+            title = stringResource(R.string.link_geometry_refresh),
+            icon = Icons.Filled.AspectRatio,
+            testTag = "link_card_geometry_refresh",
+            initiallyExpanded = false,
+            collapsedSummary = geometrySummary
+        ) {
             // Resolution
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(stringResource(R.string.link_screen_resolution), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.link_screen_resolution),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         text = buildString {
                             append("Active: ${state.effectiveResolution}")
@@ -399,32 +489,33 @@ fun LinkDisplaySection(
                             }
                         },
                         style = MonoTextStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 TextButton(
                     onClick = { showCustomResDialog = true },
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Text(stringResource(R.string.custom_res_chip))
+                    Text(stringResource(R.string.custom_res_chip), maxLines = 1, softWrap = false)
                 }
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 FilterChip(
                     selected = state.overrideResolution == null,
                     onClick = { onSetResolution(null) },
-                    label = { Text(stringResource(R.string.action_reset)) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("link_res_reset")
+                    label = { Text(stringResource(R.string.action_reset), maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_res_reset")
                 )
                 RESOLUTION_PRESETS.forEach { preset ->
                     FilterChip(
                         selected = state.overrideResolution == preset,
                         onClick = { onSetResolution(preset) },
-                        label = { Text(preset) },
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        label = { Text(preset, maxLines = 1, softWrap = false) }
                     )
                 }
             }
@@ -434,11 +525,17 @@ fun LinkDisplaySection(
             // Display Density
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(stringResource(R.string.link_display_density), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.link_display_density),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         text = buildString {
                             append("Active: ${if (state.effectiveDensity > 0) "${state.effectiveDensity} dpi" else "Unknown"}")
@@ -447,32 +544,33 @@ fun LinkDisplaySection(
                             }
                         },
                         style = MonoTextStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 TextButton(
                     onClick = { showCustomDensityDialog = true },
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Text(stringResource(R.string.custom_res_chip))
+                    Text(stringResource(R.string.custom_res_chip), maxLines = 1, softWrap = false)
                 }
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 FilterChip(
                     selected = state.overrideDensity == null,
                     onClick = { onSetDensity(null) },
-                    label = { Text(stringResource(R.string.action_reset)) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("link_dpi_reset")
+                    label = { Text(stringResource(R.string.action_reset), maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_dpi_reset")
                 )
                 DENSITY_PRESETS.forEach { dpi ->
                     FilterChip(
                         selected = state.overrideDensity == dpi,
                         onClick = { onSetDensity(dpi) },
-                        label = { Text("${dpi}dpi") },
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        label = { Text("${dpi}dpi", maxLines = 1, softWrap = false) }
                     )
                 }
             }
@@ -482,37 +580,49 @@ fun LinkDisplaySection(
             // Refresh Rate
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(Icons.Filled.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.link_refresh_rate), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = stringResource(R.string.link_refresh_rate),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 Text(
                     text = "${state.activeRefreshRateHz.roundToInt()} Hz",
                     style = MonoTextStyle,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
             Spacer(Modifier.height(6.dp))
             val rates = (state.supportedRefreshRatesHz + listOf(60, 90, 120)).distinct().sorted()
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 FilterChip(
                     selected = state.peakRefreshRateHz <= 0f,
                     onClick = { onSetRefreshRate(null) },
-                    label = { Text("Auto") },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("link_hz_auto")
+                    label = { Text("Auto", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_hz_auto")
                 )
                 rates.forEach { hz ->
                     FilterChip(
                         selected = state.peakRefreshRateHz.roundToInt() == hz,
                         onClick = { onSetRefreshRate(hz) },
-                        label = { Text("${hz}Hz") },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("link_hz_$hz")
+                        label = { Text("${hz}Hz", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("link_hz_$hz")
                     )
                 }
             }

@@ -22,6 +22,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,13 +35,23 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
+data class PendingNearbyConnection(
+    val endpointId: String,
+    val endpointName: String,
+    val authDigits: String
+)
+
 /**
  * Google Nearby Connections transport (Wi-Fi Direct / Bluetooth / BLE automatic zero-IP P2P).
  * Guards all Play Services access with [GoogleApiAvailability] so GMS-less devices never crash.
+ *
+ * Security: only auto-accepts outbound user-initiated connections or previously trusted peers;
+ * unsolicited incoming connections require explicit approval via [acceptIncomingConnection].
  */
 class NearbyConnectionsTransport(
     context: Context,
-    private val agent: LocalDeviceLinkAgent
+    private val agent: LocalDeviceLinkAgent,
+    private val securityPolicy: LinkSecurityPolicy = agent.securityPolicy
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -54,6 +65,9 @@ class NearbyConnectionsTransport(
     private val _connectedPeerName = MutableStateFlow<String?>(null)
     val connectedPeerName: StateFlow<String?> = _connectedPeerName.asStateFlow()
 
+    private val _pendingIncomingConnection = MutableStateFlow<PendingNearbyConnection?>(null)
+    val pendingIncomingConnection: StateFlow<PendingNearbyConnection?> = _pendingIncomingConnection.asStateFlow()
+
     private val _isAdvertising = MutableStateFlow(false)
     val isAdvertising: StateFlow<Boolean> = _isAdvertising.asStateFlow()
 
@@ -63,6 +77,9 @@ class NearbyConnectionsTransport(
     private val endpointNames = ConcurrentHashMap<String, String>()
     private val pendingResponses = ConcurrentHashMap<String, CompletableDeferred<LinkRpcResponse>>()
     private var pendingConnectDeferred: CompletableDeferred<Result<Unit>>? = null
+
+    @Volatile
+    private var outboundTargetEndpointId: String? = null
 
     fun isPlayServicesAvailable(): Boolean = runCatching {
         GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(appContext) == ConnectionResult.SUCCESS
@@ -101,19 +118,39 @@ class NearbyConnectionsTransport(
     private val lifecycleCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(endpointId: String, connectionInfo: ConnectionInfo) {
             endpointNames[endpointId] = connectionInfo.endpointName
-            // Automatically accept DockLink peer connections over Nearby Connections
-            runCatching {
-                clientOrNull()?.acceptConnection(endpointId, payloadCallback)
-            }.onFailure { err ->
-                pendingConnectDeferred?.complete(Result.failure(err))
-                pendingConnectDeferred = null
+            val trustKey = "nearby:${connectionInfo.endpointName}"
+            val isOutboundInitiated = outboundTargetEndpointId == endpointId
+            val isAlreadyTrusted = securityPolicy.isTrustedPeer(trustKey)
+
+            if (isOutboundInitiated || isAlreadyTrusted) {
+                runCatching {
+                    clientOrNull()?.acceptConnection(endpointId, payloadCallback)
+                }.onFailure { err ->
+                    pendingConnectDeferred?.complete(Result.failure(err))
+                    pendingConnectDeferred = null
+                }
+            } else {
+                // Hold unsolicited incoming peer for explicit user approval with verification digits
+                _pendingIncomingConnection.value = PendingNearbyConnection(
+                    endpointId = endpointId,
+                    endpointName = connectionInfo.endpointName.removePrefix("DockLink-").ifBlank { connectionInfo.endpointName },
+                    authDigits = connectionInfo.authenticationDigits
+                )
             }
         }
 
         override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
+            if (outboundTargetEndpointId == endpointId) {
+                outboundTargetEndpointId = null
+            }
+            if (_pendingIncomingConnection.value?.endpointId == endpointId) {
+                _pendingIncomingConnection.value = null
+            }
             if (result.status.statusCode == ConnectionsStatusCodes.STATUS_OK) {
+                val rawName = endpointNames[endpointId] ?: "Nearby Peer"
+                securityPolicy.markPeerTrusted("nearby:$rawName")
                 _connectedEndpointId.value = endpointId
-                _connectedPeerName.value = endpointNames[endpointId] ?: "Nearby Peer"
+                _connectedPeerName.value = rawName
                 pendingConnectDeferred?.complete(Result.success(Unit))
                 pendingConnectDeferred = null
             } else {
@@ -128,8 +165,27 @@ class NearbyConnectionsTransport(
                 _connectedEndpointId.value = null
                 _connectedPeerName.value = null
             }
+            if (_pendingIncomingConnection.value?.endpointId == endpointId) {
+                _pendingIncomingConnection.value = null
+            }
             failAllPending("Nearby peer disconnected")
         }
+    }
+
+    fun acceptIncomingConnection(rememberPeer: Boolean = true) {
+        val pending = _pendingIncomingConnection.value ?: return
+        _pendingIncomingConnection.value = null
+        if (rememberPeer) {
+            val rawName = endpointNames[pending.endpointId] ?: pending.endpointName
+            securityPolicy.markPeerTrusted("nearby:$rawName")
+        }
+        runCatching { clientOrNull()?.acceptConnection(pending.endpointId, payloadCallback) }
+    }
+
+    fun rejectIncomingConnection() {
+        val pending = _pendingIncomingConnection.value ?: return
+        _pendingIncomingConnection.value = null
+        runCatching { clientOrNull()?.rejectConnection(pending.endpointId) }
     }
 
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
@@ -196,6 +252,7 @@ class NearbyConnectionsTransport(
 
         val deferred = CompletableDeferred<Result<Unit>>()
         pendingConnectDeferred = deferred
+        outboundTargetEndpointId = endpointId
 
         val taskRes = suspendCancellableCoroutine<Result<Unit>> { cont ->
             client.requestConnection(localName, endpointId, lifecycleCallback)
@@ -207,6 +264,7 @@ class NearbyConnectionsTransport(
                 }
         }
         if (taskRes.isFailure) {
+            outboundTargetEndpointId = null
             pendingConnectDeferred = null
             return taskRes
         }
@@ -214,6 +272,7 @@ class NearbyConnectionsTransport(
         return runCatching {
             withTimeout(15_000L) { deferred.await() }
         }.getOrElse { err ->
+            outboundTargetEndpointId = null
             pendingConnectDeferred = null
             Result.failure(err)
         }
@@ -224,6 +283,8 @@ class NearbyConnectionsTransport(
         if (ep != null) {
             runCatching { clientOrNull()?.disconnectFromEndpoint(ep) }
         }
+        outboundTargetEndpointId = null
+        _pendingIncomingConnection.value = null
         _connectedEndpointId.value = null
         _connectedPeerName.value = null
         failAllPending("Nearby disconnected")
@@ -262,9 +323,16 @@ class NearbyConnectionsTransport(
         stopDiscovery()
         stopAdvertising()
         runCatching { clientOrNull()?.stopAllEndpoints() }
+        outboundTargetEndpointId = null
+        _pendingIncomingConnection.value = null
         _connectedEndpointId.value = null
         _connectedPeerName.value = null
         failAllPending("Stopped")
+    }
+
+    fun release() {
+        stopAll()
+        scope.cancel()
     }
 
     private fun failAllPending(reason: String) {

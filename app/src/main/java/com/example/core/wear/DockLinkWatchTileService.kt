@@ -89,10 +89,25 @@ class DockLinkWatchTileService : TileService() {
         val prefs = app?.preferences ?: DockPreferences(applicationContext)
         val settings = prefs.settingsFlow.first()
         val controller = app?.let { DeviceLinkController(it.adbClient, it.linkTransportRouter) }
-        val isLinked = app != null && (
+        var isLinked = app != null && (
             app.linkTransportRouter.isUsingDirectPeerTransport() ||
                 app.adbClient.connectionState.value == AdbConnectionState.CONNECTED
             )
+
+        // If Wear app hasn't been opened yet, silently attach to the paired phone via Wear Data Layer
+        if (!isLinked && app != null && app.linkTransportRouter.wearDataLayer.isPlayServicesAvailable()) {
+            withTimeoutOrNull(1400L) {
+                val wear = app.linkTransportRouter.wearDataLayer
+                wear.startListening()
+                val nodes = wear.refreshConnectedNodes()
+                val phoneNode = nodes.firstOrNull()
+                if (phoneNode != null) {
+                    app.linkTransportRouter.connectPeer(phoneNode)
+                }
+            }
+            isLinked = app.linkTransportRouter.isUsingDirectPeerTransport() ||
+                app.adbClient.connectionState.value == AdbConnectionState.CONNECTED
+        }
 
         val clickId = requestParams.currentState.lastClickableId
         var linkState = cachedState
@@ -807,6 +822,7 @@ class DockLinkWatchTileService : TileService() {
         private var lastRefreshAtMs: Long = 0L
 
         fun requestTileUpdate(context: Context) {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return
             runCatching {
                 getUpdater(context.applicationContext).requestUpdate(DockLinkWatchTileService::class.java)
             }

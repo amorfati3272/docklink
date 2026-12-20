@@ -150,9 +150,7 @@ fun LinkSettingsCard(
                         )
                     },
                     label = { Text(mode.shortLabel, maxLines = 1, softWrap = false) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("settings_link_transport_${mode.id}")
+                    modifier = Modifier.testTag("settings_link_transport_${mode.id}")
                 )
             }
         }
@@ -345,6 +343,7 @@ fun LinkSettingsCard(
                     }
                     OutlinedButton(
                         onClick = onDisconnectPeer,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("settings_link_disconnect_btn")

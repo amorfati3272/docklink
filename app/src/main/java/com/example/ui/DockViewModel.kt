@@ -20,6 +20,7 @@ import com.example.core.integrations.EcosystemLauncher
 import com.example.core.integrations.HomeServerClient
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.AspectRatioOption
+import com.example.core.model.CustomDockMode
 import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.DeviceRole
 import com.example.core.model.DeviceStreamProfile
@@ -66,7 +67,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -100,7 +103,16 @@ data class DockUiState(
     val isInstallingSelf: Boolean = false,
     val preConnectDisplaySnapshot: TargetDisplaySnapshot? = null,
     val isResettingDisplay: Boolean = false,
+    val activeCustomModeId: String? = null,
     val statusBanner: String? = null
+)
+
+data class AppearanceSettings(
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val accentPreset: AppAccentPreset = AppAccentPreset.DUCKLING,
+    val useDynamicColor: Boolean = false,
+    val amoledFullScreen: Boolean = false,
+    val keepScreenOn: Boolean = true
 )
 
 data class HomeServerUiState(
@@ -155,6 +167,19 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     val settings: StateFlow<DockSettings> = preferences.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DockSettings())
+
+    val appearanceSettings: StateFlow<AppearanceSettings> = settings
+        .map { s ->
+            AppearanceSettings(
+                themeMode = s.themeMode,
+                accentPreset = s.accentPreset,
+                useDynamicColor = s.useDynamicColor,
+                amoledFullScreen = s.amoledFullScreen,
+                keepScreenOn = s.keepScreenOn
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppearanceSettings())
 
     val adbConnectionState: StateFlow<AdbConnectionState> = adbClient.connectionState
     val connectedEndpoint: StateFlow<String?> = adbClient.connectedEndpoint
@@ -284,6 +309,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     val deviceLinkState: StateFlow<com.example.core.link.DeviceLinkState> = deviceLink.state
     val linkTransportState: StateFlow<com.example.core.link.transports.LinkTransportState> = deviceLink.transportState
+    val pendingNearbyConnection: StateFlow<com.example.core.link.transports.PendingNearbyConnection?> =
+        deviceLink.transportRouter.nearby.pendingIncomingConnection
     val homeServerState: StateFlow<HomeServerUiState> = homeServer.homeServerState
     val hidState: StateFlow<BluetoothHidState> = gamepadHid.hidState
     val dsuServerStatus: StateFlow<DsuServerStatus> = gamepadHid.dsuServerStatus
@@ -301,6 +328,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             val pin = preferences.ensureAccessPin()
             val savedSettings = preferences.settingsFlow.first()
             webHubBridge.updateAccessToken(pin)
+            deviceLink.transportRouter.updateLinkAuthToken(pin)
+            deviceLink.transportRouter.securityPolicy.allowDestructiveRemoteCommands = savedSettings.allowDestructiveLinkOps
             app.adbKeyManager.getOrCreateCertificate()
             val fingerprint = app.adbKeyManager.getKeyFingerprintShort()
             val codecs = LowLatencyVideoDecoder.queryHardwareDecoders()
@@ -527,7 +556,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectRemoteMode(mode: RemoteMode) {
         val prev = _uiState.value.streamConfig
-        if (prev.mode == mode) return
+        if (prev.mode == mode && _uiState.value.activeCustomModeId == null) return
 
         val activeKey = currentActiveDeviceKey()
         val outgoingProfile = DeviceStreamProfile.fromConfig(prev)
@@ -543,8 +572,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             modeProfiles = mergedProfiles,
             deviceKey = activeKey
         )
-        _uiState.update { it.copy(streamConfig = nextConfig) }
-        logEvent("SCRCPY", "Switched to ${mode.title} (${nextConfig.width}x${nextConfig.height} @ ${nextConfig.maxFps}fps)")
+        _uiState.update { it.copy(streamConfig = nextConfig, activeCustomModeId = null) }
+        logEvent("SCRCPY", "Switched to ${mode.title} (${nextConfig.width}x${nextConfig.height} @ ${StreamConfig.formatFpsLabel(nextConfig.maxFps)})")
 
         viewModelScope.launch(Dispatchers.IO) {
             preferences.saveModeStreamProfile(prev.mode.id, outgoingProfile, activeKey)
@@ -1304,6 +1333,39 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun rotateWebHubPin() = webHubBridge.rotateWebHubPin()
     fun openWebHubInBrowser() = webHubBridge.openWebHubInBrowser()
 
+    fun setAllowRemoteAdbShell(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setAllowRemoteAdbShell(enabled)
+            logEvent("SEC", "Remote Web Hub ADB Shell -> ${if (enabled) "ALLOWED" else "BLOCKED"}")
+            showBanner(if (enabled) "Remote ADB Shell enabled" else "Remote ADB Shell disabled")
+        }
+    }
+
+    fun setAllowDestructiveLinkOps(enabled: Boolean) {
+        deviceLink.transportRouter.securityPolicy.allowDestructiveRemoteCommands = enabled
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setAllowDestructiveLinkOps(enabled)
+            logEvent("SEC", "Remote reboot/wipe commands -> ${if (enabled) "ALLOWED" else "BLOCKED"}")
+            showBanner(if (enabled) "Remote destructive Link commands enabled" else "Remote destructive Link commands blocked")
+        }
+    }
+
+    fun clearTrustedLinkPeers() {
+        deviceLink.transportRouter.securityPolicy.clearTrustedPeers()
+        logEvent("SEC", "Cleared trusted Device Link peers")
+        showBanner("Trusted peers cleared")
+    }
+
+    fun acceptIncomingNearbyConnection() {
+        deviceLink.transportRouter.nearby.acceptIncomingConnection(rememberPeer = true)
+        logEvent("LINK", "Approved incoming Nearby peer connection")
+    }
+
+    fun rejectIncomingNearbyConnection() {
+        deviceLink.transportRouter.nearby.rejectIncomingConnection()
+        logEvent("LINK", "Rejected incoming Nearby peer connection")
+    }
+
     // --- Shortcuts, Media Macros & Watch Sync Delegation ---
 
     fun selectMoonlightFork(packageName: String) = shortcutsAndMedia.selectMoonlightFork(packageName)
@@ -1625,6 +1687,58 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             val next = settings.value.customStreamPresets.filterNot { it.id == id }
             preferences.setCustomStreamPresets(next)
             showBanner("Profile removed")
+        }
+    }
+
+    fun applyCustomDockMode(customMode: CustomDockMode) {
+        val nextConfig = customMode.applyTo(_uiState.value.streamConfig)
+        _uiState.update {
+            it.copy(
+                streamConfig = nextConfig,
+                activeCustomModeId = customMode.id
+            )
+        }
+        val activeKey = currentActiveDeviceKey()
+        val nextProfile = DeviceStreamProfile.fromConfig(nextConfig)
+        sessionModeProfiles[nextConfig.mode.id] = nextProfile
+        if (!activeKey.isNullOrBlank()) {
+            sessionModeProfiles["$activeKey#${nextConfig.mode.id}"] = nextProfile
+        }
+        logEvent(
+            "SCRCPY",
+            "Switched to custom mode ${customMode.name} (${nextConfig.width}x${nextConfig.height} @ ${StreamConfig.formatFpsLabel(nextConfig.maxFps)})"
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setLastRemoteModeId(nextConfig.mode.id)
+        }
+        if (nextConfig.mode == RemoteMode.GAME_MODE && adbClient.isConnected() && _uiState.value.targetApps.isEmpty()) {
+            loadTargetApps()
+        }
+        syncWidgetRuntimeStatus()
+        showBanner("Mode: ${customMode.name}")
+    }
+
+    fun saveCustomDockMode(mode: CustomDockMode) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = settings.value.customDockModes
+            val updated = if (existing.any { it.id == mode.id }) {
+                existing.map { if (it.id == mode.id) mode else it }
+            } else {
+                existing + mode
+            }
+            preferences.setCustomDockModes(updated)
+            applyCustomDockMode(mode)
+        }
+    }
+
+    fun deleteCustomDockMode(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = settings.value.customDockModes.filterNot { it.id == id }
+            preferences.setCustomDockModes(updated)
+            if (_uiState.value.activeCustomModeId == id) {
+                _uiState.update { it.copy(activeCustomModeId = null) }
+            }
+            showBanner("Custom mode removed")
         }
     }
 

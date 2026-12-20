@@ -235,7 +235,7 @@ data class DeviceStreamProfile(
             width = if (isCustomResolution) StreamConfig.alignToEven(width) else StreamConfig.alignToMacroblock(width),
             height = if (isCustomResolution) StreamConfig.alignToEven(height) else StreamConfig.alignToMacroblock(height),
             dpi = if (dpi <= 0) 0 else dpi.coerceIn(120, 640),
-            maxFps = maxFps.coerceIn(15, 144),
+            maxFps = if (maxFps <= 0) 0 else maxFps.coerceIn(15, 240),
             bitrateMbps = if (bitrateMbps <= 0f) 0f else bitrateMbps.coerceIn(0.5f, 64f),
             videoCodec = VideoCodecType.fromId(videoCodecId),
             audioCodec = AudioCodecType.fromId(audioCodecId),

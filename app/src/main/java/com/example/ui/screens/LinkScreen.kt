@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -135,6 +137,7 @@ fun LinkScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedCategoryId by rememberSaveable { mutableStateOf(LinkCategory.SOUND_MEDIA.id) }
+    var connectionExpanded by rememberSaveable { mutableStateOf(false) }
     val selectedCategory = LinkCategory.entries.firstOrNull { it.id == selectedCategoryId } ?: LinkCategory.SOUND_MEDIA
     val isConnected = transportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
 
@@ -154,14 +157,19 @@ fun LinkScreen(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 840.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .widthIn(max = 680.dp)
         ) {
-            item {
+            // 1. PINNED TOP BAR (Control-matched chrome: Connection Pill + Transport Toggle + Category Tiles)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 LinkTransportHeaderCard(
                     transportState = transportState,
                     adbState = adbState,
@@ -170,6 +178,8 @@ fun LinkScreen(
                     isRefreshing = state.isRefreshing,
                     savedDevices = savedDevices,
                     savedDeviceProfiles = savedDeviceProfiles,
+                    drawerExpanded = connectionExpanded,
+                    onDrawerExpandedChange = { connectionExpanded = it },
                     onCycleTransport = onCycleTransport,
                     onSelectTransport = onSelectTransport,
                     onScanPeers = onScanPeers,
@@ -180,98 +190,110 @@ fun LinkScreen(
                     onRefresh = { onRefreshCategory(selectedCategory, true) },
                     onOpenSettings = onOpenSettings
                 )
-            }
 
-            if (!isConnected) {
-                val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
-                item {
-                    AutoConnectingLinkCard(
-                        isScanning = isScanning,
-                        peers = transportState.discoveredPeers,
-                        savedDevices = savedDevices,
-                        savedDeviceProfiles = savedDeviceProfiles,
-                        onScanPeers = onScanPeers,
-                        onStopScan = onStopScan,
-                        onConnectPeer = onConnectPeer,
-                        onConnectDevice = onConnectDevice,
-                        onOpenSettings = onOpenSettings
-                    )
-                }
-            } else {
-                // 3-Segment Category Switcher
-                item {
+                if (isConnected) {
                     LinkCategorySelector(
                         selected = selectedCategory,
-                        onSelect = { selectedCategoryId = it.id }
+                        onSelect = {
+                            selectedCategoryId = it.id
+                            connectionExpanded = false
+                        }
                     )
                 }
+            }
 
-                // Active Category Controls
-                item {
-                    AnimatedContent(
-                        targetState = selectedCategory,
-                        label = "linkCategoryContent"
-                    ) { category ->
-                        when (category) {
-                            LinkCategory.SOUND_MEDIA -> LinkSoundMediaSection(
-                                state = state.soundMedia,
-                                onSetVolume = onSetVolume,
-                                onSetRingerMode = onSetRingerMode,
-                                onSetDndMode = onSetDndMode,
-                                onMediaAction = onMediaAction,
-                                onSeekMedia = onSeekMedia,
-                                onToggleShuffle = onToggleShuffle,
-                                onCycleRepeat = onCycleRepeat,
-                                onSelectMediaApp = onSelectMediaApp,
-                                onSelectAudioOutput = onSelectAudioOutput,
-                                onOpenAudioOutputSwitcher = onOpenAudioOutputSwitcher,
-                                onToggleFindDevice = onToggleFindDevice
-                            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                            LinkCategory.DISPLAY -> LinkDisplaySection(
-                                state = state.display,
-                                onSetBrightness = onSetBrightness,
-                                onSetAutoBrightness = onSetAutoBrightness,
-                                onSetScreenTimeout = onSetScreenTimeout,
-                                onSetAutoRotation = onSetAutoRotation,
-                                onSetForcedOrientation = onSetForcedOrientation,
-                                onSetDarkMode = onSetDarkMode,
-                                onSetNightLight = onSetNightLight,
-                                onSetResolution = onSetResolution,
-                                onSetDensity = onSetDensity,
-                                onSetRefreshRate = onSetRefreshRate,
-                                onSetScreenAwake = onSetScreenAwake,
-                                onSetKeepScreenAwake = onSetKeepScreenAwake,
-                                onSetExtraDim = onSetExtraDim,
-                                onSetAlwaysOnDisplay = onSetAlwaysOnDisplay
-                            )
+            // 2. SCROLLABLE STAGE (keeps Control's pinned top chrome while remaining freely scrollable)
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!isConnected) {
+                    val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
+                    item {
+                        AutoConnectingLinkCard(
+                            isScanning = isScanning,
+                            peers = transportState.discoveredPeers,
+                            savedDevices = savedDevices,
+                            savedDeviceProfiles = savedDeviceProfiles,
+                            onScanPeers = onScanPeers,
+                            onStopScan = onStopScan,
+                            onConnectPeer = onConnectPeer,
+                            onConnectDevice = onConnectDevice,
+                            onOpenSettings = onOpenSettings
+                        )
+                    }
+                } else {
+                    item {
+                        AnimatedContent(
+                            targetState = selectedCategory,
+                            label = "linkCategoryContent"
+                        ) { category ->
+                            when (category) {
+                                LinkCategory.SOUND_MEDIA -> LinkSoundMediaSection(
+                                    state = state.soundMedia,
+                                    onSetVolume = onSetVolume,
+                                    onSetRingerMode = onSetRingerMode,
+                                    onSetDndMode = onSetDndMode,
+                                    onMediaAction = onMediaAction,
+                                    onSeekMedia = onSeekMedia,
+                                    onToggleShuffle = onToggleShuffle,
+                                    onCycleRepeat = onCycleRepeat,
+                                    onSelectMediaApp = onSelectMediaApp,
+                                    onSelectAudioOutput = onSelectAudioOutput,
+                                    onOpenAudioOutputSwitcher = onOpenAudioOutputSwitcher,
+                                    onToggleFindDevice = onToggleFindDevice
+                                )
 
-                            LinkCategory.POWER_SYSTEM -> LinkPowerSystemSection(
-                                state = state.powerSystem,
-                                adbState = adbState,
-                                isInstallingSelf = isInstallingSelf,
-                                adbShellOutput = adbShellOutput,
-                                onSetBatterySaver = onSetBatterySaver,
-                                onReboot = onReboot,
-                                onShutdown = onShutdown,
-                                onLoadManagedApps = onLoadManagedApps,
-                                onLaunchApp = onLaunchApp,
-                                onForceStopApp = onForceStopApp,
-                                onClearAppData = onClearAppData,
-                                onToggleAppEnabled = onToggleAppEnabled,
-                                onUninstallApp = onUninstallApp,
-                                onLoadRunningServices = onLoadRunningServices,
-                                onInstallSelfToTarget = onInstallSelfToTarget,
-                                onLaunchSelfOnTarget = onLaunchSelfOnTarget,
-                                onPickCustomApkForTarget = onPickCustomApkForTarget,
-                                onRunShellCommand = onRunShellCommand
-                            )
+                                LinkCategory.DISPLAY -> LinkDisplaySection(
+                                    state = state.display,
+                                    onSetBrightness = onSetBrightness,
+                                    onSetAutoBrightness = onSetAutoBrightness,
+                                    onSetScreenTimeout = onSetScreenTimeout,
+                                    onSetAutoRotation = onSetAutoRotation,
+                                    onSetForcedOrientation = onSetForcedOrientation,
+                                    onSetDarkMode = onSetDarkMode,
+                                    onSetNightLight = onSetNightLight,
+                                    onSetResolution = onSetResolution,
+                                    onSetDensity = onSetDensity,
+                                    onSetRefreshRate = onSetRefreshRate,
+                                    onSetScreenAwake = onSetScreenAwake,
+                                    onSetKeepScreenAwake = onSetKeepScreenAwake,
+                                    onSetExtraDim = onSetExtraDim,
+                                    onSetAlwaysOnDisplay = onSetAlwaysOnDisplay
+                                )
+
+                                LinkCategory.POWER_SYSTEM -> LinkPowerSystemSection(
+                                    state = state.powerSystem,
+                                    adbState = adbState,
+                                    isInstallingSelf = isInstallingSelf,
+                                    adbShellOutput = adbShellOutput,
+                                    onSetBatterySaver = onSetBatterySaver,
+                                    onReboot = onReboot,
+                                    onShutdown = onShutdown,
+                                    onLoadManagedApps = onLoadManagedApps,
+                                    onLaunchApp = onLaunchApp,
+                                    onForceStopApp = onForceStopApp,
+                                    onClearAppData = onClearAppData,
+                                    onToggleAppEnabled = onToggleAppEnabled,
+                                    onUninstallApp = onUninstallApp,
+                                    onLoadRunningServices = onLoadRunningServices,
+                                    onInstallSelfToTarget = onInstallSelfToTarget,
+                                    onLaunchSelfOnTarget = onLaunchSelfOnTarget,
+                                    onPickCustomApkForTarget = onPickCustomApkForTarget,
+                                    onRunShellCommand = onRunShellCommand
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            item { Spacer(Modifier.height(16.dp)) }
+                item { Spacer(Modifier.height(16.dp)) }
+            }
         }
     }
 }
@@ -281,63 +303,62 @@ private fun LinkCategorySelector(
     selected: LinkCategory,
     onSelect: (LinkCategory) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            LinkCategory.entries.forEach { cat ->
-                val isSelected = selected == cat
-                val icon: ImageVector = when (cat) {
-                    LinkCategory.SOUND_MEDIA -> Icons.Filled.GraphicEq
-                    LinkCategory.DISPLAY -> Icons.Filled.DisplaySettings
-                    LinkCategory.POWER_SYSTEM -> Icons.Filled.Bolt
-                }
-                val shortLabel = when (cat) {
-                    LinkCategory.SOUND_MEDIA -> stringResource(R.string.link_cat_sound)
-                    LinkCategory.DISPLAY -> stringResource(R.string.link_cat_display)
-                    LinkCategory.POWER_SYSTEM -> stringResource(R.string.link_cat_power)
-                }
-                Surface(
-                    onClick = { onSelect(cat) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceContainer,
+        LinkCategory.entries.forEach { cat ->
+            val isSelected = selected == cat
+            val icon: ImageVector = when (cat) {
+                LinkCategory.SOUND_MEDIA -> Icons.Filled.GraphicEq
+                LinkCategory.DISPLAY -> Icons.Filled.DisplaySettings
+                LinkCategory.POWER_SYSTEM -> Icons.Filled.Bolt
+            }
+            val shortLabel = when (cat) {
+                LinkCategory.SOUND_MEDIA -> stringResource(R.string.link_cat_sound)
+                LinkCategory.DISPLAY -> stringResource(R.string.link_cat_display)
+                LinkCategory.POWER_SYSTEM -> stringResource(R.string.link_cat_power)
+            }
+            Surface(
+                onClick = { onSelect(cat) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("link_category_${cat.id}")
+            ) {
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("link_category_${cat.id}")
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = shortLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = shortLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -420,7 +441,7 @@ private fun AutoConnectingLinkCard(
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
                                     text = profile?.displayName ?: peer.name,
@@ -433,7 +454,10 @@ private fun AutoConnectingLinkCard(
                                 Text(
                                     text = listOfNotNull(profile?.role?.shortBadge, peer.transport.shortLabel).joinToString(" • "),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -461,7 +485,7 @@ private fun AutoConnectingLinkCard(
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
                                     text = profile?.displayName ?: dev.name,
@@ -474,7 +498,10 @@ private fun AutoConnectingLinkCard(
                                 Text(
                                     text = listOfNotNull(profile?.role?.shortBadge, "ADB").joinToString(" • "),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -494,37 +521,55 @@ private fun AutoConnectingLinkCard(
                             containerColor = MaterialTheme.colorScheme.errorContainer,
                             contentColor = MaterialTheme.colorScheme.onErrorContainer
                         ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("link_stop_scan_btn")
                     ) {
-                        Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.link_stop_scan), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.link_stop_scan),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 } else {
                     Button(
                         onClick = onScanPeers,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("link_start_scan_btn")
                     ) {
-                        Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.link_start_scan), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.link_start_scan),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
                 OutlinedButton(
                     onClick = onOpenSettings,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("link_open_settings_card_btn")
                 ) {
-                    Text(stringResource(R.string.link_open_settings), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = stringResource(R.string.link_open_settings),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

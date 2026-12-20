@@ -447,12 +447,21 @@ data class StreamConfig(
                 else -> 2
             }
             val clamped = value.coerceIn(min, max)
+            if (safeStep == 2) {
+                return alignToEven(clamped, min = min, max = max)
+            }
             return (((clamped + safeStep / 2) / safeStep) * safeStep).coerceIn(min, max)
         }
 
         val BITRATE_STOPS_MBPS: List<Float> = listOf(
             0f, 0.5f, 1f, 2f, 3f, 4f, 5f, 6f, 8f, 10f, 12f, 16f, 20f, 24f, 32f, 40f, 50f, 64f
         )
+
+        val FPS_PRESETS: List<Int> = listOf(0, 30, 60, 90, 120)
+
+        fun formatFpsLabel(maxFps: Int): String = if (maxFps <= 0) "Auto" else "${maxFps}fps"
+
+        fun formatFpsChipLabel(maxFps: Int): String = if (maxFps <= 0) "Auto" else "${maxFps} FPS"
 
         fun formatBitrateLabel(mbps: Float): String {
             if (mbps <= 0f) return "Auto"
@@ -483,7 +492,7 @@ data class StreamConfig(
             RemoteMode.VIRTUAL_DISPLAY -> {
                 parts += "--new-display=$displaySpec"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
-                parts += "--max-fps=$maxFps"
+                if (maxFps > 0) parts += "--max-fps=$maxFps"
                 if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 parts += "--audio-codec=${audioCodec.scrcpyArg}"
@@ -491,7 +500,7 @@ data class StreamConfig(
             }
             RemoteMode.MIRROR -> {
                 if (codecArg != null) parts += "--video-codec=$codecArg"
-                parts += "--max-fps=$maxFps"
+                if (maxFps > 0) parts += "--max-fps=$maxFps"
                 if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 parts += "--max-size=${maxOf(width, height)}"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
@@ -501,7 +510,7 @@ data class StreamConfig(
             RemoteMode.GAME_MODE -> {
                 parts += "--new-display=$displaySpec"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
-                parts += "--max-fps=$maxFps"
+                if (maxFps > 0) parts += "--max-fps=$maxFps"
                 if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 parts += "--gamepad=uhid"
@@ -519,7 +528,7 @@ data class StreamConfig(
                 parts += "--video-source=camera"
                 parts += "--camera-facing=${cameraFacing.id}"
                 parts += "--camera-size=${width}x${height}"
-                parts += "--camera-fps=$maxFps"
+                if (maxFps > 0) parts += "--camera-fps=$maxFps"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 if (turnScreenOff) parts += "--turn-screen-off"

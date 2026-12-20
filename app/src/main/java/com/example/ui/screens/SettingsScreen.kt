@@ -139,6 +139,9 @@ fun SettingsScreen(
     onConnectLinkPeer: (DiscoveredLinkPeer) -> Unit = {},
     onDisconnectLinkPeer: () -> Unit = {},
     onOpenWearPreview: () -> Unit = {},
+    onSetAllowRemoteAdbShell: (Boolean) -> Unit = {},
+    onSetAllowDestructiveLinkOps: (Boolean) -> Unit = {},
+    onClearTrustedLinkPeers: () -> Unit = {},
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -589,11 +592,16 @@ fun SettingsScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(30, 60, 90, 120).forEach { fps ->
+                        com.example.core.model.StreamConfig.FPS_PRESETS.forEach { fps ->
                             FilterChip(
                                 selected = settings.defaultMaxFps == fps,
                                 onClick = { onSetDefaultMaxFps(fps) },
-                                label = { Text("${fps}fps", style = MonoTextStyle) },
+                                label = {
+                                    Text(
+                                        com.example.core.model.StreamConfig.formatFpsLabel(fps),
+                                        style = MonoTextStyle
+                                    )
+                                },
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_default_fps_$fps")
@@ -709,6 +717,35 @@ fun SettingsScreen(
                             style = MonoTextStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(8.dp))
+
+                    SettingsSwitchRow(
+                        title = "Allow Remote ADB Shell",
+                        subtitle = "Allow Web Hub clients with your PIN to execute ADB shell commands",
+                        checked = settings.allowRemoteAdbShell,
+                        onCheckedChange = onSetAllowRemoteAdbShell,
+                        testTag = "settings_allow_remote_adb_shell"
+                    )
+                    SettingsSwitchRow(
+                        title = "Allow Remote Reboot & App Wipe",
+                        subtitle = "Allow trusted Link peers to reboot, shut down, clear data, or uninstall apps",
+                        checked = settings.allowDestructiveLinkOps,
+                        onCheckedChange = onSetAllowDestructiveLinkOps,
+                        testTag = "settings_allow_destructive_link"
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = onClearTrustedLinkPeers,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_clear_trusted_peers")
+                    ) {
+                        Text("Reset Trusted Link Peers")
                     }
                 }
             }

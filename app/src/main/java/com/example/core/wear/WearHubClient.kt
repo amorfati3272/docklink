@@ -34,18 +34,22 @@ data class WatchSyncPayload(
  * Lightweight OkHttp client used by the Wear OS Watch Remote UI to monitor and control
  * a remote DockLink Web Hub running on a Phone, Tablet, or Android TV over Wi-Fi or Tailscale.
  */
-class WearHubClient {
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .writeTimeout(4, TimeUnit.SECONDS)
-        .build()
-
+class WearHubClient(
+    private val httpClient: OkHttpClient = com.example.core.network.DockHttpClients.shared
+) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private fun baseUrl(host: String, port: Int): String {
-        val cleanHost = host.trim().removePrefix("http://").removePrefix("https://").substringBefore("/")
-        return "http://$cleanHost:${port.coerceIn(1024, 65535)}"
+        val trimmed = host.trim()
+        val explicitHttps = trimmed.startsWith("https://", ignoreCase = true)
+        val cleanHost = trimmed.removePrefix("http://").removePrefix("https://").substringBefore("/")
+        val safePort = port.coerceIn(1024, 65535)
+        val scheme = if (explicitHttps || !com.example.core.link.transports.LinkSecurityPolicy.isPrivateOrLocalHost(cleanHost)) {
+            "https"
+        } else {
+            "http"
+        }
+        return "$scheme://$cleanHost:$safePort"
     }
 
     suspend fun fetchStatus(host: String, port: Int, pin: String): Result<WearHubSnapshot> =

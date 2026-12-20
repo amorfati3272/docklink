@@ -225,7 +225,8 @@ class WebHubBridgeDelegate(
                 logEvent("WATCH", "Find Phone ping received from Watch/Hub")
                 showBanner("Ping received from Watch Remote!")
             }
-        }
+        },
+        allowRemoteAdbShellProvider = { settingsProvider().allowRemoteAdbShell }
     )
 
     val isWebHubRunning: StateFlow<Boolean> = webHubServer.isRunning
@@ -272,7 +273,8 @@ class WebHubBridgeDelegate(
         scope.launch(Dispatchers.IO) {
             val fresh = preferences.rotateAccessPin()
             webHubServer.updateAccessToken(fresh)
-            logEvent("HUB", "Rotated Web Hub Access PIN")
+            app.linkTransportRouter.updateLinkAuthToken(fresh)
+            logEvent("HUB", "Rotated Web Hub & Link Access PIN")
             showBanner("New Access PIN generated")
         }
     }

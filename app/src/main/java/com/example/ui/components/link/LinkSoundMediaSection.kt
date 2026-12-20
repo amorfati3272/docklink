@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -158,7 +160,7 @@ fun LinkSoundMediaSection(
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Now Playing & Media Deck
         NowPlayingCard(
@@ -172,12 +174,23 @@ fun LinkSoundMediaSection(
         )
 
         // 2. Five-Channel Volume Mixer
-        MachinedCard {
-            SectionHeader(
-                title = stringResource(R.string.link_volume_mixer),
-                icon = Icons.Filled.VolumeUp
-            )
-            Spacer(Modifier.height(10.dp))
+        val volumeSummary = buildList {
+            state.volumes[VolumeStreamType.MEDIA]?.let { v ->
+                val pct = if (v.max > 0) (v.current * 100 / v.max) else 0
+                add("Media $pct%")
+            }
+            state.volumes[VolumeStreamType.RING]?.let { v ->
+                val pct = if (v.max > 0) (v.current * 100 / v.max) else 0
+                add("Ring $pct%")
+            }
+        }.joinToString(" • ")
+        CollapsibleLinkCard(
+            title = stringResource(R.string.link_volume_mixer),
+            icon = Icons.Filled.VolumeUp,
+            testTag = "link_card_volume_mixer",
+            initiallyExpanded = true,
+            collapsedSummary = volumeSummary.ifBlank { null }
+        ) {
             VolumeStreamType.entries.forEach { streamType ->
                 val vol = state.volumes[streamType]
                 if (vol != null) {
@@ -193,45 +206,74 @@ fun LinkSoundMediaSection(
         }
 
         // 3. Ringer Modes & Do Not Disturb
-        MachinedCard {
-            SectionHeader(
-                title = stringResource(R.string.link_ringer_and_dnd),
-                icon = Icons.Filled.DoNotDisturbOn
-            )
-            Spacer(Modifier.height(10.dp))
+        CollapsibleLinkCard(
+            title = stringResource(R.string.link_ringer_and_dnd),
+            icon = Icons.Filled.DoNotDisturbOn,
+            testTag = "link_card_ringer_dnd",
+            initiallyExpanded = true,
+            collapsedSummary = "${state.ringerMode.label} • ${state.dndMode.label}"
+        ) {
             Text(
                 text = stringResource(R.string.link_ringer_mode_label),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                RingerMode.entries.forEach { mode ->
-                    val selected = state.ringerMode == mode
-                    val icon = when (mode) {
-                        RingerMode.SILENT -> Icons.Filled.NotificationsOff
-                        RingerMode.VIBRATE -> Icons.Filled.Vibration
-                        RingerMode.NORMAL -> Icons.Filled.NotificationsActive
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    RingerMode.entries.forEach { mode ->
+                        val selected = state.ringerMode == mode
+                        val icon = when (mode) {
+                            RingerMode.SILENT -> Icons.Filled.NotificationsOff
+                            RingerMode.VIBRATE -> Icons.Filled.Vibration
+                            RingerMode.NORMAL -> Icons.Filled.NotificationsActive
+                        }
+                        Surface(
+                            onClick = { onSetRingerMode(mode) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                            else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("link_ringer_${mode.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSetRingerMode(mode) },
-                        label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("link_ringer_${mode.name.lowercase()}")
-                    )
                 }
             }
 
@@ -244,38 +286,42 @@ fun LinkSoundMediaSection(
             Spacer(Modifier.height(6.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 DndMode.entries.forEach { dnd ->
                     FilterChip(
                         selected = state.dndMode == dnd,
                         onClick = { onSetDndMode(dnd) },
-                        label = { Text(dnd.label) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("link_dnd_${dnd.name.lowercase()}")
+                        label = { Text(dnd.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.testTag("link_dnd_${dnd.name.lowercase()}")
                     )
                 }
             }
         }
 
         // 4. Audio Output Selection
-        MachinedCard {
-            SectionHeader(
-                title = stringResource(R.string.link_audio_output),
-                icon = Icons.Filled.SpeakerGroup,
-                trailing = {
-                    FilledTonalButton(
-                        onClick = onOpenAudioOutputSwitcher,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("link_open_audio_switcher")
-                    ) {
-                        Text(stringResource(R.string.link_audio_switcher_btn))
-                    }
+        val activeOutputLabel = state.audioOutputs.firstOrNull { it.isActive }?.label
+        CollapsibleLinkCard(
+            title = stringResource(R.string.link_audio_output),
+            icon = Icons.Filled.SpeakerGroup,
+            testTag = "link_card_audio_output",
+            initiallyExpanded = true,
+            collapsedSummary = activeOutputLabel,
+            trailing = {
+                FilledTonalButton(
+                    onClick = onOpenAudioOutputSwitcher,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("link_open_audio_switcher")
+                ) {
+                    Text(
+                        text = stringResource(R.string.link_audio_switcher_btn),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-            )
-            Spacer(Modifier.height(10.dp))
+            }
+        ) {
             if (state.audioOutputs.isEmpty()) {
                 Text(
                     text = stringResource(R.string.link_audio_output_unavailable),
@@ -285,7 +331,7 @@ fun LinkSoundMediaSection(
             } else {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     state.audioOutputs.forEach { route ->
                         val icon = when (route.type) {
@@ -297,13 +343,11 @@ fun LinkSoundMediaSection(
                         FilterChip(
                             selected = route.isActive,
                             onClick = { onSelectAudioOutput(route) },
-                            label = { Text(route.label) },
+                            label = { Text(route.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                             leadingIcon = {
-                                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("link_audio_route_${route.id}")
+                            modifier = Modifier.testTag("link_audio_route_${route.id}")
                         )
                     }
                 }
@@ -357,30 +401,33 @@ private fun NowPlayingCard(
         (livePositionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
     }
 
-    MachinedCard(
+    CollapsibleLinkCard(
+        title = stringResource(R.string.link_now_playing),
+        icon = Icons.Filled.GraphicEq,
+        testTag = "link_card_now_playing",
+        initiallyExpanded = true,
+        collapsedSummary = media.title.ifBlank { stringResource(R.string.link_no_active_media) },
         borderColor = if (media.isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-        else MaterialTheme.colorScheme.outlineVariant
-    ) {
-        SectionHeader(
-            title = stringResource(R.string.link_now_playing),
-            icon = Icons.Filled.GraphicEq,
-            trailing = {
-                if (media.appLabel.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = media.appLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+        else MaterialTheme.colorScheme.outlineVariant,
+        trailing = {
+            if (media.appLabel.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.widthIn(max = 120.dp)
+                ) {
+                    Text(
+                        text = media.appLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
             }
-        )
-        Spacer(Modifier.height(12.dp))
+        }
+    ) {
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -586,10 +633,8 @@ private fun NowPlayingCard(
                     FilterChip(
                         selected = pkg == media.packageName,
                         onClick = { onSelectMediaApp(pkg) },
-                        label = { Text(label, maxLines = 1) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("link_media_app_$pkg")
+                        label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.testTag("link_media_app_$pkg")
                     )
                 }
             }
@@ -618,9 +663,13 @@ private fun VolumeSliderRow(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
@@ -630,13 +679,17 @@ private fun VolumeSliderRow(
                 Text(
                     text = streamType.label,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Text(
                 text = "${localValue.roundToInt()} / $max",
                 style = MonoTextStyle,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
             )
         }
         Slider(
@@ -668,7 +721,14 @@ private fun FindDeviceCard(
         label = "findBorder"
     )
 
-    MachinedCard(borderColor = borderColor) {
+    CollapsibleLinkCard(
+        title = stringResource(R.string.link_find_device_title),
+        icon = Icons.Filled.PhoneInTalk,
+        testTag = "link_card_find_device",
+        initiallyExpanded = true,
+        collapsedSummary = if (isRinging) stringResource(R.string.link_find_device_ringing) else "Tap to ring device",
+        borderColor = borderColor
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -699,19 +759,12 @@ private fun FindDeviceCard(
                         )
                     }
                 }
-                Column {
-                    Text(
-                        text = stringResource(R.string.link_find_device_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (isRinging) stringResource(R.string.link_find_device_ringing)
-                        else stringResource(R.string.link_find_device_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = if (isRinging) stringResource(R.string.link_find_device_ringing)
+                    else stringResource(R.string.link_find_device_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             Spacer(Modifier.width(10.dp))
             Button(
@@ -720,6 +773,7 @@ private fun FindDeviceCard(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError
                 ) else ButtonDefaults.buttonColors(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("link_find_device_btn")
@@ -732,7 +786,9 @@ private fun FindDeviceCard(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = if (isRinging) stringResource(R.string.link_stop_ringing)
-                    else stringResource(R.string.link_ring_device)
+                    else stringResource(R.string.link_ring_device),
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }

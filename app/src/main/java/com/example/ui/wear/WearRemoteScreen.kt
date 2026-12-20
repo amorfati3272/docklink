@@ -729,23 +729,12 @@ fun WearRemoteScreen(
         }
     }
 
-    val effectiveModeId = if (hasRemoteHub && remoteSnapshot != null) {
-        remoteSnapshot!!.activeModeId
-    } else {
-        uiState.streamConfig.mode.id
-    }
-    val effectiveModeTitle = if (hasRemoteHub && remoteSnapshot != null) {
-        remoteSnapshot!!.activeModeTitle
-    } else {
-        uiState.streamConfig.mode.title
-    }
-    val effectiveIsStreaming = if (hasRemoteHub && remoteSnapshot != null) {
-        remoteSnapshot!!.isStreaming
-    } else {
-        streamTelemetry.isStreaming
-    }
-    val effectivePerf = if (hasRemoteHub && remoteSnapshot != null) {
-        "${remoteSnapshot!!.fps} FPS • ${remoteSnapshot!!.latencyMs} ms"
+    val activeRemoteSnapshot = if (hasRemoteHub) remoteSnapshot else null
+    val effectiveModeId = activeRemoteSnapshot?.activeModeId ?: uiState.streamConfig.mode.id
+    val effectiveModeTitle = activeRemoteSnapshot?.activeModeTitle ?: uiState.streamConfig.mode.title
+    val effectiveIsStreaming = activeRemoteSnapshot?.isStreaming ?: streamTelemetry.isStreaming
+    val effectivePerf = if (activeRemoteSnapshot != null) {
+        "${activeRemoteSnapshot.fps} FPS • ${activeRemoteSnapshot.latencyMs} ms"
     } else if (streamTelemetry.isStreaming) {
         "${"%.0f".format(streamTelemetry.fps)} FPS • ${"%.1f".format(streamTelemetry.decodeLatencyMs)} ms"
     } else {

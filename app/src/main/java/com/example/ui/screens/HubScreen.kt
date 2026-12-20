@@ -146,8 +146,8 @@ fun HubScreen(
         .ifBlank { uiState.installedStatus.moonlightPackage }
     val activeMoonlightEntry = uiState.installedStatus.moonlightForks.firstOrNull()
     val isMoonlightInstalled = uiState.installedStatus.moonlightInstalled
-    val moonlightDisplayName = if (isMoonlightInstalled && !activeMoonlightEntry?.name.isNullOrBlank()) {
-        activeMoonlightEntry!!.name
+    val moonlightDisplayName = if (isMoonlightInstalled) {
+        activeMoonlightEntry?.name?.takeIf { it.isNotBlank() } ?: "Moonlight"
     } else {
         "Moonlight"
     }

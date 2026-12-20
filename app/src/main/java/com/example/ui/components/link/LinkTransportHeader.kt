@@ -7,13 +7,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,20 +35,21 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,7 +68,6 @@ import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.SavedDeviceProfile
 import com.example.data.local.TargetDeviceEntity
-import com.example.ui.components.MachinedCard
 import com.example.ui.theme.MonoTextStyle
 
 fun LinkTransportType.iconVector(): ImageVector = when (this) {
@@ -88,6 +89,8 @@ fun LinkTransportHeaderCard(
     isRefreshing: Boolean,
     savedDevices: List<TargetDeviceEntity>,
     savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
+    drawerExpanded: Boolean = false,
+    onDrawerExpandedChange: (Boolean) -> Unit = {},
     onCycleTransport: () -> Unit = {},
     onSelectTransport: (LinkTransportType) -> Unit = {},
     onScanPeers: () -> Unit = {},
@@ -98,8 +101,6 @@ fun LinkTransportHeaderCard(
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    var drawerExpanded by rememberSaveable { mutableStateOf(false) }
-
     val isConnected = transportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
     val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
     val activePeerProfile = remember(
@@ -147,34 +148,35 @@ fun LinkTransportHeaderCard(
     val headerSubtitle = when {
         transportState.connectedPeer != null -> {
             val roleTag = activePeerProfile?.role?.shortBadge?.let { "$it • " } ?: ""
-            "$roleTag${transportState.connectedPeer.transport.shortLabel}"
+            "$roleTag${transportState.connectedPeer.transport.badgeTag} LIVE"
         }
         adbState == AdbConnectionState.CONNECTED -> {
             val roleTag = activePeerProfile?.role?.shortBadge?.let { "$it • " } ?: ""
-            "${roleTag}ADB"
+            "${roleTag}ADB LIVE"
         }
         isScanning -> stringResource(R.string.link_auto_connecting)
         else -> stringResource(R.string.link_scan_stopped)
     }
 
-    val hasAnySwitchTargets = transportState.discoveredPeers.isNotEmpty() || savedDevices.isNotEmpty()
+    val isAdbSelected = transportState.selectedTransport == LinkTransportType.WIRELESS_ADB
 
-    MachinedCard(
-        borderColor = if (isConnected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-        else MaterialTheme.colorScheme.outlineVariant
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Control-matched single top bar: Connection Pill (weight 1f) + Compact Transport Toggle Pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                onClick = { drawerExpanded = !drawerExpanded },
+                onClick = { onDrawerExpandedChange(!drawerExpanded) },
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(
                     1.dp,
-                    if (isConnected) dotColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+                    if (isConnected) dotColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -204,7 +206,7 @@ fun LinkTransportHeaderCard(
                         )
                         Text(
                             text = headerSubtitle,
-                            style = MonoTextStyle,
+                            style = MaterialTheme.typography.labelSmall,
                             color = if (isConnected) dotColor else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -219,274 +221,352 @@ fun LinkTransportHeaderCard(
                 }
             }
 
-            // Tap-to-change Transport Mode badge (matching Control tab BT/ADB switcher ergonomics)
+            // Merged Transport Toggle Pill (matches Control tab's compact BT/ADB pill)
             Surface(
                 onClick = onCycleTransport,
                 shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = if (isAdbSelected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (isAdbSelected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                    }
+                ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("link_transport_cycle_btn")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
                         imageVector = transportState.selectedTransport.iconVector(),
                         contentDescription = stringResource(R.string.cd_link_cycle_transport),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        tint = if (isAdbSelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = transportState.selectedTransport.shortLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 1
+                        text = transportState.selectedTransport.badgeTag,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isAdbSelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Icon(
                         imageVector = Icons.Filled.SwapHoriz,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
+                        tint = (if (isAdbSelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        }).copy(alpha = 0.72f),
                         modifier = Modifier.size(14.dp)
                     )
                 }
             }
-
-            if (isConnected) {
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.testTag("link_refresh_all_btn")
-                ) {
-                    if (isRefreshing) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(
-                            Icons.Filled.Refresh,
-                            contentDescription = stringResource(R.string.cd_link_refresh_state)
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onDisconnectLink,
-                    modifier = Modifier.testTag("link_disconnect_btn")
-                ) {
-                    Icon(
-                        Icons.Filled.LinkOff,
-                        contentDescription = stringResource(R.string.action_disconnect),
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                }
-            } else if (isScanning) {
-                IconButton(
-                    onClick = onStopScan,
-                    modifier = Modifier.testTag("link_header_stop_scan_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Stop,
-                        contentDescription = stringResource(R.string.cd_link_stop_scan),
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                }
-            } else {
-                IconButton(
-                    onClick = onScanPeers,
-                    modifier = Modifier.testTag("link_header_scan_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Radar,
-                        contentDescription = stringResource(R.string.cd_link_start_scan),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.testTag("link_open_settings_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = stringResource(R.string.cd_link_settings),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
 
-        // Expandable Transport Mode selector + Device Switcher
+        // Expandable Connection & Transport Panel (matches Control tab's expandable drawer card)
         AnimatedVisibility(visible = drawerExpanded) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    LinkTransportType.cycleOrder.forEach { mode ->
-                        FilterChip(
-                            selected = transportState.selectedTransport == mode,
-                            onClick = { onSelectTransport(mode) },
-                            leadingIcon = {
+                    // Quick Actions Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isConnected) {
+                            FilledTonalButton(
+                                onClick = onRefresh,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("link_refresh_all_btn")
+                            ) {
+                                if (isRefreshing) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text("Refresh", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onDisconnectLink()
+                                    onDrawerExpandedChange(false)
+                                },
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("link_disconnect_btn")
+                            ) {
                                 Icon(
-                                    imageVector = mode.iconVector(),
+                                    Icons.Filled.LinkOff,
                                     contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(16.dp)
                                 )
-                            },
-                            label = { Text(mode.shortLabel, maxLines = 1, softWrap = false) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("link_header_transport_${mode.id}")
-                        )
-                    }
-                }
-
-                if (transportState.discoveredPeers.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        transportState.discoveredPeers.forEach { peer ->
-                            val isSelected = transportState.connectedPeer?.id == peer.id
-                            val matchedProfile = remember(savedDeviceProfiles, peer) {
-                                DeviceProfileMatcher.findForLinkPeer(
-                                    profiles = savedDeviceProfiles,
-                                    peerName = peer.name,
-                                    address = peer.address,
-                                    transportId = peer.transport.id
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.action_disconnect),
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Surface(
-                                onClick = {
-                                    if (!isSelected) {
-                                        onConnectPeer(peer)
-                                        drawerExpanded = false
-                                    }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        } else if (isScanning) {
+                            FilledTonalButton(
+                                onClick = onStopScan,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
                                 ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .weight(1f)
                                     .heightIn(min = 48.dp)
-                                    .testTag("link_peer_row_${peer.id}")
+                                    .testTag("link_header_stop_scan_btn")
                             ) {
-                                Row(
+                                Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.link_stop_scan),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onScanPeers,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("link_header_scan_btn")
+                            ) {
+                                Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.link_scan_peers),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = {
+                                onDrawerExpandedChange(false)
+                                onOpenSettings()
+                            },
+                            modifier = Modifier.testTag("link_open_settings_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Settings,
+                                contentDescription = stringResource(R.string.cd_link_settings),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // Transport Mode Chips
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LinkTransportType.cycleOrder.forEach { mode ->
+                            FilterChip(
+                                selected = transportState.selectedTransport == mode,
+                                onClick = { onSelectTransport(mode) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = mode.iconVector(),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text(mode.shortLabel, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("link_header_transport_${mode.id}")
+                            )
+                        }
+                    }
+
+                    if (transportState.discoveredPeers.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            transportState.discoveredPeers.forEach { peer ->
+                                val isSelected = transportState.connectedPeer?.id == peer.id
+                                val matchedProfile = remember(savedDeviceProfiles, peer) {
+                                    DeviceProfileMatcher.findForLinkPeer(
+                                        profiles = savedDeviceProfiles,
+                                        peerName = peer.name,
+                                        address = peer.address,
+                                        transportId = peer.transport.id
+                                    )
+                                }
+                                Surface(
+                                    onClick = {
+                                        if (!isSelected) {
+                                            onConnectPeer(peer)
+                                            onDrawerExpandedChange(false)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("link_peer_row_${peer.id}")
                                 ) {
-                                    Icon(
-                                        imageVector = peer.transport.iconVector(),
-                                        contentDescription = null,
-                                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = matchedProfile?.displayName ?: peer.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = peer.transport.iconVector(),
+                                            contentDescription = null,
+                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                        Text(
-                                            text = matchedProfile?.hardwareModel?.takeIf { it.isNotBlank() }
-                                                ?: peer.address,
-                                            style = MonoTextStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (matchedProfile != null) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = matchedProfile?.displayName ?: peer.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = matchedProfile?.hardwareModel?.takeIf { it.isNotBlank() }
+                                                    ?: peer.address,
+                                                style = MonoTextStyle,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (matchedProfile != null) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.secondaryContainer
+                                            ) {
+                                                Text(
+                                                    text = matchedProfile.role.shortBadge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                            color = MaterialTheme.colorScheme.surface
                                         ) {
                                             Text(
-                                                text = matchedProfile.role.shortBadge,
+                                                text = peer.transport.badgeTag,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                maxLines = 1,
+                                                softWrap = false,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                                             )
                                         }
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surface
-                                    ) {
-                                        Text(
-                                            text = peer.transport.badgeTag,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                        )
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                if (savedDevices.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        savedDevices.forEach { dev ->
-                            val endpoint = "${dev.host}:${dev.adbPort}"
-                            val matchedProfile = remember(savedDeviceProfiles, dev) {
-                                DeviceProfileMatcher.findForAdb(
-                                    profiles = savedDeviceProfiles,
-                                    host = dev.host,
-                                    port = dev.adbPort,
-                                    adbTargetId = dev.id,
-                                    friendlyName = dev.name
+                    if (savedDevices.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            savedDevices.forEach { dev ->
+                                val endpoint = "${dev.host}:${dev.adbPort}"
+                                val matchedProfile = remember(savedDeviceProfiles, dev) {
+                                    DeviceProfileMatcher.findForAdb(
+                                        profiles = savedDeviceProfiles,
+                                        host = dev.host,
+                                        port = dev.adbPort,
+                                        adbTargetId = dev.id,
+                                        friendlyName = dev.name
+                                    )
+                                }
+                                val selected = adbState == AdbConnectionState.CONNECTED &&
+                                    !transportState.isDirectPeerConnected &&
+                                    (connectedEndpoint == endpoint || connectedEndpoint?.substringBefore(":") == dev.host)
+                                val labelText = matchedProfile?.let { "${it.displayName} (${it.role.shortBadge})" }
+                                    ?: "${dev.name} (ADB)"
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        if (!selected) {
+                                            onConnectAdbDevice(dev)
+                                            onDrawerExpandedChange(false)
+                                        }
+                                    },
+                                    label = { Text(labelText, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.PhoneAndroid,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("link_device_chip_${dev.id}")
                                 )
                             }
-                            val selected = adbState == AdbConnectionState.CONNECTED &&
-                                !transportState.isDirectPeerConnected &&
-                                (connectedEndpoint == endpoint || connectedEndpoint?.substringBefore(":") == dev.host)
-                            val labelText = matchedProfile?.let { "${it.displayName} (${it.role.shortBadge})" }
-                                ?: "${dev.name} (ADB)"
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    if (!selected) {
-                                        onConnectAdbDevice(dev)
-                                        drawerExpanded = false
-                                    }
-                                },
-                                label = { Text(labelText, maxLines = 1) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.PhoneAndroid,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("link_device_chip_${dev.id}")
-                            )
                         }
                     }
                 }

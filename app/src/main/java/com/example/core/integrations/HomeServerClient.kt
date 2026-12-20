@@ -1,18 +1,23 @@
 package com.example.core.integrations
 
+import com.example.core.link.transports.LinkSecurityPolicy
+import com.example.core.network.DockHttpClients
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
 
 /**
  * Real HTTP client for the user's Tailscale Home Server dashboard backend
  * (`/monitor-api`, `/home.json`, `/telemetry.json`, `/network.json`).
  */
-class HomeServerClient {
+class HomeServerClient(
+    private val httpClient: OkHttpClient = DockHttpClients.shared
+) {
 
     data class PeerStatus(
         val name: String,
@@ -113,11 +118,21 @@ class HomeServerClient {
         ) {
             trimmed
         } else {
-            "http://$trimmed"
+            val candidateHost = trimmed.substringBefore("/").substringBefore(":")
+            val scheme = if (LinkSecurityPolicy.isPrivateOrLocalHost(candidateHost)) "http" else "https"
+            "$scheme://$trimmed"
         }
         return runCatching {
             val uri = URI(withScheme)
-            if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) "" else withScheme
+            val host = uri.host.orEmpty()
+            if (uri.scheme !in setOf("http", "https") || host.isBlank()) {
+                ""
+            } else if (uri.scheme.equals("http", ignoreCase = true) && !LinkSecurityPolicy.isPrivateOrLocalHost(host)) {
+                // Upgrade public internet hosts to HTTPS automatically to avoid cleartext exposure
+                withScheme.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+            } else {
+                withScheme
+            }
         }.getOrDefault("")
     }
 
@@ -166,45 +181,34 @@ class HomeServerClient {
     }
 
     private fun postHeartbeat(baseUrl: String, action: String?, peerIp: String? = null) {
-        val conn = (URL("$baseUrl/monitor-api").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = TIMEOUT_MS
-            readTimeout = TIMEOUT_MS
-            useCaches = false
-            setRequestProperty("X-HomeServer-Monitor", "1")
-            if (!action.isNullOrBlank()) {
-                setRequestProperty("X-HomeServer-Action", action)
-            }
-            if (!peerIp.isNullOrBlank()) {
-                setRequestProperty("X-HomeServer-Peer", peerIp)
-            }
+        val reqBuilder = Request.Builder()
+            .url("$baseUrl/monitor-api")
+            .header("X-HomeServer-Monitor", "1")
+            .post(ByteArray(0).toRequestBody(null))
+        if (!action.isNullOrBlank()) {
+            reqBuilder.header("X-HomeServer-Action", action)
         }
-        try {
-            val code = conn.responseCode
-            if (code != 204 && code !in 200..299) {
-                throw IllegalStateException("Heartbeat HTTP $code")
+        if (!peerIp.isNullOrBlank()) {
+            reqBuilder.header("X-HomeServer-Peer", peerIp)
+        }
+        httpClient.newCall(reqBuilder.build()).execute().use { res ->
+            if (res.code != 204 && !res.isSuccessful) {
+                throw IllegalStateException("Heartbeat HTTP ${res.code}")
             }
-        } finally {
-            conn.disconnect()
         }
     }
 
     private fun httpGet(urlString: String): String {
-        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = TIMEOUT_MS
-            readTimeout = TIMEOUT_MS
-            useCaches = false
-            setRequestProperty("Cache-Control", "no-store")
-        }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code")
+        val req = Request.Builder()
+            .url(urlString)
+            .header("Cache-Control", "no-store")
+            .get()
+            .build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) {
+                throw IllegalStateException("HTTP ${res.code}")
             }
-            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            conn.disconnect()
+            return res.body?.string().orEmpty()
         }
     }
 

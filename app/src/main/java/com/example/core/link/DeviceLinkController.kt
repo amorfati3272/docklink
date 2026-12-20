@@ -17,7 +17,10 @@ class DeviceLinkController(
     private val adbClient: AdbTcpClient,
     private val transportRouter: LinkTransportRouter? = null
 ) {
-    private fun useDirectPeer(): Boolean = transportRouter?.isUsingDirectPeerTransport() == true
+    private fun directRouterOrNull(): LinkTransportRouter? =
+        transportRouter?.takeIf { it.isUsingDirectPeerTransport() }
+
+    private fun useDirectPeer(): Boolean = directRouterOrNull() != null
 
     private suspend fun sendRpcOk(op: String, args: JSONObject = JSONObject()): Result<String> {
         val router = transportRouter ?: return Result.failure(IllegalStateException("Router unavailable"))
@@ -27,8 +30,8 @@ class DeviceLinkController(
     // --- Sound & Media Fetch & Controls ---
 
     suspend fun fetchSoundMediaState(previous: SoundMediaState): Result<SoundMediaState> {
-        if (useDirectPeer()) {
-            return transportRouter!!.sendRpc("fetch_sound_media").map { resp ->
+        directRouterOrNull()?.let { router ->
+            return router.sendRpc("fetch_sound_media").map { resp ->
                 LinkRpcCodec.decodeSoundMedia(resp.data, previous)
             }
         }
@@ -225,8 +228,8 @@ class DeviceLinkController(
     // --- Display Fetch & Controls ---
 
     suspend fun fetchDisplayState(previous: DisplayControlState): Result<DisplayControlState> {
-        if (useDirectPeer()) {
-            return transportRouter!!.sendRpc("fetch_display").map { resp ->
+        directRouterOrNull()?.let { router ->
+            return router.sendRpc("fetch_display").map { resp ->
                 LinkRpcCodec.decodeDisplay(resp.data, previous)
             }
         }
@@ -441,8 +444,8 @@ class DeviceLinkController(
     // --- Power & System Fetch & Controls ---
 
     suspend fun fetchPowerSystemState(previous: PowerSystemState): Result<PowerSystemState> {
-        if (useDirectPeer()) {
-            return transportRouter!!.sendRpc("fetch_power_system").map { resp ->
+        directRouterOrNull()?.let { router ->
+            return router.sendRpc("fetch_power_system").map { resp ->
                 LinkRpcCodec.decodePowerSystem(resp.data, previous)
             }
         }
@@ -554,8 +557,8 @@ class DeviceLinkController(
     }
 
     suspend fun fetchQuickTogglesState(previous: QuickTogglesState): Result<QuickTogglesState> {
-        if (useDirectPeer()) {
-            return transportRouter!!.sendRpc("fetch_quick_toggles").map { resp ->
+        directRouterOrNull()?.let { router ->
+            return router.sendRpc("fetch_quick_toggles").map { resp ->
                 LinkRpcCodec.decodeQuickToggles(resp.data, previous)
             }
         }
@@ -585,8 +588,8 @@ class DeviceLinkController(
     }
 
     suspend fun setQuickToggle(key: String, enabled: Boolean): Result<Pair<QuickTogglesState, String>> {
-        if (useDirectPeer()) {
-            return transportRouter!!.sendRpc(
+        directRouterOrNull()?.let { router ->
+            return router.sendRpc(
                 "set_quick_toggle",
                 JSONObject().put("key", key).put("enabled", enabled)
             ).map { resp ->
@@ -596,12 +599,14 @@ class DeviceLinkController(
             }
         }
         if (!adbClient.isConnected()) return Result.failure(IllegalStateException("No device connected"))
+        val hotspotPass = transportRouter?.securityPolicy?.getOrCreateHotspotPassphrase()
+            ?: java.util.UUID.randomUUID().toString().replace("-", "").take(14)
         val cmd = when (key) {
             "wifi" -> "svc wifi ${if (enabled) "enable" else "disable"}"
             "bt" -> "svc bluetooth ${if (enabled) "enable" else "disable"}"
             "mobile_data" -> "svc data ${if (enabled) "enable" else "disable"}"
             "tether" -> if (enabled) {
-                "cmd wifi start-softap DockLink wpa2 docklink1234 2>/dev/null || am start -n com.android.settings/.TetherSettings"
+                "cmd wifi start-softap DockLink wpa2 $hotspotPass 2>/dev/null || am start -n com.android.settings/.TetherSettings"
             } else {
                 "cmd wifi stop-softap 2>/dev/null || am start -n com.android.settings/.TetherSettings"
             }
@@ -645,8 +650,8 @@ class DeviceLinkController(
     }
 
     suspend fun fetchManagedApps(includeSystem: Boolean = false): Result<List<ManagedAppInfo>> {
-        if (useDirectPeer()) {
-            return transportRouter!!.sendRpc("fetch_managed_apps", JSONObject().put("includeSystem", includeSystem))
+        directRouterOrNull()?.let { router ->
+            return router.sendRpc("fetch_managed_apps", JSONObject().put("includeSystem", includeSystem))
                 .map { resp ->
                     LinkRpcCodec.decodeManagedApps(resp.data.optJSONArray("apps") ?: JSONArray())
                 }
@@ -712,8 +717,8 @@ class DeviceLinkController(
     }
 
     suspend fun fetchRunningServices(): Result<List<RunningServiceInfo>> {
-        if (useDirectPeer()) {
-            return transportRouter!!.sendRpc("fetch_running_services")
+        directRouterOrNull()?.let { router ->
+            return router.sendRpc("fetch_running_services")
                 .map { resp ->
                     LinkRpcCodec.decodeRunningServices(resp.data.optJSONArray("services") ?: JSONArray())
                 }

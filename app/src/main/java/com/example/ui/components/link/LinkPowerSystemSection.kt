@@ -1,7 +1,9 @@
 package com.example.ui.components.link
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
@@ -204,59 +207,68 @@ fun LinkPowerSystemSection(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Battery Hero Card
-        MachinedCard(
+        val batterySummary = "${if (state.batteryPercent >= 0) "${state.batteryPercent}%" else "--%"} • ${state.estimatedBatteryDuration}"
+        CollapsibleLinkCard(
+            title = stringResource(R.string.link_battery_section),
+            icon = if (state.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+            testTag = "link_card_battery",
+            initiallyExpanded = true,
+            collapsedSummary = batterySummary,
             borderColor = if (state.isCharging) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outlineVariant
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.link_battery_section),
-                icon = if (state.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
-                trailing = {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (state.isCharging) MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = state.chargingSource,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (state.isCharging) MaterialTheme.colorScheme.onSecondaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+            else MaterialTheme.colorScheme.outlineVariant,
+            trailing = {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (state.isCharging) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = state.chargingSource,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.isCharging) MaterialTheme.colorScheme.onSecondaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
-            )
-            Spacer(Modifier.height(10.dp))
-
+            }
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = if (state.batteryPercent >= 0) "${state.batteryPercent}%" else "--%",
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
                     color = when {
                         state.batteryPercent in 0..15 -> MaterialTheme.colorScheme.error
                         state.isCharging -> MaterialTheme.colorScheme.secondary
                         else -> MaterialTheme.colorScheme.primary
                     }
                 )
-                Column(horizontalAlignment = Alignment.End) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.End
+                ) {
                     Text(
                         text = state.estimatedBatteryDuration,
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = state.batteryTempC?.let { "Battery %.1f°C".format(it) } ?: "Temp --°C",
                         style = MonoTextStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -283,7 +295,9 @@ fun LinkPowerSystemSection(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 ) {
                     Icon(Icons.Filled.BatterySaver, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                     Column {
@@ -304,17 +318,25 @@ fun LinkPowerSystemSection(
         }
 
         // 2. Storage, RAM, Thermals & Uptime
-        MachinedCard {
-            SectionHeader(
-                title = stringResource(R.string.link_hardware_health),
-                icon = Icons.Filled.DeveloperBoard
-            )
-            Spacer(Modifier.height(12.dp))
-
+        val storageFraction = if (state.storageTotalBytes > 0L) {
+            (state.storageUsedBytes.toFloat() / state.storageTotalBytes.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        val ramFraction = if (state.ramTotalBytes > 0L) {
+            (state.ramUsedBytes.toFloat() / state.ramTotalBytes.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        val healthSummary = buildList {
+            if (state.storageTotalBytes > 0L) add("Storage ${(storageFraction * 100).toInt()}%")
+            if (state.ramTotalBytes > 0L) add("RAM ${(ramFraction * 100).toInt()}%")
+            state.cpuTempC?.let { add("%.0f°C".format(it)) }
+        }.joinToString(" • ")
+        CollapsibleLinkCard(
+            title = stringResource(R.string.link_hardware_health),
+            icon = Icons.Filled.DeveloperBoard,
+            testTag = "link_card_hardware_health",
+            initiallyExpanded = true,
+            collapsedSummary = healthSummary.ifBlank { state.thermalStatus.label }
+        ) {
             // Storage Bar
-            val storageFraction = if (state.storageTotalBytes > 0L) {
-                (state.storageUsedBytes.toFloat() / state.storageTotalBytes.toFloat()).coerceIn(0f, 1f)
-            } else 0f
             MetricProgressBar(
                 icon = Icons.Filled.Storage,
                 label = stringResource(R.string.link_storage_label),
@@ -327,9 +349,6 @@ fun LinkPowerSystemSection(
             Spacer(Modifier.height(12.dp))
 
             // RAM Bar
-            val ramFraction = if (state.ramTotalBytes > 0L) {
-                (state.ramUsedBytes.toFloat() / state.ramTotalBytes.toFloat()).coerceIn(0f, 1f)
-            } else 0f
             MetricProgressBar(
                 icon = Icons.Filled.Memory,
                 label = stringResource(R.string.link_ram_label),
@@ -370,18 +389,20 @@ fun LinkPowerSystemSection(
         }
 
         // 3. Power Controls (Reboot & Shutdown)
-        MachinedCard {
-            SectionHeader(
-                title = stringResource(R.string.link_power_actions),
-                icon = Icons.Filled.PowerSettingsNew
-            )
-            Spacer(Modifier.height(10.dp))
+        CollapsibleLinkCard(
+            title = stringResource(R.string.link_power_actions),
+            icon = Icons.Filled.PowerSettingsNew,
+            testTag = "link_card_power_actions",
+            initiallyExpanded = true,
+            collapsedSummary = "Reboot • Shutdown"
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 FilledTonalButton(
                     onClick = { showRebootDialog = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -389,7 +410,12 @@ fun LinkPowerSystemSection(
                 ) {
                     Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.link_reboot))
+                    Text(
+                        text = stringResource(R.string.link_reboot),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 Button(
                     onClick = { showShutdownDialog = true },
@@ -397,6 +423,7 @@ fun LinkPowerSystemSection(
                         containerColor = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer
                     ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -404,7 +431,12 @@ fun LinkPowerSystemSection(
                 ) {
                     Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.link_shutdown))
+                    Text(
+                        text = stringResource(R.string.link_shutdown),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -457,13 +489,29 @@ private fun MetricProgressBar(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Text(valueText, style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = valueText,
+                style = MonoTextStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
         }
         Spacer(Modifier.height(6.dp))
         LinearProgressIndicator(
@@ -491,7 +539,7 @@ private fun TelemetryMiniTile(
         else MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
@@ -540,51 +588,63 @@ private fun ApplicationManagementCard(
         else apps.filter { it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q) }
     }
 
-    MachinedCard {
-        SectionHeader(
-            title = stringResource(R.string.link_app_management),
-            icon = Icons.Filled.Apps,
-            trailing = {
-                IconButton(
-                    onClick = { onLoadApps(includeSystem) },
-                    modifier = Modifier.testTag("link_load_apps_btn")
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.cd_link_refresh_apps))
-                    }
+    CollapsibleLinkCard(
+        title = stringResource(R.string.link_app_management),
+        icon = Icons.Filled.Apps,
+        testTag = "link_card_app_management",
+        initiallyExpanded = false,
+        collapsedSummary = if (apps.isNotEmpty()) "${apps.size} loaded" else "Tap to manage apps",
+        trailing = {
+            IconButton(
+                onClick = { onLoadApps(includeSystem) },
+                modifier = Modifier.testTag("link_load_apps_btn")
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.cd_link_refresh_apps))
                 }
             }
-        )
-        Spacer(Modifier.height(8.dp))
+        }
+    ) {
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilterChip(
-                selected = !includeSystem,
-                onClick = {
-                    includeSystem = false
-                    onLoadApps(false)
-                },
-                label = { Text("User Apps") },
-                modifier = Modifier.heightIn(min = 48.dp)
-            )
-            FilterChip(
-                selected = includeSystem,
-                onClick = {
-                    includeSystem = true
-                    onLoadApps(true)
-                },
-                label = { Text("All Packages") },
-                modifier = Modifier.heightIn(min = 48.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = !includeSystem,
+                    onClick = {
+                        includeSystem = false
+                        onLoadApps(false)
+                    },
+                    label = { Text("User Apps", maxLines = 1, softWrap = false) }
+                )
+                FilterChip(
+                    selected = includeSystem,
+                    onClick = {
+                        includeSystem = true
+                        onLoadApps(true)
+                    },
+                    label = { Text("All Packages", maxLines = 1, softWrap = false) }
+                )
+            }
             if (apps.isNotEmpty()) {
-                Spacer(Modifier.weight(1f))
-                Text("${filtered.size}", style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = "${filtered.size}",
+                    style = MonoTextStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
@@ -635,7 +695,9 @@ private fun ApplicationManagementCard(
                         }
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.End
                     ) {
                         IconButton(onClick = { onLaunch(app.packageName) }) {
@@ -694,24 +756,25 @@ private fun RunningServicesCard(
         }
     }
 
-    MachinedCard {
-        SectionHeader(
-            title = stringResource(R.string.link_running_services),
-            icon = Icons.Filled.Memory,
-            trailing = {
-                IconButton(
-                    onClick = onLoadServices,
-                    modifier = Modifier.testTag("link_load_services_btn")
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.cd_link_refresh_services))
-                    }
+    CollapsibleLinkCard(
+        title = stringResource(R.string.link_running_services),
+        icon = Icons.Filled.Memory,
+        testTag = "link_card_running_services",
+        initiallyExpanded = false,
+        collapsedSummary = if (services.isNotEmpty()) "${services.size} running" else "Tap to inspect services",
+        trailing = {
+            IconButton(
+                onClick = onLoadServices,
+                modifier = Modifier.testTag("link_load_services_btn")
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.cd_link_refresh_services))
                 }
             }
-        )
-        Spacer(Modifier.height(8.dp))
+        }
+    ) {
 
         if (services.isEmpty() && !isLoading) {
             FilledTonalButton(

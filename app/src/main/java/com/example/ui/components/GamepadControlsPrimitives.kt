@@ -1050,14 +1050,15 @@ internal fun AnalogStickPad(
                 )
             }
 
-            val drawCenter = if (freeStick && freeOrigin != null) {
+            val activeFreeOrigin = if (freeStick) freeOrigin else null
+            val drawCenter = if (activeFreeOrigin != null) {
                 val minX = outerR + 3.dp.toPx()
                 val maxX = (this.size.width - outerR - 3.dp.toPx()).coerceAtLeast(minX)
                 val minY = outerR + 3.dp.toPx()
                 val maxY = (this.size.height - outerR - 3.dp.toPx()).coerceAtLeast(minY)
                 Offset(
-                    x = freeOrigin!!.x.coerceIn(minX, maxX),
-                    y = freeOrigin!!.y.coerceIn(minY, maxY)
+                    x = activeFreeOrigin.x.coerceIn(minX, maxX),
+                    y = activeFreeOrigin.y.coerceIn(minY, maxY)
                 )
             } else {
                 center

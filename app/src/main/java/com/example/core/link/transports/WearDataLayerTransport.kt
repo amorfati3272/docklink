@@ -12,6 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -243,6 +244,9 @@ class WearDataLayerTransport(
  * to process incoming DockLink DeviceLink RPC requests even when the target app UI is backgrounded.
  */
 class DockLinkWearableListenerService : WearableListenerService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var fallbackAgent: LocalDeviceLinkAgent? = null
+
     override fun onMessageReceived(messageEvent: MessageEvent) {
         val app = applicationContext as? DockLinkApplication
         val transport = app?.linkTransportRouter?.wearDataLayer
@@ -250,12 +254,12 @@ class DockLinkWearableListenerService : WearableListenerService() {
             transport.onIncomingMessage(messageEvent.sourceNodeId, messageEvent.path, messageEvent.data)
             return
         }
-        // Fallback if router wasn't initialized yet
+        // Fallback if router wasn't initialized yet — reuse single service-scoped agent
         if (messageEvent.path == WearDataLayerTransport.PATH_RPC_REQ) {
             val raw = runCatching { String(messageEvent.data, Charsets.UTF_8) }.getOrNull() ?: return
             val req = LinkRpcRequest.fromJsonString(raw) ?: return
-            val agent = LocalDeviceLinkAgent(applicationContext)
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            val agent = fallbackAgent ?: LocalDeviceLinkAgent(applicationContext).also { fallbackAgent = it }
+            serviceScope.launch {
                 val outResp = agent.handleRequest(req)
                 val bytes = outResp.toJsonString().toByteArray(Charsets.UTF_8)
                 runCatching {
@@ -264,5 +268,12 @@ class DockLinkWearableListenerService : WearableListenerService() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        fallbackAgent?.release()
+        fallbackAgent = null
+        super.onDestroy()
     }
 }

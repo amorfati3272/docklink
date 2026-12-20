@@ -65,7 +65,10 @@ import kotlin.math.roundToInt
  *
  * Uses standard Android APIs first and automatically elevates through Shizuku when granted.
  */
-class LocalDeviceLinkAgent(context: Context) {
+class LocalDeviceLinkAgent(
+    context: Context,
+    val securityPolicy: LinkSecurityPolicy = LinkSecurityPolicy(context)
+) {
 
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -103,7 +106,7 @@ class LocalDeviceLinkAgent(context: Context) {
         }
     }
 
-    private val localPeerId: String by lazy {
+    val localPeerId: String by lazy {
         val prefs = appContext.getSharedPreferences("docklink_identity", Context.MODE_PRIVATE)
         prefs.getString("peer_uuid", null)?.takeIf { it.isNotBlank() } ?: run {
             val fresh = java.util.UUID.randomUUID().toString()
@@ -115,9 +118,21 @@ class LocalDeviceLinkAgent(context: Context) {
     @Volatile
     private var findPlayer: MediaPlayer? = null
 
+    fun release() {
+        stopFindDeviceRing()
+        if (torchCallbackRegistered) {
+            runCatching { cameraManager?.unregisterTorchCallback(torchCallback) }
+            torchCallbackRegistered = false
+        }
+        runCatching { shizukuBridge.release() }
+    }
+
     suspend fun handleRequest(req: LinkRpcRequest): LinkRpcResponse = withContext(Dispatchers.IO) {
         runCatching {
             val args = req.args
+            if (req.op in LinkSecurityPolicy.DESTRUCTIVE_RPC_OPS && !securityPolicy.allowDestructiveRemoteCommands) {
+                error("Destructive remote command '${req.op}' is disabled on this device. Enable it in DockLink Settings > Security.")
+            }
             val data = when (req.op) {
                 "ping" -> JSONObject()
                     .put("device", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
@@ -880,8 +895,10 @@ class LocalDeviceLinkAgent(context: Context) {
             for (line in raw.lineSequence()) {
                 val m1 = svcRegex.find(line)
                 if (m1 != null) {
-                    if (curPkg != null && curSvc != null) {
-                        out.add(RunningServiceInfo(curPkg!!, curSvc!!, curProc.ifBlank { curPkg!! }, curPid, curFg))
+                    val pkgSnapshot = curPkg
+                    val svcSnapshot = curSvc
+                    if (pkgSnapshot != null && svcSnapshot != null) {
+                        out.add(RunningServiceInfo(pkgSnapshot, svcSnapshot, curProc.ifBlank { pkgSnapshot }, curPid, curFg))
                     }
                     curPkg = m1.groupValues[1]
                     curSvc = m1.groupValues[2].substringAfterLast('.')
@@ -896,8 +913,10 @@ class LocalDeviceLinkAgent(context: Context) {
                     }
                 }
             }
-            if (curPkg != null && curSvc != null) {
-                out.add(RunningServiceInfo(curPkg!!, curSvc!!, curProc.ifBlank { curPkg!! }, curPid, curFg))
+            val finalPkg = curPkg
+            val finalSvc = curSvc
+            if (finalPkg != null && finalSvc != null) {
+                out.add(RunningServiceInfo(finalPkg, finalSvc, curProc.ifBlank { finalPkg }, curPid, curFg))
             }
             if (out.isNotEmpty()) return out.distinctBy { "${it.packageName}/${it.serviceClass}" }
         }
@@ -956,19 +975,13 @@ class LocalDeviceLinkAgent(context: Context) {
         }.getOrDefault(false)
 
         val tether = runCatching {
-            val apMethod = wifiManager?.javaClass?.getMethod("isWifiApEnabled")
-            val apEnabled = apMethod?.invoke(wifiManager) as? Boolean
-            if (apEnabled != null) {
-                apEnabled
-            } else {
-                val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-                ifaces.any { ni ->
-                    ni.isUp && !ni.isLoopback && (
-                        ni.name.startsWith("ap") ||
-                            ni.name.startsWith("rndis") ||
-                            ni.name.contains("tether", ignoreCase = true)
-                        )
-                }
+            val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            ifaces.any { ni ->
+                ni.isUp && !ni.isLoopback && (
+                    ni.name.startsWith("ap") ||
+                        ni.name.startsWith("rndis") ||
+                        ni.name.contains("tether", ignoreCase = true)
+                    )
             }
         }.getOrDefault(false)
 
@@ -1051,8 +1064,9 @@ class LocalDeviceLinkAgent(context: Context) {
             }
             "tether" -> {
                 if (shizukuBridge.status.value.isReady) {
+                    val pass = securityPolicy.getOrCreateHotspotPassphrase()
                     val cmd = if (enabled) {
-                        "cmd wifi start-softap DockLink wpa2 docklink1234 2>/dev/null || settings put global tether_dun_required 0"
+                        "cmd wifi start-softap DockLink wpa2 $pass 2>/dev/null || settings put global tether_dun_required 0"
                     } else {
                         "cmd wifi stop-softap 2>/dev/null || true"
                     }

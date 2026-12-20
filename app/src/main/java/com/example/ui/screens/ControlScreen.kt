@@ -3086,9 +3086,10 @@ private fun InputDeviceShareCard(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
+                            val eventSourceSnapshot = lastEventSource
                             Text(
-                                text = if (liveEventCount > 0 && lastEventSource != null) {
-                                    stringResource(R.string.share_activity_last_event, lastEventSource!!, liveEventCount)
+                                text = if (liveEventCount > 0 && eventSourceSnapshot != null) {
+                                    stringResource(R.string.share_activity_last_event, eventSourceSnapshot, liveEventCount)
                                 } else {
                                     stringResource(R.string.share_activity_waiting)
                                 },

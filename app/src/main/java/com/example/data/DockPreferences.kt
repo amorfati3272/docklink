@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.hid.HidControllerProfile
+import com.example.core.model.CustomDockMode
 import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.DeviceRole
 import com.example.core.model.DeviceStreamProfile
@@ -384,7 +385,10 @@ data class DockSettings(
     val savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
     val watchQuickCardCount: Int = 6,
     val watchQuickShortcuts: List<com.example.core.wear.WatchQuickShortcut> =
-        com.example.core.wear.WatchQuickShortcut.DEFAULT_NINE
+        com.example.core.wear.WatchQuickShortcut.DEFAULT_NINE,
+    val customDockModes: List<CustomDockMode> = emptyList(),
+    val allowRemoteAdbShell: Boolean = false,
+    val allowDestructiveLinkOps: Boolean = false
 )
 
 class DockPreferences(private val context: Context) {
@@ -492,7 +496,10 @@ class DockPreferences(private val context: Context) {
             ),
             watchQuickShortcuts = com.example.core.wear.WatchQuickShortcut.deserializeSlots(
                 prefs[KEY_WATCH_QUICK_SHORTCUTS]
-            )
+            ),
+            customDockModes = CustomDockMode.deserializeList(prefs[KEY_CUSTOM_DOCK_MODES] ?: ""),
+            allowRemoteAdbShell = prefs[KEY_ALLOW_REMOTE_ADB_SHELL] ?: false,
+            allowDestructiveLinkOps = prefs[KEY_ALLOW_DESTRUCTIVE_LINK_OPS] ?: false
         )
     }
 
@@ -570,7 +577,8 @@ class DockPreferences(private val context: Context) {
     }
 
     suspend fun setDefaultMaxFps(fps: Int) {
-        context.dockDataStore.edit { it[KEY_DEFAULT_MAX_FPS] = fps.coerceIn(15, 144) }
+        val safe = if (fps <= 0) 0 else fps.coerceIn(15, 240)
+        context.dockDataStore.edit { it[KEY_DEFAULT_MAX_FPS] = safe }
     }
 
     suspend fun setDefaultScrcpyPort(port: Int) {
@@ -1154,6 +1162,24 @@ class DockPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setAllowRemoteAdbShell(enabled: Boolean) {
+        context.dockDataStore.edit { prefs ->
+            prefs[KEY_ALLOW_REMOTE_ADB_SHELL] = enabled
+        }
+    }
+
+    suspend fun setAllowDestructiveLinkOps(enabled: Boolean) {
+        context.dockDataStore.edit { prefs ->
+            prefs[KEY_ALLOW_DESTRUCTIVE_LINK_OPS] = enabled
+        }
+    }
+
+    suspend fun setCustomDockModes(modes: List<CustomDockMode>) {
+        context.dockDataStore.edit { prefs ->
+            prefs[KEY_CUSTOM_DOCK_MODES] = CustomDockMode.serializeList(modes)
+        }
+    }
+
     private fun generateRandomPin(): String {
         val value = 100000 + random.nextInt(900000)
         return value.toString()
@@ -1243,6 +1269,9 @@ class DockPreferences(private val context: Context) {
         private val KEY_SAVED_DEVICE_PROFILES = stringPreferencesKey("saved_device_profiles")
         private val KEY_WATCH_QUICK_CARD_COUNT = intPreferencesKey("watch_quick_card_count")
         private val KEY_WATCH_QUICK_SHORTCUTS = stringPreferencesKey("watch_quick_shortcuts")
+        private val KEY_CUSTOM_DOCK_MODES = stringPreferencesKey("custom_dock_modes")
+        private val KEY_ALLOW_REMOTE_ADB_SHELL = booleanPreferencesKey("allow_remote_adb_shell")
+        private val KEY_ALLOW_DESTRUCTIVE_LINK_OPS = booleanPreferencesKey("allow_destructive_link_ops")
 
         private fun encodeButtonBoxLabels(map: Map<Int, String>): String {
             if (map.isEmpty()) return ""

@@ -34,8 +34,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Gamepad
@@ -59,10 +63,12 @@ import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -107,6 +113,7 @@ import com.example.core.hid.HidControllerProfile
 import com.example.core.model.AspectRatioOption
 import com.example.core.model.AudioSourceType
 import com.example.core.model.CameraFacing
+import com.example.core.model.CustomDockMode
 import com.example.core.model.DisplayOrientation
 import com.example.core.model.RemoteMode
 import com.example.core.model.ResolutionLabelStyle
@@ -128,6 +135,7 @@ import com.example.ui.components.TelemetryPill
 import com.example.ui.components.TrackpadSurface
 import com.example.ui.components.VirtualControllerPanel
 import com.example.ui.components.rememberVirtualGamepadState
+import com.example.ui.components.resolveCustomModeIcon
 import com.example.ui.theme.MonoTextStyle
 import kotlin.math.roundToInt
 
@@ -156,6 +164,10 @@ fun StreamScreen(
     onStopStream: () -> Unit,
     onReconnectStream: () -> Unit,
     onSelectMode: (RemoteMode) -> Unit,
+    customDockModes: List<CustomDockMode> = emptyList(),
+    onApplyCustomDockMode: (CustomDockMode) -> Unit = {},
+    onSaveCustomDockMode: (CustomDockMode) -> Unit = {},
+    onDeleteCustomDockMode: (String) -> Unit = {},
     onUpdateConfig: ((StreamConfig) -> StreamConfig) -> Unit,
     onApplyLiveConfigChange: ((StreamConfig) -> StreamConfig) -> Unit,
     onResetDeviceProfile: () -> Unit,
@@ -428,9 +440,7 @@ fun StreamScreen(
                         leadingIcon = {
                             Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("stream_fs_touch_chip")
+                        modifier = Modifier.testTag("stream_fs_touch_chip")
                     )
                     FilterChip(
                         selected = fullScreenTouchpad,
@@ -439,9 +449,7 @@ fun StreamScreen(
                         leadingIcon = {
                             Icon(Icons.Filled.Mouse, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("stream_fs_touchpad_chip")
+                        modifier = Modifier.testTag("stream_fs_touchpad_chip")
                     )
                     IconButton(
                         onClick = {
@@ -609,6 +617,8 @@ fun StreamScreen(
                         item {
                             StreamTuningCard(
                                 config = uiState.streamConfig,
+                                activeCustomModeId = uiState.activeCustomModeId,
+                                customDockModes = customDockModes,
                                 aspectRatioOptions = uiState.aspectRatioOptions,
                                 resolutionLabelStyle = resolutionLabelStyle,
                                 activeDeviceName = activeDeviceName,
@@ -623,6 +633,9 @@ fun StreamScreen(
                                 onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
                                 onRotateCamera90 = ::rotateCamera90,
                                 onSelectMode = onSelectMode,
+                                onApplyCustomDockMode = onApplyCustomDockMode,
+                                onSaveCustomDockMode = onSaveCustomDockMode,
+                                onDeleteCustomDockMode = onDeleteCustomDockMode,
                                 onUpdateConfig = onUpdateConfig,
                                 onResetDeviceProfile = onResetDeviceProfile
                             )
@@ -776,6 +789,8 @@ fun StreamScreen(
                     item {
                         StreamTuningCard(
                             config = uiState.streamConfig,
+                            activeCustomModeId = uiState.activeCustomModeId,
+                            customDockModes = customDockModes,
                             aspectRatioOptions = uiState.aspectRatioOptions,
                             resolutionLabelStyle = resolutionLabelStyle,
                             activeDeviceName = activeDeviceName,
@@ -790,6 +805,9 @@ fun StreamScreen(
                             onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
                             onRotateCamera90 = ::rotateCamera90,
                             onSelectMode = onSelectMode,
+                            onApplyCustomDockMode = onApplyCustomDockMode,
+                            onSaveCustomDockMode = onSaveCustomDockMode,
+                            onDeleteCustomDockMode = onDeleteCustomDockMode,
                             onUpdateConfig = onUpdateConfig,
                             onResetDeviceProfile = onResetDeviceProfile
                         )
@@ -845,9 +863,7 @@ private fun StreamInputModeStrip(
                 onClick = { onSelectInput(mode) },
                 leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 label = { Text(stringResource(labelRes), maxLines = 1) },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("stream_input_${mode.name.lowercase()}")
+                modifier = Modifier.testTag("stream_input_${mode.name.lowercase()}")
             )
         }
         Button(
@@ -1600,6 +1616,8 @@ private fun RemoteControlBar(
 @Composable
 private fun StreamTuningCard(
     config: StreamConfig,
+    activeCustomModeId: String?,
+    customDockModes: List<CustomDockMode>,
     aspectRatioOptions: List<AspectRatioOption>,
     resolutionLabelStyle: ResolutionLabelStyle,
     activeDeviceName: String?,
@@ -1614,6 +1632,9 @@ private fun StreamTuningCard(
     onToggleAutoRotateCamera: () -> Unit,
     onRotateCamera90: () -> Unit,
     onSelectMode: (RemoteMode) -> Unit,
+    onApplyCustomDockMode: (CustomDockMode) -> Unit,
+    onSaveCustomDockMode: (CustomDockMode) -> Unit,
+    onDeleteCustomDockMode: (String) -> Unit,
     onUpdateConfig: ((StreamConfig) -> StreamConfig) -> Unit,
     onResetDeviceProfile: () -> Unit
 ) {
@@ -1621,6 +1642,65 @@ private fun StreamTuningCard(
     val cmd = remember(config, serial) { config.buildScrcpyCommand(serial) }
     var showCustomDisplayPanel by remember { mutableStateOf(false) }
     var showScrcpyCommand by remember { mutableStateOf(true) }
+
+    // Inline chip-based Custom Mode creator state (no popup dialog!)
+    var isCreatingCustomMode by remember { mutableStateOf(false) }
+    var editingCustomMode by remember { mutableStateOf<CustomDockMode?>(null) }
+    var configSnapshotBeforeCreate by remember { mutableStateOf<StreamConfig?>(null) }
+    var customNameDraft by remember { mutableStateOf("") }
+    var customUseEmoji by remember { mutableStateOf(false) }
+    var customIconKey by remember { mutableStateOf("star") }
+    var customEmoji by remember { mutableStateOf("🎮") }
+    var customPinToDockDeck by remember { mutableStateOf(true) }
+
+    fun beginInlineCustomMode(existing: CustomDockMode? = null) {
+        configSnapshotBeforeCreate = config
+        editingCustomMode = existing
+        customNameDraft = existing?.name ?: ""
+        customUseEmoji = existing?.usesEmoji == true
+        customIconKey = existing?.iconKey?.ifBlank { "star" } ?: "star"
+        customEmoji = existing?.emoji?.ifBlank { "🎮" } ?: "🎮"
+        customPinToDockDeck = existing?.pinToDockDeck ?: true
+        isCreatingCustomMode = true
+    }
+
+    fun cancelInlineCustomMode() {
+        configSnapshotBeforeCreate?.let { snapshot ->
+            onUpdateConfig { snapshot }
+        }
+        configSnapshotBeforeCreate = null
+        editingCustomMode = null
+        isCreatingCustomMode = false
+    }
+
+    fun commitInlineCustomMode() {
+        val fallbackName = if (config.mode == RemoteMode.MIC_AUDIO) {
+            "Audio ${customDockModes.size + 1}"
+        } else {
+            val resPart = if (config.isCustomResolution) "${config.width}×${config.height}" else config.resolutionTier.label
+            "${config.mode.shortLabel} $resPart"
+        }
+        val cleanName = customNameDraft.trim().take(24).ifBlank { fallbackName }
+        val saved = CustomDockMode(
+            id = editingCustomMode?.id ?: "cmode_${System.currentTimeMillis()}",
+            name = cleanName,
+            iconKey = customIconKey,
+            emoji = if (customUseEmoji) customEmoji.trim().take(4) else "",
+            baseModeId = config.mode.id,
+            resolutionTierId = config.resolutionTier.id,
+            width = config.width,
+            height = config.height,
+            isCustomResolution = config.isCustomResolution,
+            dpi = config.dpi,
+            maxFps = config.maxFps,
+            bitrateMbps = config.bitrateMbps,
+            pinToDockDeck = customPinToDockDeck
+        )
+        onSaveCustomDockMode(saved)
+        configSnapshotBeforeCreate = null
+        editingCustomMode = null
+        isCreatingCustomMode = false
+    }
 
     MachinedCard {
         SectionHeader(
@@ -1661,12 +1741,13 @@ private fun StreamTuningCard(
         }
         Spacer(Modifier.height(10.dp))
 
-        // Remote Mode selector row (short labels without "Mode", styled to match Pipeline preset boxes)
+        // Remote Mode selector row (built-in modes ending with Audio, then "+" or inline Done/Cancel chips, then saved custom modes)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             RemoteMode.entries.forEach { mode ->
                 val modeTitleRes = when (mode) {
@@ -1677,7 +1758,7 @@ private fun StreamTuningCard(
                     RemoteMode.GAME_MODE -> R.string.stream_mode_short_game
                 }
                 FilterChip(
-                    selected = config.mode == mode,
+                    selected = (isCreatingCustomMode || activeCustomModeId == null) && config.mode == mode,
                     onClick = { onSelectMode(mode) },
                     label = {
                         Text(
@@ -1689,6 +1770,254 @@ private fun StreamTuningCard(
                     },
                     modifier = Modifier.testTag("stream_mode_${mode.id}")
                 )
+            }
+
+            if (isCreatingCustomMode) {
+                // Inline Done & Cancel chips right in the Modes row while creating/editing
+                FilterChip(
+                    selected = true,
+                    onClick = ::commitInlineCustomMode,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.action_done),
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.testTag("stream_mode_custom_done")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = ::cancelInlineCustomMode,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.action_cancel),
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("stream_mode_custom_cancel")
+                )
+                editingCustomMode?.let { target ->
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            onDeleteCustomDockMode(target.id)
+                            configSnapshotBeforeCreate = null
+                            editingCustomMode = null
+                            isCreatingCustomMode = false
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.action_delete),
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("stream_mode_custom_delete")
+                    )
+                }
+            } else {
+                // Icon-only "+" chip right next to Audio (no "Custom" text clutter)
+                FilterChip(
+                    selected = false,
+                    onClick = { beginInlineCustomMode(null) },
+                    label = {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = stringResource(R.string.cd_add_custom_mode),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("stream_mode_add_custom")
+                )
+
+                // User-created custom modes
+                customDockModes.forEach { customMode ->
+                    val isSelected = activeCustomModeId == customMode.id
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            if (isSelected) {
+                                beginInlineCustomMode(customMode)
+                            } else {
+                                onApplyCustomDockMode(customMode)
+                            }
+                        },
+                        leadingIcon = {
+                            if (customMode.usesEmoji) {
+                                Text(text = customMode.emoji, style = MaterialTheme.typography.labelLarge)
+                            } else {
+                                Icon(
+                                    imageVector = resolveCustomModeIcon(customMode.iconKey),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        },
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = stringResource(R.string.cd_edit_custom_mode, customMode.name),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        } else null,
+                        label = {
+                            Text(
+                                text = customMode.name,
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("stream_custom_mode_${customMode.id}")
+                    )
+                }
+            }
+        }
+
+        // Inline chip-based custom mode metadata strip (no popup!)
+        AnimatedVisibility(visible = isCreatingCustomMode) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Row 1: Compact name field with live badge preview + Dock Deck pin chip
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = customNameDraft,
+                        onValueChange = { customNameDraft = it.take(24) },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.custom_mode_name_placeholder),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            if (customUseEmoji) {
+                                Text(text = customEmoji.ifBlank { "🎮" }, style = MaterialTheme.typography.titleMedium)
+                            } else {
+                                Icon(
+                                    imageVector = resolveCustomModeIcon(customIconKey),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("custom_mode_name_input")
+                    )
+                    FilterChip(
+                        selected = customPinToDockDeck,
+                        onClick = { customPinToDockDeck = !customPinToDockDeck },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Bookmark,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.custom_mode_pin_deck_chip),
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("custom_mode_pin_deck_chip")
+                    )
+                }
+
+                // Row 2: Scrollable chip strip for Badge Type (Icon / Emoji) + Curated Icon/Emoji choices
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = !customUseEmoji,
+                        onClick = { customUseEmoji = false },
+                        label = { Text(stringResource(R.string.custom_mode_badge_icon), style = MonoTextStyle) },
+                        modifier = Modifier.testTag("custom_mode_badge_type_icon")
+                    )
+                    FilterChip(
+                        selected = customUseEmoji,
+                        onClick = { customUseEmoji = true },
+                        label = { Text(stringResource(R.string.custom_mode_badge_emoji), style = MonoTextStyle) },
+                        modifier = Modifier.testTag("custom_mode_badge_type_emoji")
+                    )
+                    if (!customUseEmoji) {
+                        CustomDockMode.CURATED_ICON_KEYS.forEach { (key, label) ->
+                            FilterChip(
+                                selected = customIconKey == key,
+                                onClick = { customIconKey = key },
+                                label = {
+                                    Icon(
+                                        imageVector = resolveCustomModeIcon(key),
+                                        contentDescription = label,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("custom_mode_icon_$key")
+                            )
+                        }
+                    } else {
+                        CustomDockMode.CURATED_EMOJIS.forEachIndexed { idx, emoji ->
+                            FilterChip(
+                                selected = customEmoji == emoji,
+                                onClick = { customEmoji = emoji },
+                                label = { Text(text = emoji, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("custom_mode_emoji_$idx")
+                            )
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -1904,11 +2233,12 @@ private fun StreamTuningCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(30, 60, 90, 120).forEach { fps ->
+                StreamConfig.FPS_PRESETS.forEach { fps ->
                     FilterChip(
                         selected = config.maxFps == fps,
                         onClick = { onUpdateConfig { it.copy(maxFps = fps) } },
-                        label = { Text("${fps}fps", style = MonoTextStyle) }
+                        label = { Text(StreamConfig.formatFpsLabel(fps), style = MonoTextStyle) },
+                        modifier = Modifier.testTag("fps_preset_$fps")
                     )
                 }
             }

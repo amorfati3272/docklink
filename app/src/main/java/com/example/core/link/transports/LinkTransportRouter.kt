@@ -38,13 +38,25 @@ class LinkTransportRouter(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    val agent = LocalDeviceLinkAgent(appContext)
-    val tcpChannel = LinkTcpChannel(agent)
-    val nearby = NearbyConnectionsTransport(appContext, agent)
+    val securityPolicy = LinkSecurityPolicy(appContext)
+    val agent = LocalDeviceLinkAgent(appContext, securityPolicy)
+    val tcpChannel = LinkTcpChannel(agent, securityPolicy)
+    val nearby = NearbyConnectionsTransport(appContext, agent, securityPolicy)
     val wifiMdns = WifiMdnsLinkTransport(appContext, tcpChannel)
     val tailscale = TailscaleLinkTransport(networkInspector)
     val rfcomm = BluetoothRfcommTransport(appContext, agent)
     val wearDataLayer = WearDataLayerTransport(appContext, agent)
+
+    @Volatile
+    private var peerAuthToken: String = ""
+
+    fun updateLinkAuthToken(token: String) {
+        val clean = token.trim()
+        if (clean.isNotBlank()) {
+            peerAuthToken = clean
+            securityPolicy.updateAuthToken(clean)
+        }
+    }
 
     private val _state = MutableStateFlow(LinkTransportState())
     val state: StateFlow<LinkTransportState> = _state.asStateFlow()
@@ -237,7 +249,11 @@ class LinkTransportRouter(
                 val host = peer.address.substringBefore(":")
                 val port = peer.address.substringAfter(":", LINK_TCP_PORT.toString()).toIntOrNull() ?: LINK_TCP_PORT
                 activeTcpTransport = peer.transport
-                tcpChannel.connectClient(host, port).onFailure { activeTcpTransport = null }
+                tcpChannel.connectClient(
+                    host = host,
+                    port = port,
+                    authToken = peerAuthToken.ifBlank { null }
+                ).onFailure { activeTcpTransport = null }
             }
             LinkTransportType.BT_RFCOMM -> rfcomm.connect(peer.address)
             LinkTransportType.WEAR_DATA_LAYER -> wearDataLayer.connect(peer.address)
@@ -449,6 +465,8 @@ class LinkTransportRouter(
         stopDiscovery()
         setHostServerEnabled(false)
         disconnectDirectPeersOnly()
-        agent.stopFindDeviceRing()
+        agent.release()
+        tcpChannel.release()
+        nearby.release()
     }
 }

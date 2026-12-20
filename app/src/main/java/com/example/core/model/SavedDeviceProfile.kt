@@ -119,7 +119,7 @@ data class SavedDeviceProfile(
 
     fun settingsSummary(): String = buildList {
         streamProfile?.let { s ->
-            val fps = "${s.maxFps}fps"
+            val fps = StreamConfig.formatFpsLabel(s.maxFps)
             add("Stream ${s.modeId.uppercase(Locale.US)} ${s.width}x${s.height} $fps")
         }
         if (hasControllerProfile) {

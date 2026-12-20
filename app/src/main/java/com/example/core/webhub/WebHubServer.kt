@@ -30,6 +30,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -40,7 +41,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class WebHubServer(
     private val statusProvider: () -> HubStatusSnapshot,
-    private val actionHandler: HubActionHandler
+    private val actionHandler: HubActionHandler,
+    private val allowRemoteAdbShellProvider: () -> Boolean = { false }
 ) {
     data class HubStatusSnapshot(
         val network: NetworkSnapshot,
@@ -91,6 +93,15 @@ class WebHubServer(
     private var acceptJob: Job? = null
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
 
+    private data class AuthThrottle(
+        val failures: Int = 0,
+        val lockedUntilMs: Long = 0L
+    )
+
+    private val authThrottles = ConcurrentHashMap<String, AuthThrottle>()
+    private val sseSessions = ConcurrentHashMap<String, Long>()
+    private val secureRandom = SecureRandom()
+
     @Volatile private var accessToken: String = ""
     @Volatile private var boundPort: Int = 8765
     private val sseClientCounter = AtomicInteger(0)
@@ -109,6 +120,8 @@ class WebHubServer(
 
     fun updateAccessToken(token: String) {
         accessToken = token
+        sseSessions.clear()
+        authThrottles.clear()
     }
 
     fun start(port: Int, token: String): Result<Int> {
@@ -185,6 +198,8 @@ class WebHubServer(
         val snapshot = activeSockets.toList()
         activeSockets.clear()
         snapshot.forEach { socket -> runCatching { socket.close() } }
+        sseSessions.clear()
+        authThrottles.clear()
         sseClientCounter.set(0)
         _activeClientCount.value = 0
     }
@@ -303,18 +318,42 @@ class WebHubServer(
                 return
             }
 
-            // Validate route & method existence before auth only for unknown methods on known routes?
-            // Keep auth before route execution for all /api/* routes so unauthenticated callers cannot probe API state.
+            val clientIp = socket.inetAddress?.hostAddress ?: "unknown"
+            val lockoutSec = remainingLockoutSeconds(clientIp)
+            if (lockoutSec > 0L) {
+                writeJson(
+                    socket,
+                    "429 Too Many Requests",
+                    JSONObject().put("error", "Too many failed PIN attempts. Try again in ${lockoutSec}s."),
+                    extraHeaders = mapOf("Retry-After" to lockoutSec.toString())
+                )
+                return
+            }
+
+            // Authenticate all /api/* routes before executing any action.
+            // /api/events accepts HttpOnly session cookie (issued by POST /api/auth/session) or Authorization Bearer;
+            // PINs are never accepted in URL query parameters.
             val bearer = headers["authorization"]?.let { auth ->
                 if (auth.startsWith("Bearer ", ignoreCase = true)) auth.substring(7).trim() else null
             }
-            val queryToken = parseQueryParam(queryString, "token")
-            val providedToken = bearer ?: if (path == "/api/events") queryToken else null
+            val cookieSessionId = if (path == "/api/events") parseCookieValue(headers["cookie"], SESSION_COOKIE_NAME) else null
+            val authenticated = isTokenValid(bearer) || (path == "/api/events" && isSseSessionValid(cookieSessionId))
 
-            if (!isTokenValid(providedToken)) {
-                writeJson(socket, "401 Unauthorized", JSONObject().put("error", "Invalid or missing Access PIN"))
+            if (!authenticated) {
+                val lockedFor = recordAuthFailure(clientIp)
+                if (lockedFor > 0L) {
+                    writeJson(
+                        socket,
+                        "429 Too Many Requests",
+                        JSONObject().put("error", "Too many failed PIN attempts. Locked for ${lockedFor}s."),
+                        extraHeaders = mapOf("Retry-After" to lockedFor.toString())
+                    )
+                } else {
+                    writeJson(socket, "401 Unauthorized", JSONObject().put("error", "Invalid or missing Access PIN"))
+                }
                 return
             }
+            authThrottles.remove(clientIp)
 
             // Return 405 Method Not Allowed if the route exists but the HTTP verb is wrong
             val allowedMethods = ROUTE_METHODS[path]
@@ -329,6 +368,18 @@ class WebHubServer(
             }
 
             when {
+                method == "POST" && path == "/api/auth/session" -> {
+                    val sessionId = issueSseSession()
+                    writeJson(
+                        socket,
+                        "200 OK",
+                        JSONObject().put("ok", true),
+                        extraHeaders = mapOf(
+                            "Set-Cookie" to "$SESSION_COOKIE_NAME=$sessionId; HttpOnly; SameSite=Strict; Path=/api/events; Max-Age=${SSE_SESSION_TTL_MS / 1000L}"
+                        )
+                    )
+                }
+
                 method == "GET" && path == "/api/status" -> {
                     writeJson(socket, "200 OK", buildStatusJson())
                 }
@@ -413,13 +464,21 @@ class WebHubServer(
                 }
 
                 method == "POST" && path == "/api/adb/shell" -> {
-                    val json = parseJsonBody(body)
-                    val cmd = json.optString("command", "").trim().take(200)
-                    if (cmd.isBlank()) {
-                        writeJson(socket, "400 Bad Request", JSONObject().put("error", "Empty command"))
+                    if (!allowRemoteAdbShellProvider()) {
+                        writeJson(
+                            socket,
+                            "403 Forbidden",
+                            JSONObject().put("error", "Remote ADB Shell is disabled. Enable it in DockLink Settings > Security.")
+                        )
                     } else {
-                        val out = actionHandler.onRunAdbShell(cmd)
-                        writeJson(socket, "200 OK", JSONObject().put("ok", true).put("output", out))
+                        val json = parseJsonBody(body)
+                        val cmd = json.optString("command", "").trim().take(200)
+                        if (cmd.isBlank()) {
+                            writeJson(socket, "400 Bad Request", JSONObject().put("error", "Empty command"))
+                        } else {
+                            val out = actionHandler.onRunAdbShell(cmd)
+                            writeJson(socket, "200 OK", JSONObject().put("ok", true).put("output", out))
+                        }
                     }
                 }
 
@@ -619,23 +678,52 @@ class WebHubServer(
         )
     }
 
-    private fun parseQueryParam(query: String, key: String): String? {
-        if (query.isBlank()) return null
-        return query.split("&")
-            .mapNotNull { pair ->
-                val idx = pair.indexOf('=')
-                if (idx > 0) {
-                    val rawKey = pair.substring(0, idx)
-                    val rawVal = pair.substring(idx + 1)
-                    val decodedKey = runCatching { URLDecoder.decode(rawKey, Charsets.UTF_8.name()) }.getOrDefault(rawKey)
-                    val decodedVal = runCatching { URLDecoder.decode(rawVal, Charsets.UTF_8.name()) }.getOrDefault(rawVal)
-                    decodedKey to decodedVal
-                } else {
-                    null
-                }
-            }
-            .firstOrNull { it.first == key }
-            ?.second
+    private fun remainingLockoutSeconds(clientIp: String, nowMs: Long = System.currentTimeMillis()): Long {
+        val rec = authThrottles[clientIp] ?: return 0L
+        val rem = rec.lockedUntilMs - nowMs
+        return if (rem > 0L) (rem + 999L) / 1000L else 0L
+    }
+
+    private fun recordAuthFailure(clientIp: String, nowMs: Long = System.currentTimeMillis()): Long {
+        val prev = authThrottles[clientIp] ?: AuthThrottle()
+        val failures = prev.failures + 1
+        return if (failures >= MAX_PIN_FAILURES) {
+            authThrottles[clientIp] = AuthThrottle(failures = 0, lockedUntilMs = nowMs + PIN_LOCKOUT_MS)
+            PIN_LOCKOUT_MS / 1000L
+        } else {
+            authThrottles[clientIp] = AuthThrottle(failures = failures, lockedUntilMs = 0L)
+            0L
+        }
+    }
+
+    private fun issueSseSession(nowMs: Long = System.currentTimeMillis()): String {
+        // Evict expired sessions
+        sseSessions.entries.removeIf { it.value < nowMs }
+        val bytes = ByteArray(24)
+        secureRandom.nextBytes(bytes)
+        val token = bytes.joinToString("") { "%02x".format(it) }
+        sseSessions[token] = nowMs + SSE_SESSION_TTL_MS
+        return token
+    }
+
+    private fun isSseSessionValid(candidate: String?, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val clean = candidate?.trim().orEmpty()
+        if (clean.isBlank()) return false
+        val expiry = sseSessions[clean] ?: return false
+        if (expiry < nowMs) {
+            sseSessions.remove(clean)
+            return false
+        }
+        return true
+    }
+
+    private fun parseCookieValue(cookieHeader: String?, name: String): String? {
+        if (cookieHeader.isNullOrBlank()) return null
+        return cookieHeader.split(';')
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("$name=") }
+            ?.substringAfter('=')
+            ?.trim()
     }
 
     private fun writeJson(
@@ -678,6 +766,10 @@ class WebHubServer(
         private const val MAX_HEADER_LINE_BYTES = 4_096
         private const val MAX_TOTAL_HEADER_BYTES = 16_384
         private const val MAX_CONCURRENT_CLIENTS = 24
+        private const val MAX_PIN_FAILURES = 5
+        private const val PIN_LOCKOUT_MS = 60_000L
+        private const val SSE_SESSION_TTL_MS = 15 * 60_000L
+        private const val SESSION_COOKIE_NAME = "docklink_sid"
         private val ALLOWED_KEYCODES = setOf(3, 4, 24, 25, 26, 66, 67, 85, 87, 88, 164, 187)
         private val ALLOWED_SHORTCUTS = setOf("moonlight", "sunshine", "tailscale", "web_hub", "wake_pc")
 
@@ -685,6 +777,7 @@ class WebHubServer(
             "/" to setOf("GET"),
             "/index.html" to setOf("GET"),
             "/watch" to setOf("GET"),
+            "/api/auth/session" to setOf("POST"),
             "/api/status" to setOf("GET"),
             "/api/events" to setOf("GET"),
             "/api/clipboard" to setOf("GET", "POST"),
@@ -886,17 +979,20 @@ class WebHubServer(
     authToken = (pin || '').trim();
     if (!authToken) return;
     try {
+      await api('/api/auth/session', {});
       const status = await api('/api/status');
       renderStatus(status);
       authCard.classList.add('hidden');
       hubMain.classList.remove('hidden');
       badge.textContent = 'Connected';
       if (sse) sse.close();
-      sse = new EventSource('/api/events?token=' + encodeURIComponent(authToken));
+      sse = new EventSource('/api/events');
       sse.onmessage = (e) => { try { renderStatus(JSON.parse(e.data)); } catch(_) {} };
       sse.onerror = () => { badge.textContent = 'Reconnecting...'; };
-    } catch (_) {
-      authErr.textContent = 'Invalid Access PIN. Check DockLink on your phone.';
+    } catch (e) {
+      authErr.textContent = (e && String(e.message).includes('429'))
+        ? 'Too many failed PIN attempts. Wait 60 seconds and try again.'
+        : 'Invalid Access PIN. Check DockLink on your phone.';
     }
   }
 

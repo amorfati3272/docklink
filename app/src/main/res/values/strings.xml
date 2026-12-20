@@ -468,4 +468,36 @@
     <string name="link_load_running_services">Load Running Services</string>
     <string name="link_search_services_hint">Filter services or packages…</string>
     <string name="cd_link_refresh_services">Refresh running services</string>
+
+    <!-- Custom Stream Modes & Dock Deck -->
+    <string name="action_save">Save</string>
+    <string name="action_done">Done</string>
+    <string name="action_delete">Delete</string>
+    <string name="custom_mode_add_chip">Custom</string>
+    <string name="custom_mode_create_title">Create Custom Mode</string>
+    <string name="custom_mode_edit_title">Edit Custom Mode</string>
+    <string name="custom_mode_name_label">Mode Name</string>
+    <string name="custom_mode_name_placeholder">e.g. Couch 4K, Reading, Retro</string>
+    <string name="custom_mode_badge_label">Badge</string>
+    <string name="custom_mode_badge_icon">Icon</string>
+    <string name="custom_mode_badge_emoji">Emoji</string>
+    <string name="custom_mode_custom_emoji_label">Custom Emoji</string>
+    <string name="custom_mode_base_label">Base Mode</string>
+    <string name="custom_mode_pin_deck_chip">Dock Deck</string>
+    <string name="custom_mode_pin_deck_title">Add to Dock Deck</string>
+    <string name="custom_mode_pin_deck_subtitle">Show this mode directly inside the Dock Deck card on the Dock tab</string>
+    <string name="custom_mode_delete">Delete Custom Mode</string>
+    <string name="cd_edit_custom_mode">Edit %1$s</string>
+    <string name="cd_add_custom_mode">Add custom stream mode</string>
+    <string name="custom_display_tab_size">Size</string>
+    <string name="custom_display_tab_ratio">Ratio</string>
+    <string name="custom_display_tab_tuning">Tuning</string>
+
+    <!-- Incoming Nearby Link Approval -->
+    <string name="link_incoming_title">Incoming Link Request</string>
+    <string name="link_incoming_body">%1$s wants to connect over Nearby Link.\nVerification code: %2$s</string>
+    <string name="link_incoming_accept">Accept &amp; Trust</string>
+    <string name="link_incoming_reject">Decline</string>
+    <string name="cd_expand_section">Expand %1$s</string>
+    <string name="cd_collapse_section">Collapse %1$s</string>
 </resources>

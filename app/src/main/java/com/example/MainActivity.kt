@@ -36,6 +36,8 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -47,6 +49,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -248,6 +251,8 @@ private fun DockLinkApp(
     val shortcuts by viewModel.shortcuts.collectAsStateWithLifecycle()
     val sessionLogs by viewModel.sessionLogs.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val appearance by viewModel.appearanceSettings.collectAsStateWithLifecycle()
+    val pendingNearbyConnection by viewModel.pendingNearbyConnection.collectAsStateWithLifecycle()
     val adbState by viewModel.adbConnectionState.collectAsStateWithLifecycle()
     val connectedEndpoint by viewModel.connectedEndpoint.collectAsStateWithLifecycle()
     val adbLastError by viewModel.adbLastError.collectAsStateWithLifecycle()
@@ -377,17 +382,17 @@ private fun DockLinkApp(
     }
 
     val systemDark = isSystemInDarkTheme()
-    val effectiveDark = when (settings.themeMode) {
+    val effectiveDark = when (appearance.themeMode) {
         AppThemeMode.DARK, AppThemeMode.AMOLED -> true
         AppThemeMode.LIGHT -> false
         AppThemeMode.SYSTEM -> systemDark
     }
-    LaunchedEffect(effectiveDark, settings.themeMode) {
-        onSystemBarThemeChanged(effectiveDark, settings.themeMode == AppThemeMode.AMOLED)
+    LaunchedEffect(effectiveDark, appearance.themeMode) {
+        onSystemBarThemeChanged(effectiveDark, appearance.themeMode == AppThemeMode.AMOLED)
     }
 
-    LaunchedEffect(settings.keepScreenOn) {
-        onKeepScreenOnChanged(settings.keepScreenOn)
+    LaunchedEffect(appearance.keepScreenOn) {
+        onKeepScreenOnChanged(appearance.keepScreenOn)
     }
 
     LaunchedEffect(
@@ -456,10 +461,41 @@ private fun DockLinkApp(
     }
 
     DockLinkTheme(
-        themeMode = settings.themeMode,
-        accentPreset = settings.accentPreset,
-        useDynamicColor = settings.useDynamicColor
+        themeMode = appearance.themeMode,
+        accentPreset = appearance.accentPreset,
+        useDynamicColor = appearance.useDynamicColor
     ) {
+    pendingNearbyConnection?.let { pending ->
+        AlertDialog(
+            onDismissRequest = viewModel::rejectIncomingNearbyConnection,
+            title = { Text(stringResource(R.string.link_incoming_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.link_incoming_body,
+                        pending.endpointName,
+                        pending.authDigits
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = viewModel::acceptIncomingNearbyConnection,
+                    modifier = Modifier.testTag("nearby_accept_button")
+                ) {
+                    Text(stringResource(R.string.link_incoming_accept))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = viewModel::rejectIncomingNearbyConnection,
+                    modifier = Modifier.testTag("nearby_reject_button")
+                ) {
+                    Text(stringResource(R.string.link_incoming_reject))
+                }
+            }
+        )
+    }
 
     if (isWearOs) {
         WearRemoteScreen(
@@ -634,10 +670,10 @@ private fun DockLinkApp(
                                 savedDeviceProfiles = settings.savedDeviceProfiles,
                                 activeProfileIds = activeProfileIds,
                                 activeControlInputMode = settings.lastControlInputMode,
-                                customStreamPresets = settings.customStreamPresets,
-                                onApplyStreamPreset = viewModel::applyStreamPreset,
-                                onSaveStreamPreset = viewModel::saveCurrentAsStreamPreset,
-                                onDeleteStreamPreset = viewModel::deleteStreamPreset,
+                                customDockModes = settings.customDockModes,
+                                onApplyCustomDockMode = viewModel::applyCustomDockMode,
+                                onSaveCustomDockMode = viewModel::saveCustomDockMode,
+                                onDeleteCustomDockMode = viewModel::deleteCustomDockMode,
                                 onApplyDeviceProfile = viewModel::applySavedDeviceProfileNow,
                                 onSaveCurrentToProfile = viewModel::saveCurrentSettingsToDeviceProfile,
                                 onRenameDeviceProfile = viewModel::renameDeviceProfile,
@@ -796,6 +832,9 @@ private fun DockLinkApp(
                                 onUpdateWebHubPort = viewModel::updateWebHubPort,
                                 onUpdateDefaultScrcpyPort = viewModel::setDefaultScrcpyPort,
                                 onRotateWebHubPin = viewModel::rotateWebHubPin,
+                                onSetAllowRemoteAdbShell = viewModel::setAllowRemoteAdbShell,
+                                onSetAllowDestructiveLinkOps = viewModel::setAllowDestructiveLinkOps,
+                                onClearTrustedLinkPeers = viewModel::clearTrustedLinkPeers,
                                 onResetTargetDisplay = viewModel::resetTargetDisplay,
                                 onClearDisplaySnapshot = viewModel::clearSavedDisplaySnapshot,
                                 onClearLogs = viewModel::clearLogs,
@@ -943,6 +982,10 @@ private fun DockLinkApp(
                                 onStopStream = viewModel::stopStreamSession,
                                 onReconnectStream = viewModel::reconnectStream,
                                 onSelectMode = viewModel::selectRemoteMode,
+                                customDockModes = settings.customDockModes,
+                                onApplyCustomDockMode = viewModel::applyCustomDockMode,
+                                onSaveCustomDockMode = viewModel::saveCustomDockMode,
+                                onDeleteCustomDockMode = viewModel::deleteCustomDockMode,
                                 onUpdateConfig = viewModel::updateStreamConfig,
                                 onApplyLiveConfigChange = viewModel::applyLiveStreamConfigChange,
                                 onResetDeviceProfile = viewModel::resetActiveDeviceStreamProfile,

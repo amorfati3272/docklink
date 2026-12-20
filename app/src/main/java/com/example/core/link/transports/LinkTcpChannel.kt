@@ -5,10 +5,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -22,9 +24,13 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Framed length-prefixed UTF-8 JSON-RPC over TCP used by both Wi-Fi + mDNS (Play-Services-free LAN)
  * and Tailscale Mesh (long-distance 100.64.0.0/10 VPN) transports.
+ *
+ * Enforces per-socket PIN/trusted-peer authentication and rate limiting before executing any RPC
+ * beyond `ping` / `auth`.
  */
 class LinkTcpChannel(
-    private val agent: LocalDeviceLinkAgent
+    private val agent: LocalDeviceLinkAgent,
+    private val securityPolicy: LinkSecurityPolicy = agent.securityPolicy
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -75,7 +81,12 @@ class LinkTcpChannel(
         serverSocket = null
     }
 
-    suspend fun connectClient(host: String, port: Int, timeoutMs: Int = 5_000): Result<Unit> =
+    suspend fun connectClient(
+        host: String,
+        port: Int,
+        timeoutMs: Int = 5_000,
+        authToken: String? = null
+    ): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
                 disconnectClient()
@@ -101,6 +112,21 @@ class LinkTcpChannel(
                         failAllPending("Link TCP disconnected")
                     }
                 }
+
+                // Perform immediate authentication handshake using configured token or local peer ID
+                val tokenToUse = authToken?.trim().orEmpty().ifBlank { securityPolicy.getOrCreateAuthToken() }
+                val authRes = sendRequest(
+                    op = "auth",
+                    args = JSONObject()
+                        .put("token", tokenToUse)
+                        .put("peerId", agent.localPeerId),
+                    timeoutMs = 5_000L
+                )
+                if (authRes.isFailure) {
+                    disconnectClient()
+                    throw authRes.exceptionOrNull()
+                        ?: IllegalStateException("Authentication rejected by peer")
+                }
             }
         }
 
@@ -114,7 +140,11 @@ class LinkTcpChannel(
         failAllPending("Disconnected")
     }
 
-    suspend fun sendRequest(op: String, args: org.json.JSONObject = org.json.JSONObject(), timeoutMs: Long = 8_000L): Result<LinkRpcResponse> {
+    suspend fun sendRequest(
+        op: String,
+        args: JSONObject = JSONObject(),
+        timeoutMs: Long = 8_000L
+    ): Result<LinkRpcResponse> {
         val out = clientOut ?: return Result.failure(IllegalStateException("TCP Link not connected"))
         if (!isClientConnected()) return Result.failure(IllegalStateException("TCP Link socket closed"))
 
@@ -143,13 +173,73 @@ class LinkTcpChannel(
     private suspend fun handleIncomingPeerSocket(sock: Socket) {
         sock.use { s ->
             runCatching { s.tcpNoDelay = true }
+            val remoteKey = s.inetAddress?.hostAddress ?: "unknown"
             val input = DataInputStream(BufferedInputStream(s.getInputStream()))
             val out = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
             val writeLock = Any()
+            var authenticated = false
+
             while (scope.isActive && !s.isClosed) {
                 val json = runCatching { readFramedUtf8(input) }.getOrNull() ?: break
                 val req = LinkRpcRequest.fromJsonString(json) ?: continue
-                val resp = agent.handleRequest(req)
+                val resp = when {
+                    req.op == "auth" -> {
+                        val providedToken = req.args.optString("token", "")
+                        val remotePeerId = req.args.optString("peerId", "").trim()
+                        if (remotePeerId.isNotBlank() && securityPolicy.isTrustedPeer("tcp:$remotePeerId")) {
+                            authenticated = true
+                            LinkRpcResponse(
+                                id = req.id,
+                                ok = true,
+                                data = JSONObject().put("authenticated", true).put("trusted", true)
+                            )
+                        } else {
+                            when (val check = securityPolicy.verifyToken(providedToken, "tcp:$remoteKey")) {
+                                LinkSecurityPolicy.AuthCheckResult.Allowed -> {
+                                    authenticated = true
+                                    if (remotePeerId.isNotBlank()) {
+                                        securityPolicy.markPeerTrusted("tcp:$remotePeerId")
+                                    }
+                                    LinkRpcResponse(
+                                        id = req.id,
+                                        ok = true,
+                                        data = JSONObject().put("authenticated", true)
+                                    )
+                                }
+                                is LinkSecurityPolicy.AuthCheckResult.LockedOut -> {
+                                    LinkRpcResponse(
+                                        id = req.id,
+                                        ok = false,
+                                        error = "Too many failed PIN attempts. Try again in ${check.retryAfterSeconds}s."
+                                    )
+                                }
+                                is LinkSecurityPolicy.AuthCheckResult.Rejected -> {
+                                    LinkRpcResponse(
+                                        id = req.id,
+                                        ok = false,
+                                        error = "Invalid Link PIN (${check.attemptsRemaining} attempts left)"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    req.op == "ping" -> {
+                        val pingResp = agent.handleRequest(req)
+                        if (pingResp.ok) {
+                            pingResp.data.put("authRequired", true)
+                        }
+                        pingResp
+                    }
+                    !authenticated -> {
+                        LinkRpcResponse(
+                            id = req.id,
+                            ok = false,
+                            error = "Authentication required. Send 'auth' with target's 6-digit Access PIN."
+                        )
+                    }
+                    else -> agent.handleRequest(req)
+                }
+
                 val bytes = resp.toJsonString().toByteArray(Charsets.UTF_8)
                 runCatching {
                     synchronized(writeLock) {
@@ -167,6 +257,12 @@ class LinkTcpChannel(
         keys.forEach { k ->
             pendingResponses.remove(k)?.complete(LinkRpcResponse(id = k, ok = false, error = reason))
         }
+    }
+
+    fun release() {
+        stopServer()
+        disconnectClient()
+        scope.cancel()
     }
 
     companion object {

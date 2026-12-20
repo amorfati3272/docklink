@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.AdbConnectionState
@@ -59,25 +61,25 @@ fun LinkAdbRemoteInstallCard(
     onPickCustomApkForTarget: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    MachinedCard(
+    CollapsibleLinkCard(
+        title = "ADB Remote Install",
+        icon = Icons.Filled.Download,
+        testTag = "link_card_adb_remote_install",
+        modifier = modifier,
+        initiallyExpanded = true,
+        collapsedSummary = if (adbState == AdbConnectionState.CONNECTED) "Ready to install or push APK" else "Connect ADB to install",
         borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-        modifier = modifier
+        trailing = {
+            TelemetryPill(
+                label = if (adbState == AdbConnectionState.CONNECTED) "ADB READY" else "CONNECT ADB",
+                dotColor = if (adbState == AdbConnectionState.CONNECTED) {
+                    MaterialTheme.colorScheme.secondary
+                } else {
+                    MaterialTheme.colorScheme.outline
+                }
+            )
+        }
     ) {
-        SectionHeader(
-            title = "ADB Remote Install",
-            icon = Icons.Filled.Download,
-            trailing = {
-                TelemetryPill(
-                    label = if (adbState == AdbConnectionState.CONNECTED) "ADB READY" else "CONNECT ADB",
-                    dotColor = if (adbState == AdbConnectionState.CONNECTED) {
-                        MaterialTheme.colorScheme.secondary
-                    } else {
-                        MaterialTheme.colorScheme.outline
-                    }
-                )
-            }
-        )
-        Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -89,29 +91,39 @@ fun LinkAdbRemoteInstallCard(
                     containerColor = MaterialTheme.colorScheme.secondary,
                     contentColor = MaterialTheme.colorScheme.onSecondary
                 ),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1.3f)
                     .heightIn(min = 48.dp)
                     .testTag("link_install_docklink_adb_button")
             ) {
                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
                     text = if (isInstallingSelf) "Installing..." else "Install DockLink",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             OutlinedButton(
                 onClick = onLaunchSelfOnTarget,
                 enabled = adbState == AdbConnectionState.CONNECTED,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(0.9f)
                     .heightIn(min = 48.dp)
                     .testTag("link_launch_docklink_adb_button")
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Launch")
+                Text(
+                    text = "Launch",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -137,115 +149,98 @@ fun LinkAdbShellConsoleCard(
     onRunShellCommand: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var shellExpanded by rememberSaveable { mutableStateOf(false) }
     var shellInput by rememberSaveable { mutableStateOf("") }
 
-    MachinedCard(modifier = modifier) {
-        SectionHeader(
-            title = stringResource(R.string.section_adb_console),
-            icon = Icons.Filled.Terminal,
-            trailing = {
-                IconButton(
-                    onClick = { shellExpanded = !shellExpanded },
-                    modifier = Modifier.testTag("toggle_adb_shell_expand_button")
-                ) {
-                    Icon(
-                        imageVector = if (shellExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (shellExpanded) "Collapse ADB shell" else "Expand ADB shell"
+    CollapsibleLinkCard(
+        title = stringResource(R.string.section_adb_console),
+        icon = Icons.Filled.Terminal,
+        testTag = "toggle_adb_shell_expand_button",
+        modifier = modifier,
+        initiallyExpanded = false,
+        collapsedSummary = "Run remote shell commands"
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AssistChip(
+                onClick = { onRunShellCommand("wm size") },
+                label = { Text("wm size", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                modifier = Modifier.testTag("chip_wm_size")
+            )
+            AssistChip(
+                onClick = { onRunShellCommand("dumpsys battery | grep level") },
+                label = { Text("battery", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                modifier = Modifier.testTag("chip_battery")
+            )
+            AssistChip(
+                onClick = { onRunShellCommand("dumpsys display | grep mDisplayId") },
+                label = { Text("displays", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                modifier = Modifier.testTag("chip_displays")
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = MaterialTheme.shapes.small,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                adbShellOutput.takeLast(8).forEach { line ->
+                    Text(
+                        text = line,
+                        style = MonoTextStyle,
+                        color = if (line.startsWith("$")) MaterialTheme.colorScheme.primary
+                        else if (line.startsWith("error:") || line.startsWith("pair error:")) MaterialTheme.colorScheme.error
+                        else if (line.startsWith("Successfully paired")) MaterialTheme.colorScheme.secondary
+                        else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
-        )
+        }
 
-        AnimatedVisibility(visible = shellExpanded) {
-            Column {
-                Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(10.dp))
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AssistChip(
-                        onClick = { onRunShellCommand("wm size") },
-                        label = { Text("wm size", style = MonoTextStyle) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("chip_wm_size")
-                    )
-                    AssistChip(
-                        onClick = { onRunShellCommand("dumpsys battery | grep level") },
-                        label = { Text("battery", style = MonoTextStyle) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("chip_battery")
-                    )
-                    AssistChip(
-                        onClick = { onRunShellCommand("dumpsys display | grep mDisplayId") },
-                        label = { Text("displays", style = MonoTextStyle) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("chip_displays")
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = MaterialTheme.shapes.small,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        adbShellOutput.takeLast(8).forEach { line ->
-                            Text(
-                                text = line,
-                                style = MonoTextStyle,
-                                color = if (line.startsWith("$")) MaterialTheme.colorScheme.primary
-                                else if (line.startsWith("error:") || line.startsWith("pair error:")) MaterialTheme.colorScheme.error
-                                else if (line.startsWith("Successfully paired")) MaterialTheme.colorScheme.secondary
-                                else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = shellInput,
-                        onValueChange = { shellInput = it },
-                        placeholder = { Text("adb shell command...", style = MonoTextStyle) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("adb_shell_input")
-                    )
-                    Button(
-                        onClick = {
-                            onRunShellCommand(shellInput)
-                            shellInput = ""
-                        },
-                        enabled = shellInput.isNotBlank() && adbState == AdbConnectionState.CONNECTED,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("adb_shell_run_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_send_command))
-                    }
-                }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = shellInput,
+                onValueChange = { shellInput = it },
+                placeholder = { Text("adb shell command...", style = MonoTextStyle) },
+                singleLine = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("adb_shell_input")
+            )
+            Button(
+                onClick = {
+                    onRunShellCommand(shellInput)
+                    shellInput = ""
+                },
+                enabled = shellInput.isNotBlank() && adbState == AdbConnectionState.CONNECTED,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("adb_shell_run_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.action_send_command),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }
