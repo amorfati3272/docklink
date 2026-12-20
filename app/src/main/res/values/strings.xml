@@ -593,7 +593,7 @@
     <string name="control_gs_ready">GS READY</string>
     <string name="control_gs_spoof_title">Controller Spoof (Sunshine / ViGEm)</string>
     <string name="control_gs_spoof_note">Host maps the requested controller type if supported by Sunshine / Apollo / ViGEmBus.</string>
-    <string name="stream_mode_short_rdp">RDP</string>
+    <string name="stream_mode_short_rdp">Microsoft RD</string>
     <string name="stream_mode_short_chrome_rd">Chrome RD</string>
     <string name="rdp_open_app_btn">Open Windows App</string>
     <string name="rdp_open_rd_store_btn">Get Windows App</string>

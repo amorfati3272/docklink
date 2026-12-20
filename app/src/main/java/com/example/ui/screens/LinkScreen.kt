@@ -20,11 +20,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.DisplaySettings
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.Stop
+import com.example.ui.icons.filled.Bolt
+import com.example.ui.icons.filled.DisplaySettings
+import com.example.ui.icons.filled.GraphicEq
+import com.example.ui.icons.filled.Radar
+import com.example.ui.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -130,8 +130,12 @@ fun LinkScreen(
     onUninstallApp: (String) -> Unit,
     onLoadRunningServices: () -> Unit,
     isInstallingSelf: Boolean = false,
+    wearInstallStatus: String? = null,
     adbShellOutput: List<String> = emptyList(),
     onInstallSelfToTarget: () -> Unit = {},
+    onDownloadAndInstallWearApk: () -> Unit = {},
+    onOpenWatchPlayStore: () -> Unit = {},
+    onOpenGitHubReleases: () -> Unit = {},
     onLaunchSelfOnTarget: () -> Unit = {},
     onPickCustomApkForTarget: () -> Unit = {},
     onRunShellCommand: (String) -> Unit = {},
@@ -273,6 +277,7 @@ fun LinkScreen(
                                     state = state.powerSystem,
                                     adbState = adbState,
                                     isInstallingSelf = isInstallingSelf,
+                                    wearInstallStatus = wearInstallStatus,
                                     adbShellOutput = adbShellOutput,
                                     onSetBatterySaver = onSetBatterySaver,
                                     onReboot = onReboot,
@@ -285,6 +290,9 @@ fun LinkScreen(
                                     onUninstallApp = onUninstallApp,
                                     onLoadRunningServices = onLoadRunningServices,
                                     onInstallSelfToTarget = onInstallSelfToTarget,
+                                    onDownloadAndInstallWearApk = onDownloadAndInstallWearApk,
+                                    onOpenWatchPlayStore = onOpenWatchPlayStore,
+                                    onOpenGitHubReleases = onOpenGitHubReleases,
                                     onLaunchSelfOnTarget = onLaunchSelfOnTarget,
                                     onPickCustomApkForTarget = onPickCustomApkForTarget,
                                     onRunShellCommand = onRunShellCommand

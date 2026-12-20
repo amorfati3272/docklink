@@ -28,16 +28,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.LiveTv
-import androidx.compose.material.icons.outlined.TouchApp
+import com.example.ui.icons.filled.Dashboard
+import com.example.ui.icons.filled.Hub
+import com.example.ui.icons.filled.Link
+import com.example.ui.icons.filled.LiveTv
+import com.example.ui.icons.filled.TouchApp
+import com.example.ui.icons.outlined.Dashboard
+import com.example.ui.icons.outlined.Hub
+import com.example.ui.icons.outlined.Link
+import com.example.ui.icons.outlined.LiveTv
+import com.example.ui.icons.outlined.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -308,23 +308,55 @@ private fun DockLinkApp(
     val builtInBrowserSession by viewModel.builtInBrowserSession.collectAsStateWithLifecycle()
     val powerBudgetState by viewModel.powerBudgetState.collectAsStateWithLifecycle()
 
-    val effectiveStreamTelemetry = remember(uiState.streamConfig.mode, streamTelemetry, moonlightSessionState) {
-        if (uiState.streamConfig.mode == RemoteMode.MOONLIGHT) {
-            streamTelemetry.copy(
+    val effectiveStreamTelemetry = remember(
+        uiState.streamConfig.mode,
+        streamTelemetry,
+        moonlightSessionState,
+        settings.sunshineHost,
+        settings.moonlightVPlusConfig
+    ) {
+        when (uiState.streamConfig.mode) {
+            RemoteMode.MOONLIGHT -> streamTelemetry.copy(
                 isStreaming = moonlightSessionState.isStreaming,
                 activeMode = RemoteMode.MOONLIGHT,
                 transportLabel = if (moonlightSessionState.isBackgroundPlayActive) {
-                    "Moonlight • BG Play"
+                    "Moonlight • BG"
                 } else {
-                    "Moonlight • ${moonlightSessionState.hostInfo?.host.orEmpty().ifBlank { "Ready" }}"
+                    moonlightSessionState.hostInfo?.host?.takeIf { it.isNotBlank() }?.let { "Moonlight • $it" }
+                        ?: "Moonlight"
                 },
                 fps = moonlightSessionState.fps,
                 decodeLatencyMs = moonlightSessionState.decodeMs,
                 bitrateMbps = moonlightSessionState.effectiveBitrateMbps,
-                statusDetail = moonlightSessionState.statusMessage
+                statusDetail = moonlightSessionState.statusMessage.ifBlank { "Ready to stream from Sunshine / Apollo" }
             )
-        } else {
-            streamTelemetry
+            RemoteMode.RDP -> {
+                val activeHost = when (settings.moonlightVPlusConfig.hostRoute) {
+                    com.example.core.moonlight.MoonlightHostRoute.TAILNET ->
+                        settings.moonlightVPlusConfig.tailnetHost.ifBlank { settings.sunshineHost }
+                    com.example.core.moonlight.MoonlightHostRoute.LAN ->
+                        settings.sunshineHost.ifBlank { settings.moonlightVPlusConfig.tailnetHost }
+                    com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL ->
+                        settings.moonlightVPlusConfig.tailnetHost.ifBlank { settings.sunshineHost }
+                }.trim()
+                streamTelemetry.copy(
+                    isStreaming = false,
+                    activeMode = RemoteMode.RDP,
+                    transportLabel = "Microsoft RD",
+                    statusDetail = if (activeHost.isNotBlank()) {
+                        "Ready to launch Windows App for $activeHost"
+                    } else {
+                        "Set a LAN or Tailnet host below to launch Windows App"
+                    }
+                )
+            }
+            RemoteMode.CHROME_REMOTE -> streamTelemetry.copy(
+                isStreaming = false,
+                activeMode = RemoteMode.CHROME_REMOTE,
+                transportLabel = "Chrome RD",
+                statusDetail = "Launch Chrome Remote Desktop app or open in browser"
+            )
+            else -> streamTelemetry
         }
     }
 
@@ -739,6 +771,7 @@ private fun DockLinkApp(
                                 onSaveCustomDockMode = viewModel::saveCustomDockMode,
                                 onDeleteCustomDockMode = viewModel::deleteCustomDockMode,
                                 onApplyDeviceProfile = viewModel::applySavedDeviceProfileNow,
+                                onConnectDeviceProfile = viewModel::connectSavedDeviceProfile,
                                 onSaveCurrentToProfile = viewModel::saveCurrentSettingsToDeviceProfile,
                                 onRenameDeviceProfile = viewModel::renameDeviceProfile,
                                 onSetDeviceProfileRole = viewModel::setDeviceProfileRole,
@@ -861,8 +894,12 @@ private fun DockLinkApp(
                                 onUninstallApp = viewModel.deviceLink::uninstallApp,
                                 onLoadRunningServices = viewModel.deviceLink::loadRunningServices,
                                 isInstallingSelf = uiState.isInstallingSelf,
+                                wearInstallStatus = uiState.wearInstallStatus,
                                 adbShellOutput = uiState.adbShellOutput,
                                 onInstallSelfToTarget = viewModel::installSelfOnConnectedTarget,
+                                onDownloadAndInstallWearApk = viewModel::downloadAndInstallLatestWearApk,
+                                onOpenWatchPlayStore = viewModel::openWatchPlayStore,
+                                onOpenGitHubReleases = viewModel::openGitHubReleases,
                                 onLaunchSelfOnTarget = viewModel::launchSelfOnConnectedTarget,
                                 onPickCustomApkForTarget = {
                                     apkPickerLauncher.launch(

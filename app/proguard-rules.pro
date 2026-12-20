@@ -3,11 +3,19 @@
 # Preserve line numbers for readable stack traces
 -keepattributes SourceFile,LineNumberTable
 
-# Conscrypt & BouncyCastle (ADB TLS 1.3 + RSA keypair/certificate generation)
+# Skip slow multi-pass whole-program optimization (keeps shrinking & obfuscation active)
+# to prevent release AAB bundling timeouts with large dependencies (BouncyCastle, Compose Icons).
+-dontoptimize
+
+# Conscrypt (JNI-backed ADB TLS 1.3)
 -keep class org.conscrypt.** { *; }
 -dontwarn org.conscrypt.**
--keep class org.bouncycastle.** { *; }
--dontwarn org.bouncycastle.**
+
+# Dynamic Feature Module providers loaded via Class.forName
+-keep interface com.example.core.modules.MoonlightModuleContract { *; }
+-keep interface com.example.core.modules.TailnetModuleContract { *; }
+-keep class com.example.feature.moonlight.MoonlightDynamicProvider { *; }
+-keep class com.example.feature.tailnet.TailnetDynamicProvider { *; }
 
 # Shizuku Binder IPC
 -keep class rikka.shizuku.** { *; }

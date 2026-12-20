@@ -26,29 +26,29 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Cast
+import com.example.ui.icons.filled.Cast
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DesktopWindows
-import androidx.compose.material.icons.filled.DeveloperMode
+import com.example.ui.icons.filled.DesktopWindows
+import com.example.ui.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Pin
+import com.example.ui.icons.filled.Link
+import com.example.ui.icons.filled.LinkOff
+import com.example.ui.icons.filled.Mic
+import com.example.ui.icons.filled.Pin
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.RestartAlt
+import com.example.ui.icons.filled.Radar
+import com.example.ui.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.VpnKey
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.filled.Gamepad
-import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.Mouse
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.Tv
+import com.example.ui.icons.filled.SportsEsports
+import com.example.ui.icons.filled.Videocam
+import com.example.ui.icons.filled.VpnKey
+import com.example.ui.icons.filled.Wifi
+import com.example.ui.icons.filled.Gamepad
+import com.example.ui.icons.filled.Keyboard
+import com.example.ui.icons.filled.Mouse
+import com.example.ui.icons.filled.SwapHoriz
+import com.example.ui.icons.filled.TouchApp
+import com.example.ui.icons.filled.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -128,6 +128,7 @@ fun DockScreen(
     onSaveCustomDockMode: (CustomDockMode) -> Unit = {},
     onDeleteCustomDockMode: (String) -> Unit = {},
     onApplyDeviceProfile: (SavedDeviceProfile) -> Unit = {},
+    onConnectDeviceProfile: (SavedDeviceProfile) -> Unit = {},
     onSaveCurrentToProfile: (String) -> Unit = {},
     onRenameDeviceProfile: (String, String) -> Unit = { _, _ -> },
     onSetDeviceProfileRole: (String, DeviceRole) -> Unit = { _, _ -> },
@@ -636,8 +637,8 @@ fun DockScreen(
 
                 Spacer(Modifier.height(12.dp))
 
-                // Saved Targets List
-                if (savedDevices.isEmpty()) {
+                // Saved targets are unified inside Saved Devices below
+                if (savedDevices.isEmpty() && savedDeviceProfiles.none { it.adbHost.isNotBlank() }) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = MaterialTheme.shapes.medium,
@@ -651,47 +652,30 @@ fun DockScreen(
                         ) {
                             Text("No Wireless ADB Targets Saved", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "1) Tap 'Pair Code (IP:Port)' with the 6-digit code from Android Wireless Debugging. 2) Tap 'Scan Wi-Fi ADB' or 'Add IP' with the main Wireless Debugging port and Connect.",
+                                text = "1) Tap 'Pair Code (IP:Port)' with the 6-digit code from Android Wireless Debugging. 2) Tap 'Scan Wi-Fi ADB' or 'Add IP' — saved targets appear in Saved Devices below with 1-tap Connect.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        savedDevices.forEach { device ->
-                            val epKey = "${device.host}:${device.adbPort}"
-                            val isActive = connectedEndpoint == epKey ||
-                                (connectedEndpoint?.substringBefore(":") == device.host && adbState == AdbConnectionState.CONNECTED)
-                            val matchedProfile = DeviceProfileMatcher.findForAdb(
-                                profiles = savedDeviceProfiles,
-                                host = device.host,
-                                port = device.adbPort,
-                                adbTargetId = device.id,
-                                friendlyName = device.name
-                            )
-                            val hasProfile = epKey in savedProfileKeys || matchedProfile?.streamProfile != null
-                            SavedDeviceRow(
-                                device = device,
-                                isConnected = isActive,
-                                hasSavedProfile = hasProfile,
-                                roleBadge = matchedProfile?.role?.shortBadge,
-                                onConnect = { onConnectDevice(device) },
-                                onRename = { renamingDevice = device },
-                                onResetProfile = { onResetDeviceProfile(epKey) },
-                                onDelete = { onDeleteDevice(device.id) }
-                            )
-                        }
-                    }
+                    Text(
+                        text = "${savedDevices.size} ADB target(s) unified in Saved Devices below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
-        // Remembered Device Identity Registry (ADB + BT HID + Link unified profiles)
+        // Unified Saved Devices (ADB Targets + BT HID + Link peers in one card)
         item {
             SavedDeviceProfilesCard(
                 profiles = savedDeviceProfiles,
                 activeProfileIds = activeProfileIds,
+                connectedEndpoint = connectedEndpoint,
+                isAdbConnected = adbState == AdbConnectionState.CONNECTED,
+                onConnectAdb = onConnectDeviceProfile,
                 onApplyProfile = onApplyDeviceProfile,
                 onSaveCurrentToProfile = onSaveCurrentToProfile,
                 onRenameProfile = onRenameDeviceProfile,

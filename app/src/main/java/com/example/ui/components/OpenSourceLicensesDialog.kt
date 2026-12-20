@@ -17,10 +17,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import com.example.ui.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.VerifiedUser
+import com.example.ui.icons.filled.Gavel
+import com.example.ui.icons.filled.VerifiedUser
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -136,15 +136,6 @@ private val OPEN_SOURCE_CREDITS = listOf(
         licenseGroup = "BSD_MIT",
         role = "Embedded lightweight HTTP server powering DockLink's Local Web Hub.",
         url = "https://github.com/NanoHttpd/nanohttpd"
-    ),
-    OpenSourceCredit(
-        id = "bouncycastle",
-        name = "Bouncy Castle Crypto APIs",
-        authors = "Legion of the Bouncy Castle Inc.",
-        license = "MIT",
-        licenseGroup = "BSD_MIT",
-        role = "X.509 certificates and RSA cryptography for Wireless ADB TLS and Sunshine pairing.",
-        url = "https://github.com/bcgit/bc-java"
     ),
     OpenSourceCredit(
         id = "zxing",

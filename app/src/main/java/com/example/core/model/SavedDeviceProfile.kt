@@ -78,6 +78,7 @@ data class SavedDeviceProfile(
     val role: DeviceRole = DeviceRole.OTHER,
     val adbHost: String = "",
     val adbPort: Int = 5555,
+    val scrcpyPort: Int = 27183,
     val adbTargetId: Long = 0L,
     val btMacAddress: String = "",
     val btName: String = "",
@@ -152,6 +153,7 @@ object SavedDeviceProfileCodec {
                 .put("role", p.role.id)
                 .put("adbHost", p.adbHost)
                 .put("adbPort", p.adbPort)
+                .put("scrcpyPort", p.scrcpyPort)
                 .put("adbTargetId", p.adbTargetId)
                 .put("btMacAddress", p.btMacAddress)
                 .put("btName", p.btName)
@@ -232,6 +234,7 @@ object SavedDeviceProfileCodec {
                             role = DeviceRole.fromId(obj.optString("role")),
                             adbHost = obj.optString("adbHost", ""),
                             adbPort = obj.optInt("adbPort", 5555).coerceIn(1, 65535),
+                            scrcpyPort = obj.optInt("scrcpyPort", 27183).coerceIn(1, 65535),
                             adbTargetId = obj.optLong("adbTargetId", 0L),
                             btMacAddress = obj.optString("btMacAddress", "").uppercase(Locale.US),
                             btName = obj.optString("btName", ""),

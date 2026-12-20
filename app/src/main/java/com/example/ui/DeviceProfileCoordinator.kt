@@ -103,6 +103,7 @@ class DeviceProfileCoordinator(
             role = resolvedRole,
             adbHost = device.host,
             adbPort = device.adbPort,
+            scrcpyPort = device.scrcpyPort,
             adbTargetId = if (device.id > 0L) device.id else (matched?.adbTargetId ?: 0L),
             tailscaleHost = if (device.isTailscale) device.host else (matched?.tailscaleHost.orEmpty()),
             legacyEndpointKeys = (matched?.legacyEndpointKeys ?: emptySet()) + epKey,
@@ -154,6 +155,82 @@ class DeviceProfileCoordinator(
 
     fun onAdbDisconnected() {
         _activeAdbProfileId.value = null
+    }
+
+    /**
+     * Immediately mirrors a saved/imported Room ADB target into the unified Saved Devices list
+     * so users see and can connect every ADB target directly from Saved Devices.
+     */
+    suspend fun onAdbTargetSaved(device: TargetDeviceEntity): SavedDeviceProfile {
+        val currentSettings = preferences.settingsFlow.first()
+        val profiles = currentSettings.savedDeviceProfiles
+        val epKey = "${device.host}:${device.adbPort}"
+        val matched = DeviceProfileMatcher.findForAdb(
+            profiles = profiles,
+            host = device.host,
+            port = device.adbPort,
+            adbTargetId = device.id,
+            friendlyName = device.name
+        )
+        val stableId = matched?.profileId ?: DeviceProfileMatcher.makeAdbProfileId(
+            hardwareId = "",
+            adbTargetId = device.id,
+            host = device.host,
+            port = device.adbPort
+        )
+        val resolvedName = device.name.trim().ifBlank {
+            matched?.displayName?.takeIf { it.isNotBlank() } ?: device.host
+        }
+        val inferredRole = DeviceRole.infer(
+            name = resolvedName,
+            model = matched?.hardwareModel.orEmpty(),
+            isWear = false
+        )
+        val resolvedRole = if (matched != null && matched.role != DeviceRole.OTHER) {
+            matched.role
+        } else {
+            inferredRole
+        }
+        val updated = (matched ?: SavedDeviceProfile(
+            profileId = stableId,
+            displayName = resolvedName
+        )).copy(
+            displayName = resolvedName,
+            role = resolvedRole,
+            adbHost = device.host,
+            adbPort = device.adbPort,
+            scrcpyPort = device.scrcpyPort,
+            adbTargetId = if (device.id > 0L) device.id else (matched?.adbTargetId ?: 0L),
+            tailscaleHost = if (device.isTailscale) device.host else (matched?.tailscaleHost.orEmpty()),
+            legacyEndpointKeys = (matched?.legacyEndpointKeys ?: emptySet()) + epKey,
+            lastSeenAtMs = maxOf(matched?.lastSeenAtMs ?: 0L, System.currentTimeMillis())
+        )
+        preferences.upsertSavedDeviceProfile(updated)
+        return updated
+    }
+
+    suspend fun onAdbTargetRenamed(adbTargetId: Long, newName: String) {
+        val clean = newName.trim().take(32)
+        if (clean.isBlank() || adbTargetId <= 0L) return
+        val matched = preferences.settingsFlow.first().savedDeviceProfiles
+            .firstOrNull { it.adbTargetId == adbTargetId } ?: return
+        preferences.updateSavedDeviceProfile(matched.profileId) { it.copy(displayName = clean) }
+    }
+
+    suspend fun onAdbTargetDeleted(adbTargetId: Long) {
+        if (adbTargetId <= 0L) return
+        val matched = preferences.settingsFlow.first().savedDeviceProfiles
+            .firstOrNull { it.adbTargetId == adbTargetId } ?: return
+        val hasOtherIdentity = matched.btMacAddress.isNotBlank() ||
+            matched.wearNodeId.isNotBlank() ||
+            matched.hardwareId.isNotBlank() ||
+            matched.hasStreamProfile ||
+            matched.hasControllerProfile
+        if (hasOtherIdentity) {
+            preferences.updateSavedDeviceProfile(matched.profileId) { it.copy(adbTargetId = 0L) }
+        } else {
+            deleteProfile(matched.profileId)
+        }
     }
 
     suspend fun onBtHidConnected(
@@ -400,6 +477,11 @@ class DeviceProfileCoordinator(
     }
 
     suspend fun deleteProfile(profileId: String) {
+        val existing = preferences.settingsFlow.first().savedDeviceProfiles
+            .firstOrNull { it.profileId == profileId }
+        if (existing != null && existing.adbTargetId > 0L) {
+            runCatching { repository.deleteDevice(existing.adbTargetId) }
+        }
         if (_activeAdbProfileId.value == profileId) _activeAdbProfileId.value = null
         if (_activeHidProfileId.value == profileId) _activeHidProfileId.value = null
         if (_activeLinkProfileId.value == profileId) _activeLinkProfileId.value = null

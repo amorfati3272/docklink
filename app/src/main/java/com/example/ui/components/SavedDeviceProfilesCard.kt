@@ -1,6 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,23 +21,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BookmarkAdded
-import androidx.compose.material.icons.filled.Computer
+import com.example.ui.icons.filled.BookmarkAdded
+import com.example.ui.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DesktopWindows
-import androidx.compose.material.icons.filled.Devices
+import com.example.ui.icons.filled.DesktopWindows
+import com.example.ui.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.MergeType
-import androidx.compose.material.icons.filled.PhoneAndroid
+import com.example.ui.icons.filled.ExpandLess
+import com.example.ui.icons.filled.Link
+import androidx.compose.ui.graphics.graphicsLayer
+import com.example.ui.icons.filled.MergeType
+import com.example.ui.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.TabletAndroid
-import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material.icons.filled.Watch
+import com.example.ui.icons.filled.RestartAlt
+import com.example.ui.icons.filled.Save
+import com.example.ui.icons.filled.SportsEsports
+import com.example.ui.icons.filled.TabletAndroid
+import com.example.ui.icons.filled.Tv
+import com.example.ui.icons.filled.Watch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -84,6 +87,9 @@ fun DeviceRole.iconVector(): ImageVector = when (this) {
 fun SavedDeviceProfilesCard(
     profiles: List<SavedDeviceProfile>,
     activeProfileIds: Set<String>,
+    connectedEndpoint: String? = null,
+    isAdbConnected: Boolean = false,
+    onConnectAdb: ((SavedDeviceProfile) -> Unit)? = null,
     onApplyProfile: (SavedDeviceProfile) -> Unit,
     onSaveCurrentToProfile: (String) -> Unit,
     onRenameProfile: (String, String) -> Unit,
@@ -226,19 +232,29 @@ fun SavedDeviceProfilesCard(
             title = "${stringResource(R.string.section_device_profiles)} (${profiles.size})",
             icon = Icons.Filled.BookmarkAdded,
             trailing = {
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (expanded) 0f else -180f,
+                    animationSpec = tween(durationMillis = 200),
+                    label = "saved_devices_chevron"
+                )
                 IconButton(
                     onClick = { expanded = !expanded },
                     modifier = Modifier.testTag("toggle_device_profiles_card")
                 ) {
                     Icon(
-                        imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (expanded) "Collapse device profiles" else "Expand device profiles"
+                        imageVector = Icons.Filled.ExpandLess,
+                        contentDescription = if (expanded) "Collapse device profiles" else "Expand device profiles",
+                        modifier = Modifier.graphicsLayer { rotationZ = chevronRotation }
                     )
                 }
             }
         )
 
-        AnimatedVisibility(visible = expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = DockMotion.panelEnter,
+            exit = DockMotion.panelExit
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -254,9 +270,17 @@ fun SavedDeviceProfilesCard(
                 } else {
                     profiles.forEach { profile ->
                         val isActive = profile.profileId in activeProfileIds
+                        val isAdbEndpointActive = isAdbConnected && profile.adbHost.isNotBlank() && (
+                            connectedEndpoint == "${profile.adbHost}:${profile.adbPort}" ||
+                                connectedEndpoint?.substringBefore(":") == profile.adbHost
+                            )
                         SavedDeviceProfileItemRow(
                             profile = profile,
-                            isActive = isActive,
+                            isActive = isActive || isAdbEndpointActive,
+                            isAdbEndpointActive = isAdbEndpointActive,
+                            onConnectAdb = onConnectAdb?.takeIf { profile.adbHost.isNotBlank() }?.let { cb ->
+                                { cb(profile) }
+                            },
                             onApply = { onApplyProfile(profile) },
                             onSaveCurrent = { onSaveCurrentToProfile(profile.profileId) },
                             onEdit = { editingProfile = profile },
@@ -274,6 +298,8 @@ fun SavedDeviceProfilesCard(
 private fun SavedDeviceProfileItemRow(
     profile: SavedDeviceProfile,
     isActive: Boolean,
+    isAdbEndpointActive: Boolean = false,
+    onConnectAdb: (() -> Unit)? = null,
     onApply: () -> Unit,
     onSaveCurrent: () -> Unit,
     onEdit: () -> Unit,
@@ -417,22 +443,41 @@ private fun SavedDeviceProfileItemRow(
                 }
             }
 
-            // Full-width primary action row so Apply and Save Here never clip
+            // Full-width primary action row (1-tap Connect ADB when available, plus Apply & Save)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (onConnectAdb != null) {
+                    FilledTonalButton(
+                        onClick = onConnectAdb,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("connect_device_profile_${profile.profileId}")
+                    ) {
+                        Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isAdbEndpointActive) "Reconnect" else stringResource(R.string.action_connect),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 FilledTonalButton(
                     onClick = onApply,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("apply_device_profile_${profile.profileId}")
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = stringResource(R.string.profiles_apply),
                         maxLines = 1,
@@ -442,14 +487,14 @@ private fun SavedDeviceProfileItemRow(
                 }
                 OutlinedButton(
                     onClick = onSaveCurrent,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("save_to_device_profile_${profile.profileId}")
                 ) {
                     Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = stringResource(R.string.profiles_save_current),
                         maxLines = 1,

@@ -1,8 +1,7 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import com.example.ui.components.DockMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,26 +19,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import com.example.ui.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.ContentCopy
+import com.example.ui.icons.filled.Apps
+import com.example.ui.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
+import com.example.ui.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.Language
+import com.example.ui.icons.filled.Extension
+import com.example.ui.icons.filled.Hub
+import com.example.ui.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.NetworkPing
+import com.example.ui.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.QrCode2
+import com.example.ui.icons.filled.PowerSettingsNew
+import com.example.ui.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.VpnLock
-import androidx.compose.material.icons.filled.Watch
-import androidx.compose.material.icons.filled.WbSunny
+import com.example.ui.icons.filled.SportsEsports
+import com.example.ui.icons.filled.VpnLock
+import com.example.ui.icons.filled.Watch
+import com.example.ui.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,7 +61,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -89,9 +87,6 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MonoTextStyle
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private enum class HubFilter(val labelRes: Int?, val fallbackLabel: String) {
     ALL(null, "All"),
@@ -154,8 +149,6 @@ fun HubScreen(
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
-    val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
 
     var activeFilter by rememberSaveable { mutableStateOf(HubFilter.ALL) }
     var showMoonlightPicker by remember { mutableStateOf(false) }
@@ -164,7 +157,6 @@ fun HubScreen(
     var editingShortcut by remember { mutableStateOf<AppShortcutEntity?>(null) }
     var showHomeServerDialog by remember { mutableStateOf(false) }
     var showQrCard by rememberSaveable { mutableStateOf(false) }
-    var logsExpanded by rememberSaveable { mutableStateOf(false) }
 
     val activeMoonlightPkg = settings.preferredMoonlightPackage
         .ifBlank { uiState.installedStatus.moonlightPackage }
@@ -231,11 +223,11 @@ fun HubScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // 1. Unified Hub Header & Quick Filter Bar
         item(key = "hub_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -244,12 +236,16 @@ fun HubScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "HUB COMMAND",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Apps, Add-ons & Web Hub",
-                            style = MaterialTheme.typography.headlineSmall
+                            text = "Hub",
+                            style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -298,7 +294,7 @@ fun HubScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     HubFilter.entries.forEach { filter ->
                         val chipLabel = filter.labelRes?.let { stringResource(it) } ?: filter.fallbackLabel
@@ -333,7 +329,7 @@ fun HubScreen(
         // 3. Apps & Streaming Shortcuts (Simplified Moonlight + Pick App, Sunshine, Tailscale, Custom)
         if (activeFilter == HubFilter.ALL || activeFilter == HubFilter.APPS) {
             item(key = "hub_apps_section") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(
                         title = "Apps & Shortcuts",
                         icon = Icons.Filled.SportsEsports,
@@ -398,7 +394,7 @@ fun HubScreen(
                                         )
                                     }
 
-                                    Spacer(Modifier.height(12.dp))
+                                    Spacer(Modifier.height(8.dp))
 
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -514,7 +510,7 @@ fun HubScreen(
                                             }
                                         )
                                     }
-                                    Spacer(Modifier.height(10.dp))
+                                    Spacer(Modifier.height(8.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -611,7 +607,7 @@ fun HubScreen(
                                             }
                                         )
                                     }
-                                    Spacer(Modifier.height(10.dp))
+                                    Spacer(Modifier.height(8.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1001,56 +997,50 @@ fun HubScreen(
         // 5. Local Web Hub
         if (activeFilter == HubFilter.ALL || activeFilter == HubFilter.WEB_HUB) {
             item(key = "hub_local_web_and_watch") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(
-                        title = "Watch & Local Web Hub",
+                        title = "Local Web Hub",
                         icon = Icons.Filled.Hub
                     )
 
-                    // Wear OS Watch Preview Card (for phone / web emulation testing)
+                    // Compact Watch Preview row (full shortcut also lives in header)
                     MachinedCard(
-                        borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                        borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Watch,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(22.dp)
+                            Icon(
+                                imageVector = Icons.Filled.Watch,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Wear OS Watch Preview",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Column {
-                                    Text(
-                                        text = "Wear OS Watch Preview",
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                    Text(
-                                        text = "Test watch quick toggles, Air Mouse, and Link controls directly on screen.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = "Test watch UI & Air Mouse on screen",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        FilledTonalButton(
-                            onClick = onOpenWearPreview,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("hub_open_wear_preview_button")
-                        ) {
-                            Icon(Icons.Filled.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Preview Watch UI", fontWeight = FontWeight.SemiBold)
+                            FilledTonalButton(
+                                onClick = onOpenWearPreview,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("hub_open_wear_preview_button")
+                            ) {
+                                Text("Preview", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
 
@@ -1189,41 +1179,45 @@ fun HubScreen(
                             }
                         }
 
-                        if (showQrCard && lanUrl != null && settings.webHubPin.isNotBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            QrCodeCard(
-                                payload = "$lanUrl?pin=${settings.webHubPin}",
-                                caption = "Scan from any browser on LAN"
-                            )
+                        AnimatedVisibility(
+                            visible = showQrCard && lanUrl != null && settings.webHubPin.isNotBlank(),
+                            enter = DockMotion.panelEnter,
+                            exit = DockMotion.panelExit
+                        ) {
+                            Column {
+                                Spacer(Modifier.height(8.dp))
+                                if (lanUrl != null) {
+                                    QrCodeCard(
+                                        payload = "$lanUrl?pin=${settings.webHubPin}",
+                                        caption = "Scan from any browser on LAN"
+                                    )
+                                }
+                            }
                         }
 
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val url = lanUrl ?: "http://127.0.0.1:$activePort"
+                                clipboard.setText(AnnotatedString("$url?pin=${settings.webHubPin}"))
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("hub_copy_autologin_link_button")
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val url = lanUrl ?: "http://127.0.0.1:$activePort"
-                                    clipboard.setText(AnnotatedString("$url?pin=${settings.webHubPin}"))
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("hub_copy_autologin_link_button")
-                            ) {
-                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Copy Auto-PIN Link")
-                            }
-                            Text(
-                                text = "Clipboard sync ready via /api/clipboard",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy Auto-PIN Link", maxLines = 1, softWrap = false)
                         }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Clipboard sync ready via /api/clipboard",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

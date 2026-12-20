@@ -2,10 +2,7 @@ package com.example.core.adb
 
 import android.content.Context
 import android.util.Base64
-import org.bouncycastle.asn1.x500.X500Name
-import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
-import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
-import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import com.example.core.crypto.SelfSignedX509Generator
 import org.conscrypt.Conscrypt
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -90,19 +87,13 @@ class AdbKeyManager(context: Context) {
         val notBefore = Date(now - 86_400_000L) // -1 day for clock skew tolerance
         val notAfter = Date(now + 10L * 365L * 86_400_000L) // 10 years
         val serial = BigInteger(64, SecureRandom())
-        val subject = X500Name("CN=DockLink, O=DockLink, C=US")
-
-        val builder = JcaX509v3CertificateBuilder(
-            subject,
-            serial,
-            notBefore,
-            notAfter,
-            subject,
-            keyPair.public
+        val cert = SelfSignedX509Generator.generate(
+            keyPair = keyPair,
+            serialNumber = serial,
+            notBefore = notBefore,
+            notAfter = notAfter,
+            rdns = listOf("CN" to "DockLink", "O" to "DockLink", "C" to "US")
         )
-        val signer = JcaContentSignerBuilder("SHA256withRSA").build(keyPair.private)
-        val certHolder = builder.build(signer)
-        val cert = JcaX509CertificateConverter().getCertificate(certHolder)
         certificateFile.writeBytes(cert.encoded)
         cachedCert = cert
         return cert

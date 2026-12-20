@@ -20,10 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.bouncycastle.asn1.x500.X500Name
-import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
-import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
-import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import com.example.core.crypto.SelfSignedX509Generator
 import java.io.File
 import java.math.BigInteger
 import java.net.InetSocketAddress
@@ -599,17 +596,13 @@ class MoonlightSessionClient(
         val kpg = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
         val kp = kpg.generateKeyPair()
         val now = System.currentTimeMillis()
-        val issuer = X500Name("CN=NVIDIA GameStream Client")
-        val builder = JcaX509v3CertificateBuilder(
-            issuer,
-            BigInteger.valueOf(now),
-            Date(now - 86_400_000L),
-            Date(now + 10L * 365 * 86_400_000L),
-            issuer,
-            kp.public
+        val cert = SelfSignedX509Generator.generate(
+            keyPair = kp,
+            serialNumber = BigInteger.valueOf(now),
+            notBefore = Date(now - 86_400_000L),
+            notAfter = Date(now + 10L * 365 * 86_400_000L),
+            rdns = listOf("CN" to "NVIDIA GameStream Client")
         )
-        val signer = JcaContentSignerBuilder("SHA256withRSA").build(kp.private)
-        val cert = JcaX509CertificateConverter().getCertificate(builder.build(signer))
 
         ks.load(null, pass)
         ks.setKeyEntry("moonlight", kp.private, pass, arrayOf(cert))

@@ -13,8 +13,8 @@ android {
     applicationId = "com.aistudio.docklink.v7k2mx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 21
-    versionName = "21.0"
+    versionCode = 22
+    versionName = "22.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -40,8 +40,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = true
-      isShrinkResources = true
+      isMinifyEnabled = false
+      isShrinkResources = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -100,7 +100,8 @@ dependencies {
   // implementation(libs.androidx.camera.lifecycle)
   // implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
+  // Replaced by local extracted icons under ui/icons/ (saves ~84 MB from R8 input):
+  // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
@@ -130,8 +131,9 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.conscrypt.android)
-  implementation(libs.bouncycastle.bcpkix)
-  implementation(libs.bouncycastle.bcprov)
+  // Replaced by lightweight built-in SelfSignedX509Generator:
+  // implementation(libs.bouncycastle.bcpkix)
+  // implementation(libs.bouncycastle.bcprov)
   implementation(libs.shizuku.api)
   implementation(libs.shizuku.provider)
   // implementation(libs.logging.interceptor)
@@ -144,6 +146,7 @@ dependencies {
   implementation(libs.androidx.wear.protolayout)
   implementation(libs.androidx.wear.protolayout.material)
   implementation(libs.androidx.wear.protolayout.expression)
+  implementation(libs.androidx.wear.remote.interactions)
   implementation(libs.androidx.concurrent.futures.ktx)
   implementation(libs.guava.listenablefuture)
   implementation(libs.androidx.webkit)

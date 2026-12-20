@@ -110,6 +110,7 @@ data class DockUiState(
     val probeLatenciesMs: Map<Long, Long?> = emptyMap(),
     val probingShortcutIds: Set<Long> = emptySet(),
     val isInstallingSelf: Boolean = false,
+    val wearInstallStatus: String? = null,
     val preConnectDisplaySnapshot: TargetDisplaySnapshot? = null,
     val isResettingDisplay: Boolean = false,
     val activeCustomModeId: String? = null,
@@ -311,6 +312,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         adbClient = adbClient,
         isInstallingProvider = { _uiState.value.isInstallingSelf },
         onInstallingChanged = { installing -> _uiState.update { it.copy(isInstallingSelf = installing) } },
+        onWearInstallStatusChanged = { status -> _uiState.update { it.copy(wearInstallStatus = status) } },
         onLoadingAppsChanged = { loading -> _uiState.update { it.copy(isLoadingApps = loading) } },
         onTargetAppsLoaded = { apps -> _uiState.update { it.copy(targetApps = apps) } },
         logEvent = ::logEvent,
@@ -403,6 +405,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
             gamepadHid.initialize(savedSettings)
             val savedDevicesList = repository.devices.first()
+            // Ensure all pre-existing ADB targets appear inside unified Saved Devices
+            savedDevicesList.forEach { target ->
+                runCatching { profileCoordinator.onAdbTargetSaved(target) }
+            }
             deviceLink.updateCachedTargets(savedDevicesList)
             deviceLink.transportRouter.setHostServerEnabled(savedSettings.linkHostServerEnabled)
             deviceLink.selectTransport(
@@ -913,6 +919,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             )
             val id = repository.saveDevice(entity)
             val saved = entity.copy(id = id)
+            profileCoordinator.onAdbTargetSaved(saved)
             _uiState.update { it.copy(selectedDevice = saved) }
             logEvent("ADB", "Saved device $cleanName ($cleanHost:$adbPort)")
         }
@@ -934,6 +941,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         if (cleanName.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             repository.renameDevice(id, cleanName)
+            profileCoordinator.onAdbTargetRenamed(id, cleanName)
             _uiState.update { state ->
                 if (state.selectedDevice?.id == id) {
                     state.copy(selectedDevice = state.selectedDevice.copy(name = cleanName))
@@ -948,9 +956,36 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteDevice(id: Long) {
         viewModelScope.launch(Dispatchers.IO) {
             repository.deleteDevice(id)
+            profileCoordinator.onAdbTargetDeleted(id)
             _uiState.update { state ->
                 if (state.selectedDevice?.id == id) state.copy(selectedDevice = null) else state
             }
+        }
+    }
+
+    fun connectSavedDeviceProfile(profile: SavedDeviceProfile) {
+        val host = profile.adbHost.trim()
+        if (host.isBlank()) {
+            showBanner("No ADB address saved for ${profile.displayName}")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val existingDevices = repository.devices.first()
+            val matched = existingDevices.firstOrNull { it.id == profile.adbTargetId && profile.adbTargetId > 0L }
+                ?: existingDevices.firstOrNull { it.host == host && it.adbPort == profile.adbPort }
+            val target = matched ?: run {
+                val entity = TargetDeviceEntity(
+                    name = profile.displayName,
+                    host = host,
+                    adbPort = profile.adbPort.coerceIn(1, 65535),
+                    scrcpyPort = profile.scrcpyPort.coerceIn(1, 65535),
+                    preferredMode = profile.streamProfile?.modeId ?: _uiState.value.streamConfig.mode.id,
+                    isTailscale = networkInspector.isTailscaleAddress(host)
+                )
+                val newId = repository.saveDevice(entity)
+                entity.copy(id = newId).also { profileCoordinator.onAdbTargetSaved(it) }
+            }
+            connectAdb(target)
         }
     }
 
@@ -1177,6 +1212,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun installSelfOnConnectedTarget() = remoteInstall.installSelfOnConnectedTarget()
+    fun downloadAndInstallLatestWearApk() = remoteInstall.downloadAndInstallLatestWearApk()
+    fun openWatchPlayStore() = remoteInstall.openWatchPlayStore()
+    fun openGitHubReleases() = remoteInstall.openGitHubReleases()
     fun installCustomApkUriOnTarget(uri: Uri) = remoteInstall.installCustomApkUriOnTarget(uri)
     fun launchSelfOnConnectedTarget() = remoteInstall.launchSelfOnConnectedTarget()
 

@@ -347,7 +347,7 @@
     <string name="control_gs_ready">GS HAZIR</string>
     <string name="control_gs_spoof_title">Kontrolcü Kimliği (Sunshine / ViGEm)</string>
     <string name="control_gs_spoof_note">Sunshine / Apollo / ViGEmBus destekliyorsa seçilen kontrolcü tipi sunucuda eşlenir.</string>
-    <string name="stream_mode_short_rdp">RDP</string>
+    <string name="stream_mode_short_rdp">Microsoft RD</string>
     <string name="stream_mode_short_chrome_rd">Chrome RD</string>
     <string name="rdp_open_app_btn">Windows App Aç</string>
     <string name="rdp_open_rd_store_btn">Windows App İndir</string>

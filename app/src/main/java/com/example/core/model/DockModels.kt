@@ -44,8 +44,8 @@ enum class RemoteMode(
     ),
     RDP(
         id = "rdp",
-        title = "RDP (Windows App)",
-        shortLabel = "RDP",
+        title = "Microsoft RD",
+        shortLabel = "Microsoft RD",
         description = "Microsoft Remote Desktop / Windows App session"
     ),
     CHROME_REMOTE(

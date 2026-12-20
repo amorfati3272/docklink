@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
@@ -14,30 +15,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.filled.Brightness6
+import com.example.ui.icons.automirrored.filled.OpenInNew
+import com.example.ui.icons.automirrored.filled.VolumeOff
+import com.example.ui.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Computer
+import com.example.ui.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
+import com.example.ui.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.HdrOn
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Monitor
-import androidx.compose.material.icons.filled.PictureInPictureAlt
+import com.example.ui.icons.filled.Headphones
+import com.example.ui.icons.filled.HdrOn
+import com.example.ui.icons.filled.Key
+import com.example.ui.icons.filled.Language
+import com.example.ui.icons.filled.LinkOff
+import com.example.ui.icons.filled.Mic
+import com.example.ui.icons.filled.Monitor
+import com.example.ui.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Vibration
+import com.example.ui.icons.filled.Speed
+import com.example.ui.icons.filled.SportsEsports
+import com.example.ui.icons.filled.Stop
+import com.example.ui.icons.filled.TouchApp
+import com.example.ui.icons.filled.Tune
+import com.example.ui.icons.filled.Vibration
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -123,7 +124,9 @@ fun MoonlightPipelinePanel(
     val showEmbeddedControls = moduleState.isReady || routingPreference == ClientRoutingPreference.EMBEDDED
 
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = DockMotion.sizeSpring),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         HorizontalDivider(
@@ -173,6 +176,11 @@ fun MoonlightPipelinePanel(
             )
         }
 
+        // Rows 1–2: Client routing + actions + dual IP hosts (tight 8dp visual rhythm)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy((-8).dp)
+        ) {
         // Row 1: Client Routing Chips (Auto / Embedded / External) + Dual IP Route Chips
         Row(
             modifier = Modifier
@@ -419,6 +427,7 @@ fun MoonlightPipelinePanel(
                 )
             }
         }
+        } // end rows 1-2 chip stack
 
         if (moduleState.isInstalling) {
             LinearProgressIndicator(
@@ -435,7 +444,11 @@ fun MoonlightPipelinePanel(
         }
 
         // Expandable inline Host input (keeps the pipeline compact until tapped)
-        AnimatedVisibility(visible = showEmbeddedControls && showHostEditor) {
+        AnimatedVisibility(
+            visible = showEmbeddedControls && showHostEditor,
+            enter = DockMotion.rowEnter,
+            exit = DockMotion.rowExit
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -480,7 +493,11 @@ fun MoonlightPipelinePanel(
         }
 
         // Expandable inline Tailnet IP input
-        AnimatedVisibility(visible = showEmbeddedControls && showTailnetEditor) {
+        AnimatedVisibility(
+            visible = showEmbeddedControls && showTailnetEditor,
+            enter = DockMotion.rowEnter,
+            exit = DockMotion.rowExit
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -525,13 +542,16 @@ fun MoonlightPipelinePanel(
         }
 
         // Show status/error line only when relevant (error, active pairing PIN, or querying)
-        if (showEmbeddedControls && (
+        AnimatedVisibility(
+            visible = showEmbeddedControls && (
                 sessionState.error != null ||
                     sessionState.activePairPin != null ||
                     sessionState.isQueryingHost ||
                     showHostEditor ||
                     showTailnetEditor
-                )
+                ),
+            enter = DockMotion.rowEnter,
+            exit = DockMotion.rowExit
         ) {
             Text(
                 text = sessionState.error ?: sessionState.statusMessage,
@@ -543,7 +563,19 @@ fun MoonlightPipelinePanel(
             )
         }
 
-        if (showEmbeddedControls) {
+        AnimatedVisibility(
+            visible = showEmbeddedControls,
+            enter = DockMotion.panelEnter,
+            exit = DockMotion.panelExit
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy((-8).dp)
+            ) {
             // Row 3: Stream Feature Chips (consistent with Stream Pipeline chip style)
             Row(
                 modifier = Modifier
@@ -783,9 +815,14 @@ fun MoonlightPipelinePanel(
                     )
                 }
             }
+            } // end rows 3-6 chip stack
 
             // Compact inline DDC/CI Brightness Sync slider when active
-            AnimatedVisibility(visible = vPlusConfig.brightnessSyncMode != MoonlightBrightnessSyncMode.OFF) {
+            AnimatedVisibility(
+                visible = vPlusConfig.brightnessSyncMode != MoonlightBrightnessSyncMode.OFF,
+                enter = DockMotion.rowEnter,
+                exit = DockMotion.rowExit
+            ) {
                 val displayPct = (sessionState.hostBrightnessPct ?: vPlusConfig.syncedBrightnessPct).coerceIn(1, 100)
                 Column(
                     modifier = Modifier
@@ -831,7 +868,11 @@ fun MoonlightPipelinePanel(
             }
 
             // Expanded Live Telemetry Strip with Jitter, Loss, Drops & RTT Sparkline
-            if (sessionState.isStreaming && vPlusConfig.showStatsOverlay) {
+            AnimatedVisibility(
+                visible = sessionState.isStreaming && vPlusConfig.showStatsOverlay,
+                enter = DockMotion.rowEnter,
+                exit = DockMotion.rowExit
+            ) {
                 val sparkBarColor = MaterialTheme.colorScheme.primary
                 val sparkWarnColor = MaterialTheme.colorScheme.error
                 Surface(
@@ -941,6 +982,7 @@ fun MoonlightPipelinePanel(
                         }
                     }
                 }
+            }
             }
         }
     }

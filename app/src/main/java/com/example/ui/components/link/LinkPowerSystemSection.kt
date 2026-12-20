@@ -15,25 +15,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.BatteryChargingFull
-import androidx.compose.material.icons.filled.BatterySaver
-import androidx.compose.material.icons.filled.BatteryStd
-import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DeveloperBoard
-import androidx.compose.material.icons.filled.Memory
+import com.example.ui.icons.filled.Apps
+import com.example.ui.icons.filled.BatteryChargingFull
+import com.example.ui.icons.filled.BatterySaver
+import com.example.ui.icons.filled.BatteryStd
+import com.example.ui.icons.filled.CleaningServices
+import com.example.ui.icons.filled.DeleteOutline
+import com.example.ui.icons.filled.DeveloperBoard
+import com.example.ui.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PowerSettingsNew
+import com.example.ui.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Schedule
+import com.example.ui.icons.filled.RestartAlt
+import com.example.ui.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.StopCircle
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Thermostat
-import androidx.compose.material.icons.filled.ToggleOff
-import androidx.compose.material.icons.filled.ToggleOn
+import com.example.ui.icons.filled.StopCircle
+import com.example.ui.icons.filled.Storage
+import com.example.ui.icons.filled.Thermostat
+import com.example.ui.icons.filled.ToggleOff
+import com.example.ui.icons.filled.ToggleOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,6 +79,7 @@ fun LinkPowerSystemSection(
     state: PowerSystemState,
     adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
     isInstallingSelf: Boolean = false,
+    wearInstallStatus: String? = null,
     adbShellOutput: List<String> = emptyList(),
     onSetBatterySaver: (Boolean) -> Unit,
     onReboot: (String) -> Unit,
@@ -91,6 +92,9 @@ fun LinkPowerSystemSection(
     onUninstallApp: (String) -> Unit,
     onLoadRunningServices: () -> Unit,
     onInstallSelfToTarget: () -> Unit = {},
+    onDownloadAndInstallWearApk: () -> Unit = {},
+    onOpenWatchPlayStore: () -> Unit = {},
+    onOpenGitHubReleases: () -> Unit = {},
     onLaunchSelfOnTarget: () -> Unit = {},
     onPickCustomApkForTarget: () -> Unit = {},
     onRunShellCommand: (String) -> Unit = {},
@@ -465,7 +469,11 @@ fun LinkPowerSystemSection(
         LinkAdbRemoteInstallCard(
             adbState = adbState,
             isInstallingSelf = isInstallingSelf,
+            wearInstallStatus = wearInstallStatus,
             onInstallSelfToTarget = onInstallSelfToTarget,
+            onDownloadAndInstallWearApk = onDownloadAndInstallWearApk,
+            onOpenWatchPlayStore = onOpenWatchPlayStore,
+            onOpenGitHubReleases = onOpenGitHubReleases,
             onLaunchSelfOnTarget = onLaunchSelfOnTarget,
             onPickCustomApkForTarget = onPickCustomApkForTarget
         )

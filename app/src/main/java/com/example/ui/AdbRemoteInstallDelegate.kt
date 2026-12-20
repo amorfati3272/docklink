@@ -22,6 +22,7 @@ class AdbRemoteInstallDelegate(
     private val adbClient: AdbTcpClient,
     private val isInstallingProvider: () -> Boolean,
     private val onInstallingChanged: (Boolean) -> Unit,
+    private val onWearInstallStatusChanged: (String?) -> Unit = {},
     private val onLoadingAppsChanged: (Boolean) -> Unit,
     private val onTargetAppsLoaded: (List<TargetAppEntry>) -> Unit,
     private val logEvent: (category: String, message: String) -> Unit,
@@ -237,6 +238,121 @@ class AdbRemoteInstallDelegate(
         }
         scope.launch(Dispatchers.IO) {
             launchSelfInternal()
+        }
+    }
+
+    fun openWatchPlayStore() {
+        onWearInstallStatusChanged("Opening Play Store on paired watch…")
+        WearInstallHelper.openOnWatchPlayStore(
+            context = app,
+            packageName = WearInstallHelper.PLAY_STORE_PACKAGE
+        ) { result ->
+            result.onSuccess {
+                val msg = "Opened DockLink on your watch's Play Store"
+                onWearInstallStatusChanged(msg)
+                logEvent("WEAR", msg)
+                showBanner(msg)
+            }.onFailure { err ->
+                val msg = "Couldn't open Watch Play Store (${err.message ?: "no paired watch"}). Use 'Get Wear APK' via ADB."
+                onWearInstallStatusChanged(msg)
+                logEvent("WEAR", msg)
+                showBanner(msg)
+            }
+        }
+    }
+
+    fun openGitHubReleases() {
+        WearInstallHelper.openReleasesPage(app).onFailure {
+            showBanner("Unable to open GitHub Releases in browser")
+        }
+    }
+
+    fun downloadAndInstallLatestWearApk() {
+        if (!adbClient.isConnected()) {
+            showBanner("Pair & connect your Watch via Wireless ADB first")
+            return
+        }
+        if (isInstallingProvider()) return
+
+        scope.launch(Dispatchers.IO) {
+            onInstallingChanged(true)
+            val preferPlayStore = app.packageName == WearInstallHelper.PLAY_STORE_PACKAGE || isInstalledFromPlayStore()
+            var tempApk: File? = null
+            try {
+                val statusFetching = "Checking latest amorfati3272/docklink release…"
+                onWearInstallStatusChanged(statusFetching)
+                appendShellOutput(statusFetching)
+
+                val asset = WearInstallHelper.fetchLatestWearApkAsset(preferPlayStore).getOrElse { err ->
+                    val msg = err.message ?: "Failed to check latest GitHub release"
+                    onWearInstallStatusChanged(msg)
+                    appendShellOutput("error: $msg")
+                    showBanner(msg)
+                    return@launch
+                }
+
+                val safeName = asset.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val dest = File(app.cacheDir, "gh_$safeName")
+                tempApk = dest
+                onWearInstallStatusChanged("Downloading ${asset.fileName}…")
+                appendShellOutput("Downloading ${asset.fileName} (${asset.tagName})…")
+
+                WearInstallHelper.downloadAssetToFile(asset, dest) { pct ->
+                    onWearInstallStatusChanged("Downloading ${asset.fileName} ($pct%)…")
+                }.getOrElse { err ->
+                    val msg = err.message ?: "Download failed"
+                    onWearInstallStatusChanged(msg)
+                    appendShellOutput("error: $msg")
+                    showBanner(msg)
+                    return@launch
+                }
+
+                val targetAbis = adbClient.getTargetAbis()
+                val apkAbis = inspectApkAbis(listOf(dest))
+                if (containsPairIpProtection(listOf(dest))) {
+                    val msg = "Blocked: downloaded APK contains Play Integrity protection (PairIP)."
+                    onWearInstallStatusChanged(msg)
+                    appendShellOutput("error: $msg")
+                    showBanner(msg)
+                    return@launch
+                }
+                if (apkAbis.isNotEmpty() && targetAbis.isNotEmpty() && apkAbis.none { it in targetAbis }) {
+                    val msg = "ABI mismatch: APK has [${apkAbis.joinToString(", ")}], watch needs [${targetAbis.joinToString(", ")}]."
+                    onWearInstallStatusChanged(msg)
+                    appendShellOutput("error: $msg")
+                    showBanner(msg)
+                    return@launch
+                }
+
+                onWearInstallStatusChanged("Installing ${asset.fileName} via Wireless ADB…")
+                appendShellOutput("$ adb install ${asset.fileName}")
+                val result = adbClient.installApks(listOf(dest)) { progress ->
+                    appendShellOutput(progress)
+                }
+                result.onSuccess { out ->
+                    appendShellOutput("Installed Wear APK: $out")
+                    logEvent("ADB", "Installed ${asset.fileName} (${asset.tagName}) on watch")
+                    val doneMsg = "Installed ${asset.tagName} on watch! Launching…"
+                    onWearInstallStatusChanged(doneMsg)
+                    showBanner(doneMsg)
+                    delay(1_000L)
+                    launchSelfInternal()
+                }.onFailure { err ->
+                    val raw = err.message ?: "APK install failed"
+                    val msg = if (raw.contains("UPDATE_INCOMPATIBLE", ignoreCase = true)) {
+                        "Signature mismatch: uninstall the old DockLink copy on your watch first, then tap 'Get Wear APK' again."
+                    } else {
+                        raw
+                    }
+                    onWearInstallStatusChanged(msg)
+                    appendShellOutput("error: $raw")
+                    logEvent("ADB", "GitHub Wear APK install failed: $raw")
+                    showBanner(msg)
+                }
+            } finally {
+                runCatching { tempApk?.delete() }
+                onInstallingChanged(false)
+            }
         }
     }
 
