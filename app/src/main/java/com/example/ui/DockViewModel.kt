@@ -264,12 +264,15 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val deviceLink: DeviceLinkDelegate = DeviceLinkDelegate(
         scope = viewModelScope,
         adbClient = adbClient,
+        transportRouter = app.linkTransportRouter,
+        preferences = preferences,
         displayRecovery = displayRecovery,
         logEvent = ::logEvent,
         showBanner = ::showBanner
     )
 
     val deviceLinkState: StateFlow<com.example.core.link.DeviceLinkState> = deviceLink.state
+    val linkTransportState: StateFlow<com.example.core.link.transports.LinkTransportState> = deviceLink.transportState
     val homeServerState: StateFlow<HomeServerUiState> = homeServer.homeServerState
     val hidState: StateFlow<BluetoothHidState> = gamepadHid.hidState
     val dsuServerStatus: StateFlow<DsuServerStatus> = gamepadHid.dsuServerStatus
@@ -331,6 +334,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             gamepadHid.initialize(savedSettings)
+            deviceLink.selectTransport(
+                com.example.core.link.transports.LinkTransportType.fromId(savedSettings.lastLinkTransportId)
+            )
+            deviceLink.updateCachedTargets(repository.devices.first())
         }
 
         // Observe unexpected ADB drops and retry with exponential backoff
@@ -372,6 +379,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 prevLanIp = snap.lanIp
                 prevTailscaleIp = snap.tailscaleIp
                 _uiState.update { it.copy(networkSnapshot = snap) }
+                deviceLink.onTransportPermissionsUpdated()
 
                 if (lanRecovered || tsRecovered) {
                     val target = lastConnectedDevice

@@ -261,6 +261,7 @@ private fun DockLinkApp(
     val dsuServerStatus by viewModel.dsuServerStatus.collectAsStateWithLifecycle()
     val homeServerState by viewModel.homeServerState.collectAsStateWithLifecycle()
     val deviceLinkState by viewModel.deviceLinkState.collectAsStateWithLifecycle()
+    val linkTransportState by viewModel.linkTransportState.collectAsStateWithLifecycle()
     val shizukuStatus by viewModel.shizukuStatus.collectAsStateWithLifecycle()
 
     val activeDeviceKey = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" }
@@ -322,6 +323,14 @@ private fun DockLinkApp(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
         viewModel.enableBluetoothHid()
+    }
+
+    val linkPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        viewModel.deviceLink.onTransportPermissionsUpdated()
+        val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+        viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
     }
 
     fun requestEnableBluetoothHid() {
@@ -600,14 +609,48 @@ private fun DockLinkApp(
                         }
 
                         composable(DockDestination.LINK.route) {
+                            val tsPeers = remember(homeServerState.homeSnapshot) {
+                                homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                            }
+                            LaunchedEffect(savedDevices, tsPeers) {
+                                viewModel.deviceLink.updateCachedTargets(savedDevices, tsPeers)
+                            }
                             LinkScreen(
                                 state = deviceLinkState,
+                                transportState = linkTransportState,
                                 adbState = adbState,
                                 connectedEndpoint = connectedEndpoint,
                                 activeDeviceName = activeDeviceName,
                                 savedDevices = savedDevices,
+                                onCycleTransport = {
+                                    viewModel.deviceLink.cycleTransport()
+                                    viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+                                },
+                                onSelectTransport = { type ->
+                                    viewModel.deviceLink.selectTransport(type)
+                                    viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+                                },
+                                onScanPeers = { viewModel.deviceLink.scanPeers(savedDevices, tsPeers) },
+                                onRequestTransportPermissions = {
+                                    val perms = (viewModel.deviceLink.transportRouter.requiredNearbyPermissions() +
+                                        viewModel.deviceLink.transportRouter.requiredBluetoothPermissions()).distinct()
+                                    if (perms.isNotEmpty()) {
+                                        linkPermissionLauncher.launch(perms.toTypedArray())
+                                    } else {
+                                        viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+                                    }
+                                },
+                                onToggleHostServer = viewModel.deviceLink::setHostServerEnabled,
+                                onConnectPeer = viewModel.deviceLink::connectPeer,
+                                onConnectManualTailscale = viewModel.deviceLink::connectManualTailscale,
                                 onConnectDevice = viewModel::connectAdb,
-                                onDisconnectAdb = viewModel::disconnectAdb,
+                                onDisconnectLink = {
+                                    if (linkTransportState.isDirectPeerConnected) {
+                                        viewModel.deviceLink.disconnectDirectPeer()
+                                    } else {
+                                        viewModel.disconnectAdb()
+                                    }
+                                },
                                 onOpenDockTab = { navigateTo(DockDestination.DOCK.route) },
                                 onRefreshCategory = viewModel.deviceLink::refreshCategory,
                                 onSetVolume = viewModel.deviceLink::setVolume,

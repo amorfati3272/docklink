@@ -7,6 +7,7 @@ import com.example.core.adb.AdbTcpClient
 import com.example.core.adb.MdnsDeviceDiscovery
 import com.example.core.hid.BluetoothHidController
 import com.example.core.integrations.EcosystemLauncher
+import com.example.core.link.transports.LinkTransportRouter
 import com.example.core.network.NetworkInspector
 import com.example.core.scrcpy.ScrcpySessionClient
 import com.example.data.DockPreferences
@@ -41,6 +42,8 @@ class DockLinkApplication : Application() {
         private set
     lateinit var bluetoothHidController: BluetoothHidController
         private set
+    lateinit var linkTransportRouter: LinkTransportRouter
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -59,5 +62,6 @@ class DockLinkApplication : Application() {
         networkInspector = NetworkInspector(this)
         ecosystemLauncher = EcosystemLauncher(this)
         bluetoothHidController = BluetoothHidController(this)
+        linkTransportRouter = LinkTransportRouter(this, adbClient, networkInspector)
     }
 }

@@ -350,10 +350,21 @@
     <string name="link_cat_display">Display</string>
     <string name="link_cat_power">Power</string>
     <string name="link_disconnected_title">No Device Linked</string>
-    <string name="link_disconnected_select_hint">Tap a saved device above to connect and control its sound, display, and system settings.</string>
-    <string name="link_disconnected_pair_hint">Pair and connect an Android device in the Dock tab first to unlock remote controls.</string>
+    <string name="link_disconnected_select_hint">Pick a discovered peer, Tailscale host, Wear watch, or saved device above.</string>
+    <string name="link_disconnected_pair_hint">Tap Scan above to find Nearby, Wi-Fi mDNS, BT RFCOMM, Wear, or Tailscale peers, or pair via Dock.</string>
     <string name="link_open_dock_button">Open Dock Tab</string>
     <string name="cd_link_refresh_state">Refresh linked device state</string>
+    <string name="cd_link_cycle_transport">Switch Link connection transport</string>
+    <string name="link_scan_peers">Scan Peers</string>
+    <string name="link_scanning_peers">Scanning…</string>
+    <string name="link_grant_nearby_perms">Grant Nearby / BT Permission</string>
+    <string name="link_allow_incoming_title">Accept Incoming Link Control</string>
+    <string name="link_allow_incoming_desc">Listen on Nearby, Wi-Fi mDNS, Tailscale :38765, RFCOMM &amp; Wear</string>
+    <string name="link_tailscale_host_hint">Tailscale IP (100.x) or *.ts.net</string>
+    <string name="link_tailscale_connect">Link</string>
+    <string name="link_discovered_peers">Available Peers (%1$d)</string>
+    <string name="link_saved_adb_devices">Saved Wireless ADB Targets</string>
+    <string name="link_play_services_free">No Play Services Needed</string>
 
     <!-- Link: Sound & Media -->
     <string name="link_now_playing">Now Playing</string>

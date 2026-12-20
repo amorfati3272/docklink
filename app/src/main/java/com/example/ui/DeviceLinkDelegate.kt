@@ -10,6 +10,12 @@ import com.example.core.link.ForcedOrientation
 import com.example.core.link.LinkCategory
 import com.example.core.link.RingerMode
 import com.example.core.link.VolumeStreamType
+import com.example.core.link.transports.DiscoveredLinkPeer
+import com.example.core.link.transports.LinkTransportRouter
+import com.example.core.link.transports.LinkTransportState
+import com.example.core.link.transports.LinkTransportType
+import com.example.data.DockPreferences
+import com.example.data.local.TargetDeviceEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,27 +29,107 @@ import kotlinx.coroutines.launch
 
 /**
  * ViewModel delegate owning remote device Link controls (Sound & Media, Display, Power & System)
- * backed by real Wireless ADB queries and actions via [DeviceLinkController].
+ * backed by Nearby Connections, Tailscale Mesh, Wi-Fi + mDNS, BT RFCOMM, Wear Data Layer, and Wireless ADB.
  */
 class DeviceLinkDelegate(
     private val scope: CoroutineScope,
     private val adbClient: AdbTcpClient,
+    val transportRouter: LinkTransportRouter,
+    private val preferences: DockPreferences,
     private val displayRecovery: DisplayRecoveryManager,
     private val logEvent: (category: String, message: String) -> Unit,
     private val showBanner: (String) -> Unit
 ) {
-    private val controller = DeviceLinkController(adbClient)
+    private val controller = DeviceLinkController(adbClient, transportRouter)
 
     private val _state = MutableStateFlow(DeviceLinkState())
     val state: StateFlow<DeviceLinkState> = _state.asStateFlow()
+
+    val transportState: StateFlow<LinkTransportState> = transportRouter.state
 
     private var findDeviceJob: Job? = null
     private var savedRingerBeforeFind: RingerMode? = null
     private var savedNotifVolBeforeFind: Int? = null
     private var savedMediaVolBeforeFind: Int? = null
 
+    fun selectTransport(type: LinkTransportType) {
+        transportRouter.selectTransport(type)
+        scope.launch(Dispatchers.IO) {
+            preferences.setLastLinkTransportId(type.id)
+        }
+        logEvent("LINK", "Transport mode -> ${type.title}")
+    }
+
+    fun cycleTransport(): LinkTransportType {
+        val next = transportRouter.cycleTransport()
+        scope.launch(Dispatchers.IO) {
+            preferences.setLastLinkTransportId(next.id)
+        }
+        logEvent("LINK", "Cycled Link transport -> ${next.title}")
+        return next
+    }
+
+    fun setHostServerEnabled(enabled: Boolean) {
+        transportRouter.setHostServerEnabled(enabled)
+        logEvent("LINK", if (enabled) "Peer listener enabled (mDNS/Nearby/RFCOMM/Wear)" else "Peer listener paused")
+    }
+
+    fun updateCachedTargets(
+        savedDevices: List<TargetDeviceEntity>,
+        extraTailscalePeers: List<Pair<String, String>> = emptyList()
+    ) {
+        transportRouter.updateCachedTargets(savedDevices, extraTailscalePeers)
+    }
+
+    fun scanPeers(
+        savedDevices: List<TargetDeviceEntity>,
+        extraTailscalePeers: List<Pair<String, String>> = emptyList()
+    ) {
+        transportRouter.scanForPeers(savedDevices, extraTailscalePeers)
+    }
+
+    fun connectPeer(peer: DiscoveredLinkPeer) {
+        scope.launch(Dispatchers.IO) {
+            transportRouter.connectPeer(peer)
+                .onSuccess {
+                    logEvent("LINK", "Linked to ${peer.name} via ${peer.transport.title}")
+                    showBanner("Linked ${peer.name} (${peer.transport.shortLabel})")
+                    refreshCategory(LinkCategory.SOUND_MEDIA, force = true)
+                }
+                .onFailure { err ->
+                    showBanner(err.message ?: "Could not connect to ${peer.name}")
+                }
+        }
+    }
+
+    fun connectManualTailscale(host: String, label: String = "") {
+        scope.launch(Dispatchers.IO) {
+            transportRouter.connectManualTailscalePeer(host, label)
+                .onSuccess {
+                    logEvent("LINK", "Tailscale P2P linked to $host")
+                    showBanner("Tailscale linked: ${label.ifBlank { host }}")
+                    refreshCategory(LinkCategory.SOUND_MEDIA, force = true)
+                }
+                .onFailure { err ->
+                    showBanner(err.message ?: "Tailscale peer $host did not respond on DockLink Link port")
+                }
+        }
+    }
+
+    fun disconnectDirectPeer() {
+        transportRouter.disconnectDirectPeersOnly()
+        resetOnDisconnect()
+    }
+
+    fun onTransportPermissionsUpdated() {
+        transportRouter.refreshAvailability()
+        if (transportRouter.state.value.hostServerRunning) {
+            transportRouter.setHostServerEnabled(true)
+        }
+    }
+
     fun refreshCategory(category: LinkCategory, force: Boolean = false) {
-        if (!adbClient.isConnected()) {
+        if (!transportRouter.isAnyLinkConnected()) {
             _state.update { it.copy(isRefreshing = false, lastError = null) }
             return
         }
@@ -73,7 +159,7 @@ class DeviceLinkDelegate(
     }
 
     fun refreshAll() {
-        if (!adbClient.isConnected()) return
+        if (!transportRouter.isAnyLinkConnected()) return
         scope.launch(Dispatchers.IO) {
             _state.update { it.copy(isRefreshing = true, lastError = null) }
             controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
@@ -221,7 +307,7 @@ class DeviceLinkDelegate(
             stopFindDeviceRinging()
             return
         }
-        if (!adbClient.isConnected()) {
+        if (!transportRouter.isAnyLinkConnected()) {
             showBanner("Connect a device first to ring it")
             return
         }
@@ -239,7 +325,7 @@ class DeviceLinkDelegate(
         findDeviceJob?.cancel()
         findDeviceJob = scope.launch(Dispatchers.IO) {
             var pulses = 0
-            while (isActive && adbClient.isConnected() && pulses < 15) {
+            while (isActive && transportRouter.isAnyLinkConnected() && pulses < 15) {
                 controller.triggerFindDevicePulse(notifMax, mediaMax)
                 pulses++
                 delay(1_800L)
@@ -263,7 +349,7 @@ class DeviceLinkDelegate(
         savedMediaVolBeforeFind = null
 
         scope.launch(Dispatchers.IO) {
-            if (adbClient.isConnected()) {
+            if (transportRouter.isAnyLinkConnected()) {
                 controller.stopFindDeviceAlert()
                 if (prevNotif != null) {
                     val maxN = _state.value.soundMedia.volumes[VolumeStreamType.NOTIFICATION]?.max ?: 15
@@ -460,7 +546,7 @@ class DeviceLinkDelegate(
     }
 
     fun loadManagedApps(includeSystem: Boolean = false) {
-        if (!adbClient.isConnected()) return
+        if (!transportRouter.isAnyLinkConnected()) return
         scope.launch(Dispatchers.IO) {
             _state.update { it.copy(powerSystem = it.powerSystem.copy(isLoadingApps = true)) }
             controller.fetchManagedApps(includeSystem)
@@ -478,7 +564,7 @@ class DeviceLinkDelegate(
 
     fun launchApp(packageName: String) {
         scope.launch(Dispatchers.IO) {
-            adbClient.launchTargetApp(packageName)
+            controller.launchPackage(packageName)
                 .onSuccess { showBanner("Launched $packageName") }
                 .onFailure { showBanner(it.message ?: "Could not launch app") }
         }
@@ -551,7 +637,7 @@ class DeviceLinkDelegate(
     }
 
     fun loadRunningServices() {
-        if (!adbClient.isConnected()) return
+        if (!transportRouter.isAnyLinkConnected()) return
         scope.launch(Dispatchers.IO) {
             _state.update { it.copy(powerSystem = it.powerSystem.copy(isLoadingServices = true)) }
             controller.fetchRunningServices()
@@ -569,7 +655,9 @@ class DeviceLinkDelegate(
 
     fun resetOnDisconnect() {
         stopFindDeviceRinging()
-        _state.value = DeviceLinkState()
+        if (!transportRouter.isAnyLinkConnected()) {
+            _state.value = DeviceLinkState()
+        }
     }
 
     fun release() {

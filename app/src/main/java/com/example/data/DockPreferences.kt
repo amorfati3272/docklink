@@ -372,7 +372,8 @@ data class DockSettings(
     val trackpadAccelCurve: TrackpadAccelCurve = TrackpadAccelCurve.BALANCED,
     val customStreamPresets: List<StreamPreset> = emptyList(),
     val syncedWatchShortcuts: List<SyncedWatchShortcut> = emptyList(),
-    val wearShowClockHeader: Boolean = true
+    val wearShowClockHeader: Boolean = true,
+    val lastLinkTransportId: String = "auto"
 )
 
 class DockPreferences(private val context: Context) {
@@ -464,7 +465,8 @@ class DockPreferences(private val context: Context) {
             trackpadAccelCurve = TrackpadAccelCurve.fromId(prefs[KEY_TRACKPAD_ACCEL_CURVE]),
             customStreamPresets = StreamPreset.deserializeCustomList(prefs[KEY_CUSTOM_STREAM_PRESETS] ?: ""),
             syncedWatchShortcuts = SyncedWatchShortcut.deserializeList(prefs[KEY_SYNCED_WATCH_SHORTCUTS] ?: ""),
-            wearShowClockHeader = prefs[KEY_WEAR_SHOW_CLOCK] ?: true
+            wearShowClockHeader = prefs[KEY_WEAR_SHOW_CLOCK] ?: true,
+            lastLinkTransportId = prefs[KEY_LAST_LINK_TRANSPORT_ID] ?: "auto"
         )
     }
 
@@ -603,6 +605,10 @@ class DockPreferences(private val context: Context) {
 
     suspend fun setWearShowClockHeader(enabled: Boolean) {
         context.dockDataStore.edit { it[KEY_WEAR_SHOW_CLOCK] = enabled }
+    }
+
+    suspend fun setLastLinkTransportId(transportId: String) {
+        context.dockDataStore.edit { it[KEY_LAST_LINK_TRANSPORT_ID] = transportId }
     }
 
     suspend fun setPinchCalibration(thresholdMs2: Float, gyroGate: Float) {
@@ -1025,6 +1031,7 @@ class DockPreferences(private val context: Context) {
         private val KEY_CUSTOM_STREAM_PRESETS = stringPreferencesKey("custom_stream_presets")
         private val KEY_SYNCED_WATCH_SHORTCUTS = stringPreferencesKey("synced_watch_shortcuts")
         private val KEY_WEAR_SHOW_CLOCK = booleanPreferencesKey("wear_show_clock_header")
+        private val KEY_LAST_LINK_TRANSPORT_ID = stringPreferencesKey("last_link_transport_id")
 
         private fun encodeButtonBoxLabels(map: Map<Int, String>): String {
             if (map.isEmpty()) return ""
