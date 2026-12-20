@@ -500,4 +500,74 @@
     <string name="link_incoming_reject">Decline</string>
     <string name="cd_expand_section">Expand %1$s</string>
     <string name="cd_collapse_section">Collapse %1$s</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="custom_fps_auto">Auto</string>
+    <string name="remove_mode_dialog_title">Remove %1$s?</string>
+    <string name="remove_mode_dialog_body_with_profile">Hide this mode only for %1$s, or remove it from all device profiles?</string>
+    <string name="remove_mode_dialog_body_global_only">Remove this mode from all device profiles?</string>
+    <string name="remove_mode_this_profile">This profile (%1$s)</string>
+    <string name="remove_mode_all_profiles">All profiles</string>
+    <string name="restore_hidden_modes_chip">Restore (%1$d)</string>
+    <string name="cd_restore_hidden_modes">Restore hidden stream modes</string>
+
+    <!-- Dynamic Feature Modules, Built-in Browser, Moonlight V+ & Embedded Tailnet -->
+    <string name="module_title_moonlight">Moonlight V+ Client</string>
+    <string name="module_title_tailnet">Embedded Tailnet</string>
+    <string name="stream_mode_short_moonlight">Moonlight V+</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_install_module">Install Module</string>
+    <string name="action_get_app">Get App</string>
+    <string name="action_open_builtin_browser">Open Built-in Browser</string>
+
+    <string name="tailnet_browser_ssl_title">Untrusted Local Certificate</string>
+    <string name="tailnet_browser_ssl_body">This local or Tailnet host (%1$s) uses a self-signed certificate (common for Sunshine/Vibepollo or home servers). Continue anyway?</string>
+    <string name="tailnet_browser_ssl_proceed">Continue</string>
+    <string name="tailnet_browser_desktop_mode">Desktop site mode</string>
+    <string name="tailnet_browser_open_external">Open in external browser</string>
+
+    <string name="moonlight_vplus_header">MOONLIGHT V+ CLIENT</string>
+    <string name="moonlight_using_installed_app">Using installed Moonlight app automatically. Switch to Embedded above for built-in V+ controls.</string>
+    <string name="module_not_installed_hint">Optional dynamic module is not installed yet. Install it on demand or use your installed standalone app.</string>
+    <string name="moonlight_launch_app_btn">Launch App</string>
+    <string name="moonlight_install_vplus_module">Install Moonlight V+ Module</string>
+    <string name="moonlight_start_embedded_btn">Start V+ Session</string>
+    <string name="moonlight_host_label">Sunshine / Apollo / Vibepollo Host</string>
+    <string name="moonlight_open_sunshine_ui">Sunshine UI</string>
+    <string name="moonlight_pair_pin">Pair PIN</string>
+    <string name="moonlight_vplus_features_title">V+ FEATURES</string>
+    <string name="moonlight_feat_background_play">Background Play</string>
+    <string name="moonlight_feat_adaptive_bitrate">Adaptive Bitrate (ABR)</string>
+    <string name="moonlight_feat_virtual_display">Virtual Display</string>
+    <string name="moonlight_feat_hdr">HDR 10-bit</string>
+    <string name="moonlight_feat_stats_hud">Stats HUD</string>
+    <string name="moonlight_feat_rumble">Rumble</string>
+    <string name="moonlight_feat_gyro">Gyro Aim</string>
+    <string name="moonlight_feat_host_audio">Host Audio</string>
+
+    <string name="tailnet_card_title">Tailscale / Tailnet</string>
+    <string name="tailnet_using_installed_app">Using installed Tailscale app automatically. Built-in Browser works directly for all URLs too.</string>
+    <string name="tailnet_module_hint">Install the optional Embedded Tailnet module to connect without the standalone Tailscale VPN app.</string>
+    <string name="tailnet_configure_cd">Configure Embedded Tailnet</string>
+    <string name="tailnet_open_app">Open Tailscale</string>
+    <string name="tailnet_use_embedded">Use Embedded</string>
+    <string name="tailnet_install_module">Install Tailnet Module</string>
+    <string name="tailnet_disconnect_embedded">Disconnect</string>
+    <string name="tailnet_connect_embedded">Connect Embedded</string>
+    <string name="tailnet_config_dialog_title">Embedded Tailnet Settings</string>
+    <string name="tailnet_default_builtin_browser">Open Tailnet &amp; Web Hub links in Built-in Browser</string>
+
+    <!-- Battery & Power Management -->
+    <string name="settings_battery_title">Battery &amp; Power Management</string>
+    <string name="settings_battery_subtitle">Adaptive polling intervals, background pause &amp; smart wake-lock control for phone and Wear OS.</string>
+    <string name="battery_mode_eco">Eco Saver</string>
+    <string name="battery_mode_balanced">Balanced</string>
+    <string name="battery_mode_performance">Performance</string>
+    <string name="battery_pause_background_title">Pause polling in background</string>
+    <string name="battery_pause_background_subtitle">Suspends telemetry, discovery &amp; status loops when the app is minimized or screen turns off</string>
+
+    <!-- Open-Source Licenses & Credits (GPLv3) -->
+    <string name="settings_licenses_button">Open-Source Licenses &amp; Credits (GPLv3)</string>
+    <string name="licenses_dialog_title">Open-Source Licenses &amp; Credits</string>
+    <string name="licenses_gpl_banner_title">GNU General Public License v3.0</string>
+    <string name="licenses_gpl_banner_body">DockLink respects and credits all open-source apps, protocols, and libraries integrated or supported. Components under GPLv3/GPLv2 remain licensed under their respective GNU licenses with full source attribution.</string>
 </resources>

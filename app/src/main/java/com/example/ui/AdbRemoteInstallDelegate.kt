@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.net.Uri
+import android.os.Build
 import com.example.DockLinkApplication
 import com.example.core.adb.AdbTcpClient
 import com.example.core.model.TargetAppEntry
@@ -97,6 +98,18 @@ class AdbRemoteInstallDelegate(
                     appendShellOutput("APK native ABIs: ${apkAbis.joinToString(", ")}")
                 }
 
+                if (containsPairIpProtection(allApks)) {
+                    val msg = "Blocked: this phone's Google Play build includes Play Integrity protection (PairIP), which forces sideloaded watch copies straight into the Play Store on launch. Use 'Push .APK' with the GitHub Release docklink-wear APK (no PairIP), or install DockLink directly from Play Store on your watch."
+                    appendShellOutput("error: $msg")
+                    logEvent("ADB", msg)
+                    showBanner(msg)
+                    return@launch
+                }
+
+                if (isInstalledFromPlayStore()) {
+                    appendShellOutput("note: Installed from Google Play. If the watch redirects to Play Store on launch, sideload the GitHub Release docklink-wear APK via 'Push .APK' instead.")
+                }
+
                 if (apkAbis.isNotEmpty() && targetAbis.isNotEmpty() && apkAbis.none { it in targetAbis }) {
                     val msg = "ABI mismatch: this phone's installed APK only contains [${apkAbis.joinToString(", ")}] but target requires [$abiLabel]. Update to a universal build (arm64-v8a + armeabi-v7a) or use 'Push .APK' with the universal Wear APK."
                     appendShellOutput("error: $msg")
@@ -166,6 +179,13 @@ class AdbRemoteInstallDelegate(
                 appendShellOutput("$ adb install selected.apk ($sizeKb KB${parsedPkg?.let { ", $it" }.orEmpty()})")
                 if (apkAbis.isNotEmpty()) {
                     appendShellOutput("APK native ABIs: ${apkAbis.joinToString(", ")} • Target: ${targetAbis.joinToString(", ").ifBlank { "unknown" }}")
+                }
+                if (containsPairIpProtection(listOf(tempApk))) {
+                    val msg = "Blocked: selected APK contains Google Play Integrity protection (PairIP) and will redirect straight to Play Store when sideloaded. Use a direct GitHub Release docklink-wear APK instead."
+                    appendShellOutput("error: $msg")
+                    logEvent("ADB", msg)
+                    showBanner(msg)
+                    return@launch
                 }
                 if (apkAbis.isNotEmpty() && targetAbis.isNotEmpty() && apkAbis.none { it in targetAbis }) {
                     val msg = "ABI mismatch: selected APK only contains [${apkAbis.joinToString(", ")}] but target requires [${targetAbis.joinToString(", ")}]."
@@ -258,6 +278,35 @@ class AdbRemoteInstallDelegate(
         }
         return abis
     }
+
+    private fun containsPairIpProtection(apkFiles: List<File>): Boolean {
+        apkFiles.forEach { file ->
+            val found = runCatching {
+                ZipFile(file).use { zip ->
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val name = entries.nextElement().name.lowercase()
+                        if (name.contains("pairip") || name.endsWith("libpairipcore.so")) {
+                            return@use true
+                        }
+                    }
+                    false
+                }
+            }.getOrDefault(false)
+            if (found) return true
+        }
+        return false
+    }
+
+    private fun isInstalledFromPlayStore(): Boolean = runCatching {
+        val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            app.packageManager.getInstallSourceInfo(app.packageName).installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            app.packageManager.getInstallerPackageName(app.packageName)
+        }
+        installer == "com.android.vending"
+    }.getOrDefault(false)
 
     companion object {
         private val KNOWN_DOCKLINK_PACKAGES = listOf(

@@ -2,6 +2,7 @@ package com.example.ui
 
 import com.example.core.integrations.HomeServerClient
 import com.example.core.integrations.WakeOnLanClient
+import com.example.core.power.PowerBudgetManager
 import com.example.data.DockPreferences
 import com.example.data.DockSettings
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +32,11 @@ class HomeServerDelegate(
     val homeServerState: StateFlow<HomeServerUiState> = _homeServerState.asStateFlow()
 
     private var homePerfPollJob: Job? = null
+    @Volatile private var powerBudgetManager: PowerBudgetManager? = null
+
+    fun setPowerBudgetManager(manager: PowerBudgetManager) {
+        powerBudgetManager = manager
+    }
 
     fun resolveHomeServerHost(): String {
         val settings = settingsProvider()
@@ -151,7 +157,9 @@ class HomeServerDelegate(
         }
         homePerfPollJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
-                if (!_homeServerState.value.performancePaused) {
+                val power = powerBudgetManager?.current()
+                val pausedByBg = power?.shouldPausePolling == true
+                if (!_homeServerState.value.performancePaused && !pausedByBg) {
                     val url = settingsProvider().homeServerUrl.trim()
                     if (url.isBlank()) break
                     val res = homeServerClient.fetchTelemetry(url)
@@ -168,7 +176,7 @@ class HomeServerDelegate(
                         }
                     )
                 }
-                delay(5_000L)
+                delay(if (pausedByBg) 15_000L else (power?.homePerfPollIntervalMs ?: 8_000L))
             }
         }
     }

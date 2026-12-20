@@ -110,29 +110,55 @@ class HomeServerClient(
         val connections: List<NetworkRow>
     )
 
+    sealed interface ConnectionTestResult {
+        data class DashboardApiReady(val baseUrl: String, val deviceName: String, val tailscaleIp: String) : ConnectionTestResult
+        data class WebUiReachable(val baseUrl: String, val statusCode: Int) : ConnectionTestResult
+        data class Unreachable(val baseUrl: String, val reason: String) : ConnectionTestResult
+    }
+
     fun normalizeBaseUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
+        val trimmed = raw.trim()
         if (trimmed.isBlank()) return ""
         val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true)
         ) {
             trimmed
         } else {
-            val candidateHost = trimmed.substringBefore("/").substringBefore(":")
-            val scheme = if (LinkSecurityPolicy.isPrivateOrLocalHost(candidateHost)) "http" else "https"
+            val candidateHost = trimmed.substringBefore("/").substringBefore("?").substringBefore("#").substringBefore(":")
+            val isTsNet = candidateHost.lowercase().endsWith(".ts.net")
+            val scheme = when {
+                isTsNet -> "https"
+                LinkSecurityPolicy.isPrivateOrLocalHost(candidateHost) -> "http"
+                else -> "https"
+            }
             "$scheme://$trimmed"
         }
         return runCatching {
             val uri = URI(withScheme)
+            val rawScheme = uri.scheme?.lowercase().orEmpty()
             val host = uri.host.orEmpty()
-            if (uri.scheme !in setOf("http", "https") || host.isBlank()) {
-                ""
-            } else if (uri.scheme.equals("http", ignoreCase = true) && !LinkSecurityPolicy.isPrivateOrLocalHost(host)) {
-                // Upgrade public internet hosts to HTTPS automatically to avoid cleartext exposure
-                withScheme.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
-            } else {
-                withScheme
+            if (rawScheme !in setOf("http", "https") || host.isBlank()) {
+                return@runCatching ""
             }
+            val effectiveScheme = if (rawScheme == "http" && !LinkSecurityPolicy.isPrivateOrLocalHost(host)) {
+                // Upgrade public internet hosts to HTTPS automatically to avoid cleartext exposure
+                "https"
+            } else {
+                rawScheme
+            }
+            val portPart = if (uri.port in 1..65535) ":${uri.port}" else ""
+            val rawPath = uri.rawPath.orEmpty().trimEnd('/')
+            val cleanedPath = if (rawPath.isNotEmpty()) {
+                val lastSeg = rawPath.substringAfterLast('/')
+                if (lastSeg.endsWith(".html", ignoreCase = true) || lastSeg.endsWith(".htm", ignoreCase = true)) {
+                    rawPath.substringBeforeLast('/', "").trimEnd('/')
+                } else {
+                    rawPath
+                }
+            } else {
+                ""
+            }
+            "$effectiveScheme://$host$portPart$cleanedPath"
         }.getOrDefault("")
     }
 
@@ -142,11 +168,52 @@ class HomeServerClient(
         return runCatching { URI(normalized).host.orEmpty() }.getOrDefault("")
     }
 
+    suspend fun testConnection(rawUrl: String): ConnectionTestResult = withContext(Dispatchers.IO) {
+        val base = normalizeBaseUrl(rawUrl)
+        if (base.isBlank()) {
+            return@withContext ConnectionTestResult.Unreachable("", "Enter a valid http(s) URL, *.ts.net host, or Tailscale IP")
+        }
+        val snapRes = fetchHomeSnapshot(base)
+        if (snapRes.isSuccess) {
+            val snap = snapRes.getOrThrow()
+            return@withContext ConnectionTestResult.DashboardApiReady(
+                baseUrl = base,
+                deviceName = snap.deviceName,
+                tailscaleIp = snap.tailscaleIp
+            )
+        }
+        // Fallback probe: check if the Web UI itself responds (e.g. static Tailscale Serve page)
+        val probeUrl = runCatching {
+            val trimmed = rawUrl.trim()
+            val candidate = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed else base
+            val uri = URI(candidate)
+            if (uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank()) candidate else base
+        }.getOrDefault(base)
+
+        val webRes = runCatching {
+            val req = Request.Builder()
+                .url(probeUrl)
+                .header("Cache-Control", "no-store")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { res -> res.code }
+        }
+        val code = webRes.getOrNull()
+        if (code != null && code in 200..399) {
+            ConnectionTestResult.WebUiReachable(baseUrl = base, statusCode = code)
+        } else {
+            val errMsg = webRes.exceptionOrNull()?.message
+                ?: snapRes.exceptionOrNull()?.message
+                ?: "Unreachable (check Tailscale VPN connection)"
+            ConnectionTestResult.Unreachable(baseUrl = base, reason = errMsg)
+        }
+    }
+
     suspend fun fetchHomeSnapshot(rawBaseUrl: String): Result<HomeSnapshot> = withContext(Dispatchers.IO) {
         val base = normalizeBaseUrl(rawBaseUrl)
         if (base.isBlank()) return@withContext Result.failure(IllegalArgumentException("Enter a Home Server URL or Tailscale IP"))
         runCatching {
-            postHeartbeat(base, action = "home")
+            runCatching { postHeartbeat(base, action = "home") }
             val body = httpGet("$base/home.json")
             parseHomeSnapshot(JSONObject(body), extractHost(base))
         }
@@ -156,7 +223,7 @@ class HomeServerClient(
         val base = normalizeBaseUrl(rawBaseUrl)
         if (base.isBlank()) return@withContext Result.failure(IllegalArgumentException("Home Server URL not configured"))
         runCatching {
-            postHeartbeat(base, action = null)
+            runCatching { postHeartbeat(base, action = null) }
             val body = httpGet("$base/telemetry.json")
             parseTelemetry(JSONObject(body), extractHost(base))
         }
@@ -166,7 +233,7 @@ class HomeServerClient(
         val base = normalizeBaseUrl(rawBaseUrl)
         if (base.isBlank()) return@withContext Result.failure(IllegalArgumentException("Home Server URL not configured"))
         runCatching {
-            postHeartbeat(base, action = "network")
+            runCatching { postHeartbeat(base, action = "network") }
             val body = httpGet("$base/network.json")
             parseNetwork(JSONObject(body))
         }

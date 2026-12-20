@@ -82,6 +82,7 @@ data class SavedDeviceProfile(
     val legacyEndpointKeys: Set<String> = emptySet(),
     val streamProfile: DeviceStreamProfile? = null,
     val modeStreamProfiles: Map<String, DeviceStreamProfile> = emptyMap(),
+    val hiddenModeIds: Set<String> = emptySet(),
     val hasControllerProfile: Boolean = false,
     val hidProfileId: String = HidControllerProfile.WINDOWS_DINPUT.id,
     val gamepadStyleId: String = "xbox",
@@ -176,6 +177,9 @@ object SavedDeviceProfileCodec {
             if (p.modeStreamProfiles.isNotEmpty()) {
                 obj.put("modeStreamProfilesRaw", DeviceStreamProfileCodec.encodeMap(p.modeStreamProfiles))
             }
+            if (p.hiddenModeIds.isNotEmpty()) {
+                obj.put("hiddenModeIds", JSONArray(p.hiddenModeIds.toList()))
+            }
             arr.put(obj)
         }
         return arr.toString()
@@ -204,6 +208,15 @@ object SavedDeviceProfileCodec {
                     val streamProfile = DeviceStreamProfileCodec.decodeMap(streamRaw)["default"]
                     val modeRaw = obj.optString("modeStreamProfilesRaw", "")
                     val modeProfiles = DeviceStreamProfileCodec.decodeMap(modeRaw)
+                    val hiddenModesArr = obj.optJSONArray("hiddenModeIds")
+                    val hiddenModes = buildSet {
+                        if (hiddenModesArr != null) {
+                            for (j in 0 until hiddenModesArr.length()) {
+                                val m = hiddenModesArr.optString(j).trim()
+                                if (m.isNotBlank()) add(m)
+                            }
+                        }
+                    }
                     add(
                         SavedDeviceProfile(
                             profileId = id,
@@ -223,6 +236,7 @@ object SavedDeviceProfileCodec {
                             legacyEndpointKeys = legacyKeys,
                             streamProfile = streamProfile,
                             modeStreamProfiles = modeProfiles,
+                            hiddenModeIds = hiddenModes,
                             hasControllerProfile = obj.optBoolean("hasControllerProfile", false),
                             hidProfileId = obj.optString("hidProfileId", HidControllerProfile.WINDOWS_DINPUT.id),
                             gamepadStyleId = obj.optString("gamepadStyleId", "xbox"),

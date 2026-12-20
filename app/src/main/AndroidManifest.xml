@@ -49,9 +49,11 @@
         android:name="android.hardware.bluetooth"
         android:required="false" />
 
-    <!-- Package visibility declarations for ecosystem shortcuts (Moonlight, Tailscale, Termux, Shizuku) -->
+    <!-- Package visibility declarations for ecosystem shortcuts (Moonlight, Moonlight V+/Artemis, Tailscale, Termux, Shizuku) -->
     <queries>
         <package android:name="com.limelight" />
+        <package android:name="com.limelight.noir" />
+        <package android:name="com.limelight.root" />
         <package android:name="com.tailscale.ipn" />
         <package android:name="com.termux" />
         <package android:name="moe.shizuku.privileged.api" />
@@ -81,6 +83,9 @@
         android:supportsRtl="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.MyApplication">
+        <meta-data
+            android:name="com.google.android.wearable.standalone"
+            android:value="true" />
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"

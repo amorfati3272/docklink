@@ -8,11 +8,13 @@ import androidx.core.content.ContextCompat
 import com.example.core.adb.AdbTcpClient
 import com.example.core.model.AdbConnectionState
 import com.example.core.network.NetworkInspector
+import com.example.core.power.PowerBudgetManager
 import com.example.data.local.TargetDeviceEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,6 +73,33 @@ class LinkTransportRouter(
     private var cachedExtraTailscalePeers: List<Pair<String, String>> = emptyList()
 
     private var scanJob: Job? = null
+    private var scanAutoStopJob: Job? = null
+    @Volatile private var powerBudgetManager: PowerBudgetManager? = null
+
+    fun setPowerBudgetManager(manager: PowerBudgetManager) {
+        powerBudgetManager = manager
+    }
+
+    /**
+     * Stops active BLE/Nearby/mDNS discovery and pauses heavy radio advertising when the app
+     * moves to the background (unless a direct peer is actively connected).
+     */
+    fun onAppForegroundChanged(inForeground: Boolean) {
+        if (!inForeground) {
+            stopDiscovery()
+            if (!_state.value.isDirectPeerConnected) {
+                nearby.stopAdvertising()
+                wifiMdns.stopAdvertising()
+            }
+        } else if (_state.value.hostServerRunning) {
+            if (tcpChannel.isServerRunning()) {
+                wifiMdns.startAdvertising()
+            }
+            if (nearby.isPlayServicesAvailable() && hasNearbyPermissions()) {
+                nearby.startAdvertising()
+            }
+        }
+    }
 
     init {
         scope.launch {
@@ -220,11 +249,21 @@ class LinkTransportRouter(
                 recomputeState()
             }
         }
+
+        // Automatically stop active BLE/Nearby/mDNS radio scanning after power-aware window
+        scanAutoStopJob?.cancel()
+        val timeoutMs = powerBudgetManager?.current()?.discoveryTimeoutMs ?: 20_000L
+        scanAutoStopJob = scope.launch {
+            delay(timeoutMs)
+            stopDiscovery()
+        }
     }
 
     fun stopDiscovery() {
         scanJob?.cancel()
         scanJob = null
+        scanAutoStopJob?.cancel()
+        scanAutoStopJob = null
         nearby.stopDiscovery()
         wifiMdns.stopDiscovery()
         _state.update { it.copy(isScanning = false) }

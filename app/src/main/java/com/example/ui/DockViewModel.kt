@@ -41,9 +41,18 @@ import com.example.core.model.StreamTelemetry
 import com.example.core.model.TargetAppEntry
 import com.example.core.model.TargetDisplaySnapshot
 import com.example.core.model.VideoCodecType
+import com.example.core.modules.ClientRoutingPreference
+import com.example.core.modules.DynamicModuleIds
+import com.example.core.power.BatteryPowerMode
+import com.example.core.power.PowerBudgetState
+import com.example.core.modules.FeatureModulesState
+import com.example.core.moonlight.MoonlightSessionState
+import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.scrcpy.LowLatencyVideoDecoder
 import com.example.core.system.DockLinkRuntimeStatus
 import com.example.core.system.DockLinkWidgetProvider
+import com.example.core.tailnet.EmbeddedTailnetConfig
+import com.example.core.tailnet.EmbeddedTailnetState
 import com.example.core.wear.WatchSyncPayload
 import com.example.core.webhub.DockHubForegroundService
 import com.example.data.AppAccentPreset
@@ -131,6 +140,11 @@ data class HomeServerUiState(
     val pingStatusText: String? = null
 )
 
+data class BuiltInBrowserSession(
+    val url: String,
+    val title: String = "Built-in Browser"
+)
+
 class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as DockLinkApplication
@@ -144,9 +158,17 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val ecosystemLauncher = app.ecosystemLauncher
     private val bluetoothHidController = app.bluetoothHidController
     private val shizukuBridge = ShizukuBridge(app)
+    private val featureModuleManager = app.featureModuleManager
+    private val embeddedTailnetManager = app.embeddedTailnetManager
+    private val moonlightSessionClient = app.moonlightSessionClient
+    private val powerBudgetManager = app.powerBudgetManager
+    val powerBudgetState: StateFlow<PowerBudgetState> = powerBudgetManager.state
 
     private val _uiState = MutableStateFlow(DockUiState())
     val uiState: StateFlow<DockUiState> = _uiState.asStateFlow()
+
+    private val _builtInBrowserSession = MutableStateFlow<BuiltInBrowserSession?>(null)
+    val builtInBrowserSession: StateFlow<BuiltInBrowserSession?> = _builtInBrowserSession.asStateFlow()
 
     @Volatile
     private var userRequestedAdbDisconnect: Boolean = false
@@ -321,6 +343,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val activeAdbProfileId: StateFlow<String?> = profileCoordinator.activeAdbProfileId
     val activeHidProfileId: StateFlow<String?> = profileCoordinator.activeHidProfileId
     val activeLinkProfileId: StateFlow<String?> = profileCoordinator.activeLinkProfileId
+    val featureModulesState: StateFlow<FeatureModulesState> = featureModuleManager.state
+    val embeddedTailnetState: StateFlow<EmbeddedTailnetState> = embeddedTailnetManager.state
+    val moonlightSessionState: StateFlow<MoonlightSessionState> = moonlightSessionClient.state
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -444,42 +469,96 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Periodic lightweight battery/thermal telemetry refresh
-        viewModelScope.launch(Dispatchers.IO) {
-            while (isActive) {
-                delay(15_000L)
-                val snap = networkInspector.readSnapshot()
-                _uiState.update { it.copy(networkSnapshot = snap) }
+        homeServer.setPowerBudgetManager(powerBudgetManager)
+
+        // Keep PowerBudgetManager synced with persisted user battery settings
+        viewModelScope.launch {
+            settings.collect { s ->
+                powerBudgetManager.setUserPowerMode(s.batteryPowerMode)
+                powerBudgetManager.setPausePollingInBackground(s.pausePollingInBackground)
             }
         }
 
-        // Unified background session protection: keep foreground service + partial wake lock alive
+        // Power-aware network/battery snapshot refresh (pauses in background; event-driven ConnectivityManager handles instant updates)
+        viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val power = powerBudgetManager.current()
+                delay(power.networkRefreshIntervalMs)
+                if (!powerBudgetManager.current().shouldPausePolling) {
+                    val snap = networkInspector.readSnapshot()
+                    _uiState.update { it.copy(networkSnapshot = snap) }
+                }
+            }
+        }
+
+        // Unified background session protection: only acquire bounded WakeLock for active streams or active Web Hub clients
         viewModelScope.launch(Dispatchers.IO) {
             var lastServiceSummary: String? = null
+            var lastNeedsWakeLock: Boolean? = null
             combine(
                 webHubBridge.isWebHubRunning,
                 webHubBridge.webHubActivePort,
+                webHubBridge.webHubClientCount,
                 scrcpyClient.telemetry,
-                gamepadHid.hidState
-            ) { hubRunning, hubPort, stream, hid ->
-                buildList {
+                gamepadHid.hidState,
+                moonlightSessionClient.state
+            ) { arr ->
+                val hubRunning = arr[0] as Boolean
+                val hubPort = arr[1] as Int
+                val hubClients = arr[2] as Int
+                val stream = arr[3] as StreamTelemetry
+                val hid = arr[4] as BluetoothHidState
+                val moonlight = arr[5] as com.example.core.moonlight.MoonlightSessionState
+                val parts = buildList {
                     if (hubRunning) add("Web Hub :$hubPort")
                     if (stream.isStreaming) add("Live ${stream.activeMode.shortLabel}")
+                    if (moonlight.isStreaming && moonlight.isBackgroundPlayActive) add("Moonlight V+ BG")
                     val hostName = hid.connectedHostName
                     if (!hostName.isNullOrBlank()) add("BT HID ($hostName)")
                 }
-            }.collect { activeParts ->
+                val needsWakeLock = stream.isStreaming ||
+                    (moonlight.isStreaming && moonlight.isBackgroundPlayActive) ||
+                    (hubRunning && hubClients > 0)
+                parts to needsWakeLock
+            }.collect { (activeParts, needsWakeLock) ->
                 if (activeParts.isNotEmpty()) {
                     val summary = activeParts.joinToString(" • ")
-                    if (summary != lastServiceSummary) {
+                    if (summary != lastServiceSummary || needsWakeLock != lastNeedsWakeLock) {
                         lastServiceSummary = summary
-                        DockHubForegroundService.startSession(app, summary)
+                        lastNeedsWakeLock = needsWakeLock
+                        DockHubForegroundService.startSession(app, summary, needsWakeLock = needsWakeLock)
                     }
                 } else if (lastServiceSummary != null) {
                     lastServiceSummary = null
+                    lastNeedsWakeLock = null
                     DockHubForegroundService.stop(app)
                 }
             }
+        }
+    }
+
+    fun onAppForegroundChanged(inForeground: Boolean) {
+        powerBudgetManager.setAppForeground(inForeground)
+        app.linkTransportRouter.onAppForegroundChanged(inForeground)
+        if (!inForeground) {
+            mdnsDiscovery.stopDiscovery()
+        } else {
+            refreshEnvironment()
+        }
+    }
+
+    fun setBatteryPowerMode(mode: BatteryPowerMode) {
+        powerBudgetManager.setUserPowerMode(mode)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setBatteryPowerMode(mode)
+        }
+        showBanner("Power mode: ${mode.label}")
+    }
+
+    fun setPausePollingInBackground(enabled: Boolean) {
+        powerBudgetManager.setPausePollingInBackground(enabled)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setPausePollingInBackground(enabled)
         }
     }
 
@@ -588,11 +667,14 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         if (liveTelemetryJob?.isActive == true) return
         liveTelemetryJob = viewModelScope.launch(Dispatchers.IO) {
             while (isActive && adbClient.isConnected()) {
-                val snap = adbClient.fetchDeviceTelemetry()
-                if (adbClient.isConnected()) {
-                    _uiState.update { it.copy(deviceTelemetry = snap) }
+                val power = powerBudgetManager.current()
+                if (!power.shouldPausePolling) {
+                    val snap = adbClient.fetchDeviceTelemetry()
+                    if (adbClient.isConnected()) {
+                        _uiState.update { it.copy(deviceTelemetry = snap) }
+                    }
                 }
-                delay(4_000L)
+                delay(if (power.shouldPausePolling) 15_000L else power.adbTelemetryIntervalMs)
             }
         }
     }
@@ -1110,6 +1192,24 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startStreamSession() {
+        val cfg = _uiState.value.streamConfig.copy(
+            lowLatencyDecoder = settings.value.lowLatencyDecoder
+        )
+        if (cfg.mode == RemoteMode.MOONLIGHT) {
+            val s = settings.value
+            val installed = _uiState.value.installedStatus.moonlightInstalled
+            val preferInstalledApp = installed && s.moonlightRoutingPreference != ClientRoutingPreference.EMBEDDED
+            if (preferInstalledApp) {
+                launchInstalledMoonlightApp()
+                return
+            }
+            if (!featureModuleManager.state.value.moonlight.isReady) {
+                installFeatureModule(DynamicModuleIds.FEATURE_MOONLIGHT)
+                return
+            }
+            startMoonlightEmbeddedStream()
+            return
+        }
         val targetHost = _uiState.value.selectedDevice?.host
             ?: adbClient.connectedEndpoint.value?.substringBefore(":")
             ?: ""
@@ -1117,9 +1217,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("Select or connect a target device first")
             return
         }
-        val cfg = _uiState.value.streamConfig.copy(
-            lowLatencyDecoder = settings.value.lowLatencyDecoder
-        )
         val modifiesDisplay = cfg.turnScreenOff || cfg.mode != RemoteMode.MIRROR
         viewModelScope.launch(Dispatchers.IO) {
             if (modifiesDisplay) {
@@ -1148,6 +1245,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopStreamSession() {
+        if (moonlightSessionClient.state.value.isStreaming) {
+            stopMoonlightEmbeddedStream(quitRemoteApp = false)
+            return
+        }
         val shouldAutoRestore = settings.value.autoRestoreDisplayOnEnd &&
             displayRecovery.hasPendingDirtyDisplay(settings.value) &&
             adbClient.isConnected()
@@ -1732,14 +1833,156 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteCustomDockMode(id: String) {
+        removeStreamMode(modeId = id, isCustomMode = true, scopeAllProfiles = true)
+    }
+
+    fun removeStreamMode(modeId: String, isCustomMode: Boolean, scopeAllProfiles: Boolean) {
+        val cleanId = modeId.trim()
+        if (cleanId.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val updated = settings.value.customDockModes.filterNot { it.id == id }
-            preferences.setCustomDockModes(updated)
-            if (_uiState.value.activeCustomModeId == id) {
-                _uiState.update { it.copy(activeCustomModeId = null) }
+            val curSettings = preferences.settingsFlow.first()
+            val activeKey = currentActiveDeviceKey()
+            val activeProfile = resolveActiveAdbProfile(curSettings, activeKey)
+
+            val currentEffectiveHidden = curSettings.globallyHiddenModeIds + (activeProfile?.hiddenModeIds ?: emptySet())
+            val visibleBuiltInCount = RemoteMode.entries.count { it.id !in currentEffectiveHidden }
+            val visibleCustomCount = curSettings.customDockModes.count { it.id !in currentEffectiveHidden }
+            val totalVisible = visibleBuiltInCount + visibleCustomCount
+            if (totalVisible <= 1) {
+                showBanner("Keep at least one stream mode visible")
+                return@launch
             }
-            showBanner("Custom mode removed")
+
+            if (scopeAllProfiles) {
+                if (isCustomMode) {
+                    val updatedCustoms = curSettings.customDockModes.filterNot { it.id == cleanId }
+                    preferences.setCustomDockModes(updatedCustoms)
+                    if (cleanId in curSettings.globallyHiddenModeIds) {
+                        preferences.setGloballyHiddenModeIds(curSettings.globallyHiddenModeIds - cleanId)
+                    }
+                    curSettings.savedDeviceProfiles
+                        .filter { cleanId in it.hiddenModeIds }
+                        .forEach { profile ->
+                            preferences.updateSavedDeviceProfile(profile.profileId) {
+                                it.copy(hiddenModeIds = it.hiddenModeIds - cleanId)
+                            }
+                        }
+                    showBanner("Removed mode from all profiles")
+                } else {
+                    val nextGlobal = curSettings.globallyHiddenModeIds + cleanId
+                    preferences.setGloballyHiddenModeIds(nextGlobal)
+                    showBanner("Hidden mode across all profiles")
+                }
+            } else {
+                val targetProfile = ensureProfileForActiveDevice(curSettings, activeKey)
+                if (targetProfile == null) {
+                    if (isCustomMode) {
+                        preferences.setCustomDockModes(curSettings.customDockModes.filterNot { it.id == cleanId })
+                    } else {
+                        preferences.setGloballyHiddenModeIds(curSettings.globallyHiddenModeIds + cleanId)
+                    }
+                    showBanner("Mode removed")
+                } else {
+                    preferences.updateSavedDeviceProfile(targetProfile.profileId) { existing ->
+                        existing.copy(
+                            hiddenModeIds = existing.hiddenModeIds + cleanId,
+                            lastSeenAtMs = System.currentTimeMillis()
+                        )
+                    }
+                    showBanner("Removed for ${targetProfile.displayName}")
+                }
+            }
+
+            val updatedSettings = preferences.settingsFlow.first()
+            val refreshedProfile = resolveActiveAdbProfile(updatedSettings, activeKey)
+            val effectiveHiddenAfter = updatedSettings.globallyHiddenModeIds + (refreshedProfile?.hiddenModeIds ?: emptySet())
+            val state = _uiState.value
+            val wasActiveCustom = state.activeCustomModeId == cleanId
+            val wasActiveBuiltIn = !isCustomMode && state.activeCustomModeId == null && state.streamConfig.mode.id == cleanId
+            if (wasActiveCustom || wasActiveBuiltIn) {
+                val nextBuiltIn = RemoteMode.entries.firstOrNull { it.id !in effectiveHiddenAfter }
+                val nextCustom = updatedSettings.customDockModes.firstOrNull { it.id !in effectiveHiddenAfter }
+                when {
+                    nextBuiltIn != null -> {
+                        _uiState.update { it.copy(activeCustomModeId = null) }
+                        selectRemoteMode(nextBuiltIn)
+                    }
+                    nextCustom != null -> applyCustomDockMode(nextCustom)
+                    else -> _uiState.update { it.copy(activeCustomModeId = null) }
+                }
+            }
         }
+    }
+
+    fun restoreHiddenStreamModes() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val curSettings = preferences.settingsFlow.first()
+            val activeKey = currentActiveDeviceKey()
+            val activeProfile = resolveActiveAdbProfile(curSettings, activeKey)
+            if (curSettings.globallyHiddenModeIds.isNotEmpty()) {
+                preferences.setGloballyHiddenModeIds(emptySet())
+            }
+            if (activeProfile != null && activeProfile.hiddenModeIds.isNotEmpty()) {
+                preferences.updateSavedDeviceProfile(activeProfile.profileId) {
+                    it.copy(hiddenModeIds = emptySet())
+                }
+            }
+            showBanner("Restored hidden stream modes")
+        }
+    }
+
+    private fun resolveActiveAdbProfile(
+        curSettings: DockSettings,
+        activeKey: String?
+    ): SavedDeviceProfile? {
+        val activeId = profileCoordinator.activeAdbProfileId.value
+        if (!activeId.isNullOrBlank()) {
+            curSettings.savedDeviceProfiles.firstOrNull { it.profileId == activeId }?.let { return it }
+        }
+        if (!activeKey.isNullOrBlank()) {
+            val host = activeKey.substringBefore(":")
+            val port = activeKey.substringAfter(":", "5555").toIntOrNull() ?: 5555
+            return DeviceProfileMatcher.findForAdb(
+                profiles = curSettings.savedDeviceProfiles,
+                host = host,
+                port = port,
+                adbTargetId = _uiState.value.selectedDevice?.id ?: 0L,
+                friendlyName = _uiState.value.selectedDevice?.name.orEmpty()
+            )
+        }
+        return null
+    }
+
+    private suspend fun ensureProfileForActiveDevice(
+        curSettings: DockSettings,
+        activeKey: String?
+    ): SavedDeviceProfile? {
+        resolveActiveAdbProfile(curSettings, activeKey)?.let { return it }
+        val device = _uiState.value.selectedDevice
+        val host = device?.host ?: activeKey?.substringBefore(":")?.takeIf { it.isNotBlank() } ?: return null
+        val port = device?.adbPort ?: activeKey?.substringAfter(":", "5555")?.toIntOrNull() ?: 5555
+        val epKey = "$host:$port"
+        val displayName = device?.name?.takeIf { it.isNotBlank() } ?: host
+        val profileId = DeviceProfileMatcher.makeAdbProfileId(
+            hardwareId = "",
+            adbTargetId = device?.id ?: 0L,
+            host = host,
+            port = port
+        )
+        val created = SavedDeviceProfile(
+            profileId = profileId,
+            displayName = displayName,
+            role = DeviceRole.infer(name = displayName),
+            adbHost = host,
+            adbPort = port,
+            adbTargetId = device?.id ?: 0L,
+            tailscaleHost = if (device?.isTailscale == true) host else "",
+            legacyEndpointKeys = setOf(epKey),
+            lastSeenAtMs = System.currentTimeMillis(),
+            updatedAtMs = System.currentTimeMillis()
+        )
+        preferences.upsertSavedDeviceProfile(created)
+        return created
     }
 
     fun syncWidgetRuntimeStatus() {
@@ -1749,6 +1992,173 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         DockLinkRuntimeStatus.isHidConnected = gamepadHid.isConnected()
         DockLinkRuntimeStatus.activeModeLabel = _uiState.value.streamConfig.mode.title
         DockLinkWidgetProvider.refreshAll(app)
+    }
+
+    // --- Dynamic Feature Modules, Embedded Tailnet, Built-in Browser & Moonlight V+ ---
+
+    fun installFeatureModule(moduleId: String) {
+        featureModuleManager.installModule(moduleId) { _, message ->
+            logEvent("MODULE", message)
+            showBanner(message)
+        }
+    }
+
+    fun uninstallFeatureModule(moduleId: String) {
+        if (moduleId == DynamicModuleIds.FEATURE_TAILNET) {
+            embeddedTailnetManager.disconnect { logEvent("TAILNET", it) }
+        } else if (moduleId == DynamicModuleIds.FEATURE_MOONLIGHT) {
+            moonlightSessionClient.stopStream(quitRemoteApp = false) { logEvent("MOONLIGHT", it) }
+        }
+        featureModuleManager.uninstallModule(moduleId) { message ->
+            logEvent("MODULE", message)
+            showBanner(message)
+        }
+    }
+
+    fun setTailnetRoutingPreference(pref: ClientRoutingPreference) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setTailnetRoutingPreference(pref)
+            if (pref == ClientRoutingPreference.EXTERNAL_APP && embeddedTailnetManager.state.value.isConnected) {
+                embeddedTailnetManager.disconnect { logEvent("TAILNET", it) }
+            }
+        }
+    }
+
+    fun setMoonlightRoutingPreference(pref: ClientRoutingPreference) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setMoonlightRoutingPreference(pref)
+        }
+    }
+
+    fun updateEmbeddedTailnetConfig(config: EmbeddedTailnetConfig) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setEmbeddedTailnetConfig(config)
+            showBanner("Tailnet settings saved")
+        }
+    }
+
+    fun toggleEmbeddedTailnet() {
+        if (embeddedTailnetManager.state.value.isConnected || embeddedTailnetManager.state.value.isConnecting) {
+            embeddedTailnetManager.disconnect { logEvent("TAILNET", it) }
+            showBanner("Embedded Tailnet disconnected")
+        } else {
+            if (!featureModuleManager.state.value.tailnet.isReady) {
+                installFeatureModule(DynamicModuleIds.FEATURE_TAILNET)
+            }
+            embeddedTailnetManager.connect(settings.value.embeddedTailnetConfig) { msg ->
+                logEvent("TAILNET", msg)
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                if (settings.value.tailnetRoutingPreference == ClientRoutingPreference.EXTERNAL_APP) {
+                    preferences.setTailnetRoutingPreference(ClientRoutingPreference.EMBEDDED)
+                }
+            }
+        }
+    }
+
+    fun openInBuiltInBrowser(url: String, title: String = "Built-in Browser") {
+        val clean = url.trim()
+        if (clean.isBlank()) {
+            showBanner("Enter a URL to open in Built-in Browser")
+            return
+        }
+        _builtInBrowserSession.value = BuiltInBrowserSession(
+            url = clean,
+            title = title.ifBlank { "Built-in Browser" }
+        )
+    }
+
+    fun closeBuiltInBrowser() {
+        _builtInBrowserSession.value = null
+    }
+
+    fun openUrlSmart(url: String, label: String = "Web") {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        val s = settings.value
+        val useInApp = embeddedTailnetManager.state.value.isConnected ||
+            s.embeddedTailnetConfig.useBuiltInBrowserForTailnet
+        if (useInApp) {
+            openInBuiltInBrowser(clean, label)
+        } else {
+            shortcutsAndMedia.openExternalUrl(clean, label)
+        }
+    }
+
+    fun launchInstalledMoonlightApp() {
+        val pkg = settings.value.preferredMoonlightPackage
+            .ifBlank { _uiState.value.installedStatus.moonlightPackage }
+        val ok = ecosystemLauncher.launchPackageOrFallback(pkg, EcosystemLauncher.URL_MOONLIGHT_STORE)
+        if (!ok) showBanner("Could not open Moonlight")
+    }
+
+    fun launchInstalledTailscaleApp() {
+        val ok = ecosystemLauncher.launchPackageOrFallback(
+            EcosystemLauncher.PKG_TAILSCALE,
+            EcosystemLauncher.URL_TAILSCALE_STORE
+        )
+        if (!ok) showBanner("Could not open Tailscale")
+    }
+
+    fun updateMoonlightVPlusConfig(transform: (MoonlightVPlusConfig) -> MoonlightVPlusConfig) {
+        val next = transform(settings.value.moonlightVPlusConfig)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setMoonlightVPlusConfig(next)
+        }
+    }
+
+    fun probeMoonlightHost(host: String) {
+        val clean = host.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (clean != settings.value.sunshineHost) {
+                preferences.setSunshineEndpoint(clean, settings.value.sunshinePort)
+            }
+            moonlightSessionClient.probeHost(clean)
+        }
+    }
+
+    fun pairMoonlightHost(host: String) {
+        val clean = host.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (clean != settings.value.sunshineHost) {
+                preferences.setSunshineEndpoint(clean, settings.value.sunshinePort)
+            }
+            val res = moonlightSessionClient.startPairing(clean)
+            res.onFailure { showBanner(it.message ?: "Pairing failed") }
+        }
+    }
+
+    fun startMoonlightEmbeddedStream() {
+        val s = settings.value
+        val host = s.sunshineHost.ifBlank { homeServer.resolveHomeServerHost() }
+        if (host.isBlank()) {
+            showBanner("Enter your Sunshine / Apollo PC host first")
+            return
+        }
+        val vPlus = s.moonlightVPlusConfig
+        if (vPlus.backgroundPlay) {
+            runCatching {
+                DockHubForegroundService.startSession(
+                    app,
+                    "Moonlight V+ Background Play",
+                    needsWakeLock = true
+                )
+            }
+        }
+        moonlightSessionClient.startStream(
+            rawHost = host,
+            streamConfig = _uiState.value.streamConfig,
+            vPlusConfig = vPlus,
+            onLog = { logEvent("MOONLIGHT", it) }
+        )
+    }
+
+    fun stopMoonlightEmbeddedStream(quitRemoteApp: Boolean = false) {
+        moonlightSessionClient.stopStream(quitRemoteApp = quitRemoteApp) {
+            logEvent("MOONLIGHT", it)
+        }
     }
 
     fun clearLogs() {

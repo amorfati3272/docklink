@@ -251,7 +251,7 @@ fun HomeServerDashboardSection(
             if (!hasConfiguredUrl) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Point DockLink to your Tailscale Serve URL or Tailscale IP (e.g. http://100.118.220.4) for live PC metrics, service status, app summaries, peer ping, and port inspector.",
+                    text = "Paste your Tailscale Serve Web UI address (e.g. https://my-pc.tailnet.ts.net/index.html) or Tailscale IP (100.x.y.z) for 1-tap web access, live PC metrics, services, peer ping, and port inspector.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

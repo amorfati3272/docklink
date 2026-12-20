@@ -76,8 +76,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.core.model.DeviceProfileMatcher
+import com.example.core.model.RemoteMode
+import com.example.core.modules.DynamicModuleIds
 import com.example.data.AppThemeMode
 import com.example.ui.DockViewModel
+import com.example.ui.components.TailnetBrowserBookmark
+import com.example.ui.components.TailnetWebBrowserOverlay
 import com.example.ui.components.rememberIsAndroidTv
 import com.example.ui.components.rememberIsWearOs
 import com.example.ui.screens.ControlScreen
@@ -272,6 +276,31 @@ private fun DockLinkApp(
     val activeAdbProfileId by viewModel.activeAdbProfileId.collectAsStateWithLifecycle()
     val activeHidProfileId by viewModel.activeHidProfileId.collectAsStateWithLifecycle()
     val activeLinkProfileId by viewModel.activeLinkProfileId.collectAsStateWithLifecycle()
+    val featureModulesState by viewModel.featureModulesState.collectAsStateWithLifecycle()
+    val embeddedTailnetState by viewModel.embeddedTailnetState.collectAsStateWithLifecycle()
+    val moonlightSessionState by viewModel.moonlightSessionState.collectAsStateWithLifecycle()
+    val builtInBrowserSession by viewModel.builtInBrowserSession.collectAsStateWithLifecycle()
+    val powerBudgetState by viewModel.powerBudgetState.collectAsStateWithLifecycle()
+
+    val effectiveStreamTelemetry = remember(uiState.streamConfig.mode, streamTelemetry, moonlightSessionState) {
+        if (uiState.streamConfig.mode == RemoteMode.MOONLIGHT) {
+            streamTelemetry.copy(
+                isStreaming = moonlightSessionState.isStreaming,
+                activeMode = RemoteMode.MOONLIGHT,
+                transportLabel = if (moonlightSessionState.isBackgroundPlayActive) {
+                    "Moonlight V+ • BG Play"
+                } else {
+                    "Moonlight V+ • ${moonlightSessionState.hostInfo?.host.orEmpty().ifBlank { "Ready" }}"
+                },
+                fps = moonlightSessionState.fps,
+                decodeLatencyMs = moonlightSessionState.decodeMs,
+                bitrateMbps = moonlightSessionState.effectiveBitrateMbps,
+                statusDetail = moonlightSessionState.statusMessage
+            )
+        } else {
+            streamTelemetry
+        }
+    }
 
     val activeProfileIds = remember(activeAdbProfileId, activeHidProfileId, activeLinkProfileId) {
         setOfNotNull(activeAdbProfileId, activeHidProfileId, activeLinkProfileId)
@@ -302,7 +331,11 @@ private fun DockLinkApp(
         }
     }
     val hasSavedDeviceProfile = (activeDeviceKey != null && activeDeviceKey in settings.deviceStreamProfiles) ||
-        (matchedActiveAdbProfile?.streamProfile != null)
+        (matchedActiveAdbProfile?.streamProfile != null) ||
+        (matchedActiveAdbProfile?.hiddenModeIds?.isNotEmpty() == true)
+    val effectiveHiddenModeIds = remember(settings.globallyHiddenModeIds, matchedActiveAdbProfile) {
+        settings.globallyHiddenModeIds + (matchedActiveAdbProfile?.hiddenModeIds ?: emptySet())
+    }
     val pinnedPackagesForActiveDevice = remember(settings.pinnedRemoteApps, activeDeviceKey) {
         if (activeDeviceKey == null) emptySet()
         else settings.pinnedRemoteApps
@@ -315,11 +348,14 @@ private fun DockLinkApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Unstick any held Bluetooth HID mouse/keyboard/gamepad inputs when app is backgrounded
+    // Coordinate foreground/background battery budget & unstick any held Bluetooth HID inputs
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
-                viewModel.releaseAllHidInputs()
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onAppForegroundChanged(true)
+                Lifecycle.Event.ON_PAUSE -> viewModel.releaseAllHidInputs()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppForegroundChanged(false)
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -570,7 +606,9 @@ private fun DockLinkApp(
             onToggleQuickSetting = viewModel.deviceLink::toggleQuickSetting,
             onSetWatchQuickCardCount = viewModel::setWatchQuickCardCount,
             onSetWatchQuickShortcutSlot = viewModel::setWatchQuickShortcutSlot,
-            onResetWatchQuickShortcuts = viewModel::resetWatchQuickShortcuts
+            onResetWatchQuickShortcuts = viewModel::resetWatchQuickShortcuts,
+            powerBudgetState = powerBudgetState,
+            onSetBatteryPowerMode = viewModel::setBatteryPowerMode
         )
         return@DockLinkTheme
     }
@@ -670,7 +708,7 @@ private fun DockLinkApp(
                                 savedDeviceProfiles = settings.savedDeviceProfiles,
                                 activeProfileIds = activeProfileIds,
                                 activeControlInputMode = settings.lastControlInputMode,
-                                customDockModes = settings.customDockModes,
+                                customDockModes = settings.customDockModes.filterNot { it.id in effectiveHiddenModeIds },
                                 onApplyCustomDockMode = viewModel::applyCustomDockMode,
                                 onSaveCustomDockMode = viewModel::saveCustomDockMode,
                                 onDeleteCustomDockMode = viewModel::deleteCustomDockMode,
@@ -869,6 +907,10 @@ private fun DockLinkApp(
                                 onConnectLinkPeer = viewModel.deviceLink::connectPeer,
                                 onDisconnectLinkPeer = viewModel.deviceLink::disconnectDirectPeer,
                                 onOpenWearPreview = { showWearPreview = true },
+                                powerBudgetState = powerBudgetState,
+                                onSetBatteryPowerMode = viewModel::setBatteryPowerMode,
+                                onSetPausePollingInBackground = viewModel::setPausePollingInBackground,
+                                onOpenExternalUrl = viewModel::openInBuiltInBrowser,
                                 onNavigateBack = { navController.popBackStack() }
                             )
                         }
@@ -967,7 +1009,7 @@ private fun DockLinkApp(
                         composable(DockDestination.STREAM.route) {
                             StreamScreen(
                                 uiState = uiState,
-                                streamTelemetry = streamTelemetry,
+                                streamTelemetry = effectiveStreamTelemetry,
                                 connectedEndpoint = connectedEndpoint,
                                 resolutionLabelStyle = settings.resolutionLabelStyle,
                                 activeDeviceName = activeDeviceName,
@@ -983,9 +1025,12 @@ private fun DockLinkApp(
                                 onReconnectStream = viewModel::reconnectStream,
                                 onSelectMode = viewModel::selectRemoteMode,
                                 customDockModes = settings.customDockModes,
+                                hiddenModeIds = effectiveHiddenModeIds,
                                 onApplyCustomDockMode = viewModel::applyCustomDockMode,
                                 onSaveCustomDockMode = viewModel::saveCustomDockMode,
                                 onDeleteCustomDockMode = viewModel::deleteCustomDockMode,
+                                onRemoveMode = viewModel::removeStreamMode,
+                                onRestoreHiddenModes = viewModel::restoreHiddenStreamModes,
                                 onUpdateConfig = viewModel::updateStreamConfig,
                                 onApplyLiveConfigChange = viewModel::applyLiveStreamConfigChange,
                                 onResetDeviceProfile = viewModel::resetActiveDeviceStreamProfile,
@@ -1055,7 +1100,27 @@ private fun DockLinkApp(
                                     onFullScreenLandscapeChanged(fullScreen, landscape)
                                 },
                                 autoStartOnOpen = pendingAutoStartStream,
-                                onConsumedAutoStart = { pendingAutoStartStream = false }
+                                onConsumedAutoStart = { pendingAutoStartStream = false },
+                                sunshineHost = settings.sunshineHost,
+                                sunshinePort = settings.sunshinePort,
+                                moonlightRoutingPreference = settings.moonlightRoutingPreference,
+                                moonlightModuleState = featureModulesState.moonlight,
+                                moonlightVPlusConfig = settings.moonlightVPlusConfig,
+                                moonlightSessionState = moonlightSessionState,
+                                onSetMoonlightRoutingPreference = viewModel::setMoonlightRoutingPreference,
+                                onInstallMoonlightModule = { viewModel.installFeatureModule(DynamicModuleIds.FEATURE_MOONLIGHT) },
+                                onUninstallMoonlightModule = { viewModel.uninstallFeatureModule(DynamicModuleIds.FEATURE_MOONLIGHT) },
+                                onLaunchInstalledMoonlightApp = viewModel::launchInstalledMoonlightApp,
+                                onUpdateSunshineHost = { h -> viewModel.updateSunshineEndpoint(h, settings.sunshinePort) },
+                                onProbeMoonlightHost = viewModel::probeMoonlightHost,
+                                onPairMoonlightHost = viewModel::pairMoonlightHost,
+                                onOpenSunshineWebUi = {
+                                    val h = settings.sunshineHost.ifBlank { viewModel.resolveHomeServerHost() }
+                                    viewModel.openInBuiltInBrowser("https://$h:${settings.sunshinePort}", "Sunshine Web UI")
+                                },
+                                onUpdateMoonlightVPlusConfig = viewModel::updateMoonlightVPlusConfig,
+                                onStartMoonlightEmbeddedStream = viewModel::startMoonlightEmbeddedStream,
+                                onStopMoonlightEmbeddedStream = viewModel::stopMoonlightEmbeddedStream
                             )
                         }
 
@@ -1093,14 +1158,27 @@ private fun DockLinkApp(
                                 onUpdateHomeServerConfig = viewModel::updateHomeServerConfig,
                                 onWakeHomePc = viewModel::wakeHomePc,
                                 onRefreshHomeServer = { viewModel.refreshHomeServerHome() },
-                                onOpenExternalUrl = viewModel::openExternalUrl,
+                                onOpenExternalUrl = viewModel::openUrlSmart,
                                 onToggleHomeFavorite = viewModel::toggleHomeServerFavorite,
                                 onSetHomeHideInactive = viewModel::setHomeServerHideInactive,
                                 onSetHomePerfExpanded = viewModel::setHomeServerPerformanceExpanded,
                                 onToggleHomePerfPause = viewModel::toggleHomeServerPerformancePause,
                                 onPingHomePeer = viewModel::pingHomeServerPeer,
                                 onRefreshHomeNetwork = viewModel::refreshHomeServerNetwork,
-                                onOpenWearPreview = { showWearPreview = true }
+                                onOpenWearPreview = { showWearPreview = true },
+                                featureModulesState = featureModulesState,
+                                embeddedTailnetState = embeddedTailnetState,
+                                onInstallFeatureModule = viewModel::installFeatureModule,
+                                onUninstallFeatureModule = viewModel::uninstallFeatureModule,
+                                onSetTailnetRoutingPreference = viewModel::setTailnetRoutingPreference,
+                                onUpdateEmbeddedTailnetConfig = viewModel::updateEmbeddedTailnetConfig,
+                                onToggleEmbeddedTailnet = viewModel::toggleEmbeddedTailnet,
+                                onOpenBuiltInBrowser = viewModel::openInBuiltInBrowser,
+                                onOpenMoonlightInStream = {
+                                    viewModel.selectRemoteMode(RemoteMode.MOONLIGHT)
+                                    navigateTo(DockDestination.STREAM.route)
+                                },
+                                onLaunchInstalledTailscaleApp = viewModel::launchInstalledTailscaleApp
                             )
                         }
                     }
@@ -1180,7 +1258,44 @@ private fun DockLinkApp(
                 onToggleQuickSetting = viewModel.deviceLink::toggleQuickSetting,
                 onSetWatchQuickCardCount = viewModel::setWatchQuickCardCount,
                 onSetWatchQuickShortcutSlot = viewModel::setWatchQuickShortcutSlot,
-                onResetWatchQuickShortcuts = viewModel::resetWatchQuickShortcuts
+                onResetWatchQuickShortcuts = viewModel::resetWatchQuickShortcuts,
+                powerBudgetState = powerBudgetState,
+                onSetBatteryPowerMode = viewModel::setBatteryPowerMode
+            )
+        }
+
+        builtInBrowserSession?.let { session ->
+            val browserBookmarks = remember(
+                settings.homeServerUrl,
+                settings.sunshineHost,
+                settings.sunshinePort,
+                isWebHubRunning,
+                webHubActivePort,
+                uiState.networkSnapshot.lanIp
+            ) {
+                buildList {
+                    if (settings.homeServerUrl.isNotBlank()) {
+                        add(TailnetBrowserBookmark("Home PC", settings.homeServerUrl))
+                    }
+                    val host = settings.sunshineHost.trim().ifBlank { viewModel.resolveHomeServerHost() }
+                    if (host.isNotBlank()) {
+                        add(TailnetBrowserBookmark("Sunshine UI", "https://$host:${settings.sunshinePort}"))
+                        add(TailnetBrowserBookmark("Jellyfin", "http://$host:8096"))
+                    }
+                    if (isWebHubRunning) {
+                        val hubHost = uiState.networkSnapshot.lanIp ?: "127.0.0.1"
+                        add(TailnetBrowserBookmark("Web Hub", "http://$hubHost:$webHubActivePort"))
+                    }
+                    add(TailnetBrowserBookmark("Tailscale Admin", "https://login.tailscale.com/admin/machines"))
+                }
+            }
+            TailnetWebBrowserOverlay(
+                initialUrl = session.url,
+                initialTitle = session.title,
+                tailnetState = embeddedTailnetState,
+                systemTailscaleActive = uiState.networkSnapshot.isTailscaleActive,
+                bookmarks = browserBookmarks,
+                onClose = viewModel::closeBuiltInBrowser
             )
         }
     }

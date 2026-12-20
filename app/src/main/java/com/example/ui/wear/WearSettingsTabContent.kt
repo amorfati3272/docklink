@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Close
@@ -69,6 +70,8 @@ import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.link.transports.LinkTransportType
 import com.example.core.link.transports.TransportLinkStatus
+import com.example.core.power.BatteryPowerMode
+import com.example.core.power.PowerBudgetState
 import com.example.core.wear.WatchQuickShortcut
 import com.example.core.wear.WearHubClient
 import com.example.core.wear.WatchSyncPayload
@@ -543,6 +546,8 @@ fun LazyListScope.wearSettingsAppItems(
     onSetAutoReconnectHid: (Boolean) -> Unit,
     onSetKeepScreenOn: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
+    powerBudgetState: PowerBudgetState = PowerBudgetState(isWearOs = true),
+    onSetBatteryPowerMode: (BatteryPowerMode) -> Unit = {},
     clockText: String = "",
     phoneBatteryPercent: Int? = null,
     phoneIsCharging: Boolean = false,
@@ -844,6 +849,43 @@ fun LazyListScope.wearSettingsAppItems(
                     },
                     testTag = "wear_setting_keep_awake"
                 )
+
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val modes = BatteryPowerMode.entries
+                        val next = modes[(modes.indexOf(settings.batteryPowerMode) + 1) % modes.size]
+                        onSetBatteryPowerMode(next)
+                        onFeedback("Battery: ${next.label}")
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF22242C),
+                    border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("wear_setting_battery_mode_cycle")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.BatterySaver, contentDescription = null, tint = MeshEmerald, modifier = Modifier.size(16.dp))
+                            Text("Battery", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                        Text(
+                            text = powerBudgetState.summaryLabel,
+                            style = MonoTextStyle,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MeshEmerald
+                        )
+                    }
+                }
 
                 WearSettingToggleRow(
                     icon = Icons.Filled.TouchApp,

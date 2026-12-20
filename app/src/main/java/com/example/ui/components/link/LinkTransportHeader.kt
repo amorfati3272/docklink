@@ -304,9 +304,9 @@ fun LinkTransportHeaderCard(
                         if (isConnected) {
                             FilledTonalButton(
                                 onClick = onRefresh,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(0.85f)
                                     .heightIn(min = 48.dp)
                                     .testTag("link_refresh_all_btn")
                             ) {
@@ -315,8 +315,14 @@ fun LinkTransportHeaderCard(
                                 } else {
                                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 }
-                                Spacer(Modifier.width(6.dp))
-                                Text("Refresh", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.action_refresh),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             OutlinedButton(
                                 onClick = {
@@ -324,9 +330,9 @@ fun LinkTransportHeaderCard(
                                     onDrawerExpandedChange(false)
                                 },
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(1.35f)
                                     .heightIn(min = 48.dp)
                                     .testTag("link_disconnect_btn")
                             ) {
@@ -336,9 +342,10 @@ fun LinkTransportHeaderCard(
                                     tint = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = stringResource(R.string.action_disconnect),
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.error,
                                     maxLines = 1,
                                     softWrap = false,

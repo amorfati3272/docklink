@@ -13,8 +13,8 @@ android {
     applicationId = "com.aistudio.docklink.v7k2mx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 19
-    versionName = "19.0"
+    versionCode = 20
+    versionName = "20.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -77,6 +77,7 @@ android {
       enableSplit = false
     }
   }
+  dynamicFeatures += setOf(":feature_moonlight", ":feature_tailnet")
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
@@ -145,6 +146,8 @@ dependencies {
   implementation(libs.androidx.wear.protolayout.expression)
   implementation(libs.androidx.concurrent.futures.ktx)
   implementation(libs.guava.listenablefuture)
+  implementation(libs.androidx.webkit)
+  implementation(libs.play.feature.delivery)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

@@ -35,6 +35,12 @@ enum class RemoteMode(
         title = "Audio Mode",
         shortLabel = "Audio",
         description = "Low-latency mic & device audio stream"
+    ),
+    MOONLIGHT(
+        id = "moonlight",
+        title = "Moonlight V+",
+        shortLabel = "Moonlight",
+        description = "PC game & desktop stream (Sunshine / Apollo) with V+ features"
     );
 
     companion object {
@@ -454,7 +460,7 @@ data class StreamConfig(
         }
 
         val BITRATE_STOPS_MBPS: List<Float> = listOf(
-            0f, 0.5f, 1f, 2f, 3f, 4f, 5f, 6f, 8f, 10f, 12f, 16f, 20f, 24f, 32f, 40f, 50f, 64f
+            0f, 0.5f, 1f, 2f, 3f, 4f, 5f, 6f, 8f, 10f, 12f, 16f, 20f, 24f, 32f, 40f, 50f, 64f, 80f, 100f, 150f
         )
 
         val FPS_PRESETS: List<Int> = listOf(0, 30, 60, 90, 120)
@@ -532,6 +538,16 @@ data class StreamConfig(
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 if (turnScreenOff) parts += "--turn-screen-off"
+            }
+            RemoteMode.MOONLIGHT -> {
+                parts.clear()
+                parts += "moonlight"
+                parts += "stream"
+                parts += "--width=$width"
+                parts += "--height=$height"
+                if (maxFps > 0) parts += "--fps=$maxFps"
+                if (bitrateArg != null) parts += "--bitrate=$bitrateArg"
+                if (codecArg != null) parts += "--codec=$codecArg"
             }
         }
         return parts.joinToString(" ")

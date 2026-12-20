@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,20 +8,27 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,10 +41,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -45,8 +55,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.integrations.EcosystemLauncher
+import com.example.core.integrations.HomeServerClient
 import com.example.data.local.AppShortcutEntity
 import com.example.ui.theme.MonoTextStyle
+import kotlinx.coroutines.launch
 
 @Composable
 fun MoonlightAppPickerDialog(
@@ -294,63 +306,208 @@ fun ConfigureHomeServerDialog(
     onSave: (url: String, mac: String, broadcast: String, wolPort: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val client = remember { HomeServerClient() }
+
     var url by remember { mutableStateOf(initialUrl) }
     var mac by remember { mutableStateOf(initialMac) }
     var broadcast by remember { mutableStateOf(initialBroadcast) }
     var wolPort by remember { mutableStateOf(initialWolPort.toString()) }
+    var showWolOptions by remember { mutableStateOf(initialMac.isNotBlank()) }
+    var isTesting by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<HomeServerClient.ConnectionTestResult?>(null) }
+
+    val normalizedPreview = remember(url) { client.normalizeBaseUrl(url) }
+    val hasValidUrl = url.isBlank() || normalizedPreview.isNotBlank()
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Home PC & Wake-on-LAN", style = MaterialTheme.typography.headlineSmall) },
+        title = { Text("Tailscale Web UI & Home PC", style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Enter your Home Server Tailscale Serve URL or IP (e.g. http://100.118.220.4) and optional Wake-on-LAN MAC address.",
+                    text = "Paste your Tailscale Serve URL (e.g. https://my-pc.tailnet.ts.net/index.html) or Tailscale IP (100.x.y.z). Any /index.html suffix is cleaned automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = url,
-                    onValueChange = { url = it },
-                    label = { Text("Home Server URL or IP") },
-                    placeholder = { Text("http://100.118.220.4") },
+                    onValueChange = {
+                        url = it
+                        testResult = null
+                    },
+                    label = { Text("Tailscale Web UI URL or IP") },
+                    placeholder = { Text("https://my-pc.tailnet.ts.net/index.html") },
                     singleLine = true,
+                    isError = !hasValidUrl,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                if (pasted.isNotBlank()) {
+                                    url = pasted
+                                    testResult = null
+                                }
+                            },
+                            modifier = Modifier.testTag("paste_home_server_url_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = "Paste URL from clipboard",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("home_server_url_input")
                 )
-                OutlinedTextField(
-                    value = mac,
-                    onValueChange = { mac = it },
-                    label = { Text("PC MAC Address (WoL, optional)") },
-                    placeholder = { Text("AA:BB:CC:DD:EE:FF") },
-                    singleLine = true,
+
+                if (url.isNotBlank()) {
+                    Text(
+                        text = if (normalizedPreview.isNotBlank()) {
+                            "Connects to: $normalizedPreview"
+                        } else {
+                            "Enter a valid http(s) URL, *.ts.net host, or Tailscale IP"
+                        },
+                        style = MonoTextStyle,
+                        color = if (normalizedPreview.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            if (normalizedPreview.isBlank() || isTesting) return@OutlinedButton
+                            isTesting = true
+                            testResult = null
+                            scope.launch {
+                                testResult = client.testConnection(url)
+                                isTesting = false
+                            }
+                        },
+                        enabled = normalizedPreview.isNotBlank() && !isTesting,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("test_home_server_button")
+                    ) {
+                        if (isTesting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Testing connection…")
+                        } else {
+                            Icon(Icons.Filled.NetworkPing, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Test Connection")
+                        }
+                    }
+
+                    testResult?.let { res ->
+                        val (bg, fg, msg) = when (res) {
+                            is HomeServerClient.ConnectionTestResult.DashboardApiReady -> Triple(
+                                MaterialTheme.colorScheme.secondaryContainer,
+                                MaterialTheme.colorScheme.onSecondaryContainer,
+                                "Connected: ${res.deviceName}${res.tailscaleIp.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()}"
+                            )
+                            is HomeServerClient.ConnectionTestResult.WebUiReachable -> Triple(
+                                MaterialTheme.colorScheme.primaryContainer,
+                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                "Web UI reachable (HTTP ${res.statusCode}). Open Web is ready."
+                            )
+                            is HomeServerClient.ConnectionTestResult.Unreachable -> Triple(
+                                MaterialTheme.colorScheme.errorContainer,
+                                MaterialTheme.colorScheme.onErrorContainer,
+                                "Unreachable: ${res.reason}"
+                            )
+                        }
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = bg,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = fg,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Optional Wake-on-LAN settings (collapsible to keep URL setup uncluttered)
+                Surface(
+                    onClick = { showWolOptions = !showWolOptions },
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("home_pc_mac_input")
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("toggle_wol_options_button")
                 ) {
-                    OutlinedTextField(
-                        value = broadcast,
-                        onValueChange = { broadcast = it },
-                        label = { Text("Broadcast IP") },
-                        singleLine = true,
+                    Row(
                         modifier = Modifier
-                            .weight(1.4f)
-                            .testTag("home_pc_broadcast_input")
-                    )
-                    OutlinedTextField(
-                        value = wolPort,
-                        onValueChange = { wolPort = it.filter(Char::isDigit).take(5) },
-                        label = { Text("Port") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .weight(0.6f)
-                            .testTag("home_pc_wol_port_input")
-                    )
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (mac.isNotBlank()) "Wake-on-LAN ($mac)" else "Wake-on-LAN (Optional)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = if (showWolOptions) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (showWolOptions) "Hide Wake-on-LAN options" else "Show Wake-on-LAN options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showWolOptions) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = mac,
+                            onValueChange = { mac = it },
+                            label = { Text("PC MAC Address") },
+                            placeholder = { Text("AA:BB:CC:DD:EE:FF") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_pc_mac_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = broadcast,
+                                onValueChange = { broadcast = it },
+                                label = { Text("Broadcast IP") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .testTag("home_pc_broadcast_input")
+                            )
+                            OutlinedTextField(
+                                value = wolPort,
+                                onValueChange = { wolPort = it.filter(Char::isDigit).take(5) },
+                                label = { Text("Port") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier
+                                    .weight(0.6f)
+                                    .testTag("home_pc_wol_port_input")
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -365,6 +522,7 @@ fun ConfigureHomeServerDialog(
                     )
                     onDismiss()
                 },
+                enabled = hasValidUrl,
                 modifier = Modifier.testTag("save_home_server_button")
             ) {
                 Text("Save")
@@ -435,6 +593,7 @@ fun AddHubShortcutDialog(
     onAdd: (title: String, subtitle: String, target: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
     var title by remember { mutableStateOf("") }
     var subtitle by remember { mutableStateOf("") }
     var target by remember { mutableStateOf("") }
@@ -444,9 +603,40 @@ fun AddHubShortcutDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Enter an Android package name (e.g. com.termux) or an HTTP/HTTPS URL. Use {host} for your dynamic Home Server IP.",
+                    "Paste a Tailscale Web UI URL (https://pc.tailnet.ts.net/index.html), any HTTP/HTTPS URL, or an Android package ID. Use {host} for your dynamic Home Server host.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = target,
+                    onValueChange = { target = it },
+                    label = { Text("URL or App Package") },
+                    placeholder = { Text("https://pc.tailnet.ts.net/index.html or com.termux") },
+                    singleLine = true,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                if (pasted.isNotBlank()) {
+                                    target = pasted
+                                    if (title.isBlank()) {
+                                        val host = HomeServerClient().extractHost(pasted)
+                                        if (host.isNotBlank()) {
+                                            title = host.substringBefore('.').replaceFirstChar { it.uppercase() }
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("paste_shortcut_target_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = "Paste URL from clipboard",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("custom_shortcut_target")
                 )
                 OutlinedTextField(
                     value = title,
@@ -461,14 +651,6 @@ fun AddHubShortcutDialog(
                     label = { Text("Description (Optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = target,
-                    onValueChange = { target = it },
-                    label = { Text("App Package or URL") },
-                    placeholder = { Text("http://{host}:8096 or com.termux") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("custom_shortcut_target")
                 )
             }
         },

@@ -10,8 +10,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,8 +62,10 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewCarousel
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -95,13 +99,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -122,6 +129,10 @@ import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
 import com.example.core.model.TargetAppEntry
 import com.example.core.model.GamepadComboMacro
+import com.example.core.modules.ClientRoutingPreference
+import com.example.core.modules.ModuleInstallState
+import com.example.core.moonlight.MoonlightSessionState
+import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
@@ -129,6 +140,7 @@ import com.example.ui.DockUiState
 import com.example.ui.components.GameModeAppPickerCard
 import com.example.ui.components.GamepadCustomizeDialog
 import com.example.ui.components.MachinedCard
+import com.example.ui.components.MoonlightPipelinePanel
 import com.example.ui.components.RemoteKeyboardDeck
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
@@ -165,9 +177,12 @@ fun StreamScreen(
     onReconnectStream: () -> Unit,
     onSelectMode: (RemoteMode) -> Unit,
     customDockModes: List<CustomDockMode> = emptyList(),
+    hiddenModeIds: Set<String> = emptySet(),
     onApplyCustomDockMode: (CustomDockMode) -> Unit = {},
     onSaveCustomDockMode: (CustomDockMode) -> Unit = {},
     onDeleteCustomDockMode: (String) -> Unit = {},
+    onRemoveMode: (modeId: String, isCustomMode: Boolean, scopeAllProfiles: Boolean) -> Unit = { _, _, _ -> },
+    onRestoreHiddenModes: () -> Unit = {},
     onUpdateConfig: ((StreamConfig) -> StreamConfig) -> Unit,
     onApplyLiveConfigChange: ((StreamConfig) -> StreamConfig) -> Unit,
     onResetDeviceProfile: () -> Unit,
@@ -235,6 +250,23 @@ fun StreamScreen(
     onFullScreenChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit = { _, _ -> },
     autoStartOnOpen: Boolean = false,
     onConsumedAutoStart: () -> Unit = {},
+    sunshineHost: String = "",
+    sunshinePort: Int = 47990,
+    moonlightRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    moonlightModuleState: ModuleInstallState = ModuleInstallState("feature_moonlight"),
+    moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
+    moonlightSessionState: MoonlightSessionState = MoonlightSessionState(),
+    onSetMoonlightRoutingPreference: (ClientRoutingPreference) -> Unit = {},
+    onInstallMoonlightModule: () -> Unit = {},
+    onUninstallMoonlightModule: () -> Unit = {},
+    onLaunchInstalledMoonlightApp: () -> Unit = {},
+    onUpdateSunshineHost: (String) -> Unit = {},
+    onProbeMoonlightHost: (String) -> Unit = {},
+    onPairMoonlightHost: (String) -> Unit = {},
+    onOpenSunshineWebUi: () -> Unit = {},
+    onUpdateMoonlightVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit = {},
+    onStartMoonlightEmbeddedStream: () -> Unit = {},
+    onStopMoonlightEmbeddedStream: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -619,6 +651,7 @@ fun StreamScreen(
                                 config = uiState.streamConfig,
                                 activeCustomModeId = uiState.activeCustomModeId,
                                 customDockModes = customDockModes,
+                                hiddenModeIds = hiddenModeIds,
                                 aspectRatioOptions = uiState.aspectRatioOptions,
                                 resolutionLabelStyle = resolutionLabelStyle,
                                 activeDeviceName = activeDeviceName,
@@ -636,8 +669,29 @@ fun StreamScreen(
                                 onApplyCustomDockMode = onApplyCustomDockMode,
                                 onSaveCustomDockMode = onSaveCustomDockMode,
                                 onDeleteCustomDockMode = onDeleteCustomDockMode,
+                                onRemoveMode = onRemoveMode,
+                                onRestoreHiddenModes = onRestoreHiddenModes,
                                 onUpdateConfig = onUpdateConfig,
-                                onResetDeviceProfile = onResetDeviceProfile
+                                onResetDeviceProfile = onResetDeviceProfile,
+                                sunshineHost = sunshineHost,
+                                sunshinePort = sunshinePort,
+                                moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
+                                moonlightAppName = uiState.installedStatus.moonlightForks.firstOrNull()?.name ?: "Moonlight",
+                                moonlightRoutingPreference = moonlightRoutingPreference,
+                                moonlightModuleState = moonlightModuleState,
+                                moonlightVPlusConfig = moonlightVPlusConfig,
+                                moonlightSessionState = moonlightSessionState,
+                                onSetMoonlightRoutingPreference = onSetMoonlightRoutingPreference,
+                                onInstallMoonlightModule = onInstallMoonlightModule,
+                                onUninstallMoonlightModule = onUninstallMoonlightModule,
+                                onLaunchInstalledMoonlightApp = onLaunchInstalledMoonlightApp,
+                                onUpdateSunshineHost = onUpdateSunshineHost,
+                                onProbeMoonlightHost = onProbeMoonlightHost,
+                                onPairMoonlightHost = onPairMoonlightHost,
+                                onOpenSunshineWebUi = onOpenSunshineWebUi,
+                                onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
+                                onStartMoonlightEmbeddedStream = onStartMoonlightEmbeddedStream,
+                                onStopMoonlightEmbeddedStream = onStopMoonlightEmbeddedStream
                             )
                         }
                     }
@@ -693,9 +747,8 @@ fun StreamScreen(
                             fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
                             onFullScreenChanged(true, true)
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 10f)
+                        fillViewportHeight = false,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 item {
@@ -791,6 +844,7 @@ fun StreamScreen(
                             config = uiState.streamConfig,
                             activeCustomModeId = uiState.activeCustomModeId,
                             customDockModes = customDockModes,
+                            hiddenModeIds = hiddenModeIds,
                             aspectRatioOptions = uiState.aspectRatioOptions,
                             resolutionLabelStyle = resolutionLabelStyle,
                             activeDeviceName = activeDeviceName,
@@ -808,8 +862,29 @@ fun StreamScreen(
                             onApplyCustomDockMode = onApplyCustomDockMode,
                             onSaveCustomDockMode = onSaveCustomDockMode,
                             onDeleteCustomDockMode = onDeleteCustomDockMode,
+                            onRemoveMode = onRemoveMode,
+                            onRestoreHiddenModes = onRestoreHiddenModes,
                             onUpdateConfig = onUpdateConfig,
-                            onResetDeviceProfile = onResetDeviceProfile
+                            onResetDeviceProfile = onResetDeviceProfile,
+                            sunshineHost = sunshineHost,
+                            sunshinePort = sunshinePort,
+                            moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
+                            moonlightAppName = uiState.installedStatus.moonlightForks.firstOrNull()?.name ?: "Moonlight",
+                            moonlightRoutingPreference = moonlightRoutingPreference,
+                            moonlightModuleState = moonlightModuleState,
+                            moonlightVPlusConfig = moonlightVPlusConfig,
+                            moonlightSessionState = moonlightSessionState,
+                            onSetMoonlightRoutingPreference = onSetMoonlightRoutingPreference,
+                            onInstallMoonlightModule = onInstallMoonlightModule,
+                            onUninstallMoonlightModule = onUninstallMoonlightModule,
+                            onLaunchInstalledMoonlightApp = onLaunchInstalledMoonlightApp,
+                            onUpdateSunshineHost = onUpdateSunshineHost,
+                            onProbeMoonlightHost = onProbeMoonlightHost,
+                            onPairMoonlightHost = onPairMoonlightHost,
+                            onOpenSunshineWebUi = onOpenSunshineWebUi,
+                            onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
+                            onStartMoonlightEmbeddedStream = onStartMoonlightEmbeddedStream,
+                            onStopMoonlightEmbeddedStream = onStopMoonlightEmbeddedStream
                         )
                     }
                 }
@@ -1071,6 +1146,7 @@ private fun StreamViewportCard(
     cursorY: Float = 0.5f,
     cursorHeld: Boolean = false,
     onEnterFullScreen: (() -> Unit)? = null,
+    fillViewportHeight: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var quickOverlayOpen by remember { mutableStateOf(false) }
@@ -1133,7 +1209,7 @@ private fun StreamViewportCard(
             )
         }
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = if (fillViewportHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
             // Top HUD bar placed ABOVE the video viewport so buttons never overlap the screen
             if (!isFullScreen) {
                 Surface(
@@ -1221,13 +1297,22 @@ private fun StreamViewportCard(
             }
 
             // Pure unobstructed video viewport
-            Box(
-                modifier = Modifier
+            val showStandby = !telemetry.isStreaming || uiState.streamConfig.mode == RemoteMode.MIC_AUDIO
+            val viewportBoxModifier = when {
+                fillViewportHeight -> Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .onSizeChanged { viewportSize = it }
+                !showStandby && isVideoMode -> Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 10f)
+                else -> Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 196.dp)
+            }
+            Box(
+                modifier = viewportBoxModifier.onSizeChanged { viewportSize = it }
             ) {
-                if (isVideoMode) {
+                if (isVideoMode && telemetry.isStreaming) {
                     AndroidView(
                         factory = { ctx ->
                             TextureView(ctx).apply {
@@ -1316,12 +1401,11 @@ private fun StreamViewportCard(
                 }
 
                 // Standby or Audio VU Meter view
-                if (!telemetry.isStreaming || uiState.streamConfig.mode == RemoteMode.MIC_AUDIO) {
+                if (showStandby) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
+                        modifier = (if (fillViewportHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(min = 196.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (telemetry.isStreaming) 0.92f else 0.96f))
-                            .padding(16.dp),
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -1339,13 +1423,15 @@ private fun StreamViewportCard(
                             Text(
                                 text = "AUDIO MODE • ${audioSrc.label.uppercase()}",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = audioAccent
+                                color = audioAccent,
+                                textAlign = TextAlign.Center
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = audioSrc.description,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                             Spacer(Modifier.height(10.dp))
                             AudioLevelMeter(db = telemetry.audioLevelDb)
@@ -1353,19 +1439,43 @@ private fun StreamViewportCard(
                             Text(
                                 text = "${"%.1f".format(telemetry.audioLevelDb)} dBFS • ${uiState.streamConfig.audioCodec.label}",
                                 style = MonoTextStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
-                        } else {
+                        } else if (uiState.streamConfig.mode == RemoteMode.MOONLIGHT) {
                             Text(
-                                text = uiState.streamConfig.mode.title.uppercase(),
+                                text = "MOONLIGHT V+",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 text = telemetry.statusDetail,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${uiState.streamConfig.width}×${uiState.streamConfig.height} • ${StreamConfig.formatFpsLabel(uiState.streamConfig.maxFps)} • ${StreamConfig.formatBitrateLabel(uiState.streamConfig.bitrateMbps)}",
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        } else {
+                            Text(
+                                text = uiState.streamConfig.mode.title.uppercase(),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = telemetry.statusDetail,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
@@ -1373,7 +1483,8 @@ private fun StreamViewportCard(
                                     ?: uiState.selectedDevice?.let { stringResource(R.string.stream_selected_label, "${it.host}:${it.adbPort}") }
                                     ?: stringResource(R.string.stream_select_device_hint),
                                 style = MonoTextStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                         }
 
@@ -1385,7 +1496,10 @@ private fun StreamViewportCard(
                                 containerColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                 contentColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
                             ),
-                            modifier = Modifier.testTag("stream_toggle_button")
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("stream_toggle_button")
                         ) {
                             Icon(
                                 imageVector = if (telemetry.isStreaming) Icons.Filled.Stop else Icons.Filled.PlayArrow,
@@ -1396,7 +1510,9 @@ private fun StreamViewportCard(
                             Text(
                                 text = if (telemetry.isStreaming) stringResource(R.string.action_stop_stream)
                                 else stringResource(R.string.action_start_stream),
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -1613,11 +1729,85 @@ private fun RemoteControlBar(
     }
 }
 
+private data class PendingModeRemoval(
+    val modeId: String,
+    val label: String,
+    val isCustomMode: Boolean
+)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StreamModeChip(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingContent: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null
+) {
+    val haptics = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(8.dp)
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        Color.Transparent
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val border = if (selected) {
+        null
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    }
+
+    Surface(
+        shape = shape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = border,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .height(32.dp)
+            .clip(shape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                }
+            )
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                start = if (leadingContent != null) 8.dp else 14.dp,
+                end = if (trailingContent != null) 8.dp else 14.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            leadingContent?.invoke()
+            Text(
+                text = label,
+                style = MonoTextStyle,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+            trailingContent?.invoke()
+        }
+    }
+}
+
 @Composable
 private fun StreamTuningCard(
     config: StreamConfig,
     activeCustomModeId: String?,
     customDockModes: List<CustomDockMode>,
+    hiddenModeIds: Set<String>,
     aspectRatioOptions: List<AspectRatioOption>,
     resolutionLabelStyle: ResolutionLabelStyle,
     activeDeviceName: String?,
@@ -1635,13 +1825,35 @@ private fun StreamTuningCard(
     onApplyCustomDockMode: (CustomDockMode) -> Unit,
     onSaveCustomDockMode: (CustomDockMode) -> Unit,
     onDeleteCustomDockMode: (String) -> Unit,
+    onRemoveMode: (modeId: String, isCustomMode: Boolean, scopeAllProfiles: Boolean) -> Unit,
+    onRestoreHiddenModes: () -> Unit,
     onUpdateConfig: ((StreamConfig) -> StreamConfig) -> Unit,
-    onResetDeviceProfile: () -> Unit
+    onResetDeviceProfile: () -> Unit,
+    sunshineHost: String = "",
+    sunshinePort: Int = 47990,
+    moonlightAppInstalled: Boolean = false,
+    moonlightAppName: String = "Moonlight",
+    moonlightRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    moonlightModuleState: ModuleInstallState = ModuleInstallState("feature_moonlight"),
+    moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
+    moonlightSessionState: MoonlightSessionState = MoonlightSessionState(),
+    onSetMoonlightRoutingPreference: (ClientRoutingPreference) -> Unit = {},
+    onInstallMoonlightModule: () -> Unit = {},
+    onUninstallMoonlightModule: () -> Unit = {},
+    onLaunchInstalledMoonlightApp: () -> Unit = {},
+    onUpdateSunshineHost: (String) -> Unit = {},
+    onProbeMoonlightHost: (String) -> Unit = {},
+    onPairMoonlightHost: (String) -> Unit = {},
+    onOpenSunshineWebUi: () -> Unit = {},
+    onUpdateMoonlightVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit = {},
+    onStartMoonlightEmbeddedStream: () -> Unit = {},
+    onStopMoonlightEmbeddedStream: (Boolean) -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     val cmd = remember(config, serial) { config.buildScrcpyCommand(serial) }
     var showCustomDisplayPanel by remember { mutableStateOf(false) }
     var showScrcpyCommand by remember { mutableStateOf(true) }
+    var pendingRemoveMode by remember { mutableStateOf<PendingModeRemoval?>(null) }
 
     // Inline chip-based Custom Mode creator state (no popup dialog!)
     var isCreatingCustomMode by remember { mutableStateOf(false) }
@@ -1741,32 +1953,114 @@ private fun StreamTuningCard(
         }
         Spacer(Modifier.height(10.dp))
 
-        // Remote Mode selector row (built-in modes ending with Audio, then "+" or inline Done/Cancel chips, then saved custom modes)
+        pendingRemoveMode?.let { pending ->
+            AlertDialog(
+                onDismissRequest = { pendingRemoveMode = null },
+                title = {
+                    Text(text = stringResource(R.string.remove_mode_dialog_title, pending.label))
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = if (!activeDeviceName.isNullOrBlank()) {
+                                stringResource(R.string.remove_mode_dialog_body_with_profile, activeDeviceName)
+                            } else {
+                                stringResource(R.string.remove_mode_dialog_body_global_only)
+                            },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!activeDeviceName.isNullOrBlank()) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        onRemoveMode(pending.modeId, pending.isCustomMode, false)
+                                        pendingRemoveMode = null
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("remove_mode_this_profile_btn")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.remove_mode_this_profile, activeDeviceName),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onRemoveMode(pending.modeId, pending.isCustomMode, true)
+                                    pendingRemoveMode = null
+                                },
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("remove_mode_all_profiles_btn")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.remove_mode_all_profiles),
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(
+                        onClick = { pendingRemoveMode = null },
+                        modifier = Modifier.testTag("remove_mode_cancel_btn")
+                    ) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            )
+        }
+
+        // Remote Mode selector row (built-in modes, "+" or inline Done/Cancel chips, saved custom modes, and optional Restore)
+        val visibleBuiltInModes = remember(isCreatingCustomMode, hiddenModeIds) {
+            if (isCreatingCustomMode) RemoteMode.entries
+            else RemoteMode.entries.filterNot { it.id in hiddenModeIds }
+        }
+        val visibleCustomModes = remember(customDockModes, hiddenModeIds) {
+            customDockModes.filterNot { it.id in hiddenModeIds }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            RemoteMode.entries.forEach { mode ->
+            visibleBuiltInModes.forEach { mode ->
                 val modeTitleRes = when (mode) {
                     RemoteMode.VIRTUAL_DISPLAY -> R.string.stream_mode_short_dock
                     RemoteMode.MIRROR -> R.string.stream_mode_short_mirror
                     RemoteMode.MIC_AUDIO -> R.string.stream_mode_short_audio
                     RemoteMode.REMOTE_CAM -> R.string.stream_mode_short_cam
                     RemoteMode.GAME_MODE -> R.string.stream_mode_short_game
+                    RemoteMode.MOONLIGHT -> R.string.stream_mode_short_moonlight
                 }
-                FilterChip(
+                val modeLabel = stringResource(modeTitleRes)
+                StreamModeChip(
                     selected = (isCreatingCustomMode || activeCustomModeId == null) && config.mode == mode,
+                    label = modeLabel,
                     onClick = { onSelectMode(mode) },
-                    label = {
-                        Text(
-                            text = stringResource(modeTitleRes),
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                    onLongClick = {
+                        if (!isCreatingCustomMode) {
+                            pendingRemoveMode = PendingModeRemoval(
+                                modeId = mode.id,
+                                label = modeLabel,
+                                isCustomMode = false
+                            )
+                        }
                     },
                     modifier = Modifier.testTag("stream_mode_${mode.id}")
                 )
@@ -1863,11 +2157,12 @@ private fun StreamTuningCard(
                     modifier = Modifier.testTag("stream_mode_add_custom")
                 )
 
-                // User-created custom modes
-                customDockModes.forEach { customMode ->
+                // User-created custom modes (long-press also prompts This profile / All profiles removal)
+                visibleCustomModes.forEach { customMode ->
                     val isSelected = activeCustomModeId == customMode.id
-                    FilterChip(
+                    StreamModeChip(
                         selected = isSelected,
+                        label = customMode.name,
                         onClick = {
                             if (isSelected) {
                                 beginInlineCustomMode(customMode)
@@ -1875,7 +2170,14 @@ private fun StreamTuningCard(
                                 onApplyCustomDockMode(customMode)
                             }
                         },
-                        leadingIcon = {
+                        onLongClick = {
+                            pendingRemoveMode = PendingModeRemoval(
+                                modeId = customMode.id,
+                                label = customMode.name,
+                                isCustomMode = true
+                            )
+                        },
+                        leadingContent = {
                             if (customMode.usesEmoji) {
                                 Text(text = customMode.emoji, style = MaterialTheme.typography.labelLarge)
                             } else {
@@ -1886,7 +2188,7 @@ private fun StreamTuningCard(
                                 )
                             }
                         },
-                        trailingIcon = if (isSelected) {
+                        trailingContent = if (isSelected) {
                             {
                                 Icon(
                                     imageVector = Icons.Filled.Edit,
@@ -1895,15 +2197,30 @@ private fun StreamTuningCard(
                                 )
                             }
                         } else null,
+                        modifier = Modifier.testTag("stream_custom_mode_${customMode.id}")
+                    )
+                }
+
+                if (hiddenModeIds.isNotEmpty()) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onRestoreHiddenModes,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.RestartAlt,
+                                contentDescription = stringResource(R.string.cd_restore_hidden_modes),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
                         label = {
                             Text(
-                                text = customMode.name,
+                                text = stringResource(R.string.restore_hidden_modes_chip, hiddenModeIds.size),
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
                             )
                         },
-                        modifier = Modifier.testTag("stream_custom_mode_${customMode.id}")
+                        modifier = Modifier.testTag("stream_mode_restore_hidden")
                     )
                 }
             }
@@ -2231,13 +2548,18 @@ private fun StreamTuningCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 StreamConfig.FPS_PRESETS.forEach { fps ->
+                    val fpsLabel = if (fps == 0) {
+                        stringResource(R.string.custom_fps_auto)
+                    } else {
+                        StreamConfig.formatFpsLabel(fps)
+                    }
                     FilterChip(
                         selected = config.maxFps == fps,
                         onClick = { onUpdateConfig { it.copy(maxFps = fps) } },
-                        label = { Text(StreamConfig.formatFpsLabel(fps), style = MonoTextStyle) },
+                        label = { Text(fpsLabel, style = MonoTextStyle, maxLines = 1, softWrap = false) },
                         modifier = Modifier.testTag("fps_preset_$fps")
                     )
                 }
@@ -2246,9 +2568,14 @@ private fun StreamTuningCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(0f, 4f, 8f, 12f, 20f, 32f).forEach { mbps ->
+                val bitrateStops = if (config.mode == RemoteMode.MOONLIGHT) {
+                    listOf(0f, 8f, 12f, 20f, 40f, 64f, 100f)
+                } else {
+                    listOf(0f, 4f, 8f, 12f, 20f, 32f)
+                }
+                bitrateStops.forEach { mbps ->
                     val selected = if (mbps == 0f) {
                         config.bitrateMbps <= 0f
                     } else {
@@ -2262,11 +2589,36 @@ private fun StreamTuningCard(
                     FilterChip(
                         selected = selected,
                         onClick = { onUpdateConfig { it.copy(bitrateMbps = mbps) } },
-                        label = { Text(label, style = MonoTextStyle) },
+                        label = { Text(label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
                         modifier = Modifier.testTag("bitrate_preset_${mbps.roundToInt()}")
                     )
                 }
             }
+        }
+
+        if (config.mode == RemoteMode.MOONLIGHT) {
+            Spacer(Modifier.height(10.dp))
+            MoonlightPipelinePanel(
+                sunshineHost = sunshineHost,
+                sunshinePort = sunshinePort,
+                moonlightAppInstalled = moonlightAppInstalled,
+                moonlightAppName = moonlightAppName,
+                routingPreference = moonlightRoutingPreference,
+                moduleState = moonlightModuleState,
+                vPlusConfig = moonlightVPlusConfig,
+                sessionState = moonlightSessionState,
+                onSetRoutingPreference = onSetMoonlightRoutingPreference,
+                onInstallModule = onInstallMoonlightModule,
+                onUninstallModule = onUninstallMoonlightModule,
+                onLaunchInstalledApp = onLaunchInstalledMoonlightApp,
+                onUpdateHost = onUpdateSunshineHost,
+                onProbeHost = onProbeMoonlightHost,
+                onPairHost = onPairMoonlightHost,
+                onOpenSunshineWebUi = onOpenSunshineWebUi,
+                onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
+                onStartEmbeddedStream = onStartMoonlightEmbeddedStream,
+                onStopEmbeddedStream = onStopMoonlightEmbeddedStream
+            )
         }
 
         if (config.mode == RemoteMode.REMOTE_CAM) {

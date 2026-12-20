@@ -90,18 +90,21 @@ class ShortcutsAndMediaDelegate(
 
     fun addCustomShortcut(title: String, subtitle: String, urlOrPackage: String) {
         val cleanTitle = title.trim()
-        val target = urlOrPackage.trim()
-        if (cleanTitle.isBlank() || target.isBlank()) return
-        val isUrl = target.startsWith("http://") || target.startsWith("https://")
+        val rawTarget = urlOrPackage.trim()
+        if (cleanTitle.isBlank() || rawTarget.isBlank()) return
+        val resolved = normalizeShortcutTarget(rawTarget) ?: run {
+            showBanner("Enter a valid http(s) URL or Android package ID")
+            return
+        }
         scope.launch(Dispatchers.IO) {
             repository.addShortcut(
                 AppShortcutEntity(
                     slug = "custom_${System.currentTimeMillis()}",
                     title = cleanTitle,
-                    subtitle = subtitle.trim().ifBlank { target },
+                    subtitle = subtitle.trim().ifBlank { resolved.second },
                     category = "CUSTOM",
-                    packageName = if (!isUrl) target else "",
-                    launchUrl = if (isUrl) target else "",
+                    packageName = if (!resolved.first) resolved.second else "",
+                    launchUrl = if (resolved.first) resolved.second else "",
                     isBuiltIn = false
                 )
             )
@@ -111,21 +114,56 @@ class ShortcutsAndMediaDelegate(
 
     fun updateCustomShortcut(shortcut: AppShortcutEntity, title: String, subtitle: String, urlOrPackage: String) {
         val cleanTitle = title.trim()
-        val target = urlOrPackage.trim()
-        if (cleanTitle.isBlank() || target.isBlank()) return
-        val isUrl = target.startsWith("http://") || target.startsWith("https://")
+        val rawTarget = urlOrPackage.trim()
+        if (cleanTitle.isBlank() || rawTarget.isBlank()) return
+        val resolved = normalizeShortcutTarget(rawTarget) ?: run {
+            showBanner("Enter a valid http(s) URL or Android package ID")
+            return
+        }
         scope.launch(Dispatchers.IO) {
             repository.updateShortcut(
                 shortcut.copy(
                     title = cleanTitle,
-                    subtitle = subtitle.trim().ifBlank { target },
-                    packageName = if (!isUrl) target else "",
-                    launchUrl = if (isUrl) target else ""
+                    subtitle = subtitle.trim().ifBlank { resolved.second },
+                    packageName = if (!resolved.first) resolved.second else "",
+                    launchUrl = if (resolved.first) resolved.second else ""
                 )
             )
             logEvent("SHORTCUT", "Updated custom shortcut: $cleanTitle")
             showBanner("Saved $cleanTitle")
         }
+    }
+
+    /**
+     * Classifies and validates a custom Hub shortcut target as `(isUrl, normalizedValue)`.
+     * Rejects unsafe URI schemes (e.g. javascript:, data:, file:) and auto-prefixes https://
+     * for bare Tailscale MagicDNS (*.ts.net) hostnames.
+     */
+    private fun normalizeShortcutTarget(raw: String): Pair<Boolean, String>? {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return null
+        val lower = trimmed.lowercase()
+        // Reject explicitly dangerous schemes
+        if (lower.contains("://") && !lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return null
+        }
+        if (lower.startsWith("javascript:") || lower.startsWith("data:") || lower.startsWith("file:") || lower.startsWith("content:")) {
+            return null
+        }
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            return true to trimmed
+        }
+        val hostPart = lower.substringBefore('/').substringBefore('?').substringBefore(':')
+        val looksLikeUrl = hostPart.endsWith(".ts.net") ||
+            trimmed.contains('/') ||
+            trimmed.contains(':') ||
+            trimmed.contains("{host}")
+        if (looksLikeUrl) {
+            val scheme = if (hostPart.endsWith(".ts.net")) "https" else "http"
+            return true to "$scheme://$trimmed"
+        }
+        val pkgRegex = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
+        return if (pkgRegex.matches(trimmed)) false to trimmed else null
     }
 
     fun deleteCustomShortcut(id: Long) {

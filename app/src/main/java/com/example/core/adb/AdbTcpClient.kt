@@ -4,6 +4,7 @@ import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceTelemetry
 import com.example.core.model.TargetAppEntry
 import com.example.core.model.TargetDisplaySnapshot
+import com.example.core.power.PowerBudgetManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,6 +53,12 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
     private var readerJob: Job? = null
     private var heartbeatJob: Job? = null
     private var maxPayload: Int = 256 * 1024
+    @Volatile private var powerBudgetManager: PowerBudgetManager? = null
+    @Volatile private var lastPacketAtMs: Long = 0L
+
+    fun setPowerBudgetManager(manager: PowerBudgetManager) {
+        powerBudgetManager = manager
+    }
 
     private val streams = ConcurrentHashMap<Int, AdbStreamChannel>()
 
@@ -677,6 +684,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
             try {
                 while (isActive) {
                     val pkt = readPacket(inStream)
+                    lastPacketAtMs = android.os.SystemClock.elapsedRealtime()
                     when (pkt.command) {
                         A_OKAY -> {
                             val stream = streams[pkt.arg1]
@@ -733,8 +741,15 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         heartbeatJob = scope.launch {
             var consecutiveFailures = 0
             while (isActive && isConnected()) {
-                delay(20_000L)
+                val intervalMs = powerBudgetManager?.current()?.adbHeartbeatIntervalMs ?: 45_000L
+                delay(intervalMs)
                 if (!isConnected()) break
+                // Skip ping if real ADB traffic arrived recently
+                val sinceTraffic = android.os.SystemClock.elapsedRealtime() - lastPacketAtMs
+                if (lastPacketAtMs > 0L && sinceTraffic in 0L until (intervalMs - 2_000L)) {
+                    consecutiveFailures = 0
+                    continue
+                }
                 val ping = shell("true", timeoutMs = 4_000L)
                 if (ping.isSuccess) {
                     consecutiveFailures = 0

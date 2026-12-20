@@ -236,7 +236,7 @@ data class DeviceStreamProfile(
             height = if (isCustomResolution) StreamConfig.alignToEven(height) else StreamConfig.alignToMacroblock(height),
             dpi = if (dpi <= 0) 0 else dpi.coerceIn(120, 640),
             maxFps = if (maxFps <= 0) 0 else maxFps.coerceIn(15, 240),
-            bitrateMbps = if (bitrateMbps <= 0f) 0f else bitrateMbps.coerceIn(0.5f, 64f),
+            bitrateMbps = if (bitrateMbps <= 0f) 0f else bitrateMbps.coerceIn(0.5f, 150f),
             videoCodec = VideoCodecType.fromId(videoCodecId),
             audioCodec = AudioCodecType.fromId(audioCodecId),
             audioSource = AudioSourceType.fromId(audioSourceId),
@@ -330,6 +330,20 @@ object StreamModeDefaults {
                 mode = mode,
                 maxFps = 30,
                 bitrateMbps = 10f,
+                turnScreenOff = false,
+                stayAwake = true
+            )
+        RemoteMode.MOONLIGHT -> base
+            .withDisplayGeometry(
+                tier = ResolutionTier.P1080,
+                ratioOption = AspectRatioOption.DEFAULT_16_9,
+                orient = DisplayOrientation.HORIZONTAL
+            )
+            .copy(
+                mode = mode,
+                maxFps = 60,
+                bitrateMbps = 20f,
+                videoCodec = VideoCodecType.HEVC,
                 turnScreenOff = false,
                 stayAwake = true
             )

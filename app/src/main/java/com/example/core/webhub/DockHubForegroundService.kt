@@ -35,9 +35,14 @@ class DockHubForegroundService : Service() {
 
         val port = intent?.getIntExtra(EXTRA_PORT, 8765) ?: 8765
         val customStatus = intent?.getStringExtra(EXTRA_STATUS_TEXT)?.takeIf { it.isNotBlank() }
+        val needsWakeLock = intent?.getBooleanExtra(EXTRA_NEEDS_WAKELOCK, false) ?: false
         val statusText = customStatus ?: getString(R.string.notification_hub_text, port)
         createNotificationChannel()
-        acquireOrRefreshWakeLock()
+        if (needsWakeLock) {
+            acquireOrRefreshWakeLock()
+        } else {
+            releaseWakeLock()
+        }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -64,7 +69,7 @@ class DockHubForegroundService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -110,24 +115,27 @@ class DockHubForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "docklink_web_hub"
         private const val NOTIFICATION_ID = 4081
-        private const val WAKE_LOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L
+        private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
         const val ACTION_START = "com.example.action.START_HUB"
         const val ACTION_STOP = "com.example.action.STOP_HUB"
         const val EXTRA_PORT = "extra_port"
         const val EXTRA_STATUS_TEXT = "extra_status_text"
+        const val EXTRA_NEEDS_WAKELOCK = "extra_needs_wakelock"
 
-        fun start(context: Context, port: Int) {
+        fun start(context: Context, port: Int, needsWakeLock: Boolean = false) {
             val intent = Intent(context, DockHubForegroundService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_PORT, port)
+                putExtra(EXTRA_NEEDS_WAKELOCK, needsWakeLock)
             }
             startServiceCompat(context, intent)
         }
 
-        fun startSession(context: Context, statusText: String) {
+        fun startSession(context: Context, statusText: String, needsWakeLock: Boolean = false) {
             val intent = Intent(context, DockHubForegroundService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_STATUS_TEXT, statusText)
+                putExtra(EXTRA_NEEDS_WAKELOCK, needsWakeLock)
             }
             startServiceCompat(context, intent)
         }

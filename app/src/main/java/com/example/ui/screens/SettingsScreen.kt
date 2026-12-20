@@ -26,11 +26,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MonitorHeart
@@ -65,10 +67,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.R
 import com.example.core.adb.ShizukuStatus
 import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LinkTransportState
@@ -77,6 +81,8 @@ import com.example.core.model.AdbConnectionState
 import com.example.core.model.ResolutionLabelStyle
 import com.example.core.model.ResolutionTier
 import com.example.core.model.SavedDeviceProfile
+import com.example.core.power.BatteryPowerMode
+import com.example.core.power.PowerBudgetState
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
 import com.example.data.DockSettings
@@ -85,6 +91,7 @@ import com.example.data.VolumeKeyClickMode
 import com.example.data.local.SessionLogEntity
 import com.example.ui.DockUiState
 import com.example.ui.components.MachinedCard
+import com.example.ui.components.OpenSourceLicensesDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.components.TelemetryPill
@@ -142,15 +149,30 @@ fun SettingsScreen(
     onSetAllowRemoteAdbShell: (Boolean) -> Unit = {},
     onSetAllowDestructiveLinkOps: (Boolean) -> Unit = {},
     onClearTrustedLinkPeers: () -> Unit = {},
+    powerBudgetState: PowerBudgetState = PowerBudgetState(),
+    onSetBatteryPowerMode: (BatteryPowerMode) -> Unit = {},
+    onSetPausePollingInBackground: (Boolean) -> Unit = {},
+    onOpenExternalUrl: (url: String, title: String) -> Unit = { _, _ -> },
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var webHubPortDraft by remember(settings.webHubPort) { mutableStateOf(settings.webHubPort.toString()) }
     var scrcpyPortDraft by remember(settings.defaultScrcpyPort) { mutableStateOf(settings.defaultScrcpyPort.toString()) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showLicensesDialog by remember { mutableStateOf(false) }
     var decodersExpanded by remember { mutableStateOf(false) }
     var logsExpanded by remember { mutableStateOf(false) }
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
+
+    if (showLicensesDialog) {
+        OpenSourceLicensesDialog(
+            onOpenUrl = { url, title ->
+                showLicensesDialog = false
+                onOpenExternalUrl(url, title)
+            },
+            onDismiss = { showLicensesDialog = false }
+        )
+    }
 
     if (showResetConfirm) {
         AlertDialog(
@@ -778,6 +800,65 @@ fun SettingsScreen(
                 )
             }
 
+            // 4c. Battery & Power Management (Phone + Wear OS)
+            item {
+                MachinedCard(borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)) {
+                    SectionHeader(
+                        title = stringResource(R.string.settings_battery_title),
+                        icon = Icons.Filled.BatterySaver,
+                        trailing = {
+                            TelemetryPill(
+                                label = powerBudgetState.summaryLabel,
+                                dotColor = if (powerBudgetState.isLowPowerEffective) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.settings_battery_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BatteryPowerMode.entries.forEach { mode ->
+                            val labelRes = when (mode) {
+                                BatteryPowerMode.ECO_SAVER -> R.string.battery_mode_eco
+                                BatteryPowerMode.BALANCED -> R.string.battery_mode_balanced
+                                BatteryPowerMode.PERFORMANCE -> R.string.battery_mode_performance
+                            }
+                            FilterChip(
+                                selected = settings.batteryPowerMode == mode,
+                                onClick = { onSetBatteryPowerMode(mode) },
+                                label = { Text(stringResource(labelRes)) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_battery_mode_${mode.id}")
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "ADB ${powerBudgetState.adbTelemetryIntervalMs / 1000}s • Net ${powerBudgetState.networkRefreshIntervalMs / 1000}s • Scan timeout ${powerBudgetState.discoveryTimeoutMs / 1000}s • Wear Hub ${powerBudgetState.wearHubPollIntervalMs / 1000}s",
+                        style = MonoTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.battery_pause_background_title),
+                        subtitle = stringResource(R.string.battery_pause_background_subtitle),
+                        checked = settings.pausePollingInBackground,
+                        onCheckedChange = onSetPausePollingInBackground,
+                        testTag = "settings_pause_polling_bg_switch"
+                    )
+                }
+            }
+
             // 5. Collapsible Hardware Decoders Diagnostics
             item {
                 MachinedCard {
@@ -955,10 +1036,22 @@ fun SettingsScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Local-first Wireless ADB, scrcpy control deck, Bluetooth HID Mouse/Keyboard/Gamepad & Wear OS companion. All preferences and keys stay on-device.",
+                        text = "Local-first Wireless ADB, scrcpy control deck, Moonlight V+ client, Embedded Tailnet, Bluetooth HID & Wear OS companion. All preferences and keys stay on-device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { showLicensesDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_open_licenses_button")
+                    ) {
+                        Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.settings_licenses_button), fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

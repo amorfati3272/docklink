@@ -27,8 +27,10 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NetworkPing
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
@@ -67,11 +69,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.integrations.HomeServerClient
+import com.example.core.modules.ClientRoutingPreference
+import com.example.core.modules.DynamicModuleIds
+import com.example.core.modules.FeatureModulesState
+import com.example.core.tailnet.EmbeddedTailnetConfig
+import com.example.core.tailnet.EmbeddedTailnetState
 import com.example.data.DockSettings
 import com.example.data.local.AppShortcutEntity
 import com.example.data.local.SessionLogEntity
 import com.example.ui.DockUiState
 import com.example.ui.HomeServerUiState
+import com.example.ui.components.EmbeddedTailnetCard
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.QrCodeCard
 import com.example.ui.components.SectionHeader
@@ -127,6 +135,16 @@ fun HubScreen(
     onPingHomePeer: (HomeServerClient.PeerStatus) -> Unit,
     onRefreshHomeNetwork: () -> Unit,
     onOpenWearPreview: () -> Unit = {},
+    featureModulesState: FeatureModulesState = FeatureModulesState(),
+    embeddedTailnetState: EmbeddedTailnetState = EmbeddedTailnetState(),
+    onInstallFeatureModule: (String) -> Unit = {},
+    onUninstallFeatureModule: (String) -> Unit = {},
+    onSetTailnetRoutingPreference: (ClientRoutingPreference) -> Unit = {},
+    onUpdateEmbeddedTailnetConfig: (EmbeddedTailnetConfig) -> Unit = {},
+    onToggleEmbeddedTailnet: () -> Unit = {},
+    onOpenBuiltInBrowser: (url: String, title: String) -> Unit = { _, _ -> },
+    onOpenMoonlightInStream: () -> Unit = {},
+    onLaunchInstalledTailscaleApp: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -228,11 +246,26 @@ fun HubScreen(
                             style = MaterialTheme.typography.headlineSmall
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         TelemetryPill(
                             label = if (isRunning) "HUB :$activePort" else "HUB OFF",
                             dotColor = if (isRunning) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
                         )
+                        IconButton(
+                            onClick = {
+                                val defaultUrl = settings.homeServerUrl.trim()
+                                    .ifBlank { lanUrl ?: "" }
+                                    .ifBlank { "https://login.tailscale.com/admin/machines" }
+                                onOpenBuiltInBrowser(defaultUrl, "Built-in Browser")
+                            },
+                            modifier = Modifier.testTag("hub_header_builtin_browser_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Language,
+                                contentDescription = stringResource(R.string.action_open_builtin_browser),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         IconButton(
                             onClick = onOpenWearPreview,
                             modifier = Modifier.testTag("hub_header_wear_preview_button")
@@ -363,13 +396,23 @@ fun HubScreen(
                                             Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
                                             Text(
-                                                text = if (isMoonlightInstalled) "Launch $moonlightDisplayName" else "Install Moonlight",
+                                                text = if (isMoonlightInstalled) "Launch" else "Get App",
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                         FilledTonalButton(
+                                            onClick = onOpenMoonlightInStream,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("hub_open_moonlight_stream_vplus")
+                                        ) {
+                                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Stream V+", maxLines = 1)
+                                        }
+                                        OutlinedButton(
                                             onClick = {
                                                 onRefreshEnvironment()
                                                 showMoonlightPicker = true
@@ -379,8 +422,6 @@ fun HubScreen(
                                                 .testTag("edit_moonlight_fork_button")
                                         ) {
                                             Icon(Icons.Filled.Apps, contentDescription = "Pick Moonlight app", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Pick App")
                                         }
                                     }
                                 }
@@ -471,46 +512,26 @@ fun HubScreen(
                             }
 
                             else -> {
-                                MachinedCard(borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Filled.VpnLock, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
-                                            Column {
-                                                Text(item.title, style = MaterialTheme.typography.titleMedium)
-                                                Text(
-                                                    text = uiState.networkSnapshot.tailscaleIp ?: item.subtitle,
-                                                    style = if (uiState.networkSnapshot.tailscaleIp != null) MonoTextStyle else MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        Button(
-                                            onClick = { onLaunchShortcut(item) },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = MaterialTheme.colorScheme.secondary,
-                                                contentColor = MaterialTheme.colorScheme.onSecondary
-                                            ),
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("launch_shortcut_${item.slug}")
-                                        ) {
-                                            Text(
-                                                text = if (uiState.installedStatus.tailscaleInstalled) "Open" else "Install",
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
+                                EmbeddedTailnetCard(
+                                    tailscaleAppInstalled = uiState.installedStatus.tailscaleInstalled,
+                                    systemTailscaleIp = uiState.networkSnapshot.tailscaleIp,
+                                    routingPreference = settings.tailnetRoutingPreference,
+                                    moduleState = featureModulesState.tailnet,
+                                    tailnetConfig = settings.embeddedTailnetConfig,
+                                    tailnetState = embeddedTailnetState,
+                                    onSetRoutingPreference = onSetTailnetRoutingPreference,
+                                    onInstallModule = { onInstallFeatureModule(DynamicModuleIds.FEATURE_TAILNET) },
+                                    onUninstallModule = { onUninstallFeatureModule(DynamicModuleIds.FEATURE_TAILNET) },
+                                    onToggleEmbeddedConnect = onToggleEmbeddedTailnet,
+                                    onOpenTailscaleApp = onLaunchInstalledTailscaleApp,
+                                    onUpdateConfig = onUpdateEmbeddedTailnetConfig,
+                                    onOpenBuiltInBrowser = {
+                                        val target = settings.homeServerUrl.trim()
+                                            .ifBlank { lanUrl ?: "" }
+                                            .ifBlank { "https://login.tailscale.com/admin/machines" }
+                                        onOpenBuiltInBrowser(target, "Built-in Browser")
                                     }
-                                }
+                                )
                             }
                         }
                     }
@@ -710,17 +731,13 @@ fun HubScreen(
                                 OutlinedButton(
                                     onClick = {
                                         val target = lanUrl ?: "http://127.0.0.1:$activePort"
-                                        runCatching {
-                                            context.startActivity(
-                                                Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            )
-                                        }
+                                        onOpenBuiltInBrowser(target, "DockLink Web Hub")
                                     },
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("open_web_hub_browser_button")
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open Web Hub", modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.Language, contentDescription = "Open Web Hub", modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Open")
                                 }

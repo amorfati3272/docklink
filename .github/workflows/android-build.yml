@@ -125,7 +125,7 @@ jobs:
           echo "label=${LABEL}" >> "$GITHUB_OUTPUT"
           mkdir -p dist
 
-      - name: Patch & Build Phone APK (${{ env.PHONE_APP_ID }})
+      - name: Patch & Build Phone + Dynamic Feature APKs (${{ env.PHONE_APP_ID }})
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -140,9 +140,17 @@ jobs:
           assert n == 1, "Failed to locate applicationId in app/build.gradle.kts"
           open(path, "w").write(updated)
           PY
-          ./gradlew :app:${{ steps.signing.outputs.task }} --stacktrace
+          ./gradlew :app:${{ steps.signing.outputs.task }} :feature_moonlight:${{ steps.signing.outputs.task }} :feature_tailnet:${{ steps.signing.outputs.task }} --stacktrace
           APK=$(ls app/build/outputs/apk/${{ steps.signing.outputs.variant }}/*.apk | head -n 1)
           cp "$APK" "dist/docklink-phone-${{ steps.meta.outputs.label }}.apk"
+          if ls feature_moonlight/build/outputs/apk/${{ steps.signing.outputs.variant }}/*.apk 1> /dev/null 2>&1; then
+            cp $(ls feature_moonlight/build/outputs/apk/${{ steps.signing.outputs.variant }}/*.apk | head -n 1) \
+              "dist/docklink-feature-moonlight-${{ steps.meta.outputs.label }}.apk"
+          fi
+          if ls feature_tailnet/build/outputs/apk/${{ steps.signing.outputs.variant }}/*.apk 1> /dev/null 2>&1; then
+            cp $(ls feature_tailnet/build/outputs/apk/${{ steps.signing.outputs.variant }}/*.apk | head -n 1) \
+              "dist/docklink-feature-tailnet-${{ steps.meta.outputs.label }}.apk"
+          fi
           git checkout -- app/build.gradle.kts
 
       - name: Patch & Build Wear OS APK (${{ env.WEAR_APP_ID }})

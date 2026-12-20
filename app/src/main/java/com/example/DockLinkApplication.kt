@@ -1,6 +1,8 @@
 package com.example
 
 import android.app.Application
+import android.content.Context
+import com.google.android.play.core.splitcompat.SplitCompat
 import com.example.core.adb.AdbKeyManager
 import com.example.core.adb.AdbPairingClient
 import com.example.core.adb.AdbTcpClient
@@ -8,8 +10,12 @@ import com.example.core.adb.MdnsDeviceDiscovery
 import com.example.core.hid.BluetoothHidController
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.link.transports.LinkTransportRouter
+import com.example.core.modules.FeatureModuleManager
+import com.example.core.moonlight.MoonlightSessionClient
 import com.example.core.network.NetworkInspector
+import com.example.core.power.PowerBudgetManager
 import com.example.core.scrcpy.ScrcpySessionClient
+import com.example.core.tailnet.EmbeddedTailnetManager
 import com.example.data.DockPreferences
 import com.example.data.DockRepository
 import com.example.data.local.DockDatabase
@@ -20,11 +26,18 @@ import com.example.data.local.DockDatabase
  */
 class DockLinkApplication : Application() {
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        runCatching { SplitCompat.install(this) }
+    }
+
     lateinit var database: DockDatabase
         private set
     lateinit var repository: DockRepository
         private set
     lateinit var preferences: DockPreferences
+        private set
+    lateinit var powerBudgetManager: PowerBudgetManager
         private set
     lateinit var adbKeyManager: AdbKeyManager
         private set
@@ -44,6 +57,12 @@ class DockLinkApplication : Application() {
         private set
     lateinit var linkTransportRouter: LinkTransportRouter
         private set
+    lateinit var featureModuleManager: FeatureModuleManager
+        private set
+    lateinit var embeddedTailnetManager: EmbeddedTailnetManager
+        private set
+    lateinit var moonlightSessionClient: MoonlightSessionClient
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -54,14 +73,24 @@ class DockLinkApplication : Application() {
             logDao = database.sessionLogDao()
         )
         preferences = DockPreferences(this)
+        powerBudgetManager = PowerBudgetManager(this)
         adbKeyManager = AdbKeyManager(this)
         adbPairingClient = AdbPairingClient(adbKeyManager)
-        adbClient = AdbTcpClient(adbKeyManager)
+        adbClient = AdbTcpClient(adbKeyManager).apply {
+            setPowerBudgetManager(powerBudgetManager)
+        }
         mdnsDiscovery = MdnsDeviceDiscovery(this)
         scrcpyClient = ScrcpySessionClient(adbClient)
         networkInspector = NetworkInspector(this)
         ecosystemLauncher = EcosystemLauncher(this)
         bluetoothHidController = BluetoothHidController(this)
-        linkTransportRouter = LinkTransportRouter(this, adbClient, networkInspector)
+        linkTransportRouter = LinkTransportRouter(this, adbClient, networkInspector).apply {
+            setPowerBudgetManager(powerBudgetManager)
+        }
+        featureModuleManager = FeatureModuleManager(this)
+        embeddedTailnetManager = EmbeddedTailnetManager(featureModuleManager)
+        moonlightSessionClient = MoonlightSessionClient(this, featureModuleManager).apply {
+            setPowerBudgetManager(powerBudgetManager)
+        }
     }
 }

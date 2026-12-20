@@ -164,11 +164,12 @@
     <string name="custom_fps_section">Kare Hızı (FPS)</string>
     <string name="custom_pipeline_section">Akış ve Kodlama</string>
     <string name="custom_bitrate_label">Video Bit Hızı</string>
-    <string name="custom_bitrate_auto">Otomatik</string>
+    <string name="custom_bitrate_auto">Oto</string>
+    <string name="custom_fps_auto">Oto</string>
     <string name="custom_video_codec_label">Video Kodek</string>
     <string name="custom_audio_codec_label">Ses Kodek</string>
     <string name="custom_dpi_label">Ekran Yoğunluğu (DPI)</string>
-    <string name="custom_dpi_auto">Otomatik</string>
+    <string name="custom_dpi_auto">Oto</string>
     <string name="custom_cursor_mode_label">Fare / İmleç Girişi</string>
     <string name="custom_scrcpy_port_label">scrcpy Portu</string>
     <string name="custom_lock_ratio">Oranı Kilitle</string>
@@ -247,4 +248,80 @@
     <string name="share_stop">Paylaşımı Durdur</string>
     <string name="share_connect_adb_first">Önce Kablosuz ADB Hedefi Bağlayın</string>
     <string name="share_rescan">Yenile</string>
+    <string name="action_refresh">Yenile</string>
+    <string name="action_done">Bitti</string>
+    <string name="action_delete">Sil</string>
+    <string name="action_save">Kaydet</string>
+    <string name="link_cat_sound">Ses</string>
+    <string name="link_cat_display">Ekran</string>
+    <string name="link_cat_power">Güç</string>
+    <string name="remove_mode_dialog_title">%1$s modu kaldırılsın mı?</string>
+    <string name="remove_mode_dialog_body_with_profile">Bu mod yalnızca %1$s profilinden mi gizlensin yoksa tüm profillerden mi kaldırılsın?</string>
+    <string name="remove_mode_dialog_body_global_only">Bu mod tüm cihaz profillerinden kaldırılsın mı?</string>
+    <string name="remove_mode_this_profile">Bu profil (%1$s)</string>
+    <string name="remove_mode_all_profiles">Tüm profiller</string>
+    <string name="restore_hidden_modes_chip">Geri Yükle (%1$d)</string>
+    <string name="cd_restore_hidden_modes">Gizli akış modlarını geri yükle</string>
+
+    <!-- Dinamik Modüller, Dahili Tarayıcı, Moonlight V+ ve Gömülü Tailnet -->
+    <string name="module_title_moonlight">Moonlight V+ İstemcisi</string>
+    <string name="module_title_tailnet">Gömülü Tailnet</string>
+    <string name="stream_mode_short_moonlight">Moonlight V+</string>
+    <string name="action_close">Kapat</string>
+    <string name="action_remove">Kaldır</string>
+    <string name="action_install_module">Modülü Yükle</string>
+    <string name="action_get_app">Uygulamayı İndir</string>
+    <string name="action_open_builtin_browser">Dahili Tarayıcıyı Aç</string>
+
+    <string name="tailnet_browser_ssl_title">Güvenilmeyen Yerel Sertifika</string>
+    <string name="tailnet_browser_ssl_body">Bu yerel veya Tailnet sunucusu (%1$s) kendinden imzalı sertifika kullanıyor (Sunshine/Vibepollo için normaldir). Devam edilsin mi?</string>
+    <string name="tailnet_browser_ssl_proceed">Devam Et</string>
+    <string name="tailnet_browser_desktop_mode">Masaüstü sitesi modu</string>
+    <string name="tailnet_browser_open_external">Harici tarayıcıda aç</string>
+
+    <string name="moonlight_vplus_header">MOONLIGHT V+ İSTEMCİSİ</string>
+    <string name="moonlight_using_installed_app">Yüklü Moonlight uygulaması otomatik kullanılıyor. Dahili V+ kontrolleri için yukarıdan Gömülü seçeneğine geçin.</string>
+    <string name="module_not_installed_hint">İsteğe bağlı dinamik modül henüz yüklü değil. İstediğiniz zaman yükleyin veya yüklü uygulamayı kullanın.</string>
+    <string name="moonlight_launch_app_btn">Uygulamayı Aç</string>
+    <string name="moonlight_install_vplus_module">Moonlight V+ Modülünü Yükle</string>
+    <string name="moonlight_start_embedded_btn">V+ Oturumu Başlat</string>
+    <string name="moonlight_host_label">Sunshine / Apollo / Vibepollo Sunucusu</string>
+    <string name="moonlight_open_sunshine_ui">Sunshine Arayüzü</string>
+    <string name="moonlight_pair_pin">PIN Eşleştir</string>
+    <string name="moonlight_vplus_features_title">V+ ÖZELLİKLERİ</string>
+    <string name="moonlight_feat_background_play">Arka Planda Oynatma</string>
+    <string name="moonlight_feat_adaptive_bitrate">Uyarlanabilir Bit Hızı</string>
+    <string name="moonlight_feat_virtual_display">Sanal Ekran</string>
+    <string name="moonlight_feat_hdr">HDR 10-bit</string>
+    <string name="moonlight_feat_stats_hud">İstatistik HUD</string>
+    <string name="moonlight_feat_rumble">Titreşim</string>
+    <string name="moonlight_feat_gyro">Jiroskop Nişan</string>
+    <string name="moonlight_feat_host_audio">PC Sesi</string>
+
+    <string name="tailnet_card_title">Tailscale / Tailnet</string>
+    <string name="tailnet_using_installed_app">Yüklü Tailscale uygulaması otomatik kullanılıyor. Dahili Tarayıcı tüm adresler için doğrudan çalışır.</string>
+    <string name="tailnet_module_hint">Bağımsız Tailscale uygulaması olmadan bağlanmak için isteğe bağlı Gömülü Tailnet modülünü yükleyin.</string>
+    <string name="tailnet_configure_cd">Gömülü Tailnet Ayarları</string>
+    <string name="tailnet_open_app">Tailscale Aç</string>
+    <string name="tailnet_use_embedded">Gömülü Kullan</string>
+    <string name="tailnet_install_module">Tailnet Modülünü Yükle</string>
+    <string name="tailnet_disconnect_embedded">Bağlantıyı Kes</string>
+    <string name="tailnet_connect_embedded">Gömülü Bağlan</string>
+    <string name="tailnet_config_dialog_title">Gömülü Tailnet Ayarları</string>
+    <string name="tailnet_default_builtin_browser">Tailnet ve Web Hub linklerini Dahili Tarayıcıda aç</string>
+
+    <!-- Pil ve Güç Yönetimi -->
+    <string name="settings_battery_title">Pil ve Güç Yönetimi</string>
+    <string name="settings_battery_subtitle">Telefon ve Wear OS için uyarlanabilir sorgu aralıkları, arka plan duraklatma ve akıllı uyanıklık yönetimi.</string>
+    <string name="battery_mode_eco">Eko Tasarruf</string>
+    <string name="battery_mode_balanced">Dengeli</string>
+    <string name="battery_mode_performance">Performans</string>
+    <string name="battery_pause_background_title">Arka planda sorguları duraklat</string>
+    <string name="battery_pause_background_subtitle">Uygulama arka plana alındığında veya ekran kapandığında telemetri ve tarama döngülerini duraklatır</string>
+
+    <!-- Açık Kaynak Lisansları ve Emeği Geçenler -->
+    <string name="settings_licenses_button">Açık Kaynak Lisansları ve Krediler (GPLv3)</string>
+    <string name="licenses_dialog_title">Açık Kaynak Lisansları ve Krediler</string>
+    <string name="licenses_gpl_banner_title">GNU Genel Kamu Lisansı v3.0</string>
+    <string name="licenses_gpl_banner_body">DockLink, entegre edilen veya desteklenen tüm açık kaynak uygulama, protokol ve kütüphanelere saygı duyar ve emeği geçenleri belirtir. GPLv3/GPLv2 bileşenleri kendi GNU lisansları altında kalır.</string>
 </resources>

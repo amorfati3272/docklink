@@ -23,6 +23,13 @@ import com.example.core.model.RemoteMode
 import com.example.core.model.ResolutionLabelStyle
 import com.example.core.model.SavedDeviceProfile
 import com.example.core.model.SavedDeviceProfileCodec
+import com.example.core.modules.ClientRoutingPreference
+import com.example.core.moonlight.MoonlightAudioChannels
+import com.example.core.moonlight.MoonlightFramePacingMode
+import com.example.core.moonlight.MoonlightTouchMode
+import com.example.core.moonlight.MoonlightVPlusConfig
+import com.example.core.power.BatteryPowerMode
+import com.example.core.tailnet.EmbeddedTailnetConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -387,8 +394,15 @@ data class DockSettings(
     val watchQuickShortcuts: List<com.example.core.wear.WatchQuickShortcut> =
         com.example.core.wear.WatchQuickShortcut.DEFAULT_NINE,
     val customDockModes: List<CustomDockMode> = emptyList(),
+    val globallyHiddenModeIds: Set<String> = emptySet(),
     val allowRemoteAdbShell: Boolean = false,
-    val allowDestructiveLinkOps: Boolean = false
+    val allowDestructiveLinkOps: Boolean = false,
+    val tailnetRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    val moonlightRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    val embeddedTailnetConfig: EmbeddedTailnetConfig = EmbeddedTailnetConfig(),
+    val moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
+    val batteryPowerMode: BatteryPowerMode = BatteryPowerMode.BALANCED,
+    val pausePollingInBackground: Boolean = true
 )
 
 class DockPreferences(private val context: Context) {
@@ -498,8 +512,19 @@ class DockPreferences(private val context: Context) {
                 prefs[KEY_WATCH_QUICK_SHORTCUTS]
             ),
             customDockModes = CustomDockMode.deserializeList(prefs[KEY_CUSTOM_DOCK_MODES] ?: ""),
+            globallyHiddenModeIds = (prefs[KEY_GLOBALLY_HIDDEN_MODE_IDS] ?: "")
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet(),
             allowRemoteAdbShell = prefs[KEY_ALLOW_REMOTE_ADB_SHELL] ?: false,
-            allowDestructiveLinkOps = prefs[KEY_ALLOW_DESTRUCTIVE_LINK_OPS] ?: false
+            allowDestructiveLinkOps = prefs[KEY_ALLOW_DESTRUCTIVE_LINK_OPS] ?: false,
+            tailnetRoutingPreference = ClientRoutingPreference.fromId(prefs[KEY_TAILNET_ROUTING_PREF]),
+            moonlightRoutingPreference = ClientRoutingPreference.fromId(prefs[KEY_MOONLIGHT_ROUTING_PREF]),
+            embeddedTailnetConfig = decodeTailnetConfig(prefs[KEY_EMBEDDED_TAILNET_CONFIG] ?: ""),
+            moonlightVPlusConfig = decodeMoonlightVPlusConfig(prefs[KEY_MOONLIGHT_VPLUS_CONFIG] ?: ""),
+            batteryPowerMode = BatteryPowerMode.fromId(prefs[KEY_BATTERY_POWER_MODE]),
+            pausePollingInBackground = prefs[KEY_PAUSE_POLLING_IN_BG] ?: true
         )
     }
 
@@ -763,6 +788,7 @@ class DockPreferences(private val context: Context) {
             p.copy(
                 streamProfile = null,
                 modeStreamProfiles = emptyMap(),
+                hiddenModeIds = emptySet(),
                 hasControllerProfile = false,
                 preferredLinkTransportId = "auto"
             )
@@ -792,6 +818,7 @@ class DockPreferences(private val context: Context) {
                     listOfNotNull(secondary.endpointKeyOrNull()),
                 streamProfile = primary.streamProfile ?: secondary.streamProfile,
                 modeStreamProfiles = secondary.modeStreamProfiles + primary.modeStreamProfiles,
+                hiddenModeIds = primary.hiddenModeIds + secondary.hiddenModeIds,
                 hasControllerProfile = primary.hasControllerProfile || secondary.hasControllerProfile,
                 hidProfileId = if (primary.hasControllerProfile) primary.hidProfileId else secondary.hidProfileId,
                 gamepadStyleId = if (primary.hasControllerProfile) primary.gamepadStyleId else secondary.gamepadStyleId,
@@ -1159,6 +1186,7 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_WATCH_QUICK_SHORTCUTS] = com.example.core.wear.WatchQuickShortcut.serializeSlots(
                 com.example.core.wear.WatchQuickShortcut.DEFAULT_NINE
             )
+            prefs[KEY_GLOBALLY_HIDDEN_MODE_IDS] = ""
         }
     }
 
@@ -1178,6 +1206,37 @@ class DockPreferences(private val context: Context) {
         context.dockDataStore.edit { prefs ->
             prefs[KEY_CUSTOM_DOCK_MODES] = CustomDockMode.serializeList(modes)
         }
+    }
+
+    suspend fun setGloballyHiddenModeIds(modeIds: Set<String>) {
+        val cleaned = modeIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        context.dockDataStore.edit { prefs ->
+            prefs[KEY_GLOBALLY_HIDDEN_MODE_IDS] = cleaned.joinToString(",")
+        }
+    }
+
+    suspend fun setTailnetRoutingPreference(pref: ClientRoutingPreference) {
+        context.dockDataStore.edit { it[KEY_TAILNET_ROUTING_PREF] = pref.id }
+    }
+
+    suspend fun setMoonlightRoutingPreference(pref: ClientRoutingPreference) {
+        context.dockDataStore.edit { it[KEY_MOONLIGHT_ROUTING_PREF] = pref.id }
+    }
+
+    suspend fun setEmbeddedTailnetConfig(config: EmbeddedTailnetConfig) {
+        context.dockDataStore.edit { it[KEY_EMBEDDED_TAILNET_CONFIG] = encodeTailnetConfig(config) }
+    }
+
+    suspend fun setMoonlightVPlusConfig(config: MoonlightVPlusConfig) {
+        context.dockDataStore.edit { it[KEY_MOONLIGHT_VPLUS_CONFIG] = encodeMoonlightVPlusConfig(config) }
+    }
+
+    suspend fun setBatteryPowerMode(mode: BatteryPowerMode) {
+        context.dockDataStore.edit { it[KEY_BATTERY_POWER_MODE] = mode.id }
+    }
+
+    suspend fun setPausePollingInBackground(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_PAUSE_POLLING_IN_BG] = enabled }
     }
 
     private fun generateRandomPin(): String {
@@ -1270,8 +1329,80 @@ class DockPreferences(private val context: Context) {
         private val KEY_WATCH_QUICK_CARD_COUNT = intPreferencesKey("watch_quick_card_count")
         private val KEY_WATCH_QUICK_SHORTCUTS = stringPreferencesKey("watch_quick_shortcuts")
         private val KEY_CUSTOM_DOCK_MODES = stringPreferencesKey("custom_dock_modes")
+        private val KEY_GLOBALLY_HIDDEN_MODE_IDS = stringPreferencesKey("globally_hidden_mode_ids")
         private val KEY_ALLOW_REMOTE_ADB_SHELL = booleanPreferencesKey("allow_remote_adb_shell")
         private val KEY_ALLOW_DESTRUCTIVE_LINK_OPS = booleanPreferencesKey("allow_destructive_link_ops")
+        private val KEY_TAILNET_ROUTING_PREF = stringPreferencesKey("tailnet_routing_pref")
+        private val KEY_MOONLIGHT_ROUTING_PREF = stringPreferencesKey("moonlight_routing_pref")
+        private val KEY_EMBEDDED_TAILNET_CONFIG = stringPreferencesKey("embedded_tailnet_config")
+        private val KEY_MOONLIGHT_VPLUS_CONFIG = stringPreferencesKey("moonlight_vplus_config")
+        private val KEY_BATTERY_POWER_MODE = stringPreferencesKey("battery_power_mode")
+        private val KEY_PAUSE_POLLING_IN_BG = booleanPreferencesKey("pause_polling_in_background")
+
+        private fun encodeTailnetConfig(cfg: EmbeddedTailnetConfig): String = JSONObject().apply {
+            put("controlUrl", cfg.controlUrl)
+            put("hostname", cfg.hostname)
+            put("authKey", cfg.authKey)
+            put("upstreamProxyAddress", cfg.upstreamProxyAddress)
+            put("useBuiltInBrowserForTailnet", cfg.useBuiltInBrowserForTailnet)
+        }.toString()
+
+        private fun decodeTailnetConfig(raw: String): EmbeddedTailnetConfig {
+            if (raw.isBlank()) return EmbeddedTailnetConfig()
+            return runCatching {
+                val o = JSONObject(raw)
+                EmbeddedTailnetConfig(
+                    controlUrl = o.optString("controlUrl", EmbeddedTailnetConfig.DEFAULT_CONTROL_URL)
+                        .ifBlank { EmbeddedTailnetConfig.DEFAULT_CONTROL_URL },
+                    hostname = o.optString("hostname", "docklink-android").ifBlank { "docklink-android" },
+                    authKey = o.optString("authKey", ""),
+                    upstreamProxyAddress = o.optString("upstreamProxyAddress", "127.0.0.1:1055"),
+                    useBuiltInBrowserForTailnet = o.optBoolean("useBuiltInBrowserForTailnet", true)
+                )
+            }.getOrDefault(EmbeddedTailnetConfig())
+        }
+
+        private fun encodeMoonlightVPlusConfig(cfg: MoonlightVPlusConfig): String = JSONObject().apply {
+            put("backgroundPlay", cfg.backgroundPlay)
+            put("adaptiveBitrate", cfg.adaptiveBitrate)
+            put("adaptiveFloorMbps", cfg.adaptiveFloorMbps.toDouble())
+            put("adaptiveCeilingMbps", cfg.adaptiveCeilingMbps.toDouble())
+            put("framePacing", cfg.framePacing.id)
+            put("hdrEnabled", cfg.hdrEnabled)
+            put("virtualDisplayOnHost", cfg.virtualDisplayOnHost)
+            put("audioChannels", cfg.audioChannels.id)
+            put("playAudioOnHost", cfg.playAudioOnHost)
+            put("touchMode", cfg.touchMode.id)
+            put("showStatsOverlay", cfg.showStatsOverlay)
+            put("rumbleEnabled", cfg.rumbleEnabled)
+            put("gyroAimEnabled", cfg.gyroAimEnabled)
+            put("selectedAppId", cfg.selectedAppId)
+            put("selectedAppTitle", cfg.selectedAppTitle)
+        }.toString()
+
+        private fun decodeMoonlightVPlusConfig(raw: String): MoonlightVPlusConfig {
+            if (raw.isBlank()) return MoonlightVPlusConfig()
+            return runCatching {
+                val o = JSONObject(raw)
+                MoonlightVPlusConfig(
+                    backgroundPlay = o.optBoolean("backgroundPlay", true),
+                    adaptiveBitrate = o.optBoolean("adaptiveBitrate", true),
+                    adaptiveFloorMbps = o.optDouble("adaptiveFloorMbps", 4.0).toFloat().coerceIn(1f, 100f),
+                    adaptiveCeilingMbps = o.optDouble("adaptiveCeilingMbps", 50.0).toFloat().coerceIn(4f, 150f),
+                    framePacing = MoonlightFramePacingMode.fromId(o.optString("framePacing")),
+                    hdrEnabled = o.optBoolean("hdrEnabled", false),
+                    virtualDisplayOnHost = o.optBoolean("virtualDisplayOnHost", true),
+                    audioChannels = MoonlightAudioChannels.fromId(o.optString("audioChannels")),
+                    playAudioOnHost = o.optBoolean("playAudioOnHost", false),
+                    touchMode = MoonlightTouchMode.fromId(o.optString("touchMode")),
+                    showStatsOverlay = o.optBoolean("showStatsOverlay", true),
+                    rumbleEnabled = o.optBoolean("rumbleEnabled", true),
+                    gyroAimEnabled = o.optBoolean("gyroAimEnabled", false),
+                    selectedAppId = o.optInt("selectedAppId", 0),
+                    selectedAppTitle = o.optString("selectedAppTitle", "Desktop").ifBlank { "Desktop" }
+                )
+            }.getOrDefault(MoonlightVPlusConfig())
+        }
 
         private fun encodeButtonBoxLabels(map: Map<Int, String>): String {
             if (map.isEmpty()) return ""

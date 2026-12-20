@@ -201,7 +201,8 @@ fun DockHeroBanner(
                                 activeCustomMode != null -> resolveCustomModeIcon(activeCustomMode.iconKey)
                                 uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY -> Icons.Filled.DesktopWindows
                                 uiState.streamConfig.mode == RemoteMode.MIRROR -> Icons.Filled.Cast
-                                uiState.streamConfig.mode == RemoteMode.GAME_MODE -> Icons.Filled.SportsEsports
+                                uiState.streamConfig.mode == RemoteMode.GAME_MODE ||
+                                    uiState.streamConfig.mode == RemoteMode.MOONLIGHT -> Icons.Filled.SportsEsports
                                 uiState.streamConfig.mode == RemoteMode.REMOTE_CAM -> Icons.Filled.Videocam
                                 else -> Icons.Filled.Mic
                             }

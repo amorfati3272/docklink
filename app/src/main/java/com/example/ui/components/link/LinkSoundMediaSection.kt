@@ -388,7 +388,7 @@ private fun NowPlayingCard(
             val elapsed = (SystemClock.elapsedRealtime() - media.capturedAtElapsedMs).coerceAtLeast(0L)
             val est = media.positionMs + (elapsed * media.playbackSpeed.coerceAtLeast(0.5f)).toLong()
             livePositionMs = if (media.durationMs > 0L) est.coerceAtMost(media.durationMs) else est
-            delay(500L)
+            delay(1_000L)
         }
     }
 

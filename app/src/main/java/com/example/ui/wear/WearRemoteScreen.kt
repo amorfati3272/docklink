@@ -133,6 +133,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
 import com.example.core.hid.HidKeyMap
@@ -146,6 +149,8 @@ import com.example.core.link.transports.LinkTransportState
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.RemoteMode
 import com.example.core.model.StreamTelemetry
+import com.example.core.power.BatteryPowerMode
+import com.example.core.power.PowerBudgetState
 import com.example.core.wear.AirMouseSensorController
 import com.example.core.wear.PinchGestureMode
 import com.example.core.wear.SensorTelemetrySample
@@ -263,13 +268,28 @@ fun WearRemoteScreen(
     onToggleQuickSetting: (key: String, enabled: Boolean, onResult: (String) -> Unit) -> Unit = { _, _, _ -> },
     onSetWatchQuickCardCount: (Int) -> Unit = {},
     onSetWatchQuickShortcutSlot: (Int, WatchQuickShortcut) -> Unit = { _, _ -> },
-    onResetWatchQuickShortcuts: () -> Unit = {}
+    onResetWatchQuickShortcuts: () -> Unit = {},
+    powerBudgetState: PowerBudgetState = PowerBudgetState(isWearOs = true),
+    onSetBatteryPowerMode: (BatteryPowerMode) -> Unit = {}
 ) {
     if (isPreviewMode && onExitPreview != null) {
         BackHandler(onBack = onExitPreview)
     }
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isWatchResumed by remember { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isWatchResumed = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isWatchResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val wearHubClient = remember { WearHubClient() }
     val scope = rememberCoroutineScope()
     val hasRemoteHub = settings.watchHubHost.isNotBlank() && settings.watchHubPin.isNotBlank()
@@ -341,13 +361,23 @@ fun WearRemoteScreen(
         }
     }
 
-    LaunchedEffect(activeTab, settingsSubTab, linkTransportState.isDirectPeerConnected, adbState) {
-        if (activeTab == WearTab.SETTINGS && settingsSubTab == WearSettingsSubTab.SETTINGS &&
+    LaunchedEffect(
+        isWatchResumed,
+        activeTab,
+        settingsSubTab,
+        linkTransportState.isDirectPeerConnected,
+        adbState,
+        powerBudgetState.userMode,
+        powerBudgetState.isSystemPowerSave
+    ) {
+        if (isWatchResumed &&
+            activeTab == WearTab.SETTINGS &&
+            settingsSubTab == WearSettingsSubTab.SETTINGS &&
             (linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED)
         ) {
             while (isActive) {
                 onRefreshWatchQuickStatus()
-                delay(25_000L)
+                delay(powerBudgetState.wearQuickStatusIntervalMs)
             }
         }
     }
@@ -491,16 +521,23 @@ fun WearRemoteScreen(
         sensorController.setThresholdMs2(thresholdMs2)
     }
 
-    LaunchedEffect(inActiveAirMouse) {
-        if (!inActiveAirMouse) {
+    LaunchedEffect(inActiveAirMouse, isWatchResumed) {
+        if (!inActiveAirMouse || !isWatchResumed) {
             airMouseAmoled = false
             return@LaunchedEffect
         }
         airMouseLastTouchMs[0] = SystemClock.uptimeMillis()
         while (isActive) {
-            delay(500L)
-            if (!airMouseAmoled && SystemClock.uptimeMillis() - airMouseLastTouchMs[0] >= 10_000L) {
-                airMouseAmoled = true
+            if (airMouseAmoled) {
+                delay(2_000L)
+            } else {
+                val elapsed = SystemClock.uptimeMillis() - airMouseLastTouchMs[0]
+                val remaining = (10_000L - elapsed).coerceAtLeast(0L)
+                if (remaining == 0L) {
+                    airMouseAmoled = true
+                } else {
+                    delay(remaining)
+                }
             }
         }
     }
@@ -516,8 +553,9 @@ fun WearRemoteScreen(
         }
     }
 
-    DisposableEffect(activeTab, mouseSurface, airMouseActive, pinchClickEnabled, showRawSensors) {
-        val shouldListen = activeTab == WearTab.DOCK &&
+    DisposableEffect(isWatchResumed, activeTab, mouseSurface, airMouseActive, pinchClickEnabled, showRawSensors) {
+        val shouldListen = isWatchResumed &&
+            activeTab == WearTab.DOCK &&
             mouseSurface == WearMouseSurface.AIR_MOUSE &&
             (airMouseActive || pinchClickEnabled || showRawSensors)
         if (shouldListen) {
@@ -533,24 +571,35 @@ fun WearRemoteScreen(
         }
     }
 
-    // Live Wear OS clock (skips updates while screen is dimmed in AMOLED blackout)
+    // Exact minute-aligned Wear OS clock (sleeps until next minute boundary; pauses when ambient/blackout)
     var clockText by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
-    LaunchedEffect(airMouseAmoled) {
-        if (airMouseAmoled) return@LaunchedEffect
+    LaunchedEffect(airMouseAmoled, isWatchResumed) {
+        if (airMouseAmoled || !isWatchResumed) return@LaunchedEffect
         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
         while (isActive) {
-            clockText = fmt.format(Date())
-            delay(15_000L)
+            val nowMs = System.currentTimeMillis()
+            clockText = fmt.format(Date(nowMs))
+            val msToNextMinute = (60_000L - (nowMs % 60_000L)).coerceAtLeast(1_000L) + 150L
+            delay(msToNextMinute)
         }
     }
 
-    // Poll remote DockLink Web Hub when watch host + PIN are configured
-    LaunchedEffect(settings.watchHubHost, settings.watchHubPort, settings.watchHubPin) {
+    // Power-aware remote Web Hub polling (pauses off-screen, adapts to Eco/Balanced/Perf, backs off when offline)
+    LaunchedEffect(
+        isWatchResumed,
+        settings.watchHubHost,
+        settings.watchHubPort,
+        settings.watchHubPin,
+        powerBudgetState.userMode,
+        powerBudgetState.isSystemPowerSave
+    ) {
         if (!hasRemoteHub) {
             remoteSnapshot = null
             hubConnected = false
             return@LaunchedEffect
         }
+        if (!isWatchResumed) return@LaunchedEffect
+        var consecutiveFailures = 0
         while (isActive) {
             val res = wearHubClient.fetchStatus(
                 host = settings.watchHubHost,
@@ -558,14 +607,22 @@ fun WearRemoteScreen(
                 pin = settings.watchHubPin
             )
             res.onSuccess { snap ->
+                consecutiveFailures = 0
                 remoteSnapshot = snap
                 hubConnected = true
                 if (feedbackText?.startsWith("Hub error") == true) feedbackText = null
             }.onFailure { err ->
+                consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(4)
                 hubConnected = false
                 feedbackText = "Hub error: ${err.message ?: "Offline"}"
             }
-            delay(3_000L)
+            val baseMs = powerBudgetState.wearHubPollIntervalMs
+            val waitMs = if (consecutiveFailures == 0) {
+                baseMs
+            } else {
+                (baseMs * (1L shl consecutiveFailures)).coerceAtMost(60_000L)
+            }
+            delay(waitMs)
         }
     }
 
@@ -1840,6 +1897,8 @@ fun WearRemoteScreen(
                                             onSetAutoReconnectHid = onSetAutoReconnectHid,
                                             onSetKeepScreenOn = onSetKeepScreenOn,
                                             onSetThemeMode = onSetThemeMode,
+                                            powerBudgetState = powerBudgetState,
+                                            onSetBatteryPowerMode = onSetBatteryPowerMode,
                                             clockText = clockText,
                                             phoneBatteryPercent = cardPhoneBattPct,
                                             phoneIsCharging = deviceLinkState.powerSystem.isCharging,
