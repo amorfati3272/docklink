@@ -28,10 +28,12 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.Icon
@@ -77,6 +79,7 @@ import com.example.ui.components.rememberIsWearOs
 import com.example.ui.screens.ControlScreen
 import com.example.ui.screens.DockScreen
 import com.example.ui.screens.HubScreen
+import com.example.ui.screens.LinkScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StreamScreen
 import com.example.ui.theme.DockLinkTheme
@@ -93,6 +96,7 @@ private enum class DockDestination(
     val unselectedIcon: ImageVector
 ) {
     DOCK("dock", R.string.nav_dock, Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    LINK("link", R.string.nav_link, Icons.Filled.Link, Icons.Outlined.Link),
     CONTROL("control", R.string.nav_control, Icons.Filled.TouchApp, Icons.Outlined.TouchApp),
     STREAM("stream", R.string.nav_stream, Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
     WEB_HUB("web_hub", R.string.nav_web_hub, Icons.Filled.Hub, Icons.Outlined.Hub)
@@ -256,6 +260,7 @@ private fun DockLinkApp(
     val hidState by viewModel.hidState.collectAsStateWithLifecycle()
     val dsuServerStatus by viewModel.dsuServerStatus.collectAsStateWithLifecycle()
     val homeServerState by viewModel.homeServerState.collectAsStateWithLifecycle()
+    val deviceLinkState by viewModel.deviceLinkState.collectAsStateWithLifecycle()
     val shizukuStatus by viewModel.shizukuStatus.collectAsStateWithLifecycle()
 
     val activeDeviceKey = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" }
@@ -591,6 +596,55 @@ private fun DockLinkApp(
                                         launchSingleTop = true
                                     }
                                 }
+                            )
+                        }
+
+                        composable(DockDestination.LINK.route) {
+                            LinkScreen(
+                                state = deviceLinkState,
+                                adbState = adbState,
+                                connectedEndpoint = connectedEndpoint,
+                                activeDeviceName = activeDeviceName,
+                                savedDevices = savedDevices,
+                                onConnectDevice = viewModel::connectAdb,
+                                onDisconnectAdb = viewModel::disconnectAdb,
+                                onOpenDockTab = { navigateTo(DockDestination.DOCK.route) },
+                                onRefreshCategory = viewModel.deviceLink::refreshCategory,
+                                onSetVolume = viewModel.deviceLink::setVolume,
+                                onSetRingerMode = viewModel.deviceLink::setRingerMode,
+                                onSetDndMode = viewModel.deviceLink::setDndMode,
+                                onMediaAction = viewModel.deviceLink::sendMediaAction,
+                                onSeekMedia = viewModel.deviceLink::seekMediaTo,
+                                onToggleShuffle = viewModel.deviceLink::toggleShuffle,
+                                onCycleRepeat = viewModel.deviceLink::cycleRepeat,
+                                onSelectMediaApp = viewModel.deviceLink::selectMediaApp,
+                                onSelectAudioOutput = viewModel.deviceLink::selectAudioOutput,
+                                onOpenAudioOutputSwitcher = viewModel.deviceLink::openAudioOutputSwitcher,
+                                onToggleFindDevice = viewModel.deviceLink::toggleFindDeviceRinging,
+                                onSetBrightness = viewModel.deviceLink::setBrightness,
+                                onSetAutoBrightness = viewModel.deviceLink::setAutoBrightness,
+                                onSetScreenTimeout = viewModel.deviceLink::setScreenTimeout,
+                                onSetAutoRotation = viewModel.deviceLink::setAutoRotation,
+                                onSetForcedOrientation = viewModel.deviceLink::setForcedOrientation,
+                                onSetDarkMode = viewModel.deviceLink::setDarkMode,
+                                onSetNightLight = viewModel.deviceLink::setNightLight,
+                                onSetResolution = viewModel.deviceLink::setResolution,
+                                onSetDensity = viewModel.deviceLink::setDensity,
+                                onSetRefreshRate = viewModel.deviceLink::setRefreshRate,
+                                onSetScreenAwake = viewModel.deviceLink::setScreenAwake,
+                                onSetKeepScreenAwake = viewModel.deviceLink::setKeepScreenAwake,
+                                onSetExtraDim = viewModel.deviceLink::setExtraDim,
+                                onSetAlwaysOnDisplay = viewModel.deviceLink::setAlwaysOnDisplay,
+                                onSetBatterySaver = viewModel.deviceLink::setBatterySaver,
+                                onReboot = viewModel.deviceLink::rebootDevice,
+                                onShutdown = viewModel.deviceLink::shutdownDevice,
+                                onLoadManagedApps = viewModel.deviceLink::loadManagedApps,
+                                onLaunchApp = viewModel.deviceLink::launchApp,
+                                onForceStopApp = viewModel.deviceLink::forceStopApp,
+                                onClearAppData = viewModel.deviceLink::clearAppData,
+                                onToggleAppEnabled = viewModel.deviceLink::toggleAppEnabled,
+                                onUninstallApp = viewModel.deviceLink::uninstallApp,
+                                onLoadRunningServices = viewModel.deviceLink::loadRunningServices
                             )
                         }
 

@@ -261,6 +261,15 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         showBanner = ::showBanner
     )
 
+    val deviceLink: DeviceLinkDelegate = DeviceLinkDelegate(
+        scope = viewModelScope,
+        adbClient = adbClient,
+        displayRecovery = displayRecovery,
+        logEvent = ::logEvent,
+        showBanner = ::showBanner
+    )
+
+    val deviceLinkState: StateFlow<com.example.core.link.DeviceLinkState> = deviceLink.state
     val homeServerState: StateFlow<HomeServerUiState> = homeServer.homeServerState
     val hidState: StateFlow<BluetoothHidState> = gamepadHid.hidState
     val dsuServerStatus: StateFlow<DsuServerStatus> = gamepadHid.dsuServerStatus
@@ -337,6 +346,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     AdbConnectionState.DISCONNECTED -> {
                         stopLiveTelemetryPolling()
+                        deviceLink.resetOnDisconnect()
                         if (wasConnected && !userRequestedAdbDisconnect) {
                             val target = lastConnectedDevice
                             if (target != null) {
@@ -1531,6 +1541,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         stopLiveTelemetryPolling()
         homeServer.stopHomeServerPerformancePolling()
+        deviceLink.release()
         gamepadHid.release()
         mdnsDiscovery.stopDiscovery()
         scrcpyClient.attachSurface(null)

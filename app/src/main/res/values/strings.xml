@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">DockLink</string>
     <string name="nav_dock">Dock</string>
+    <string name="nav_link">Link</string>
     <string name="nav_control">Control</string>
     <string name="nav_stream">Stream</string>
     <string name="nav_web_hub">Hub</string>
@@ -340,4 +341,102 @@
     <string name="gamepad_gyro_target_right_stick">Right Stick</string>
     <string name="gamepad_gyro_target_advanced_axes">Advanced Axes (Slider / Dial)</string>
     <string name="gamepad_gyro_target_advanced_hint">Routes gyro pitch &amp; yaw directly to 16-bit Slider &amp; Dial axes without affecting the Right Stick (best with Advanced Gamepad profile).</string>
+
+    <!-- Link Tab -->
+    <string name="link_header_title">Device Link</string>
+    <string name="link_header_subtitle">Select or connect a DeviceLink target</string>
+    <string name="link_connected_device">Linked Device</string>
+    <string name="link_cat_sound">Sound</string>
+    <string name="link_cat_display">Display</string>
+    <string name="link_cat_power">Power</string>
+    <string name="link_disconnected_title">No Device Linked</string>
+    <string name="link_disconnected_select_hint">Tap a saved device above to connect and control its sound, display, and system settings.</string>
+    <string name="link_disconnected_pair_hint">Pair and connect an Android device in the Dock tab first to unlock remote controls.</string>
+    <string name="link_open_dock_button">Open Dock Tab</string>
+    <string name="cd_link_refresh_state">Refresh linked device state</string>
+
+    <!-- Link: Sound & Media -->
+    <string name="link_now_playing">Now Playing</string>
+    <string name="link_no_active_media">No Active Media</string>
+    <string name="link_media_idle_hint">Start playback or pick a media app below</string>
+    <string name="link_media_playing">Playing</string>
+    <string name="link_media_paused">Paused</string>
+    <string name="link_media_app_select">Media App</string>
+    <string name="link_volume_mixer">Volume Mixer</string>
+    <string name="link_ringer_and_dnd">Ringer &amp; Do Not Disturb</string>
+    <string name="link_ringer_mode_label">Ringer Mode</string>
+    <string name="link_dnd_label">Do Not Disturb</string>
+    <string name="link_audio_output">Audio Output</string>
+    <string name="link_audio_switcher_btn">Output Switcher</string>
+    <string name="link_audio_output_unavailable">Audio output route list unavailable on this target.</string>
+    <string name="link_find_device_title">Find Device</string>
+    <string name="link_find_device_desc">Ring the linked device audibly at max alert volume</string>
+    <string name="link_find_device_ringing">Ringing linked device now…</string>
+    <string name="link_ring_device">Ring</string>
+    <string name="link_stop_ringing">Stop</string>
+    <string name="cd_link_media_artwork">Current media artwork</string>
+    <string name="cd_link_media_shuffle">Toggle shuffle</string>
+    <string name="cd_link_media_prev">Previous track</string>
+    <string name="cd_link_media_play_pause">Play or pause</string>
+    <string name="cd_link_media_next">Next track</string>
+    <string name="cd_link_media_repeat">Cycle repeat mode</string>
+
+    <!-- Link: Display -->
+    <string name="link_brightness_power">Brightness &amp; Screen Power</string>
+    <string name="link_brightness_label">Brightness</string>
+    <string name="link_auto_brightness">Automatic Brightness</string>
+    <string name="link_auto_brightness_desc">Adaptive ambient light brightness</string>
+    <string name="link_screen_awake_badge">Awake</string>
+    <string name="link_screen_asleep_badge">Asleep</string>
+    <string name="link_wake_screen">Wake</string>
+    <string name="link_sleep_screen">Sleep</string>
+    <string name="link_keep_awake">Keep Screen Awake</string>
+    <string name="link_keep_awake_desc">Prevent screen sleep while powered or docked</string>
+    <string name="link_timeout_rotation">Timeout &amp; Orientation</string>
+    <string name="link_screen_timeout_label">Screen Timeout</string>
+    <string name="link_auto_rotation">Auto-Rotation</string>
+    <string name="link_auto_rotation_desc">Rotate display with device accelerometer</string>
+    <string name="link_forced_orientation">Forced Orientation</string>
+    <string name="link_appearance_comfort">Appearance &amp; Comfort</string>
+    <string name="link_dark_mode_label">Dark Mode</string>
+    <string name="link_night_light">Night Light</string>
+    <string name="link_night_light_desc">Warm blue-light filter tint</string>
+    <string name="link_extra_dim">Extra Dim</string>
+    <string name="link_extra_dim_desc">Reduce brightness below minimum backlight level</string>
+    <string name="link_extra_dim_intensity">Dim Intensity</string>
+    <string name="link_aod">Always-On Display</string>
+    <string name="link_aod_desc">Show clock and alerts while screen is off</string>
+    <string name="link_aod_unsupported">Not supported on this device</string>
+    <string name="link_geometry_refresh">Resolution, Density &amp; Refresh Rate</string>
+    <string name="link_screen_resolution">Screen Resolution</string>
+    <string name="link_display_density">Display Density</string>
+    <string name="link_refresh_rate">Refresh Rate</string>
+    <string name="link_custom_resolution_title">Custom Resolution</string>
+    <string name="link_custom_density_title">Custom Display Density</string>
+
+    <!-- Link: Power & System -->
+    <string name="link_battery_section">Battery &amp; Power</string>
+    <string name="link_battery_saver">Battery Saver</string>
+    <string name="link_battery_saver_desc">Limit background activity and power draw</string>
+    <string name="link_hardware_health">Hardware &amp; Storage</string>
+    <string name="link_storage_label">Internal Storage</string>
+    <string name="link_ram_label">RAM Usage</string>
+    <string name="link_cpu_temp">CPU Temp</string>
+    <string name="link_thermal_status">Thermal</string>
+    <string name="link_uptime">Uptime</string>
+    <string name="link_power_actions">System Power</string>
+    <string name="link_reboot">Reboot</string>
+    <string name="link_shutdown">Shutdown</string>
+    <string name="link_reboot_confirm_title">Reboot Linked Device?</string>
+    <string name="link_reboot_confirm_desc">Choose normal reboot or a boot mode below. Wireless ADB will disconnect until the device restarts.</string>
+    <string name="link_shutdown_confirm_title">Shut Down Linked Device?</string>
+    <string name="link_shutdown_confirm_desc">The remote device will power off completely and must be turned back on physically.</string>
+    <string name="link_app_management">Application Management</string>
+    <string name="link_load_installed_apps">Load Installed Apps</string>
+    <string name="link_search_apps_hint">Filter by app name or package…</string>
+    <string name="cd_link_refresh_apps">Refresh installed applications</string>
+    <string name="link_running_services">Running Services</string>
+    <string name="link_load_running_services">Load Running Services</string>
+    <string name="link_search_services_hint">Filter services or packages…</string>
+    <string name="cd_link_refresh_services">Refresh running services</string>
 </resources>

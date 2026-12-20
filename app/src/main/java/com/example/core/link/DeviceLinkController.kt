@@ -1,0 +1,810 @@
+package com.example.core.link
+
+import android.os.SystemClock
+import com.example.core.adb.AdbTcpClient
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Executes real Android system queries and controls over Wireless ADB (`AdbTcpClient`)
+ * to remotely manage another Android device's Sound & Media, Display, and Power & System state.
+ */
+class DeviceLinkController(
+    private val adbClient: AdbTcpClient
+) {
+    // --- Sound & Media Fetch & Controls ---
+
+    suspend fun fetchSoundMediaState(previous: SoundMediaState): Result<SoundMediaState> {
+        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
+
+        val script = buildString {
+            append("echo '===VOL==='; ")
+            VolumeStreamType.entries.forEach { s ->
+                append("echo 'STREAM:${s.streamId}:'$(cmd media_session volume --stream ${s.streamId} --get 2>/dev/null | tr '\\n' ' '); ")
+            }
+            append("echo '===RINGER==='; ")
+            append("settings get global mode_ringer 2>/dev/null; ")
+            append("echo '===ZEN==='; ")
+            append("settings get global zen_mode 2>/dev/null; ")
+            append("echo '===MEDIA==='; ")
+            append("dumpsys media_session 2>/dev/null | head -n 140; ")
+            append("echo '===AUDIO==='; ")
+            append("dumpsys audio 2>/dev/null | grep -E 'Ringer mode|STREAM_MUSIC|STREAM_RING|STREAM_NOTIFICATION|STREAM_ALARM|STREAM_VOICE_CALL|Devices:|mConnectedDevices|Active device|A2DP|SCO|WIRED|USB|SPEAKER' | head -n 90")
+        }
+
+        val raw = adbClient.shell(script, timeoutMs = 8_000L).getOrElse { return Result.failure(it) }
+        val sections = splitSections(raw)
+
+        val volumes = parseVolumes(sections["VOL"].orEmpty(), sections["AUDIO"].orEmpty(), previous.volumes)
+        val ringerInt = sections["RINGER"]?.trim()?.toIntOrNull()
+            ?: parseRingerFromDumpsys(sections["AUDIO"].orEmpty())
+            ?: previous.ringerMode.value
+        val zenInt = sections["ZEN"]?.trim()?.toIntOrNull() ?: previous.dndMode.zenValue
+
+        val (mediaInfo, sessionApps) = parseMediaSessions(sections["MEDIA"].orEmpty(), previous.activeMedia)
+        val (routes, canSwitch) = parseAudioOutputs(sections["AUDIO"].orEmpty())
+
+        return Result.success(
+            previous.copy(
+                volumes = volumes,
+                ringerMode = RingerMode.fromInt(ringerInt),
+                dndMode = DndMode.fromZenInt(zenInt),
+                activeMedia = mediaInfo,
+                availableMediaApps = sessionApps.ifEmpty { previous.availableMediaApps },
+                audioOutputs = routes,
+                audioOutputSwitchingSupported = canSwitch
+            )
+        )
+    }
+
+    suspend fun setVolume(stream: VolumeStreamType, value: Int, max: Int): Result<String> {
+        val safeVal = value.coerceIn(0, max.coerceAtLeast(1))
+        val cmd = "cmd media_session volume --stream ${stream.streamId} --set $safeVal"
+        return adbClient.shell(cmd, 3_500L)
+    }
+
+    suspend fun setRingerMode(mode: RingerMode): Result<String> {
+        val cmd = "cmd audio set-ringer-mode ${mode.cmdArg} 2>/dev/null || settings put global mode_ringer ${mode.value}"
+        return adbClient.shell(cmd, 3_500L)
+    }
+
+    suspend fun setDndMode(mode: DndMode): Result<String> {
+        val cmd = "cmd notification set_dnd ${mode.cmdArg} 2>/dev/null || settings put global zen_mode ${mode.zenValue}"
+        return adbClient.shell(cmd, 3_500L)
+    }
+
+    suspend fun sendMediaAction(action: String): Result<String> {
+        val (dispatchCmd, keyCode) = when (action) {
+            "play_pause" -> "play-pause" to 85
+            "next" -> "next" to 87
+            "previous" -> "previous" to 88
+            "play" -> "play" to 126
+            "pause" -> "pause" to 127
+            "stop" -> "stop" to 86
+            "fast_forward" -> "fast-forward" to 90
+            "rewind" -> "rewind" to 89
+            else -> return Result.failure(IllegalArgumentException("Unknown media action"))
+        }
+        return adbClient.shell("cmd media_session dispatch $dispatchCmd 2>/dev/null || input keyevent $keyCode", 3_500L)
+    }
+
+    suspend fun seekMediaRelative(deltaMs: Long): Result<String> {
+        if (abs(deltaMs) < 1_000L) return Result.success("ok")
+        val forward = deltaMs > 0L
+        val steps = (abs(deltaMs) / 10_000L).toInt().coerceIn(1, 6)
+        val keyCode = if (forward) 90 else 89 // FAST_FORWARD / REWIND
+        val dispatch = if (forward) "fast-forward" else "rewind"
+        val cmd = buildString {
+            repeat(steps) { idx ->
+                if (idx > 0) append("; ")
+                append("(cmd media_session dispatch $dispatch 2>/dev/null || input keyevent $keyCode)")
+            }
+        }
+        return adbClient.shell(cmd, 4_500L)
+    }
+
+    suspend fun toggleShuffle(packageName: String): Result<String> {
+        val safePkg = packageName.takeIf { PACKAGE_REGEX.matches(it) }
+        val cmd = if (safePkg != null) {
+            "am broadcast -p $safePkg -a com.android.music.musicservicecommand --es command togglesf 2>/dev/null; input keyevent 126 >/dev/null 2>&1 || true"
+        } else {
+            "am broadcast -a com.android.music.musicservicecommand --es command togglesf 2>/dev/null || true"
+        }
+        return adbClient.shell(cmd, 3_500L)
+    }
+
+    suspend fun cycleRepeat(packageName: String): Result<String> {
+        val safePkg = packageName.takeIf { PACKAGE_REGEX.matches(it) }
+        val cmd = if (safePkg != null) {
+            "am broadcast -p $safePkg -a com.android.music.musicservicecommand --es command togglerepeat 2>/dev/null || true"
+        } else {
+            "am broadcast -a com.android.music.musicservicecommand --es command togglerepeat 2>/dev/null || true"
+        }
+        return adbClient.shell(cmd, 3_500L)
+    }
+
+    suspend fun selectMediaApp(packageName: String): Result<String> {
+        if (!PACKAGE_REGEX.matches(packageName)) {
+            return Result.failure(IllegalArgumentException("Invalid package name"))
+        }
+        return adbClient.shell(
+            "monkey -p $packageName -c android.intent.category.LAUNCHER 1 && sleep 0.4 && (cmd media_session dispatch play 2>/dev/null || input keyevent 126)",
+            6_000L
+        )
+    }
+
+    suspend fun openAudioOutputSwitcher(): Result<String> {
+        val cmd = "am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG 2>/dev/null || " +
+            "am broadcast -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG 2>/dev/null || " +
+            "am start -a android.settings.SOUND_SETTINGS"
+        return adbClient.shell(cmd, 4_000L)
+    }
+
+    suspend fun setAudioOutputRoute(route: AudioOutputRoute): Result<String> {
+        val cmd = when (route.type) {
+            "SPEAKER" -> "cmd audio set-force-use 1 1 2>/dev/null || cmd audio set-communication-device speaker 2>/dev/null || am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
+            "BLUETOOTH" -> "cmd audio set-force-use 1 0 2>/dev/null || am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
+            else -> "cmd audio set-force-use 1 0 2>/dev/null || am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
+        }
+        return adbClient.shell(cmd, 4_000L)
+    }
+
+    suspend fun triggerFindDevicePulse(maxNotificationVol: Int, maxMediaVol: Int): Result<String> {
+        val notifMax = maxNotificationVol.coerceIn(5, 30)
+        val mediaMax = maxMediaVol.coerceIn(10, 30)
+        val cmd = buildString {
+            append("input keyevent 224; ")
+            append("cmd audio set-ringer-mode NORMAL 2>/dev/null || settings put global mode_ringer 2; ")
+            append("cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0; ")
+            append("cmd media_session volume --stream 5 --set $notifMax 2>/dev/null; ")
+            append("cmd media_session volume --stream 3 --set $mediaMax 2>/dev/null; ")
+            append("cmd notification post -t 'Find My Device' 'docklink_find' 'DockLink is ringing this device!' 2>/dev/null; ")
+            append("(cmd vibrator_manager synced -d 'DockLinkFind' waveform 0 400 150 400 2>/dev/null || cmd vibrator waveform 400 150 400 2>/dev/null || true)")
+        }
+        return adbClient.shell(cmd, 5_000L)
+    }
+
+    suspend fun stopFindDeviceAlert(): Result<String> {
+        val cmd = "cmd notification cancel 'docklink_find' 2>/dev/null; (cmd vibrator_manager cancel 2>/dev/null || cmd vibrator cancel 2>/dev/null || true)"
+        return adbClient.shell(cmd, 3_500L)
+    }
+
+    // --- Display Fetch & Controls ---
+
+    suspend fun fetchDisplayState(previous: DisplayControlState): Result<DisplayControlState> {
+        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
+
+        val script = buildString {
+            append("echo '===BRIGHT==='; settings get system screen_brightness 2>/dev/null; ")
+            append("echo '===AUTOB==='; settings get system screen_brightness_mode 2>/dev/null; ")
+            append("echo '===TIMEOUT==='; settings get system screen_off_timeout 2>/dev/null; ")
+            append("echo '===AUTOROT==='; settings get system accelerometer_rotation 2>/dev/null; ")
+            append("echo '===USERROT==='; settings get system user_rotation 2>/dev/null; ")
+            append("echo '===DARK==='; cmd uimode night 2>/dev/null; ")
+            append("echo '===NIGHT==='; settings get secure night_display_activated 2>/dev/null; ")
+            append("echo '===WMSIZE==='; wm size 2>/dev/null; ")
+            append("echo '===WMDENS==='; wm density 2>/dev/null; ")
+            append("echo '===PEAKHZ==='; settings get system peak_refresh_rate 2>/dev/null; ")
+            append("echo '===MINHZ==='; settings get system min_refresh_rate 2>/dev/null; ")
+            append("echo '===STAYON==='; settings get global stay_on_while_plugged_in 2>/dev/null; ")
+            append("echo '===DIM==='; settings get secure reduce_bright_colors_activated 2>/dev/null; ")
+            append("echo '===DIMLVL==='; settings get secure reduce_bright_colors_level 2>/dev/null; ")
+            append("echo '===AOD==='; settings get secure doze_always_on 2>/dev/null; ")
+            append("echo '===WAKE==='; dumpsys power 2>/dev/null | grep -m2 -E 'mWakefulness=|Display Power: state='; ")
+            append("echo '===DISPHZ==='; dumpsys display 2>/dev/null | grep -E 'fps=|mActiveMode|DisplayModeRecord|supportedModes' | head -n 30")
+        }
+
+        val raw = adbClient.shell(script, timeoutMs = 8_000L).getOrElse { return Result.failure(it) }
+        val s = splitSections(raw)
+
+        val brightness = s["BRIGHT"]?.trim()?.toIntOrNull()?.coerceIn(0, 255) ?: previous.brightness
+        val autoBright = s["AUTOB"]?.trim()?.toIntOrNull() == 1
+        val timeoutMs = s["TIMEOUT"]?.trim()?.toLongOrNull()?.takeIf { it > 0L } ?: previous.screenTimeoutMs
+        val autoRot = s["AUTOROT"]?.trim()?.toIntOrNull() == 1
+        val userRot = s["USERROT"]?.trim()?.toIntOrNull() ?: previous.forcedOrientation.rotationValue
+
+        val darkRaw = s["DARK"].orEmpty().lowercase()
+        val darkMode = when {
+            darkRaw.contains("yes") -> DarkModeState.YES
+            darkRaw.contains("no") -> DarkModeState.NO
+            darkRaw.contains("auto") -> DarkModeState.AUTO
+            else -> previous.darkMode
+        }
+
+        val nightLight = s["NIGHT"]?.trim()?.toIntOrNull() == 1
+
+        val wmSize = s["WMSIZE"].orEmpty()
+        val physicalRes = Regex("Physical size:\\s*(\\d+x\\d+)").find(wmSize)?.groupValues?.getOrNull(1)
+            ?: previous.physicalResolution
+        val overrideRes = Regex("Override size:\\s*(\\d+x\\d+)").find(wmSize)?.groupValues?.getOrNull(1)
+
+        val wmDens = s["WMDENS"].orEmpty()
+        val physicalDens = Regex("Physical density:\\s*(\\d+)").find(wmDens)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: previous.physicalDensity
+        val overrideDens = Regex("Override density:\\s*(\\d+)").find(wmDens)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+        val peakHz = s["PEAKHZ"]?.trim()?.toFloatOrNull() ?: 0f
+        val dispHzRaw = s["DISPHZ"].orEmpty()
+        val foundRates = Regex("fps=(\\d+(?:\\.\\d+)?)").findAll(dispHzRaw)
+            .mapNotNull { it.groupValues.getOrNull(1)?.toFloatOrNull()?.roundToInt() }
+            .filter { it in 24..240 }
+            .distinct()
+            .sorted()
+            .toList()
+        val activeHz = Regex("fps=(\\d+(?:\\.\\d+)?)").find(dispHzRaw)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+            ?: if (peakHz > 1f) peakHz else previous.activeRefreshRateHz
+
+        val stayOn = (s["STAYON"]?.trim()?.toIntOrNull() ?: 0) > 0
+        val dimEnabled = s["DIM"]?.trim()?.toIntOrNull() == 1
+        val dimLevel = s["DIMLVL"]?.trim()?.toIntOrNull()?.coerceIn(0, 100) ?: previous.extraDimIntensity
+
+        val aodRaw = s["AOD"]?.trim().orEmpty()
+        val aodSupported = aodRaw == "0" || aodRaw == "1"
+        val aodEnabled = aodRaw == "1"
+
+        val wakeRaw = s["WAKE"].orEmpty()
+        val isAwake = when {
+            wakeRaw.contains("Awake", ignoreCase = true) || wakeRaw.contains("state=ON", ignoreCase = true) -> true
+            wakeRaw.contains("Asleep", ignoreCase = true) || wakeRaw.contains("Dozing", ignoreCase = true) || wakeRaw.contains("state=OFF", ignoreCase = true) -> false
+            else -> previous.isScreenAwake
+        }
+
+        return Result.success(
+            DisplayControlState(
+                brightness = brightness,
+                autoBrightness = autoBright,
+                screenTimeoutMs = timeoutMs,
+                autoRotation = autoRot,
+                forcedOrientation = ForcedOrientation.fromInt(userRot),
+                darkMode = darkMode,
+                nightLightEnabled = nightLight,
+                physicalResolution = physicalRes,
+                overrideResolution = overrideRes,
+                physicalDensity = physicalDens,
+                overrideDensity = overrideDens,
+                activeRefreshRateHz = activeHz,
+                peakRefreshRateHz = peakHz,
+                supportedRefreshRatesHz = foundRates.ifEmpty { listOf(60) },
+                isScreenAwake = isAwake,
+                keepScreenAwake = stayOn,
+                extraDimEnabled = dimEnabled,
+                extraDimIntensity = dimLevel,
+                aodSupported = aodSupported,
+                aodEnabled = aodEnabled
+            )
+        )
+    }
+
+    suspend fun setBrightness(value: Int): Result<String> {
+        val v = value.coerceIn(1, 255)
+        return adbClient.shell("settings put system screen_brightness_mode 0 && settings put system screen_brightness $v", 3_500L)
+    }
+
+    suspend fun setAutoBrightness(enabled: Boolean): Result<String> =
+        adbClient.shell("settings put system screen_brightness_mode ${if (enabled) 1 else 0}", 3_000L)
+
+    suspend fun setScreenTimeout(timeoutMs: Long): Result<String> {
+        val safeMs = timeoutMs.coerceIn(15_000L, 1_800_000L)
+        return adbClient.shell("settings put system screen_off_timeout $safeMs", 3_000L)
+    }
+
+    suspend fun setAutoRotation(enabled: Boolean): Result<String> =
+        adbClient.shell("settings put system accelerometer_rotation ${if (enabled) 1 else 0}", 3_000L)
+
+    suspend fun setForcedOrientation(orientation: ForcedOrientation): Result<String> =
+        adbClient.shell(
+            "settings put system accelerometer_rotation 0 && settings put system user_rotation ${orientation.rotationValue}",
+            3_500L
+        )
+
+    suspend fun setDarkMode(mode: DarkModeState): Result<String> =
+        adbClient.shell("cmd uimode night ${mode.cmdArg}", 3_500L)
+
+    suspend fun setNightLight(enabled: Boolean): Result<String> =
+        adbClient.shell("settings put secure night_display_activated ${if (enabled) 1 else 0}", 3_000L)
+
+    suspend fun setResolution(resolution: String?): Result<String> {
+        if (resolution.isNullOrBlank()) return adbClient.shell("wm size reset", 3_500L)
+        if (!SAFE_SIZE_REGEX.matches(resolution)) {
+            return Result.failure(IllegalArgumentException("Invalid resolution format"))
+        }
+        return adbClient.shell("wm size $resolution", 3_500L)
+    }
+
+    suspend fun setDensity(dpi: Int?): Result<String> {
+        if (dpi == null) return adbClient.shell("wm density reset", 3_500L)
+        val safe = dpi.coerceIn(120, 720)
+        return adbClient.shell("wm density $safe", 3_500L)
+    }
+
+    suspend fun setRefreshRate(hz: Int?): Result<String> {
+        return if (hz == null || hz <= 0) {
+            adbClient.shell(
+                "settings delete system min_refresh_rate 2>/dev/null; settings delete system peak_refresh_rate 2>/dev/null; true",
+                3_500L
+            )
+        } else {
+            val safe = hz.coerceIn(24, 240)
+            adbClient.shell(
+                "settings put system peak_refresh_rate $safe.0 && settings put system min_refresh_rate $safe.0",
+                3_500L
+            )
+        }
+    }
+
+    suspend fun setScreenAwake(wake: Boolean): Result<String> =
+        adbClient.shell("input keyevent ${if (wake) 224 else 223}", 3_000L)
+
+    suspend fun setKeepScreenAwake(enabled: Boolean): Result<String> =
+        adbClient.shell(
+            "svc power stayon ${if (enabled) "true" else "false"} 2>/dev/null || settings put global stay_on_while_plugged_in ${if (enabled) 7 else 0}",
+            3_500L
+        )
+
+    suspend fun setExtraDim(enabled: Boolean, intensity: Int? = null): Result<String> {
+        val cmd = buildString {
+            append("settings put secure reduce_bright_colors_activated ${if (enabled) 1 else 0}")
+            if (intensity != null) {
+                append(" && settings put secure reduce_bright_colors_level ${intensity.coerceIn(0, 100)}")
+            }
+        }
+        return adbClient.shell(cmd, 3_500L)
+    }
+
+    suspend fun setAlwaysOnDisplay(enabled: Boolean): Result<String> =
+        adbClient.shell("settings put secure doze_always_on ${if (enabled) 1 else 0}", 3_000L)
+
+    // --- Power & System Fetch & Controls ---
+
+    suspend fun fetchPowerSystemState(previous: PowerSystemState): Result<PowerSystemState> {
+        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
+
+        val script = buildString {
+            append("echo '===BATT==='; dumpsys battery 2>/dev/null; ")
+            append("echo '===SAVER==='; settings get global low_power 2>/dev/null; ")
+            append("echo '===EST==='; dumpsys batterystats 2>/dev/null | grep -m3 -E 'Estimated battery|Charge time remaining|Battery time remaining'; ")
+            append("echo '===DF==='; df -k /data 2>/dev/null | tail -n 1; ")
+            append("echo '===MEM==='; head -n 6 /proc/meminfo 2>/dev/null; ")
+            append("echo '===THERM==='; dumpsys thermalservice 2>/dev/null | grep -E 'Current Status:|Thermal Status' | head -n 4; ")
+            append("echo '===CPUTEMP==='; for z in /sys/class/thermal/thermal_zone*; do t=$(cat \$z/type 2>/dev/null); v=$(cat \$z/temp 2>/dev/null); echo \"\$t:\$v\"; done | grep -iE 'cpu|soc|tsens|ap|big|little|cluster' | head -n 4; ")
+            append("echo '===UPTIME==='; cat /proc/uptime 2>/dev/null")
+        }
+
+        val raw = adbClient.shell(script, timeoutMs = 8_000L).getOrElse { return Result.failure(it) }
+        val s = splitSections(raw)
+
+        val batt = s["BATT"].orEmpty()
+        val level = Regex("level:\\s*(\\d+)").find(batt)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: previous.batteryPercent
+        val scale = Regex("scale:\\s*(\\d+)").find(batt)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 } ?: 100
+        val pct = if (level >= 0) ((level * 100f) / scale).roundToInt().coerceIn(0, 100) else previous.batteryPercent
+        val statusNum = Regex("status:\\s*(\\d+)").find(batt)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
+        val ac = batt.contains("AC powered: true", ignoreCase = true)
+        val usb = batt.contains("USB powered: true", ignoreCase = true)
+        val wireless = batt.contains("Wireless powered: true", ignoreCase = true)
+        val isCharging = ac || usb || wireless || statusNum == 2
+        val chargingSource = when {
+            statusNum == 5 -> "Full"
+            ac -> "AC Charging"
+            wireless -> "Wireless Charging"
+            usb -> "USB Charging"
+            statusNum == 2 -> "Charging"
+            else -> "Discharging"
+        }
+        val tempRaw = Regex("temperature:\\s*(-?\\d+)").find(batt)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val battTempC = tempRaw?.let { it / 10f }
+
+        val estRaw = s["EST"].orEmpty().trim()
+        val estDuration = parseBatteryDuration(estRaw, pct, isCharging)
+
+        val saver = s["SAVER"]?.trim()?.toIntOrNull() == 1
+
+        // Storage (`df -k /data`: Filesystem 1K-blocks Used Available Use% Mounted)
+        val dfParts = s["DF"].orEmpty().trim().split(Regex("\\s+"))
+        var storageTotal = previous.storageTotalBytes
+        var storageUsed = previous.storageUsedBytes
+        if (dfParts.size >= 4) {
+            val totalK = dfParts[1].toLongOrNull()
+            val usedK = dfParts[2].toLongOrNull()
+            if (totalK != null && usedK != null && totalK > 0L) {
+                storageTotal = totalK * 1024L
+                storageUsed = usedK * 1024L
+            }
+        }
+
+        // RAM (`/proc/meminfo`)
+        val memRaw = s["MEM"].orEmpty()
+        val memTotalKb = Regex("MemTotal:\\s*(\\d+)").find(memRaw)?.groupValues?.getOrNull(1)?.toLongOrNull()
+        val memAvailKb = Regex("MemAvailable:\\s*(\\d+)").find(memRaw)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            ?: Regex("MemFree:\\s*(\\d+)").find(memRaw)?.groupValues?.getOrNull(1)?.toLongOrNull()
+        val ramTotal = memTotalKb?.times(1024L) ?: previous.ramTotalBytes
+        val ramUsed = if (memTotalKb != null && memAvailKb != null) {
+            (memTotalKb - memAvailKb).coerceAtLeast(0L) * 1024L
+        } else {
+            previous.ramUsedBytes
+        }
+
+        // Thermal throttling status
+        val thermRaw = s["THERM"].orEmpty()
+        val thermLevel = Regex("Current Status:\\s*(\\d+)").find(thermRaw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("Thermal Status\\s*[:=]\\s*(\\d+)").find(thermRaw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: -1
+
+        // CPU temperature
+        val cpuTempC = parseCpuTemp(s["CPUTEMP"].orEmpty())
+
+        // Uptime
+        val uptimeSec = s["UPTIME"].orEmpty().trim().substringBefore(" ").toDoubleOrNull()?.toLong()
+            ?: previous.uptimeSeconds
+
+        return Result.success(
+            previous.copy(
+                batteryPercent = pct,
+                isCharging = isCharging,
+                chargingSource = chargingSource,
+                batteryTempC = battTempC,
+                estimatedBatteryDuration = estDuration,
+                batterySaverEnabled = saver,
+                storageUsedBytes = storageUsed,
+                storageTotalBytes = storageTotal,
+                ramUsedBytes = ramUsed,
+                ramTotalBytes = ramTotal,
+                cpuTempC = cpuTempC,
+                thermalStatus = ThermalThrottleStatus.fromLevel(thermLevel),
+                uptimeSeconds = uptimeSec
+            )
+        )
+    }
+
+    suspend fun setBatterySaver(enabled: Boolean): Result<String> {
+        val v = if (enabled) 1 else 0
+        return adbClient.shell(
+            "settings put global low_power $v && (cmd power set-mode $v 2>/dev/null || true)",
+            3_500L
+        )
+    }
+
+    suspend fun rebootDevice(mode: String = ""): Result<String> {
+        val safeCmd = when (mode) {
+            "recovery" -> "svc power reboot recovery || reboot recovery"
+            "bootloader" -> "svc power reboot bootloader || reboot bootloader"
+            else -> "svc power reboot || reboot"
+        }
+        return adbClient.shell(safeCmd, 5_000L)
+    }
+
+    suspend fun shutdownDevice(): Result<String> =
+        adbClient.shell("svc power shutdown || reboot -p", 5_000L)
+
+    suspend fun fetchManagedApps(includeSystem: Boolean = false): Result<List<ManagedAppInfo>> {
+        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
+        val flag = if (includeSystem) "" else "-3"
+        val script = "echo '===ALL==='; pm list packages $flag 2>/dev/null; echo '===DIS==='; pm list packages -d $flag 2>/dev/null"
+        val raw = adbClient.shell(script, 8_000L).getOrElse { return Result.failure(it) }
+        val sections = splitSections(raw)
+
+        val disabled = sections["DIS"].orEmpty().lineSequence()
+            .map { it.removePrefix("package:").trim() }
+            .filter { PACKAGE_REGEX.matches(it) }
+            .toSet()
+
+        val apps = sections["ALL"].orEmpty().lineSequence()
+            .map { it.removePrefix("package:").trim() }
+            .filter { PACKAGE_REGEX.matches(it) }
+            .distinct()
+            .map { pkg ->
+                ManagedAppInfo(
+                    packageName = pkg,
+                    label = formatPackageLabel(pkg),
+                    isSystem = includeSystem && pkg.startsWith("com.android."),
+                    isDisabled = pkg in disabled
+                )
+            }
+            .sortedBy { it.label.lowercase() }
+            .toList()
+
+        return Result.success(apps)
+    }
+
+    suspend fun forceStopPackage(packageName: String): Result<String> {
+        if (!PACKAGE_REGEX.matches(packageName)) return Result.failure(IllegalArgumentException("Invalid package"))
+        return adbClient.shell("am force-stop $packageName", 4_000L)
+    }
+
+    suspend fun clearAppData(packageName: String): Result<String> {
+        if (!PACKAGE_REGEX.matches(packageName)) return Result.failure(IllegalArgumentException("Invalid package"))
+        return adbClient.shell("pm clear $packageName", 5_000L)
+    }
+
+    suspend fun setAppEnabled(packageName: String, enabled: Boolean): Result<String> {
+        if (!PACKAGE_REGEX.matches(packageName)) return Result.failure(IllegalArgumentException("Invalid package"))
+        val cmd = if (enabled) "pm enable $packageName" else "pm disable-user --user 0 $packageName"
+        return adbClient.shell(cmd, 5_000L)
+    }
+
+    suspend fun uninstallPackage(packageName: String): Result<String> {
+        if (!PACKAGE_REGEX.matches(packageName)) return Result.failure(IllegalArgumentException("Invalid package"))
+        return adbClient.shell("pm uninstall --user 0 $packageName", 10_000L)
+    }
+
+    suspend fun fetchRunningServices(): Result<List<RunningServiceInfo>> {
+        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
+        val raw = adbClient.shell(
+            "dumpsys activity services 2>/dev/null | grep -E 'ServiceRecord\\{|app=ProcessRecord\\{|isForeground=' | head -n 220",
+            7_000L
+        ).getOrElse { return Result.failure(it) }
+
+        val result = mutableListOf<RunningServiceInfo>()
+        var curPkg: String? = null
+        var curSvc: String? = null
+        var curProc = ""
+        var curPid: Int? = null
+        var curFg = false
+
+        fun flush() {
+            val pkg = curPkg ?: return
+            val svc = curSvc ?: return
+            result.add(
+                RunningServiceInfo(
+                    packageName = pkg,
+                    serviceClass = svc,
+                    processName = curProc.ifBlank { pkg },
+                    pid = curPid,
+                    isForeground = curFg
+                )
+            )
+            curPkg = null
+            curSvc = null
+            curProc = ""
+            curPid = null
+            curFg = false
+        }
+
+        val svcRegex = Regex("ServiceRecord\\{[^}]+\\s+([a-zA-Z0-9._]+)/([a-zA-Z0-9._$]+)")
+        val procRegex = Regex("ProcessRecord\\{[^\\s]+\\s+(\\d+):([^/\\s}]+)")
+
+        for (line in raw.lineSequence()) {
+            val svcMatch = svcRegex.find(line)
+            if (svcMatch != null) {
+                flush()
+                curPkg = svcMatch.groupValues[1]
+                curSvc = svcMatch.groupValues[2].substringAfterLast('.')
+                continue
+            }
+            val procMatch = procRegex.find(line)
+            if (procMatch != null) {
+                curPid = procMatch.groupValues[1].toIntOrNull()
+                curProc = procMatch.groupValues[2]
+                continue
+            }
+            if (line.contains("isForeground=true")) {
+                curFg = true
+            }
+        }
+        flush()
+
+        return Result.success(
+            result.distinctBy { "${it.packageName}/${it.serviceClass}" }
+                .sortedWith(compareByDescending<RunningServiceInfo> { it.isForeground }.thenBy { it.packageName })
+        )
+    }
+
+    // --- Parsers ---
+
+    private fun splitSections(raw: String): Map<String, String> {
+        val map = mutableMapOf<String, StringBuilder>()
+        var currentKey: String? = null
+        val headerRegex = Regex("^===([A-Z0-9_]+)===$")
+        for (line in raw.lineSequence()) {
+            val m = headerRegex.matchEntire(line.trim())
+            if (m != null) {
+                currentKey = m.groupValues[1]
+                map[currentKey] = StringBuilder()
+            } else if (currentKey != null) {
+                map[currentKey]?.append(line)?.append('\n')
+            }
+        }
+        return map.mapValues { it.value.toString() }
+    }
+
+    private fun parseVolumes(
+        volSection: String,
+        audioSection: String,
+        fallback: Map<VolumeStreamType, VolumeStreamState>
+    ): Map<VolumeStreamType, VolumeStreamState> {
+        val result = fallback.toMutableMap()
+        val lineRegex = Regex("STREAM:(\\d+):(.*)")
+        val rangeRegex = Regex("volume is (\\d+) in range \\[(\\d+)\\.\\.(\\d+)]")
+
+        for (line in volSection.lineSequence()) {
+            val m = lineRegex.find(line) ?: continue
+            val streamId = m.groupValues[1].toIntOrNull() ?: continue
+            val type = VolumeStreamType.entries.firstOrNull { it.streamId == streamId } ?: continue
+            val range = rangeRegex.find(m.groupValues[2])
+            if (range != null) {
+                val cur = range.groupValues[1].toIntOrNull() ?: 0
+                val min = range.groupValues[2].toIntOrNull() ?: 0
+                val max = range.groupValues[3].toIntOrNull()?.coerceAtLeast(1) ?: 15
+                result[type] = VolumeStreamState(type = type, current = cur.coerceIn(min, max), min = min, max = max)
+            }
+        }
+
+        // Fallback parse from dumpsys audio if cmd media_session volume wasn't supported
+        if (result == fallback && audioSection.isNotBlank()) {
+            val names = mapOf(
+                "STREAM_MUSIC" to VolumeStreamType.MEDIA,
+                "STREAM_RING" to VolumeStreamType.RING,
+                "STREAM_NOTIFICATION" to VolumeStreamType.NOTIFICATION,
+                "STREAM_ALARM" to VolumeStreamType.ALARM,
+                "STREAM_VOICE_CALL" to VolumeStreamType.CALL
+            )
+            names.forEach { (key, type) ->
+                val idx = audioSection.indexOf(key)
+                if (idx >= 0) {
+                    val slice = audioSection.substring(idx, (idx + 220).coerceAtMost(audioSection.length))
+                    val max = Regex("Max:\\s*(\\d+)").find(slice)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 15
+                    val cur = Regex("speaker\\):\\s*(\\d+)").find(slice)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        ?: Regex(":\\s*(\\d+)").find(slice)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    if (cur != null) {
+                        result[type] = VolumeStreamState(type = type, current = cur.coerceIn(0, max), min = 0, max = max)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun parseRingerFromDumpsys(audioSection: String): Int? {
+        val m = Regex("Ringer mode:\\s*([A-Za-z0-9_]+)").find(audioSection)?.groupValues?.getOrNull(1)?.uppercase()
+            ?: return null
+        return when {
+            m.contains("SILENT") || m == "0" -> 0
+            m.contains("VIBRATE") || m == "1" -> 1
+            m.contains("NORMAL") || m == "2" -> 2
+            else -> null
+        }
+    }
+
+    private fun parseMediaSessions(
+        mediaRaw: String,
+        previous: MediaSessionInfo
+    ): Pair<MediaSessionInfo, List<Pair<String, String>>> {
+        if (mediaRaw.isBlank()) return previous to emptyList()
+
+        val foundApps = linkedMapOf<String, String>()
+        val pkgRegex = Regex("package=([a-zA-Z0-9._]+)")
+        pkgRegex.findAll(mediaRaw).forEach { m ->
+            val pkg = m.groupValues[1]
+            if (PACKAGE_REGEX.matches(pkg)) {
+                foundApps[pkg] = formatPackageLabel(pkg)
+            }
+        }
+
+        // Split into individual session blocks by `package=`
+        val blocks = mediaRaw.split(Regex("(?=\\s+package=)")).filter { it.contains("package=") }
+        val activeBlock = blocks.firstOrNull { it.contains("state=3") && it.contains("active=true") }
+            ?: blocks.firstOrNull { it.contains("active=true") }
+            ?: blocks.firstOrNull { it.contains("description=") }
+            ?: blocks.firstOrNull()
+
+        if (activeBlock == null) {
+            return MediaSessionInfo(
+                shuffleEnabled = previous.shuffleEnabled,
+                repeatMode = previous.repeatMode
+            ) to foundApps.entries.map { it.key to it.value }
+        }
+
+        val pkg = pkgRegex.find(activeBlock)?.groupValues?.getOrNull(1).orEmpty()
+        val descMatch = Regex("description=([^\\n]+)").find(activeBlock)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val descParts = descMatch.split(", ").map { it.trim() }.filter { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        val title = descParts.getOrNull(0).orEmpty()
+        val artist = descParts.getOrNull(1).orEmpty()
+        val album = descParts.getOrNull(2).orEmpty()
+
+        val artUri = Regex("(?:ALBUM_ART_URI|ART_URI|DISPLAY_ICON_URI)=([^,\\s}\\n]+)")
+            .find(activeBlock)?.groupValues?.getOrNull(1)
+            ?.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+
+        val stateNum = Regex("PlaybackState \\{state=(\\d+)").find(activeBlock)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("state=PLAYING").find(activeBlock)?.let { 3 }
+            ?: 0
+        val isPlaying = stateNum == 3
+        val positionMs = Regex("position=(-?\\d+)").find(activeBlock)?.groupValues?.getOrNull(1)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        val speed = Regex("speed=([0-9.]+)").find(activeBlock)?.groupValues?.getOrNull(1)?.toFloatOrNull() ?: if (isPlaying) 1f else 0f
+        val durationMs = Regex("DURATION=(\\d+)").find(activeBlock)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            ?: Regex("duration=(\\d+)").find(activeBlock)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            ?: previous.durationMs.takeIf { title == previous.title && it > 0L }
+            ?: 0L
+
+        val info = MediaSessionInfo(
+            packageName = pkg,
+            appLabel = if (pkg.isNotBlank()) formatPackageLabel(pkg) else "",
+            title = title,
+            artist = artist,
+            album = album,
+            artworkUri = artUri,
+            isPlaying = isPlaying,
+            positionMs = positionMs,
+            durationMs = durationMs.coerceAtLeast(if (positionMs > 0L) positionMs else 0L),
+            playbackSpeed = speed,
+            capturedAtElapsedMs = SystemClock.elapsedRealtime(),
+            shuffleEnabled = previous.shuffleEnabled,
+            repeatMode = previous.repeatMode
+        )
+        return info to foundApps.entries.map { it.key to it.value }
+    }
+
+    private fun parseAudioOutputs(audioSection: String): Pair<List<AudioOutputRoute>, Boolean> {
+        val routes = mutableListOf<AudioOutputRoute>()
+        val lower = audioSection.lowercase()
+
+        val btActive = lower.contains("bt_a2dp") && (lower.contains("devices: bt_a2dp") || lower.contains("active device"))
+        val wiredActive = lower.contains("wired_headset") || lower.contains("wired_headphone")
+        val usbActive = lower.contains("usb_headset") || lower.contains("usb_device")
+        val speakerActive = !btActive && !wiredActive && !usbActive
+
+        routes.add(AudioOutputRoute("speaker", "Device Speaker", "SPEAKER", speakerActive))
+        if (lower.contains("a2dp") || lower.contains("bluetooth")) {
+            routes.add(AudioOutputRoute("bluetooth", "Bluetooth Audio", "BLUETOOTH", btActive))
+        }
+        if (wiredActive) {
+            routes.add(AudioOutputRoute("wired", "Wired Headphones", "WIRED", true))
+        }
+        if (usbActive) {
+            routes.add(AudioOutputRoute("usb", "USB Audio", "USB", true))
+        }
+
+        val switchingSupported = routes.size > 1 || audioSection.isNotBlank()
+        return routes to switchingSupported
+    }
+
+    private fun parseBatteryDuration(estRaw: String, pct: Int, isCharging: Boolean): String {
+        val line = estRaw.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+        if (!line.isNullOrBlank()) {
+            val afterColon = line.substringAfter(":", line).trim()
+            if (afterColon.isNotBlank() && !afterColon.equals("unknown", ignoreCase = true)) {
+                return afterColon.take(36)
+            }
+        }
+        if (pct < 0) return "Unavailable"
+        return if (isCharging) {
+            val mins = ((100 - pct) * 1.1f).roundToInt().coerceAtLeast(1)
+            if (pct >= 100) "Fully charged" else "~${formatMinutes(mins)} to full"
+        } else {
+            val mins = (pct * 6.5f).roundToInt().coerceAtLeast(5)
+            "~${formatMinutes(mins)} remaining"
+        }
+    }
+
+    private fun formatMinutes(totalMin: Int): String {
+        val h = totalMin / 60
+        val m = totalMin % 60
+        return if (h > 0) "${h}h ${m}m" else "${m}m"
+    }
+
+    private fun parseCpuTemp(raw: String): Float? {
+        for (line in raw.lineSequence()) {
+            val valueStr = line.substringAfter(":", "").trim()
+            val num = valueStr.toFloatOrNull() ?: continue
+            val tempC = if (num > 200f) num / 1000f else num
+            if (tempC in 10f..115f) {
+                return tempC
+            }
+        }
+        return null
+    }
+
+    private fun formatPackageLabel(pkg: String): String {
+        val last = pkg.substringAfterLast('.')
+            .replace('_', ' ')
+            .replace('-', ' ')
+        return last.split(' ')
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { part -> part.replaceFirstChar { it.uppercaseChar() } }
+            .ifBlank { pkg }
+    }
+
+    companion object {
+        private val PACKAGE_REGEX = Regex("^[a-zA-Z0-9._]+$")
+        private val SAFE_SIZE_REGEX = Regex("^\\d{3,4}x\\d{3,4}$")
+    }
+}

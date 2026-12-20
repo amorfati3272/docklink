@@ -1,0 +1,790 @@
+package com.example.ui.components.link
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BatterySaver
+import androidx.compose.material.icons.filled.BatteryStd
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeveloperBoard
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.ToggleOff
+import androidx.compose.material.icons.filled.ToggleOn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.link.ManagedAppInfo
+import com.example.core.link.PowerSystemState
+import com.example.core.link.RunningServiceInfo
+import com.example.core.link.ThermalThrottleStatus
+import com.example.ui.components.MachinedCard
+import com.example.ui.components.SectionHeader
+import com.example.ui.theme.MonoTextStyle
+
+@Composable
+fun LinkPowerSystemSection(
+    state: PowerSystemState,
+    onSetBatterySaver: (Boolean) -> Unit,
+    onReboot: (String) -> Unit,
+    onShutdown: () -> Unit,
+    onLoadManagedApps: (Boolean) -> Unit,
+    onLaunchApp: (String) -> Unit,
+    onForceStopApp: (String) -> Unit,
+    onClearAppData: (String) -> Unit,
+    onToggleAppEnabled: (String, Boolean) -> Unit,
+    onUninstallApp: (String) -> Unit,
+    onLoadRunningServices: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showRebootDialog by remember { mutableStateOf(false) }
+    var showShutdownDialog by remember { mutableStateOf(false) }
+    var pendingClearApp by remember { mutableStateOf<ManagedAppInfo?>(null) }
+    var pendingUninstallApp by remember { mutableStateOf<ManagedAppInfo?>(null) }
+
+    if (showRebootDialog) {
+        AlertDialog(
+            onDismissRequest = { showRebootDialog = false },
+            title = { Text(stringResource(R.string.link_reboot_confirm_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.link_reboot_confirm_desc))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                showRebootDialog = false
+                                onReboot("recovery")
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) { Text("Recovery") }
+                        OutlinedButton(
+                            onClick = {
+                                showRebootDialog = false
+                                onReboot("bootloader")
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) { Text("Bootloader") }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRebootDialog = false
+                        onReboot("")
+                    }
+                ) { Text(stringResource(R.string.link_reboot)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRebootDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showShutdownDialog) {
+        AlertDialog(
+            onDismissRequest = { showShutdownDialog = false },
+            title = { Text(stringResource(R.string.link_shutdown_confirm_title)) },
+            text = { Text(stringResource(R.string.link_shutdown_confirm_desc)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showShutdownDialog = false
+                        onShutdown()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) { Text(stringResource(R.string.link_shutdown)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showShutdownDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingClearApp?.let { app ->
+        AlertDialog(
+            onDismissRequest = { pendingClearApp = null },
+            title = { Text("Clear App Data?") },
+            text = { Text("This clears all cache and local app data for ${app.label} (${app.packageName}).") },
+            confirmButton = {
+                Button(onClick = {
+                    val pkg = app.packageName
+                    pendingClearApp = null
+                    onClearAppData(pkg)
+                }) { Text("Clear Data") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClearApp = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingUninstallApp?.let { app ->
+        AlertDialog(
+            onDismissRequest = { pendingUninstallApp = null },
+            title = { Text("Uninstall ${app.label}?") },
+            text = { Text("Uninstall ${app.packageName} from the remote device?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val pkg = app.packageName
+                        pendingUninstallApp = null
+                        onUninstallApp(pkg)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) { Text("Uninstall") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingUninstallApp = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. Battery Hero Card
+        MachinedCard(
+            borderColor = if (state.isCharging) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outlineVariant
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.link_battery_section),
+                icon = if (state.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+                trailing = {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (state.isCharging) MaterialTheme.colorScheme.secondaryContainer
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = state.chargingSource,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (state.isCharging) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            )
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (state.batteryPercent >= 0) "${state.batteryPercent}%" else "--%",
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        state.batteryPercent in 0..15 -> MaterialTheme.colorScheme.error
+                        state.isCharging -> MaterialTheme.colorScheme.secondary
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = state.estimatedBatteryDuration,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = state.batteryTempC?.let { "Battery %.1f°C".format(it) } ?: "Temp --°C",
+                        style = MonoTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { (state.batteryPercent.coerceIn(0, 100)) / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = when {
+                    state.batteryPercent in 0..15 -> MaterialTheme.colorScheme.error
+                    state.isCharging -> MaterialTheme.colorScheme.secondary
+                    else -> MaterialTheme.colorScheme.primary
+                }
+            )
+
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.BatterySaver, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                    Column {
+                        Text(stringResource(R.string.link_battery_saver), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = stringResource(R.string.link_battery_saver_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = state.batterySaverEnabled,
+                    onCheckedChange = onSetBatterySaver,
+                    modifier = Modifier.testTag("link_battery_saver_switch")
+                )
+            }
+        }
+
+        // 2. Storage, RAM, Thermals & Uptime
+        MachinedCard {
+            SectionHeader(
+                title = stringResource(R.string.link_hardware_health),
+                icon = Icons.Filled.DeveloperBoard
+            )
+            Spacer(Modifier.height(12.dp))
+
+            // Storage Bar
+            val storageFraction = if (state.storageTotalBytes > 0L) {
+                (state.storageUsedBytes.toFloat() / state.storageTotalBytes.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            MetricProgressBar(
+                icon = Icons.Filled.Storage,
+                label = stringResource(R.string.link_storage_label),
+                valueText = if (state.storageTotalBytes > 0L) {
+                    "${formatGb(state.storageUsedBytes)} / ${formatGb(state.storageTotalBytes)} (${(storageFraction * 100).toInt()}%)"
+                } else "Unavailable",
+                progress = storageFraction
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            // RAM Bar
+            val ramFraction = if (state.ramTotalBytes > 0L) {
+                (state.ramUsedBytes.toFloat() / state.ramTotalBytes.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            MetricProgressBar(
+                icon = Icons.Filled.Memory,
+                label = stringResource(R.string.link_ram_label),
+                valueText = if (state.ramTotalBytes > 0L) {
+                    "${formatGb(state.ramUsedBytes)} / ${formatGb(state.ramTotalBytes)} (${(ramFraction * 100).toInt()}%)"
+                } else "Unavailable",
+                progress = ramFraction
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            // CPU Temp, Thermal Throttling & Uptime tiles
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TelemetryMiniTile(
+                    icon = Icons.Filled.Thermostat,
+                    label = stringResource(R.string.link_cpu_temp),
+                    value = state.cpuTempC?.let { "%.1f°C".format(it) } ?: "N/A",
+                    modifier = Modifier.weight(1f)
+                )
+                val thermalHighlight = state.thermalStatus.level >= ThermalThrottleStatus.MODERATE.level
+                TelemetryMiniTile(
+                    icon = Icons.Filled.DeveloperBoard,
+                    label = stringResource(R.string.link_thermal_status),
+                    value = state.thermalStatus.label,
+                    isWarning = thermalHighlight,
+                    modifier = Modifier.weight(1f)
+                )
+                TelemetryMiniTile(
+                    icon = Icons.Filled.Schedule,
+                    label = stringResource(R.string.link_uptime),
+                    value = formatUptime(state.uptimeSeconds),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 3. Power Controls (Reboot & Shutdown)
+        MachinedCard {
+            SectionHeader(
+                title = stringResource(R.string.link_power_actions),
+                icon = Icons.Filled.PowerSettingsNew
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = { showRebootDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("link_reboot_btn")
+                ) {
+                    Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.link_reboot))
+                }
+                Button(
+                    onClick = { showShutdownDialog = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("link_shutdown_btn")
+                ) {
+                    Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.link_shutdown))
+                }
+            }
+        }
+
+        // 4. Application Management
+        ApplicationManagementCard(
+            apps = state.managedApps,
+            isLoading = state.isLoadingApps,
+            onLoadApps = onLoadManagedApps,
+            onLaunch = onLaunchApp,
+            onForceStop = onForceStopApp,
+            onRequestClearData = { pendingClearApp = it },
+            onToggleEnabled = onToggleAppEnabled,
+            onRequestUninstall = { pendingUninstallApp = it }
+        )
+
+        // 5. Running Services
+        RunningServicesCard(
+            services = state.runningServices,
+            isLoading = state.isLoadingServices,
+            onLoadServices = onLoadRunningServices,
+            onForceStopPackage = onForceStopApp
+        )
+    }
+}
+
+@Composable
+private fun MetricProgressBar(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    valueText: String,
+    progress: Float
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            }
+            Text(valueText, style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(6.dp))
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(999.dp))
+        )
+    }
+}
+
+@Composable
+private fun TelemetryMiniTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    isWarning: Boolean = false
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        color = if (isWarning) MaterialTheme.colorScheme.errorContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = value,
+                style = MonoTextStyle,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isWarning) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ApplicationManagementCard(
+    apps: List<ManagedAppInfo>,
+    isLoading: Boolean,
+    onLoadApps: (Boolean) -> Unit,
+    onLaunch: (String) -> Unit,
+    onForceStop: (String) -> Unit,
+    onRequestClearData: (ManagedAppInfo) -> Unit,
+    onToggleEnabled: (String, Boolean) -> Unit,
+    onRequestUninstall: (ManagedAppInfo) -> Unit
+) {
+    var includeSystem by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showAll by remember { mutableStateOf(false) }
+
+    val filtered = remember(apps, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) apps
+        else apps.filter { it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q) }
+    }
+
+    MachinedCard {
+        SectionHeader(
+            title = stringResource(R.string.link_app_management),
+            icon = Icons.Filled.Apps,
+            trailing = {
+                IconButton(
+                    onClick = { onLoadApps(includeSystem) },
+                    modifier = Modifier.testTag("link_load_apps_btn")
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.cd_link_refresh_apps))
+                    }
+                }
+            }
+        )
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = !includeSystem,
+                onClick = {
+                    includeSystem = false
+                    onLoadApps(false)
+                },
+                label = { Text("User Apps") },
+                modifier = Modifier.heightIn(min = 48.dp)
+            )
+            FilterChip(
+                selected = includeSystem,
+                onClick = {
+                    includeSystem = true
+                    onLoadApps(true)
+                },
+                label = { Text("All Packages") },
+                modifier = Modifier.heightIn(min = 48.dp)
+            )
+            if (apps.isNotEmpty()) {
+                Spacer(Modifier.weight(1f))
+                Text("${filtered.size}", style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        if (apps.isEmpty() && !isLoading) {
+            Spacer(Modifier.height(8.dp))
+            FilledTonalButton(
+                onClick = { onLoadApps(includeSystem) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Text(stringResource(R.string.link_load_installed_apps))
+            }
+        } else if (apps.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text(stringResource(R.string.link_search_apps_hint)) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+
+            val shown = if (showAll) filtered else filtered.take(8)
+            shown.forEachIndexed { idx, app ->
+                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (app.isDisabled) "${app.label} (Disabled)" else app.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = app.packageName,
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        IconButton(onClick = { onLaunch(app.packageName) }) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = "Launch ${app.label}")
+                        }
+                        IconButton(onClick = { onForceStop(app.packageName) }) {
+                            Icon(Icons.Filled.StopCircle, contentDescription = "Force stop ${app.label}")
+                        }
+                        IconButton(onClick = { onToggleEnabled(app.packageName, app.isDisabled) }) {
+                            Icon(
+                                imageVector = if (app.isDisabled) Icons.Filled.ToggleOff else Icons.Filled.ToggleOn,
+                                contentDescription = if (app.isDisabled) "Enable ${app.label}" else "Disable ${app.label}",
+                                tint = if (app.isDisabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(onClick = { onRequestClearData(app) }) {
+                            Icon(Icons.Filled.CleaningServices, contentDescription = "Clear data for ${app.label}")
+                        }
+                        IconButton(onClick = { onRequestUninstall(app) }) {
+                            Icon(
+                                Icons.Filled.DeleteOutline,
+                                contentDescription = "Uninstall ${app.label}",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+            if (filtered.size > 8) {
+                TextButton(
+                    onClick = { showAll = !showAll },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text(if (showAll) "Show Fewer" else "Show All (${filtered.size})")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RunningServicesCard(
+    services: List<RunningServiceInfo>,
+    isLoading: Boolean,
+    onLoadServices: () -> Unit,
+    onForceStopPackage: (String) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var showAll by remember { mutableStateOf(false) }
+
+    val filtered = remember(services, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) services
+        else services.filter {
+            it.packageName.lowercase().contains(q) || it.serviceClass.lowercase().contains(q)
+        }
+    }
+
+    MachinedCard {
+        SectionHeader(
+            title = stringResource(R.string.link_running_services),
+            icon = Icons.Filled.Memory,
+            trailing = {
+                IconButton(
+                    onClick = onLoadServices,
+                    modifier = Modifier.testTag("link_load_services_btn")
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.cd_link_refresh_services))
+                    }
+                }
+            }
+        )
+        Spacer(Modifier.height(8.dp))
+
+        if (services.isEmpty() && !isLoading) {
+            FilledTonalButton(
+                onClick = onLoadServices,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Text(stringResource(R.string.link_load_running_services))
+            }
+        } else if (services.isNotEmpty()) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text(stringResource(R.string.link_search_services_hint)) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+
+            val shown = if (showAll) filtered else filtered.take(8)
+            shown.forEachIndexed { idx, svc ->
+                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = svc.serviceClass,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (svc.isForeground) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "FG",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = buildString {
+                                append(svc.packageName)
+                                svc.pid?.let { append(" • PID $it") }
+                            },
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { onForceStopPackage(svc.packageName) }) {
+                        Icon(
+                            Icons.Filled.StopCircle,
+                            contentDescription = "Force stop ${svc.packageName}",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+            if (filtered.size > 8) {
+                TextButton(
+                    onClick = { showAll = !showAll },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text(if (showAll) "Show Fewer" else "Show All (${filtered.size})")
+                }
+            }
+        }
+    }
+}
+
+private fun formatGb(bytes: Long): String {
+    val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+    return if (gb >= 10.0) "%.1f GB".format(gb) else "%.2f GB".format(gb)
+}
+
+private fun formatUptime(seconds: Long): String {
+    if (seconds <= 0L) return "--"
+    val days = seconds / 86_400L
+    val hours = (seconds % 86_400L) / 3_600L
+    val mins = (seconds % 3_600L) / 60L
+    return when {
+        days > 0L -> "${days}d ${hours}h"
+        hours > 0L -> "${hours}h ${mins}m"
+        else -> "${mins}m"
+    }
+}
