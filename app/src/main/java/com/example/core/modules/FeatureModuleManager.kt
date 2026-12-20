@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.update
 enum class ClientRoutingPreference(val id: String, val label: String) {
     AUTO_PREFER_APP("auto", "Auto (App)"),
     EMBEDDED("embedded", "Embedded"),
-    EXTERNAL_APP("app", "App Only");
+    EXTERNAL_APP("app", "External");
 
     companion object {
         fun fromId(id: String?): ClientRoutingPreference =
@@ -304,7 +304,7 @@ class FeatureModuleManager(private val context: Context) {
     }
 
     private fun friendlyName(moduleId: String): String = when (moduleId) {
-        DynamicModuleIds.FEATURE_MOONLIGHT -> "Moonlight V+"
+        DynamicModuleIds.FEATURE_MOONLIGHT -> "Moonlight"
         DynamicModuleIds.FEATURE_TAILNET -> "Embedded Tailnet"
         else -> moduleId
     }

@@ -38,10 +38,25 @@ enum class RemoteMode(
     ),
     MOONLIGHT(
         id = "moonlight",
-        title = "Moonlight V+",
+        title = "Moonlight",
         shortLabel = "Moonlight",
-        description = "PC game & desktop stream (Sunshine / Apollo) with V+ features"
+        description = "PC game & desktop stream (Sunshine / Apollo)"
+    ),
+    RDP(
+        id = "rdp",
+        title = "RDP (Windows App)",
+        shortLabel = "RDP",
+        description = "Microsoft Remote Desktop / Windows App session"
+    ),
+    CHROME_REMOTE(
+        id = "chrome_remote",
+        title = "Chrome Remote",
+        shortLabel = "Chrome RD",
+        description = "Chrome Remote Desktop app or Built-in Browser"
     );
+
+    val isPcRemote: Boolean
+        get() = this == MOONLIGHT || this == RDP || this == CHROME_REMOTE
 
     companion object {
         fun fromId(id: String): RemoteMode = entries.firstOrNull { it.id == id } ?: VIRTUAL_DISPLAY
@@ -548,6 +563,14 @@ data class StreamConfig(
                 if (maxFps > 0) parts += "--fps=$maxFps"
                 if (bitrateArg != null) parts += "--bitrate=$bitrateArg"
                 if (codecArg != null) parts += "--codec=$codecArg"
+            }
+            RemoteMode.RDP -> {
+                parts.clear()
+                parts += "rdp://full%20address=s:host:3389"
+            }
+            RemoteMode.CHROME_REMOTE -> {
+                parts.clear()
+                parts += "https://remotedesktop.google.com/access"
             }
         }
         return parts.joinToString(" ")

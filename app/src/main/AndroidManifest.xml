@@ -57,6 +57,9 @@
         <package android:name="com.tailscale.ipn" />
         <package android:name="com.termux" />
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.microsoft.rdc.androidx" />
+        <package android:name="com.microsoft.windowsapp" />
+        <package android:name="com.google.chromeremotedesktop" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -92,6 +95,7 @@
             android:exported="true"
             android:label="@string/app_name"
             android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

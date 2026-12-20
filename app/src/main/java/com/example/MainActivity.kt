@@ -1,11 +1,13 @@
 package com.example
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
@@ -78,6 +80,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.RemoteMode
 import com.example.core.modules.DynamicModuleIds
+import com.example.core.moonlight.MoonlightBrightnessSyncMode
 import com.example.data.AppThemeMode
 import com.example.ui.DockViewModel
 import com.example.ui.components.TailnetBrowserBookmark
@@ -220,6 +223,27 @@ class MainActivity : ComponentActivity() {
                         releaseSuppressedVolumeKeys()
                     }
                     volumeMouseHandler = handler
+                },
+                onEnterPipMode = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        runCatching {
+                            val params = PictureInPictureParams.Builder()
+                                .setAspectRatio(Rational(16, 9))
+                                .build()
+                            enterPictureInPictureMode(params)
+                        }.isSuccess
+                    } else {
+                        false
+                    }
+                },
+                onClientBrightnessOverride = { level ->
+                    val lp = window.attributes
+                    lp.screenBrightness = if (level != null) {
+                        level.coerceIn(0.01f, 1.0f)
+                    } else {
+                        WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    }
+                    window.attributes = lp
                 }
             )
         }
@@ -241,6 +265,8 @@ private fun DockLinkApp(
     onKeepScreenOnChanged: (Boolean) -> Unit,
     onFullScreenLandscapeChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit,
     onVolumeMouseHandlerChanged: (((keyCode: Int, isDown: Boolean) -> Boolean)?) -> Unit,
+    onEnterPipMode: () -> Boolean = { false },
+    onClientBrightnessOverride: (Float?) -> Unit = {},
     initialWearSurface: String? = null,
     shortcutNonce: Int = 0,
     onConsumedShortcut: () -> Unit = {},
@@ -288,9 +314,9 @@ private fun DockLinkApp(
                 isStreaming = moonlightSessionState.isStreaming,
                 activeMode = RemoteMode.MOONLIGHT,
                 transportLabel = if (moonlightSessionState.isBackgroundPlayActive) {
-                    "Moonlight V+ • BG Play"
+                    "Moonlight • BG Play"
                 } else {
-                    "Moonlight V+ • ${moonlightSessionState.hostInfo?.host.orEmpty().ifBlank { "Ready" }}"
+                    "Moonlight • ${moonlightSessionState.hostInfo?.host.orEmpty().ifBlank { "Ready" }}"
                 },
                 fps = moonlightSessionState.fps,
                 decodeLatencyMs = moonlightSessionState.decodeMs,
@@ -792,6 +818,7 @@ private fun DockLinkApp(
                                         viewModel.disconnectAdb()
                                     }
                                 },
+                                onSwitchToWatch = viewModel.deviceLink::switchActiveLinkToWatch,
                                 onOpenSettings = {
                                     navController.navigate(ROUTE_SETTINGS) {
                                         launchSingleTop = true
@@ -916,6 +943,12 @@ private fun DockLinkApp(
                         }
 
                         composable(DockDestination.CONTROL.route) {
+                            DisposableEffect(Unit) {
+                                viewModel.onControlTabVisibilityChanged(true)
+                                onDispose {
+                                    viewModel.onControlTabVisibilityChanged(false)
+                                }
+                            }
                             ControlScreen(
                                 settings = settings,
                                 hidState = hidState,
@@ -986,6 +1019,11 @@ private fun DockLinkApp(
                                 onRenameGamepadMacro = viewModel::renameGamepadMacro,
                                 onToggleGamepadMacroTurbo = viewModel::toggleGamepadMacroTurbo,
                                 onDeleteGamepadMacro = viewModel::deleteGamepadMacro,
+                                moonlightSessionState = moonlightSessionState,
+                                moonlightVPlusConfig = settings.moonlightVPlusConfig,
+                                sunshineHost = settings.sunshineHost,
+                                onUpdateMoonlightVPlusConfig = viewModel::updateMoonlightVPlusConfig,
+                                onDispatchGameStreamInput = viewModel::dispatchGameStreamInput,
                                 onResetGamepadCustomization = viewModel::resetGamepadCustomization,
                                 onExecuteMediaMacro = viewModel::executeMediaMacro,
                                 onAddMediaMacro = viewModel::addMediaMacro,
@@ -1120,8 +1158,31 @@ private fun DockLinkApp(
                                 },
                                 onUpdateMoonlightVPlusConfig = viewModel::updateMoonlightVPlusConfig,
                                 onStartMoonlightEmbeddedStream = viewModel::startMoonlightEmbeddedStream,
-                                onStopMoonlightEmbeddedStream = viewModel::stopMoonlightEmbeddedStream
+                                onStopMoonlightEmbeddedStream = viewModel::stopMoonlightEmbeddedStream,
+                                onEnterPipMode = {
+                                    val ok = onEnterPipMode()
+                                    if (!ok) viewModel.showBanner("Picture-in-Picture unavailable on this device")
+                                },
+                                onSetSyncedBrightness = viewModel::setMoonlightSyncedBrightness,
+                                onLaunchRdpClient = viewModel::launchRdpClient,
+                                onOpenRdpStore = viewModel::openRdpStore,
+                                onLaunchChromeRemote = viewModel::launchChromeRemoteAppOrBrowser,
+                                onOpenChromeRemoteInBrowser = viewModel::openChromeRemoteInBrowser,
+                                onOpenChromeRemoteStore = viewModel::openChromeRemoteStore
                             )
+                            val activeBrightMode = settings.moonlightVPlusConfig.brightnessSyncMode
+                            val syncedPct = moonlightSessionState.hostBrightnessPct
+                                ?: settings.moonlightVPlusConfig.syncedBrightnessPct
+                            DisposableEffect(activeBrightMode, syncedPct) {
+                                if (activeBrightMode != MoonlightBrightnessSyncMode.OFF) {
+                                    onClientBrightnessOverride((syncedPct / 100f).coerceIn(0.02f, 1f))
+                                } else {
+                                    onClientBrightnessOverride(null)
+                                }
+                                onDispose {
+                                    onClientBrightnessOverride(null)
+                                }
+                            }
                         }
 
                         composable(DockDestination.WEB_HUB.route) {
@@ -1170,6 +1231,8 @@ private fun DockLinkApp(
                                 embeddedTailnetState = embeddedTailnetState,
                                 onInstallFeatureModule = viewModel::installFeatureModule,
                                 onUninstallFeatureModule = viewModel::uninstallFeatureModule,
+                                onSetMoonlightRoutingPreference = viewModel::setMoonlightRoutingPreference,
+                                onLaunchInstalledMoonlightApp = viewModel::launchInstalledMoonlightApp,
                                 onSetTailnetRoutingPreference = viewModel::setTailnetRoutingPreference,
                                 onUpdateEmbeddedTailnetConfig = viewModel::updateEmbeddedTailnetConfig,
                                 onToggleEmbeddedTailnet = viewModel::toggleEmbeddedTailnet,

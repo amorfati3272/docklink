@@ -26,7 +26,10 @@ class EcosystemLauncher(private val context: Context) {
         val moonlightForks: List<MoonlightFork>,
         val installedApps: List<InstalledAppOption> = emptyList(),
         val tailscaleInstalled: Boolean,
-        val termuxInstalled: Boolean
+        val termuxInstalled: Boolean,
+        val rdpInstalled: Boolean = false,
+        val rdpPackage: String = PKG_WINDOWS_APP,
+        val chromeRemoteInstalled: Boolean = false
     )
 
     fun queryInstalledLauncherApps(): List<InstalledAppOption> {
@@ -99,13 +102,23 @@ class EcosystemLauncher(private val context: Context) {
             isInstalled = resolvedInstalled
         )
 
+        val rdpPkg = when {
+            isPackageInstalled(PKG_WINDOWS_APP) -> PKG_WINDOWS_APP
+            isPackageInstalled(PKG_MICROSOFT_RD) -> PKG_MICROSOFT_RD
+            else -> PKG_MICROSOFT_RD
+        }
+        val rdpInstalled = isPackageInstalled(PKG_WINDOWS_APP) || isPackageInstalled(PKG_MICROSOFT_RD)
+
         return InstalledStatus(
             moonlightInstalled = resolvedInstalled,
             moonlightPackage = resolvedPackage,
             moonlightForks = listOf(singleMoonlightEntry),
             installedApps = installedApps,
             tailscaleInstalled = isPackageInstalled(PKG_TAILSCALE),
-            termuxInstalled = isPackageInstalled(PKG_TERMUX)
+            termuxInstalled = isPackageInstalled(PKG_TERMUX),
+            rdpInstalled = rdpInstalled,
+            rdpPackage = rdpPkg,
+            chromeRemoteInstalled = isPackageInstalled(PKG_CHROME_REMOTE_DESKTOP)
         )
     }
 
@@ -164,13 +177,57 @@ class EcosystemLauncher(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun openRdpClient(host: String): Boolean {
+        val clean = host.trim().removePrefix("http://").removePrefix("https://").substringBefore('/')
+        if (clean.isNotBlank()) {
+            val rdpIntent = Intent(Intent.ACTION_VIEW, Uri.parse("rdp://full%20address=s:$clean")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(rdpIntent); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        val installedPkg = when {
+            isPackageInstalled(PKG_WINDOWS_APP) -> PKG_WINDOWS_APP
+            isPackageInstalled(PKG_MICROSOFT_RD) -> PKG_MICROSOFT_RD
+            else -> null
+        }
+        if (installedPkg != null) {
+            val launch = context.packageManager.getLaunchIntentForPackage(installedPkg)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (runCatching { context.startActivity(launch); true }.getOrDefault(false)) {
+                    return true
+                }
+            }
+        }
+        return openSafeUrl(URL_RDP_STORE)
+    }
+
+    fun openChromeRemoteDesktopAppOnly(): Boolean {
+        if (!isPackageInstalled(PKG_CHROME_REMOTE_DESKTOP)) return false
+        val launch = context.packageManager.getLaunchIntentForPackage(PKG_CHROME_REMOTE_DESKTOP)
+            ?: return false
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(launch)
+            true
+        }.getOrDefault(false)
+    }
+
     companion object {
         const val PKG_MOONLIGHT = "com.limelight"
         const val PKG_TAILSCALE = "com.tailscale.ipn"
         const val PKG_TERMUX = "com.termux"
+        const val PKG_MICROSOFT_RD = "com.microsoft.rdc.androidx"
+        const val PKG_WINDOWS_APP = "com.microsoft.windowsapp"
+        const val PKG_CHROME_REMOTE_DESKTOP = "com.google.chromeremotedesktop"
 
         const val URL_MOONLIGHT_STORE = "https://play.google.com/store/apps/details?id=com.limelight"
         const val URL_TAILSCALE_STORE = "https://play.google.com/store/apps/details?id=com.tailscale.ipn"
+        const val URL_RDP_STORE = "https://play.google.com/store/apps/details?id=com.microsoft.rdc.androidx"
+        const val URL_CHROME_REMOTE_STORE = "https://play.google.com/store/apps/details?id=com.google.chromeremotedesktop"
+        const val URL_CHROME_REMOTE_WEB = "https://remotedesktop.google.com/access"
         const val URL_SUNSHINE_DOCS = "https://docs.lizardbyte.dev/projects/sunshine"
     }
 }

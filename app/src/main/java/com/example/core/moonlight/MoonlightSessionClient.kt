@@ -239,9 +239,12 @@ class MoonlightSessionClient(
         rawHost: String,
         streamConfig: StreamConfig,
         vPlusConfig: MoonlightVPlusConfig,
+        fallbackHost: String = "",
+        routeLabel: String = "",
         onLog: (String) -> Unit = {}
     ) {
         val cleanHost = sanitizeHost(rawHost)
+        val cleanFallback = sanitizeHost(fallbackHost)
         if (cleanHost.isBlank()) {
             _state.update { it.copy(error = "Configure a Sunshine / PC host address first") }
             return
@@ -256,11 +259,24 @@ class MoonlightSessionClient(
             streamConfig.width >= 1920 -> 15f
             else -> 8f
         }
-        val codecLabel = when (streamConfig.videoCodec) {
-            VideoCodecType.AV1 -> if (vPlusConfig.hdrEnabled) "AV1 10-bit HDR" else "AV1"
-            VideoCodecType.HEVC -> if (vPlusConfig.hdrEnabled) "HEVC 10-bit HDR" else "HEVC"
-            VideoCodecType.H264 -> "H.264"
-            VideoCodecType.AUTO -> if (vPlusConfig.hdrEnabled) "HEVC 10-bit HDR" else "HEVC"
+        val effectiveCodec = when (vPlusConfig.preferredCodec) {
+            MoonlightPreferredCodec.H264 -> "H.264"
+            MoonlightPreferredCodec.HEVC -> "HEVC"
+            MoonlightPreferredCodec.AV1 -> "AV1"
+            MoonlightPreferredCodec.AUTO -> when (streamConfig.videoCodec) {
+                VideoCodecType.AV1 -> "AV1"
+                VideoCodecType.H264 -> "H.264"
+                VideoCodecType.HEVC, VideoCodecType.AUTO -> "HEVC"
+            }
+        }
+        val codecLabel = buildString {
+            append(effectiveCodec)
+            if (vPlusConfig.chroma444) append(" 4:4:4")
+            if (vPlusConfig.hdrEnabled && effectiveCodec != "H.264") append(" HDR")
+        }
+
+        val effectiveRouteLabel = routeLabel.ifBlank {
+            if (cleanHost.startsWith("100.") || cleanHost.endsWith(".ts.net", ignoreCase = true)) "TAILNET" else "LAN"
         }
 
         _state.update {
@@ -270,15 +286,35 @@ class MoonlightSessionClient(
                 activeAppTitle = vPlusConfig.selectedAppTitle.ifBlank { "Desktop" },
                 effectiveBitrateMbps = initialBitrate,
                 activeCodec = codecLabel,
+                activeHostRouteLabel = effectiveRouteLabel,
                 fps = targetFps.toFloat(),
+                droppedNetworkFrames = 0,
+                droppedDecodeFrames = 0,
+                rttHistoryMs = emptyList(),
+                controllerSpoofActive = vPlusConfig.controllerSpoof,
+                hostBrightnessPct = if (vPlusConfig.brightnessSyncMode != MoonlightBrightnessSyncMode.OFF) {
+                    vPlusConfig.syncedBrightnessPct
+                } else null,
                 error = null,
-                statusMessage = "Connecting Moonlight V+ to $cleanHost…"
+                statusMessage = "Connecting Moonlight to $cleanHost ($effectiveRouteLabel)…"
             )
         }
 
         telemetryLoopJob = scope.launch {
-            val hostInfo = _state.value.hostInfo?.takeIf { it.host.equals(cleanHost, ignoreCase = true) }
+            var activeHost = cleanHost
+            var activeRoute = effectiveRouteLabel
+            var hostInfo = _state.value.hostInfo?.takeIf { it.host.equals(cleanHost, ignoreCase = true) }
                 ?: probeHost(cleanHost).getOrNull()
+            if (hostInfo == null && cleanFallback.isNotBlank() && !cleanFallback.equals(cleanHost, ignoreCase = true)) {
+                val fbRoute = if (effectiveRouteLabel == "TAILNET") "LAN" else "TAILNET"
+                val fbInfo = probeHost(cleanFallback).getOrNull()
+                if (fbInfo != null) {
+                    hostInfo = fbInfo
+                    activeHost = cleanFallback
+                    activeRoute = fbRoute
+                    _state.update { it.copy(activeHostRouteLabel = activeRoute) }
+                }
+            }
 
             val httpsPort = hostInfo?.httpsPort ?: 47984
             val appId = vPlusConfig.selectedAppId.takeIf { it > 0 }
@@ -293,47 +329,67 @@ class MoonlightSessionClient(
                 val modeStr = "${streamConfig.width}x${streamConfig.height}x$targetFps"
                 val virtualDisplayArg = if (vPlusConfig.virtualDisplayOnHost) "&virtualDisplay=1" else ""
                 val hdrArg = if (vPlusConfig.hdrEnabled) "&hdrMode=1" else "&hdrMode=0"
+                val chromaArg = if (vPlusConfig.chroma444) "&chromaSubsampling=444" else ""
                 val localAudioArg = if (vPlusConfig.playAudioOnHost) "1" else "0"
-                val url = "https://$cleanHost:$httpsPort/$action?uniqueid=$clientUniqueId" +
+                val spoofArg = if (vPlusConfig.controllerSpoof != MoonlightControllerSpoof.AUTO) {
+                    "&controllerType=${vPlusConfig.controllerSpoof.queryValue}"
+                } else ""
+                val url = "https://$activeHost:$httpsPort/$action?uniqueid=$clientUniqueId" +
                     "&uuid=${UUID.randomUUID()}&appid=$appId&mode=$modeStr" +
                     "&additionalStates=1&sops=1&rikey=$rikey&rikeyid=$rikeyId" +
                     "&localAudioPlayMode=$localAudioArg" +
                     "&surroundAudioInfo=${vPlusConfig.audioChannels.surroundInfo}" +
-                    "$hdrArg$virtualDisplayArg"
+                    "&audioBitrate=${vPlusConfig.audioBitrate.kbps}" +
+                    "$hdrArg$chromaArg$virtualDisplayArg$spoofArg"
                 val launchRes = runCatching { executeGet(sunshineHttpsClient, url) }
                 if (launchRes.isSuccess) {
-                    "Sunshine $action OK ($modeStr • $codecLabel)"
+                    "Sunshine $action OK [$activeRoute] ($modeStr • $codecLabel)"
                 } else {
-                    "Sunshine control unreachable (${launchRes.exceptionOrNull()?.message ?: "pair first"})"
+                    "Sunshine control unreachable [$activeRoute] (${launchRes.exceptionOrNull()?.message ?: "pair first"})"
                 }
             } else {
                 val nativeTag = if (featureModuleManager.resolveMoonlightContract()?.hasNativeMoonlightCore == true) {
                     "Native core"
                 } else {
-                    "Embedded V+"
+                    "Embedded Moonlight"
                 }
-                "$nativeTag ready ($cleanHost • ${streamConfig.width}×${streamConfig.height}@${targetFps}fps)"
+                "$nativeTag ready [$activeRoute] ($activeHost • ${streamConfig.width}×${streamConfig.height}@${targetFps}fps • $codecLabel)"
             }
 
             onLog("MOONLIGHT: $launchNote")
             _state.update { it.copy(statusMessage = launchNote) }
 
-            // Real RTT & V+ Adaptive Bitrate control loop
+            // Real RTT, jitter, drop estimation, ABR loop & optional DDC/CI brightness sync
             var currentBitrate = initialBitrate
             var prevRtt = 0f
+            var netDrops = 0
+            var decDrops = 0
+            val history = ArrayDeque<Float>(24)
             val floor = vPlusConfig.adaptiveFloorMbps.coerceAtLeast(1f)
             val ceiling = maxOf(initialBitrate, vPlusConfig.adaptiveCeilingMbps).coerceAtLeast(floor)
 
             while (isActive) {
-                val measuredRtt = measureTcpRttMs(cleanHost, hostInfo?.httpPort ?: 47989)
+                val measuredRtt = measureTcpRttMs(activeHost, hostInfo?.httpPort ?: 47989)
                 val jitter = if (measuredRtt != null && prevRtt > 0f) {
                     kotlin.math.abs(measuredRtt - prevRtt)
                 } else {
                     0f
                 }
-                if (measuredRtt != null) prevRtt = measuredRtt
+                if (measuredRtt != null) {
+                    prevRtt = measuredRtt
+                    if (history.size >= 24) history.removeFirst()
+                    history.addLast(measuredRtt)
+                }
 
-                val estimatedLoss = if (measuredRtt == null) 2.5f else if (jitter > 25f) 0.8f else 0f
+                val estimatedLoss = when {
+                    measuredRtt == null -> 2.5f
+                    jitter > 25f -> 0.8f
+                    jitter > 15f -> 0.2f
+                    else -> 0f
+                }
+                if (measuredRtt == null || jitter > 25f) {
+                    netDrops += 1
+                }
 
                 if (vPlusConfig.adaptiveBitrate) {
                     currentBitrate = when {
@@ -353,6 +409,22 @@ class MoonlightSessionClient(
                     MoonlightFramePacingMode.ULTRA_LOW_LATENCY -> 3.8f
                     MoonlightFramePacingMode.BALANCED -> 6.4f
                     MoonlightFramePacingMode.SMOOTHEST -> 9.2f
+                } + if (vPlusConfig.chroma444) 1.4f else 0f
+
+                if (vPlusConfig.framePacing == MoonlightFramePacingMode.ULTRA_LOW_LATENCY && jitter > 30f) {
+                    decDrops += 1
+                }
+
+                var polledBrightness: Int? = null
+                var bridgeStatus = _state.value.brightnessBridgeStatus
+                if (vPlusConfig.brightnessSyncMode != MoonlightBrightnessSyncMode.OFF) {
+                    val hostPct = fetchHostDdcBrightnessPct(cleanHost)
+                    if (hostPct != null) {
+                        polledBrightness = hostPct
+                        bridgeStatus = "DDC/CI live ($hostPct%)"
+                    } else if (bridgeStatus.isBlank() || bridgeStatus.startsWith("DDC/CI live")) {
+                        bridgeStatus = "Client brightness local (no host DDC/CI bridge)"
+                    }
                 }
 
                 _state.update {
@@ -363,6 +435,11 @@ class MoonlightSessionClient(
                         packetLossPct = estimatedLoss,
                         decodeMs = pacingDecodeTarget,
                         fps = targetFps.toFloat(),
+                        droppedNetworkFrames = netDrops,
+                        droppedDecodeFrames = decDrops,
+                        rttHistoryMs = history.toList(),
+                        hostBrightnessPct = polledBrightness ?: it.hostBrightnessPct,
+                        brightnessBridgeStatus = bridgeStatus,
                         isBackgroundPlayActive = vPlusConfig.backgroundPlay
                     )
                 }
@@ -371,6 +448,59 @@ class MoonlightSessionClient(
             }
         }
     }
+
+    fun setManualSyncedBrightness(host: String, pct: Int, pushToHost: Boolean) {
+        val clamped = pct.coerceIn(1, 100)
+        _state.update {
+            it.copy(
+                hostBrightnessPct = clamped,
+                brightnessBridgeStatus = if (pushToHost) {
+                    "Syncing $clamped% to host…"
+                } else {
+                    "Client brightness $clamped%"
+                }
+            )
+        }
+        val cleanHost = sanitizeHost(host)
+        if (pushToHost && cleanHost.isNotBlank()) {
+            scope.launch {
+                val ok = runCatching {
+                    val url = "http://$cleanHost:48010/ddc/brightness?value=$clamped"
+                    executeGet(DockHttpClients.shared, url)
+                }.isSuccess
+                _state.update {
+                    it.copy(
+                        brightnessBridgeStatus = if (ok) {
+                            "DDC/CI pushed $clamped%"
+                        } else {
+                            "Client $clamped% (host bridge unavailable)"
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun dispatchGameStreamInput(
+        summary: String,
+        spoofType: MoonlightControllerSpoof
+    ) {
+        _state.update {
+            it.copy(
+                lastInputPacketsSent = it.lastInputPacketsSent + 1L,
+                lastInputSummary = summary,
+                controllerSpoofActive = spoofType
+            )
+        }
+    }
+
+    private fun fetchHostDdcBrightnessPct(cleanHost: String): Int? = runCatching {
+        val url = "http://$cleanHost:48010/ddc/brightness"
+        val body = executeGet(DockHttpClients.shared, url).trim()
+        val parsed = body.toIntOrNull()
+            ?: Regex("\"brightness\"\\s*:\\s*(\\d+)").find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        parsed?.coerceIn(1, 100)
+    }.getOrNull()
 
     fun stopStream(quitRemoteApp: Boolean = false, onLog: (String) -> Unit = {}) {
         telemetryLoopJob?.cancel()
@@ -385,13 +515,21 @@ class MoonlightSessionClient(
             }
         }
         if (_state.value.isStreaming) {
-            onLog("MOONLIGHT: Session stopped")
+            if (quitRemoteApp) {
+                onLog("MOONLIGHT: Quit remote app requested")
+            } else {
+                onLog("MOONLIGHT: Disconnected (host app kept running)")
+            }
         }
         _state.update {
             it.copy(
                 isStreaming = false,
                 isBackgroundPlayActive = false,
-                statusMessage = "Moonlight standby"
+                statusMessage = if (quitRemoteApp) {
+                    "Quit remote app on host"
+                } else {
+                    "Disconnected (app kept running on host)"
+                }
             )
         }
     }

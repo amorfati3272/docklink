@@ -277,7 +277,8 @@ class DeviceProfileCoordinator(
     suspend fun onLinkPeerConnected(
         peer: DiscoveredLinkPeer,
         remoteHardwareId: String = "",
-        remoteModel: String = ""
+        remoteModel: String = "",
+        setAsActiveLinkProfile: Boolean = true
     ): SavedDeviceProfile {
         val currentSettings = preferences.settingsFlow.first()
         val matched = DeviceProfileMatcher.findForLinkPeer(
@@ -285,8 +286,10 @@ class DeviceProfileCoordinator(
             peerName = peer.name,
             address = peer.address,
             transportId = peer.transport.id,
-            hardwareId = remoteHardwareId
+            hardwareId = remoteHardwareId,
+            hardwareModel = remoteModel
         )
+        val isWearTransport = peer.transport == LinkTransportType.WEAR_DATA_LAYER
         val hostPart = peer.address.substringBefore(":").trim()
         val resolvedName = matched?.displayName?.takeIf { it.isNotBlank() }
             ?: peer.name.ifBlank { remoteModel.ifBlank { hostPart.ifBlank { "Linked Device" } } }
@@ -294,10 +297,26 @@ class DeviceProfileCoordinator(
             transportId = peer.transport.id,
             peerKey = remoteHardwareId.ifBlank { hostPart.ifBlank { resolvedName } }
         )
-        val role = if (matched != null && matched.role != DeviceRole.OTHER) {
-            matched.role
-        } else {
-            DeviceRole.infer(name = resolvedName, model = remoteModel)
+        val inferredRole = DeviceRole.infer(
+            name = peer.name.ifBlank { resolvedName },
+            model = remoteModel,
+            isWear = isWearTransport
+        )
+        val role = when {
+            isWearTransport -> DeviceRole.WATCH
+            matched != null && matched.role != DeviceRole.OTHER -> matched.role
+            else -> inferredRole
+        }
+        val resolvedBtName = when {
+            peer.transport == LinkTransportType.BT_RFCOMM && peer.name.isNotBlank() -> peer.name
+            isWearTransport && peer.name.isNotBlank() && matched?.btName.isNullOrBlank() -> peer.name
+            else -> matched?.btName.orEmpty()
+        }
+        val resolvedModel = when {
+            remoteModel.isNotBlank() -> remoteModel
+            !matched?.hardwareModel.isNullOrBlank() -> matched?.hardwareModel.orEmpty()
+            isWearTransport && peer.name.isNotBlank() -> peer.name
+            else -> ""
         }
         val now = System.currentTimeMillis()
         val updated = (matched ?: SavedDeviceProfile(
@@ -305,20 +324,23 @@ class DeviceProfileCoordinator(
             displayName = resolvedName
         )).copy(
             displayName = resolvedName,
-            hardwareModel = remoteModel.ifBlank { matched?.hardwareModel.orEmpty() },
+            hardwareModel = resolvedModel,
             hardwareId = remoteHardwareId.ifBlank { matched?.hardwareId.orEmpty() },
             role = role,
             tailscaleHost = if (peer.transport == LinkTransportType.TAILSCALE) hostPart else (matched?.tailscaleHost.orEmpty()),
             btMacAddress = if (peer.transport == LinkTransportType.BT_RFCOMM) peer.address.uppercase(Locale.US) else (matched?.btMacAddress.orEmpty()),
+            btName = resolvedBtName,
             mdnsServiceName = if (peer.transport == LinkTransportType.WIFI_MDNS) peer.name else (matched?.mdnsServiceName.orEmpty()),
             nearbyName = if (peer.transport == LinkTransportType.NEARBY) peer.name else (matched?.nearbyName.orEmpty()),
-            wearNodeId = if (peer.transport == LinkTransportType.WEAR_DATA_LAYER) peer.address else (matched?.wearNodeId.orEmpty()),
+            wearNodeId = if (isWearTransport) peer.address else (matched?.wearNodeId.orEmpty()),
             adbHost = if (peer.transport == LinkTransportType.WIFI_MDNS && matched?.adbHost.isNullOrBlank()) hostPart else (matched?.adbHost.orEmpty()),
-            preferredLinkTransportId = peer.transport.id,
+            preferredLinkTransportId = if (setAsActiveLinkProfile) peer.transport.id else (matched?.preferredLinkTransportId ?: peer.transport.id),
             lastSeenAtMs = now
         )
         preferences.upsertSavedDeviceProfile(updated)
-        _activeLinkProfileId.value = updated.profileId
+        if (setAsActiveLinkProfile) {
+            _activeLinkProfileId.value = updated.profileId
+        }
         logEvent("PROFILE", "Remembered Link peer ${updated.displayName} via ${peer.transport.shortLabel}")
         return updated
     }

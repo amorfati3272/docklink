@@ -491,8 +491,10 @@ fun WearRemoteScreen(
         airMouseActive &&
         !showRawSensors
 
-    LaunchedEffect(hidState.isRegistered, settings.lastHidHostAddress, isPreviewMode) {
+    LaunchedEffect(activeTab, hidState.isRegistered, settings.autoReconnectHidOnResume, settings.lastHidHostAddress, isPreviewMode) {
         if (!isPreviewMode &&
+            activeTab == WearTab.DOCK &&
+            settings.autoReconnectHidOnResume &&
             !autoReconnectAttempted &&
             hidState.isRegistered &&
             hidState.connectedHostAddress == null &&

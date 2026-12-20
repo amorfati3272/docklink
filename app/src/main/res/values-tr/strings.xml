@@ -263,10 +263,10 @@
     <string name="restore_hidden_modes_chip">Geri Yükle (%1$d)</string>
     <string name="cd_restore_hidden_modes">Gizli akış modlarını geri yükle</string>
 
-    <!-- Dinamik Modüller, Dahili Tarayıcı, Moonlight V+ ve Gömülü Tailnet -->
-    <string name="module_title_moonlight">Moonlight V+ İstemcisi</string>
+    <!-- Dinamik Modüller, Dahili Tarayıcı, Moonlight ve Gömülü Tailnet -->
+    <string name="module_title_moonlight">Moonlight İstemcisi</string>
     <string name="module_title_tailnet">Gömülü Tailnet</string>
-    <string name="stream_mode_short_moonlight">Moonlight V+</string>
+    <string name="stream_mode_short_moonlight">Moonlight</string>
     <string name="action_close">Kapat</string>
     <string name="action_remove">Kaldır</string>
     <string name="action_install_module">Modülü Yükle</string>
@@ -279,16 +279,17 @@
     <string name="tailnet_browser_desktop_mode">Masaüstü sitesi modu</string>
     <string name="tailnet_browser_open_external">Harici tarayıcıda aç</string>
 
-    <string name="moonlight_vplus_header">MOONLIGHT V+ İSTEMCİSİ</string>
-    <string name="moonlight_using_installed_app">Yüklü Moonlight uygulaması otomatik kullanılıyor. Dahili V+ kontrolleri için yukarıdan Gömülü seçeneğine geçin.</string>
+    <string name="moonlight_vplus_header">MOONLIGHT İSTEMCİSİ</string>
+    <string name="moonlight_using_installed_app">Yüklü Moonlight uygulaması otomatik kullanılıyor. Dahili kontroller için yukarıdan Gömülü seçeneğine geçin.</string>
     <string name="module_not_installed_hint">İsteğe bağlı dinamik modül henüz yüklü değil. İstediğiniz zaman yükleyin veya yüklü uygulamayı kullanın.</string>
     <string name="moonlight_launch_app_btn">Uygulamayı Aç</string>
-    <string name="moonlight_install_vplus_module">Moonlight V+ Modülünü Yükle</string>
-    <string name="moonlight_start_embedded_btn">V+ Oturumu Başlat</string>
+    <string name="moonlight_install_vplus_module">Moonlight Modülünü Yükle</string>
+    <string name="moonlight_start_embedded_btn">Moonlight Başlat</string>
     <string name="moonlight_host_label">Sunshine / Apollo / Vibepollo Sunucusu</string>
+    <string name="moonlight_host_short_label">Sunucu</string>
     <string name="moonlight_open_sunshine_ui">Sunshine Arayüzü</string>
     <string name="moonlight_pair_pin">PIN Eşleştir</string>
-    <string name="moonlight_vplus_features_title">V+ ÖZELLİKLERİ</string>
+    <string name="moonlight_vplus_features_title">AKIŞ ÖZELLİKLERİ</string>
     <string name="moonlight_feat_background_play">Arka Planda Oynatma</string>
     <string name="moonlight_feat_adaptive_bitrate">Uyarlanabilir Bit Hızı</string>
     <string name="moonlight_feat_virtual_display">Sanal Ekran</string>
@@ -310,6 +311,18 @@
     <string name="tailnet_config_dialog_title">Gömülü Tailnet Ayarları</string>
     <string name="tailnet_default_builtin_browser">Tailnet ve Web Hub linklerini Dahili Tarayıcıda aç</string>
 
+    <!-- Merkez Eklentiler ve Her Zaman Bağlı Saat -->
+    <string name="hub_filter_addons">Eklentiler</string>
+    <string name="hub_addons_section_title">İsteğe Bağlı Eklentiler</string>
+    <string name="hub_addons_browser_note">Dahili Tarayıcı tüm bağlantılar için her zaman dahildir — eklenti gerekmez. Yüklü uygulamalar tercih edildiğinde otomatik kullanılır.</string>
+    <string name="hub_addon_moonlight_subtitle">Akış sekmesi içinde Arka Planda Oynatma, Uyarlanabilir Bit Hızı, Sanal Ekran ve İstatistik HUD içeren gömülü PC akış istemcisi.</string>
+    <string name="hub_addon_open_in_stream">Akışta Aç</string>
+    <string name="hub_launch_embedded">Gömülü Başlat</string>
+    <string name="hub_open_app_short">Uygulama</string>
+    <string name="link_watch_always_connected">Saat Bağlı</string>
+    <string name="link_watch_always_connected_named">%1$s • Her Zaman Bağlı</string>
+    <string name="link_switch_to_watch">Geç</string>
+
     <!-- Pil ve Güç Yönetimi -->
     <string name="settings_battery_title">Pil ve Güç Yönetimi</string>
     <string name="settings_battery_subtitle">Telefon ve Wear OS için uyarlanabilir sorgu aralıkları, arka plan duraklatma ve akıllı uyanıklık yönetimi.</string>
@@ -323,5 +336,25 @@
     <string name="settings_licenses_button">Açık Kaynak Lisansları ve Krediler (GPLv3)</string>
     <string name="licenses_dialog_title">Açık Kaynak Lisansları ve Krediler</string>
     <string name="licenses_gpl_banner_title">GNU Genel Kamu Lisansı v3.0</string>
+    <string name="moonlight_disconnect_btn">Ayır</string>
+    <string name="moonlight_quit_app_btn">Uygulamayı Kapat</string>
+    <string name="moonlight_feat_chroma444">YUV 4:4:4</string>
+    <string name="moonlight_feat_mute_client">İstemci Sessiz</string>
+    <string name="moonlight_feat_mic">Mikrofon</string>
+    <string name="moonlight_feat_pip">PiP</string>
+    <string name="moonlight_feat_ddc_brightness">DDC/CI Parlaklık</string>
+    <string name="control_gs_live">GS CANLI</string>
+    <string name="control_gs_ready">GS HAZIR</string>
+    <string name="control_gs_spoof_title">Kontrolcü Kimliği (Sunshine / ViGEm)</string>
+    <string name="control_gs_spoof_note">Sunshine / Apollo / ViGEmBus destekliyorsa seçilen kontrolcü tipi sunucuda eşlenir.</string>
+    <string name="stream_mode_short_rdp">RDP</string>
+    <string name="stream_mode_short_chrome_rd">Chrome RD</string>
+    <string name="rdp_open_app_btn">Windows App Aç</string>
+    <string name="rdp_open_rd_store_btn">Windows App İndir</string>
+    <string name="rdp_copy_uri_btn">rdp:// Kopyala</string>
+    <string name="chrome_rd_open_app_btn">Chrome Remote Aç</string>
+    <string name="chrome_rd_open_browser_btn">Tarayıcıda Aç</string>
+    <string name="moonlight_tailnet_host_short">Tailnet IP</string>
+    <string name="chrome_rd_get_app_btn">Uygulamayı İndir</string>
     <string name="licenses_gpl_banner_body">DockLink, entegre edilen veya desteklenen tüm açık kaynak uygulama, protokol ve kütüphanelere saygı duyar ve emeği geçenleri belirtir. GPLv3/GPLv2 bileşenleri kendi GNU lisansları altında kalır.</string>
 </resources>

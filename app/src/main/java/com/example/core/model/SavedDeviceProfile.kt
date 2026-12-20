@@ -32,7 +32,13 @@ enum class DeviceRole(
             if (isWear) return WATCH
             val combined = "${name.lowercase(Locale.US)} ${model.lowercase(Locale.US)}".trim()
             return when {
-                combined.contains("watch") || combined.contains("wear") || combined.contains("pixel watch") -> WATCH
+                combined.contains("watch") ||
+                    combined.contains("wear") ||
+                    combined.contains("pixel watch") ||
+                    combined.contains("ticwatch") ||
+                    Regex("\\bsaat\\b").containsMatchIn(combined) ||
+                    Regex("\\bsm-[rl][3789]\\d{2}\\b").containsMatchIn(combined) ||
+                    Regex("\\bgw[4-9]\\b").containsMatchIn(combined) -> WATCH
                 combined.contains("bravia") || combined.contains("shield") || combined.contains("chromecast") ||
                     combined.contains("android tv") || combined.contains("google tv") ||
                     combined.contains("fire tv") || combined.contains("projector") ||
@@ -283,6 +289,79 @@ object DeviceProfileMatcher {
     private fun sanitizeIdPart(raw: String): String =
         raw.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_")
 
+    /**
+     * Normalizes device names across Bluetooth, Wear OS, Nearby, mDNS, and ADB by stripping
+     * DockLink prefixes and 4-char Bluetooth pairing suffixes like "(XFPM)".
+     */
+    fun normalizeDeviceName(raw: String): String {
+        val cleaned = raw.trim()
+            .lowercase(Locale.US)
+            .replace(Regex("^docklink[-_\\s]+"), "")
+            .replace(Regex("\\s*\\([a-z0-9]{3,6}\\)\\s*$"), "")
+            .replace(Regex("[^a-z0-9]+"), " ")
+            .trim()
+        return cleaned
+    }
+
+    private fun profileNormalizedNames(profile: SavedDeviceProfile): Set<String> = buildSet {
+        listOf(
+            profile.displayName,
+            profile.hardwareModel,
+            profile.btName,
+            profile.nearbyName,
+            profile.mdnsServiceName
+        ).forEach { raw ->
+            val norm = normalizeDeviceName(raw)
+            if (norm.length >= 2) add(norm)
+        }
+    }
+
+    private fun findByNormalizedName(
+        profiles: List<SavedDeviceProfile>,
+        vararg candidateNames: String
+    ): SavedDeviceProfile? {
+        val normalizedCandidates = candidateNames
+            .map { normalizeDeviceName(it) }
+            .filter { it.length >= 2 && it != "android device" && it != "wear node" && it != "wear peer" }
+            .toSet()
+        if (normalizedCandidates.isEmpty()) return null
+
+        // Exact normalized match first
+        profiles.firstOrNull { profile ->
+            val names = profileNormalizedNames(profile)
+            normalizedCandidates.any { it in names }
+        }?.let { return it }
+
+        // Containment match (e.g., "galaxy watch6 classic" inside "samsung galaxy watch6 classic")
+        val longCandidates = normalizedCandidates.filter { it.length >= 5 }
+        if (longCandidates.isNotEmpty()) {
+            val partial = profiles.filter { profile ->
+                val names = profileNormalizedNames(profile).filter { it.length >= 5 }
+                longCandidates.any { cand -> names.any { n -> n.contains(cand) || cand.contains(n) } }
+            }
+            if (partial.size == 1) return partial.first()
+        }
+        return null
+    }
+
+    private fun findUnifiedWatchProfile(
+        profiles: List<SavedDeviceProfile>,
+        name: String = "",
+        model: String = "",
+        transportId: String = ""
+    ): SavedDeviceProfile? {
+        val isWatch = transportId == "wear" ||
+            DeviceRole.infer(name = name, model = model, isWear = transportId == "wear") == DeviceRole.WATCH
+        if (!isWatch) return null
+        val watchProfiles = profiles.filter {
+            it.role == DeviceRole.WATCH || it.wearNodeId.isNotBlank()
+        }
+        if (watchProfiles.isEmpty()) return null
+        if (watchProfiles.size == 1) return watchProfiles.first()
+        return findByNormalizedName(watchProfiles, name, model)
+            ?: watchProfiles.firstOrNull { it.wearNodeId.isNotBlank() }
+    }
+
     fun findForAdb(
         profiles: List<SavedDeviceProfile>,
         hardwareId: String = "",
@@ -324,9 +403,12 @@ object DeviceProfileMatcher {
             profiles.firstOrNull {
                 it.displayName.equals(cleanName, ignoreCase = true) ||
                     it.mdnsServiceName.equals(cleanName, ignoreCase = true) ||
-                    it.nearbyName.equals(cleanName, ignoreCase = true)
+                    it.nearbyName.equals(cleanName, ignoreCase = true) ||
+                    it.btName.equals(cleanName, ignoreCase = true)
             }?.let { return it }
         }
+        findByNormalizedName(profiles, cleanName, cleanModel)?.let { return it }
+        findUnifiedWatchProfile(profiles, name = cleanName, model = cleanModel)?.let { return it }
         return null
     }
 
@@ -344,8 +426,12 @@ object DeviceProfileMatcher {
             profiles.firstOrNull {
                 it.btName.equals(cleanName, ignoreCase = true) ||
                     it.displayName.equals(cleanName, ignoreCase = true) ||
-                    it.hardwareModel.equals(cleanName, ignoreCase = true)
+                    it.hardwareModel.equals(cleanName, ignoreCase = true) ||
+                    it.nearbyName.equals(cleanName, ignoreCase = true) ||
+                    it.mdnsServiceName.equals(cleanName, ignoreCase = true)
             }?.let { return it }
+            findByNormalizedName(profiles, cleanName)?.let { return it }
+            findUnifiedWatchProfile(profiles, name = cleanName)?.let { return it }
         }
         return null
     }
@@ -355,7 +441,8 @@ object DeviceProfileMatcher {
         peerName: String,
         address: String,
         transportId: String,
-        hardwareId: String = ""
+        hardwareId: String = "",
+        hardwareModel: String = ""
     ): SavedDeviceProfile? {
         val cleanHw = hardwareId.trim()
         if (cleanHw.isNotBlank()) {
@@ -384,6 +471,7 @@ object DeviceProfileMatcher {
             }
         }
         val cleanName = peerName.trim()
+        val cleanModel = hardwareModel.trim()
         if (cleanName.isNotBlank()) {
             profiles.firstOrNull {
                 it.nearbyName.equals(cleanName, ignoreCase = true) ||
@@ -393,6 +481,13 @@ object DeviceProfileMatcher {
                     it.hardwareModel.equals(cleanName, ignoreCase = true)
             }?.let { return it }
         }
+        findByNormalizedName(profiles, cleanName, cleanModel)?.let { return it }
+        findUnifiedWatchProfile(
+            profiles = profiles,
+            name = cleanName,
+            model = cleanModel,
+            transportId = transportId
+        )?.let { return it }
         return null
     }
 

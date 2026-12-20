@@ -15,6 +15,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -156,6 +157,9 @@ import com.example.core.model.MediaRemoteMacro
 import com.example.core.model.SavedDeviceProfile
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
+import com.example.core.moonlight.MoonlightControllerSpoof
+import com.example.core.moonlight.MoonlightSessionState
+import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.wear.AirMouseSensorController
 import com.example.data.DockSettings
 import com.example.data.GamepadGyroTarget
@@ -174,9 +178,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class ControlTransport(val label: String) {
-    BLUETOOTH_HID("Bluetooth HID"),
-    WIRELESS_ADB("Wireless ADB")
+private enum class ControlTransport(val label: String, val shortCode: String) {
+    GAMESTREAM("GameStream", "GS"),
+    BLUETOOTH_HID("Bluetooth HID", "BT"),
+    WIRELESS_ADB("Wireless ADB", "ADB")
 }
 
 private enum class ControlPane(val labelRes: Int, val icon: ImageVector) {
@@ -261,6 +266,11 @@ fun ControlScreen(
     onRenameGamepadMacro: (id: String, newLabel: String) -> Unit = { _, _ -> },
     onToggleGamepadMacroTurbo: (String) -> Unit = {},
     onDeleteGamepadMacro: (String) -> Unit = {},
+    moonlightSessionState: MoonlightSessionState = MoonlightSessionState(),
+    moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
+    sunshineHost: String = "",
+    onUpdateMoonlightVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit = {},
+    onDispatchGameStreamInput: (String) -> Unit = {},
     onResetGamepadCustomization: () -> Unit = {},
     onExecuteMediaMacro: (MediaRemoteMacro, Boolean) -> Unit = { _, _ -> },
     onAddMediaMacro: (String, MediaMacroActionType, String) -> Unit = { _, _, _ -> },
@@ -314,9 +324,9 @@ fun ControlScreen(
         }
     }
 
-    // Share Input (UHID passthrough) is ADB-only; return to Mouse when switching back to Bluetooth HID
+    // Share Input (UHID passthrough) is ADB-only; return to Mouse when switching away from ADB
     LaunchedEffect(transport) {
-        if (transport == ControlTransport.BLUETOOTH_HID && activePane == ControlPane.PASSTHROUGH) {
+        if (transport != ControlTransport.WIRELESS_ADB && activePane == ControlPane.PASSTHROUGH) {
             activePane = ControlPane.TRACKPAD
         }
     }
@@ -591,23 +601,49 @@ fun ControlScreen(
         ).toByte()
 
     fun sendKeyWithStickyMods(hidUsage: Byte, adbKeyCode: Int? = null) {
-        if (transport == ControlTransport.BLUETOOTH_HID) {
-            onHidKeyTap(hidUsage, activeModifiers)
-            ctrlHeld = false
-            altHeld = false
-            shiftHeld = false
-            metaHeld = false
-        } else if (adbKeyCode != null) {
-            onAdbKey(adbKeyCode)
+        when (transport) {
+            ControlTransport.BLUETOOTH_HID -> {
+                onHidKeyTap(hidUsage, activeModifiers)
+                ctrlHeld = false
+                altHeld = false
+                shiftHeld = false
+                metaHeld = false
+            }
+            ControlTransport.GAMESTREAM -> {
+                onDispatchGameStreamInput("Key usage=${hidUsage.toInt() and 0xFF} mod=${activeModifiers.toInt() and 0xFF}")
+                ctrlHeld = false
+                altHeld = false
+                shiftHeld = false
+                metaHeld = false
+            }
+            ControlTransport.WIRELESS_ADB -> {
+                if (adbKeyCode != null) onAdbKey(adbKeyCode)
+            }
+        }
+    }
+
+    val effectiveHidGamepadReport: (Int, Int, Int, Int, Int, Int, Int, Int) -> Unit = { buttonsMask, hat, lx, ly, rx, ry, lt, rt ->
+        if (transport == ControlTransport.GAMESTREAM) {
+            onDispatchGameStreamInput(
+                "${moonlightVPlusConfig.controllerSpoof.shortLabel} btn=0x${buttonsMask.toString(16)} L=($lx,$ly)"
+            )
+        } else {
+            onHidGamepadReport(buttonsMask, hat, lx, ly, rx, ry, lt, rt)
         }
     }
 
     val gamepadState = rememberVirtualGamepadState(
-        isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+        isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID || transport == ControlTransport.GAMESTREAM,
         digitalTriggerButtonsEnabled = settings.gamepadDigitalTriggerButtonsEnabled,
-        onSendHidGamepad = onHidGamepadReport,
-        onSendHidGamepad16 = onHidGamepadReport16,
-        onResetHidGamepad = onResetHidGamepad,
+        onSendHidGamepad = effectiveHidGamepadReport,
+        onSendHidGamepad16 = if (transport == ControlTransport.GAMESTREAM) null else onHidGamepadReport16,
+        onResetHidGamepad = {
+            if (transport == ControlTransport.GAMESTREAM) {
+                onDispatchGameStreamInput("${moonlightVPlusConfig.controllerSpoof.shortLabel} reset")
+            } else {
+                onResetHidGamepad()
+            }
+        },
         onSendAdbKey = onAdbKey,
         onSendAdbKeyAction = onAdbKeyAction,
         onSendAdbSwipe = onAdbSwipe,
@@ -640,6 +676,8 @@ fun ControlScreen(
         }
     }
     val activeControllerProfileName = when (transport) {
+        ControlTransport.GAMESTREAM -> moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
+            ?: sunshineHost.ifBlank { "GameStream" }
         ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName ?: hidState.connectedHostName
         ControlTransport.WIRELESS_ADB -> activeAdbProfile?.displayName ?: connectedEndpoint
     }
@@ -943,16 +981,24 @@ fun ControlScreen(
     var speedPanelExpanded by remember { mutableStateOf(false) }
 
     val isLiveConnected = when (transport) {
+        ControlTransport.GAMESTREAM -> moonlightSessionState.isStreaming || moonlightSessionState.hostInfo?.isPaired == true
         ControlTransport.BLUETOOTH_HID -> hidState.connectedHostName != null
         ControlTransport.WIRELESS_ADB -> adbState == AdbConnectionState.CONNECTED
     }
     val statusDotColor = when {
+        transport == ControlTransport.GAMESTREAM && moonlightSessionState.isStreaming -> MaterialTheme.colorScheme.secondary
+        transport == ControlTransport.GAMESTREAM && moonlightSessionState.hostInfo?.isPaired == true -> MaterialTheme.colorScheme.primary
         transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> MaterialTheme.colorScheme.secondary
         transport == ControlTransport.WIRELESS_ADB && adbState == AdbConnectionState.CONNECTED -> MaterialTheme.colorScheme.primary
         transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.outline
     }
     val compactConnectionTitle = when (transport) {
+        ControlTransport.GAMESTREAM -> {
+            val target = moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
+                ?: sunshineHost.ifBlank { "Sunshine / Apollo" }
+            "$target · ${moonlightVPlusConfig.controllerSpoof.shortLabel}"
+        }
         ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName
             ?: hidState.connectedHostName
             ?: stringResource(
@@ -1031,6 +1077,10 @@ fun ControlScreen(
                                 )
                                 Text(
                                     text = when {
+                                        transport == ControlTransport.GAMESTREAM && moonlightSessionState.isStreaming ->
+                                            stringResource(R.string.control_gs_live)
+                                        transport == ControlTransport.GAMESTREAM ->
+                                            stringResource(R.string.control_gs_ready)
                                         transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> "HID LIVE"
                                         transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> "HID READY"
                                         transport == ControlTransport.WIRELESS_ADB && adbState == AdbConnectionState.CONNECTED -> "ADB LIVE"
@@ -1050,122 +1100,230 @@ fun ControlScreen(
                         }
                     }
 
-                    // Merged single BT / ADB toggle pill — tap to switch transport
+                    // 3-way GS / BT / ADB cycle pill — tap to switch transport quickly
                     val isBtTransport = transport == ControlTransport.BLUETOOTH_HID
+                    val isGsTransport = transport == ControlTransport.GAMESTREAM
                     Surface(
                         onClick = {
-                            transport = if (isBtTransport) {
-                                ControlTransport.WIRELESS_ADB
-                            } else {
-                                ControlTransport.BLUETOOTH_HID
-                            }
+                            val entries = ControlTransport.entries
+                            transport = entries[(entries.indexOf(transport) + 1) % entries.size]
                         },
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isBtTransport) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
+                        color = when {
+                            isGsTransport -> MaterialTheme.colorScheme.tertiaryContainer
+                            isBtTransport -> MaterialTheme.colorScheme.secondaryContainer
+                            else -> MaterialTheme.colorScheme.primaryContainer
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (isBtTransport) {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
-                            } else {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                            when {
+                                isGsTransport -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
+                                isBtTransport -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
                             }
                         ),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("control_transport_toggle")
                     ) {
+                        val contentTint = when {
+                            isGsTransport -> MaterialTheme.colorScheme.onTertiaryContainer
+                            isBtTransport -> MaterialTheme.colorScheme.onSecondaryContainer
+                            else -> MaterialTheme.colorScheme.onPrimaryContainer
+                        }
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = if (isBtTransport) Icons.Filled.Bluetooth else Icons.Filled.Wifi,
-                                contentDescription = stringResource(R.string.control_toggle_transport_cd),
-                                tint = if (isBtTransport) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                imageVector = when {
+                                    isGsTransport -> Icons.Filled.SportsEsports
+                                    isBtTransport -> Icons.Filled.Bluetooth
+                                    else -> Icons.Filled.Wifi
                                 },
+                                contentDescription = stringResource(R.string.control_toggle_transport_cd),
+                                tint = contentTint,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (isBtTransport) "BT" else "ADB",
+                                text = transport.shortCode,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isBtTransport) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                },
+                                color = contentTint,
                                 maxLines = 1,
                                 softWrap = false
                             )
                             Icon(
                                 imageVector = Icons.Filled.SwapHoriz,
                                 contentDescription = null,
-                                tint = (if (isBtTransport) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                }).copy(alpha = 0.72f),
+                                tint = contentTint.copy(alpha = 0.72f),
                                 modifier = Modifier.size(14.dp)
                             )
                         }
                     }
                 }
 
-                // Expandable Connection Panel (stays collapsed during active play/control so layout stays locked)
+                // Expandable Connection & Input Transport Panel
                 AnimatedVisibility(visible = connectionExpanded) {
-                    if (transport == ControlTransport.BLUETOOTH_HID) {
-                        BluetoothHidConnectionCard(
-                            hidState = hidState,
-                            savedDeviceProfiles = settings.savedDeviceProfiles,
-                            onEnableHid = onEnableHid,
-                            onMakeDiscoverable = onMakeDiscoverable,
-                            onRefreshHosts = onRefreshHosts,
-                            onConnectHost = { addr ->
-                                onConnectHost(addr)
-                                connectionExpanded = false
-                            },
-                            onDisconnectHost = onDisconnectHost
-                        )
-                    } else {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Direct 3-way Input Transport Selector Chips (GS / BT / ADB)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Wifi,
-                                    contentDescription = null,
-                                    tint = if (adbState == AdbConnectionState.CONNECTED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+                            ControlTransport.entries.forEach { option ->
+                                FilterChip(
+                                    selected = transport == option,
+                                    onClick = { transport = option },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = when (option) {
+                                                ControlTransport.GAMESTREAM -> Icons.Filled.SportsEsports
+                                                ControlTransport.BLUETOOTH_HID -> Icons.Filled.Bluetooth
+                                                ControlTransport.WIRELESS_ADB -> Icons.Filled.Wifi
+                                            },
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "${option.label} (${option.shortCode})",
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("control_input_chip_${option.shortCode.lowercase()}")
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (adbState == AdbConnectionState.CONNECTED) {
-                                            stringResource(R.string.control_adb_target_prefix, connectedEndpoint ?: "")
-                                        } else {
-                                            stringResource(R.string.control_no_adb_target)
-                                        },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.control_adb_hint_switch_bt),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                            }
+                        }
+
+                        when (transport) {
+                            ControlTransport.GAMESTREAM -> {
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.SportsEsports,
+                                                contentDescription = null,
+                                                tint = if (moonlightSessionState.isStreaming) {
+                                                    MaterialTheme.colorScheme.secondary
+                                                } else {
+                                                    MaterialTheme.colorScheme.tertiary
+                                                }
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = stringResource(R.string.control_gs_spoof_title),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.control_gs_spoof_note),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            MoonlightControllerSpoof.entries.forEach { spoof ->
+                                                FilterChip(
+                                                    selected = moonlightVPlusConfig.controllerSpoof == spoof,
+                                                    onClick = {
+                                                        onUpdateMoonlightVPlusConfig { it.copy(controllerSpoof = spoof) }
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = spoof.shortLabel,
+                                                            style = MonoTextStyle,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("control_gs_spoof_${spoof.id}")
+                                                )
+                                            }
+                                        }
+                                        if (moonlightSessionState.lastInputPacketsSent > 0L) {
+                                            Text(
+                                                text = "Packets: ${moonlightSessionState.lastInputPacketsSent} · ${moonlightSessionState.lastInputSummary}",
+                                                style = MonoTextStyle,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            ControlTransport.BLUETOOTH_HID -> {
+                                BluetoothHidConnectionCard(
+                                    hidState = hidState,
+                                    savedDeviceProfiles = settings.savedDeviceProfiles,
+                                    onEnableHid = onEnableHid,
+                                    onMakeDiscoverable = onMakeDiscoverable,
+                                    onRefreshHosts = onRefreshHosts,
+                                    onConnectHost = { addr ->
+                                        onConnectHost(addr)
+                                        connectionExpanded = false
+                                    },
+                                    onDisconnectHost = onDisconnectHost
+                                )
+                            }
+                            ControlTransport.WIRELESS_ADB -> {
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Wifi,
+                                            contentDescription = null,
+                                            tint = if (adbState == AdbConnectionState.CONNECTED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (adbState == AdbConnectionState.CONNECTED) {
+                                                    stringResource(R.string.control_adb_target_prefix, connectedEndpoint ?: "")
+                                                } else {
+                                                    stringResource(R.string.control_no_adb_target)
+                                                },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.control_adb_hint_switch_bt),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1174,7 +1332,7 @@ fun ControlScreen(
 
                 // 2. PINNED SUB-MODE SWITCHER BAR (no horizontal sliding; Share Input shown only in ADB mode)
                 val visiblePanes = remember(transport) {
-                    if (transport == ControlTransport.BLUETOOTH_HID) {
+                    if (transport != ControlTransport.WIRELESS_ADB) {
                         ControlPane.entries.filter { it != ControlPane.PASSTHROUGH }
                     } else {
                         ControlPane.entries

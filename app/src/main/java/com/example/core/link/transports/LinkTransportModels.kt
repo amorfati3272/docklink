@@ -132,6 +132,8 @@ data class LinkTransportState(
     val activeTransport: LinkTransportType = LinkTransportType.WIRELESS_ADB,
     val status: TransportLinkStatus = TransportLinkStatus.IDLE,
     val connectedPeer: DiscoveredLinkPeer? = null,
+    val isWatchConnected: Boolean = false,
+    val connectedWatchPeer: DiscoveredLinkPeer? = null,
     val hostServerRunning: Boolean = false,
     val isScanning: Boolean = false,
     val discoveredPeers: List<DiscoveredLinkPeer> = emptyList(),

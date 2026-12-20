@@ -68,6 +68,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -267,6 +268,13 @@ fun StreamScreen(
     onUpdateMoonlightVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit = {},
     onStartMoonlightEmbeddedStream: () -> Unit = {},
     onStopMoonlightEmbeddedStream: (Boolean) -> Unit = {},
+    onEnterPipMode: () -> Unit = {},
+    onSetSyncedBrightness: (Int) -> Unit = {},
+    onLaunchRdpClient: (String) -> Unit = {},
+    onOpenRdpStore: () -> Unit = {},
+    onLaunchChromeRemote: () -> Unit = {},
+    onOpenChromeRemoteInBrowser: () -> Unit = {},
+    onOpenChromeRemoteStore: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -691,7 +699,14 @@ fun StreamScreen(
                                 onOpenSunshineWebUi = onOpenSunshineWebUi,
                                 onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
                                 onStartMoonlightEmbeddedStream = onStartMoonlightEmbeddedStream,
-                                onStopMoonlightEmbeddedStream = onStopMoonlightEmbeddedStream
+                                onStopMoonlightEmbeddedStream = onStopMoonlightEmbeddedStream,
+                                onEnterPipMode = onEnterPipMode,
+                                onSetSyncedBrightness = onSetSyncedBrightness,
+                                onLaunchRdpClient = onLaunchRdpClient,
+                                onOpenRdpStore = onOpenRdpStore,
+                                onLaunchChromeRemote = onLaunchChromeRemote,
+                                onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
+                                onOpenChromeRemoteStore = onOpenChromeRemoteStore
                             )
                         }
                     }
@@ -884,7 +899,14 @@ fun StreamScreen(
                             onOpenSunshineWebUi = onOpenSunshineWebUi,
                             onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
                             onStartMoonlightEmbeddedStream = onStartMoonlightEmbeddedStream,
-                            onStopMoonlightEmbeddedStream = onStopMoonlightEmbeddedStream
+                            onStopMoonlightEmbeddedStream = onStopMoonlightEmbeddedStream,
+                            onEnterPipMode = onEnterPipMode,
+                            onSetSyncedBrightness = onSetSyncedBrightness,
+                            onLaunchRdpClient = onLaunchRdpClient,
+                            onOpenRdpStore = onOpenRdpStore,
+                            onLaunchChromeRemote = onLaunchChromeRemote,
+                            onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
+                            onOpenChromeRemoteStore = onOpenChromeRemoteStore
                         )
                     }
                 }
@@ -1444,7 +1466,7 @@ private fun StreamViewportCard(
                             )
                         } else if (uiState.streamConfig.mode == RemoteMode.MOONLIGHT) {
                             Text(
-                                text = "MOONLIGHT V+",
+                                text = "MOONLIGHT",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 textAlign = TextAlign.Center
@@ -1847,7 +1869,14 @@ private fun StreamTuningCard(
     onOpenSunshineWebUi: () -> Unit = {},
     onUpdateMoonlightVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit = {},
     onStartMoonlightEmbeddedStream: () -> Unit = {},
-    onStopMoonlightEmbeddedStream: (Boolean) -> Unit = {}
+    onStopMoonlightEmbeddedStream: (Boolean) -> Unit = {},
+    onEnterPipMode: () -> Unit = {},
+    onSetSyncedBrightness: (Int) -> Unit = {},
+    onLaunchRdpClient: (String) -> Unit = {},
+    onOpenRdpStore: () -> Unit = {},
+    onLaunchChromeRemote: () -> Unit = {},
+    onOpenChromeRemoteInBrowser: () -> Unit = {},
+    onOpenChromeRemoteStore: () -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     val cmd = remember(config, serial) { config.buildScrcpyCommand(serial) }
@@ -2024,10 +2053,18 @@ private fun StreamTuningCard(
             )
         }
 
-        // Remote Mode selector row (built-in modes, "+" or inline Done/Cancel chips, saved custom modes, and optional Restore)
+        // Remote Mode selector rows:
+        // Row 1: Primary Android/scrcpy modes + Custom
+        // Row 2 (below): PC / Remote modes (Moonlight, RDP, Chrome RD)
         val visibleBuiltInModes = remember(isCreatingCustomMode, hiddenModeIds) {
-            if (isCreatingCustomMode) RemoteMode.entries
+            val base = if (isCreatingCustomMode) RemoteMode.entries
             else RemoteMode.entries.filterNot { it.id in hiddenModeIds }
+            base.filterNot { it.isPcRemote }
+        }
+        val visiblePcRemoteModes = remember(isCreatingCustomMode, hiddenModeIds) {
+            val base = if (isCreatingCustomMode) RemoteMode.entries
+            else RemoteMode.entries.filterNot { it.id in hiddenModeIds }
+            base.filter { it.isPcRemote }
         }
         val visibleCustomModes = remember(customDockModes, hiddenModeIds) {
             customDockModes.filterNot { it.id in hiddenModeIds }
@@ -2047,6 +2084,8 @@ private fun StreamTuningCard(
                     RemoteMode.REMOTE_CAM -> R.string.stream_mode_short_cam
                     RemoteMode.GAME_MODE -> R.string.stream_mode_short_game
                     RemoteMode.MOONLIGHT -> R.string.stream_mode_short_moonlight
+                    RemoteMode.RDP -> R.string.stream_mode_short_rdp
+                    RemoteMode.CHROME_REMOTE -> R.string.stream_mode_short_chrome_rd
                 }
                 val modeLabel = stringResource(modeTitleRes)
                 StreamModeChip(
@@ -2223,6 +2262,116 @@ private fun StreamTuningCard(
                         modifier = Modifier.testTag("stream_mode_restore_hidden")
                     )
                 }
+            }
+        }
+
+        // Row 2 (below built-in modes): PC / Remote options (Moonlight, RDP, Chrome RD)
+        if (visiblePcRemoteModes.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                visiblePcRemoteModes.forEach { mode ->
+                    val modeTitleRes = when (mode) {
+                        RemoteMode.MOONLIGHT -> R.string.stream_mode_short_moonlight
+                        RemoteMode.RDP -> R.string.stream_mode_short_rdp
+                        RemoteMode.CHROME_REMOTE -> R.string.stream_mode_short_chrome_rd
+                        else -> R.string.stream_mode_short_moonlight
+                    }
+                    val modeLabel = stringResource(modeTitleRes)
+                    StreamModeChip(
+                        selected = (isCreatingCustomMode || activeCustomModeId == null) && config.mode == mode,
+                        label = modeLabel,
+                        onClick = { onSelectMode(mode) },
+                        onLongClick = {
+                            if (!isCreatingCustomMode) {
+                                pendingRemoveMode = PendingModeRemoval(
+                                    modeId = mode.id,
+                                    label = modeLabel,
+                                    isCustomMode = false
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("stream_mode_${mode.id}")
+                    )
+                }
+            }
+        }
+
+        // Row 3 (directly under Moonlight): Sunshine / Apollo host apps row
+        if (config.mode == RemoteMode.MOONLIGHT) {
+            val activeProbeHost = when (moonlightVPlusConfig.hostRoute) {
+                com.example.core.moonlight.MoonlightHostRoute.TAILNET ->
+                    moonlightVPlusConfig.tailnetHost.ifBlank { sunshineHost }
+                com.example.core.moonlight.MoonlightHostRoute.LAN ->
+                    sunshineHost.ifBlank { moonlightVPlusConfig.tailnetHost }
+                com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL ->
+                    sunshineHost.ifBlank { moonlightVPlusConfig.tailnetHost }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (moonlightSessionState.apps.isNotEmpty()) {
+                    moonlightSessionState.apps.forEach { app ->
+                        val selected = moonlightVPlusConfig.selectedAppId == app.id
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                onUpdateMoonlightVPlusConfig {
+                                    it.copy(selectedAppId = app.id, selectedAppTitle = app.title)
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = app.title,
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("stream_sunshine_app_${app.id}")
+                        )
+                    }
+                } else {
+                    FilterChip(
+                        selected = true,
+                        onClick = {},
+                        label = {
+                            Text(
+                                text = moonlightVPlusConfig.selectedAppTitle.ifBlank { "Desktop" },
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("stream_sunshine_app_default")
+                    )
+                }
+                FilterChip(
+                    selected = false,
+                    enabled = !moonlightSessionState.isQueryingHost && activeProbeHost.isNotBlank(),
+                    onClick = { onProbeMoonlightHost(activeProbeHost) },
+                    label = {
+                        Text(
+                            text = if (moonlightSessionState.isQueryingHost) "Loading…"
+                            else if (moonlightSessionState.apps.isEmpty()) "Load Apps"
+                            else "Refresh Apps",
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("stream_sunshine_load_apps_btn")
+                )
             }
         }
 
@@ -2597,7 +2746,6 @@ private fun StreamTuningCard(
         }
 
         if (config.mode == RemoteMode.MOONLIGHT) {
-            Spacer(Modifier.height(10.dp))
             MoonlightPipelinePanel(
                 sunshineHost = sunshineHost,
                 sunshinePort = sunshinePort,
@@ -2617,8 +2765,241 @@ private fun StreamTuningCard(
                 onOpenSunshineWebUi = onOpenSunshineWebUi,
                 onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
                 onStartEmbeddedStream = onStartMoonlightEmbeddedStream,
-                onStopEmbeddedStream = onStopMoonlightEmbeddedStream
+                onStopEmbeddedStream = onStopMoonlightEmbeddedStream,
+                onEnterPipMode = onEnterPipMode,
+                onSetSyncedBrightness = onSetSyncedBrightness
             )
+        }
+
+        if (config.mode == RemoteMode.RDP) {
+            var rdpHostDraft by remember(sunshineHost) { mutableStateOf(sunshineHost) }
+            var rdpTailnetDraft by remember(moonlightVPlusConfig.tailnetHost) {
+                mutableStateOf(moonlightVPlusConfig.tailnetHost)
+            }
+            var editingRdpHost by remember { mutableStateOf(false) }
+            var editingRdpTailnet by remember { mutableStateOf(false) }
+            val activeRdpHost = when (moonlightVPlusConfig.hostRoute) {
+                com.example.core.moonlight.MoonlightHostRoute.TAILNET -> rdpTailnetDraft.ifBlank { rdpHostDraft }
+                com.example.core.moonlight.MoonlightHostRoute.LAN -> rdpHostDraft.ifBlank { rdpTailnetDraft }
+                com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL -> rdpTailnetDraft.ifBlank { rdpHostDraft }
+            }
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = true,
+                    onClick = { onLaunchRdpClient(activeRdpHost) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.rdp_open_app_btn),
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("rdp_open_windows_app_btn")
+                )
+                com.example.core.moonlight.MoonlightHostRoute.entries.forEach { route ->
+                    FilterChip(
+                        selected = moonlightVPlusConfig.hostRoute == route,
+                        onClick = { onUpdateMoonlightVPlusConfig { it.copy(hostRoute = route) } },
+                        label = {
+                            Text(
+                                text = route.label,
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("rdp_route_${route.id}")
+                    )
+                }
+                FilterChip(
+                    selected = editingRdpHost,
+                    onClick = {
+                        editingRdpHost = !editingRdpHost
+                        if (editingRdpHost) editingRdpTailnet = false
+                    },
+                    label = {
+                        Text(
+                            text = rdpHostDraft.ifBlank { "LAN Host" },
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("rdp_host_chip")
+                )
+                FilterChip(
+                    selected = editingRdpTailnet,
+                    onClick = {
+                        editingRdpTailnet = !editingRdpTailnet
+                        if (editingRdpTailnet) editingRdpHost = false
+                    },
+                    label = {
+                        Text(
+                            text = rdpTailnetDraft.ifBlank { stringResource(R.string.moonlight_tailnet_host_short) },
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("rdp_tailnet_chip")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        val h = activeRdpHost.ifBlank { "192.168.1.100" }
+                        clipboard.setText(AnnotatedString("rdp://full%20address=s:$h"))
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.rdp_copy_uri_btn),
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("rdp_copy_uri_btn")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenRdpStore,
+                    label = {
+                        Text(
+                            text = stringResource(R.string.rdp_open_rd_store_btn),
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("rdp_get_app_btn")
+                )
+            }
+            AnimatedVisibility(visible = editingRdpHost) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = rdpHostDraft,
+                        onValueChange = {
+                            rdpHostDraft = it
+                            onUpdateSunshineHost(it)
+                        },
+                        label = { Text("LAN Host", maxLines = 1) },
+                        placeholder = { Text("192.168.1.100:3389") },
+                        singleLine = true,
+                        textStyle = MonoTextStyle,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("rdp_host_input")
+                    )
+                    IconButton(onClick = { editingRdpHost = false }) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = stringResource(R.string.action_done),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            AnimatedVisibility(visible = editingRdpTailnet) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = rdpTailnetDraft,
+                        onValueChange = {
+                            rdpTailnetDraft = it
+                            onUpdateMoonlightVPlusConfig { cfg -> cfg.copy(tailnetHost = it.trim()) }
+                        },
+                        label = { Text(stringResource(R.string.moonlight_tailnet_host_short), maxLines = 1) },
+                        placeholder = { Text("100.x.y.z or pc.tailnet.ts.net:3389") },
+                        singleLine = true,
+                        textStyle = MonoTextStyle,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("rdp_tailnet_input")
+                    )
+                    IconButton(onClick = { editingRdpTailnet = false }) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = stringResource(R.string.action_done),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        if (config.mode == RemoteMode.CHROME_REMOTE) {
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = true,
+                    onClick = onLaunchChromeRemote,
+                    label = {
+                        Text(
+                            text = stringResource(R.string.chrome_rd_open_app_btn),
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("chrome_rd_open_app_btn")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenChromeRemoteInBrowser,
+                    label = {
+                        Text(
+                            text = stringResource(R.string.chrome_rd_open_browser_btn),
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("chrome_rd_open_browser_btn")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenChromeRemoteStore,
+                    label = {
+                        Text(
+                            text = stringResource(R.string.chrome_rd_get_app_btn),
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("chrome_rd_get_app_btn")
+                )
+            }
         }
 
         if (config.mode == RemoteMode.REMOTE_CAM) {

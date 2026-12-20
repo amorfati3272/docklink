@@ -25,7 +25,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
@@ -45,6 +47,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -90,11 +93,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class HubFilter(val label: String) {
-    ALL("All"),
-    APPS("Apps"),
-    HOME_SERVER("Home PC"),
-    WEB_HUB("Web Hub")
+private enum class HubFilter(val labelRes: Int?, val fallbackLabel: String) {
+    ALL(null, "All"),
+    APPS(null, "Apps"),
+    ADDONS(R.string.hub_filter_addons, "Add-ons"),
+    HOME_SERVER(null, "Home PC"),
+    WEB_HUB(null, "Web Hub")
 }
 
 /**
@@ -139,6 +143,8 @@ fun HubScreen(
     embeddedTailnetState: EmbeddedTailnetState = EmbeddedTailnetState(),
     onInstallFeatureModule: (String) -> Unit = {},
     onUninstallFeatureModule: (String) -> Unit = {},
+    onSetMoonlightRoutingPreference: (ClientRoutingPreference) -> Unit = {},
+    onLaunchInstalledMoonlightApp: () -> Unit = {},
     onSetTailnetRoutingPreference: (ClientRoutingPreference) -> Unit = {},
     onUpdateEmbeddedTailnetConfig: (EmbeddedTailnetConfig) -> Unit = {},
     onToggleEmbeddedTailnet: () -> Unit = {},
@@ -242,7 +248,7 @@ fun HubScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Apps, Home PC & Web Hub",
+                            text = "Apps, Add-ons & Web Hub",
                             style = MaterialTheme.typography.headlineSmall
                         )
                     }
@@ -295,10 +301,11 @@ fun HubScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     HubFilter.entries.forEach { filter ->
+                        val chipLabel = filter.labelRes?.let { stringResource(it) } ?: filter.fallbackLabel
                         FilterChip(
                             selected = activeFilter == filter,
                             onClick = { activeFilter = filter },
-                            label = { Text(filter.label) },
+                            label = { Text(chipLabel, maxLines = 1, softWrap = false) },
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("hub_filter_${filter.name.lowercase()}")
@@ -347,6 +354,9 @@ fun HubScreen(
                     builtIn.forEach { item ->
                         when (item.category) {
                             "MOONLIGHT" -> {
+                                val moonlightModReady = featureModulesState.moonlight.isReady
+                                val useEmbeddedMoonlight = settings.moonlightRoutingPreference == ClientRoutingPreference.EMBEDDED ||
+                                    (settings.moonlightRoutingPreference == ClientRoutingPreference.AUTO_PREFER_APP && !isMoonlightInstalled)
                                 MachinedCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -362,7 +372,11 @@ fun HubScreen(
                                             Column {
                                                 Text(moonlightDisplayName, style = MaterialTheme.typography.titleMedium)
                                                 Text(
-                                                    text = if (isMoonlightInstalled) activeMoonlightPkg else "PC game & desktop client",
+                                                    text = when {
+                                                        useEmbeddedMoonlight -> if (moonlightModReady) "Embedded client ready" else "Embedded client • Stream"
+                                                        isMoonlightInstalled -> activeMoonlightPkg
+                                                        else -> "PC game & desktop client"
+                                                    },
                                                     style = MonoTextStyle,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
@@ -371,8 +385,16 @@ fun HubScreen(
                                             }
                                         }
                                         TelemetryPill(
-                                            label = if (isMoonlightInstalled) "READY" else "GET APP",
-                                            dotColor = if (isMoonlightInstalled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary
+                                            label = when {
+                                                useEmbeddedMoonlight -> if (moonlightModReady) "EMBEDDED" else "STREAM"
+                                                isMoonlightInstalled -> "READY"
+                                                else -> "GET APP"
+                                            },
+                                            dotColor = if (isMoonlightInstalled || moonlightModReady) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            }
                                         )
                                     }
 
@@ -383,7 +405,10 @@ fun HubScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Button(
-                                            onClick = { onLaunchShortcut(item) },
+                                            onClick = {
+                                                if (useEmbeddedMoonlight) onOpenMoonlightInStream()
+                                                else onLaunchShortcut(item)
+                                            },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = MaterialTheme.colorScheme.primary,
                                                 contentColor = MaterialTheme.colorScheme.onPrimary
@@ -393,24 +418,48 @@ fun HubScreen(
                                                 .heightIn(min = 48.dp)
                                                 .testTag("launch_shortcut_${item.slug}")
                                         ) {
-                                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Icon(
+                                                imageVector = if (useEmbeddedMoonlight) Icons.Filled.PlayArrow else Icons.AutoMirrored.Filled.OpenInNew,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                             Spacer(Modifier.width(6.dp))
                                             Text(
-                                                text = if (isMoonlightInstalled) "Launch" else "Get App",
+                                                text = when {
+                                                    useEmbeddedMoonlight -> stringResource(R.string.hub_launch_embedded)
+                                                    isMoonlightInstalled -> "Launch"
+                                                    else -> stringResource(R.string.action_get_app)
+                                                },
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        FilledTonalButton(
-                                            onClick = onOpenMoonlightInStream,
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("hub_open_moonlight_stream_vplus")
-                                        ) {
-                                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Stream V+", maxLines = 1)
+                                        if (useEmbeddedMoonlight) {
+                                            FilledTonalButton(
+                                                onClick = { onLaunchShortcut(item) },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("hub_open_moonlight_app_secondary")
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = if (isMoonlightInstalled) stringResource(R.string.hub_open_app_short) else stringResource(R.string.action_get_app),
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        } else {
+                                            FilledTonalButton(
+                                                onClick = onOpenMoonlightInStream,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("hub_open_moonlight_stream_vplus")
+                                            ) {
+                                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Stream", maxLines = 1)
+                                            }
                                         }
                                         OutlinedButton(
                                             onClick = {
@@ -512,26 +561,139 @@ fun HubScreen(
                             }
 
                             else -> {
-                                EmbeddedTailnetCard(
-                                    tailscaleAppInstalled = uiState.installedStatus.tailscaleInstalled,
-                                    systemTailscaleIp = uiState.networkSnapshot.tailscaleIp,
-                                    routingPreference = settings.tailnetRoutingPreference,
-                                    moduleState = featureModulesState.tailnet,
-                                    tailnetConfig = settings.embeddedTailnetConfig,
-                                    tailnetState = embeddedTailnetState,
-                                    onSetRoutingPreference = onSetTailnetRoutingPreference,
-                                    onInstallModule = { onInstallFeatureModule(DynamicModuleIds.FEATURE_TAILNET) },
-                                    onUninstallModule = { onUninstallFeatureModule(DynamicModuleIds.FEATURE_TAILNET) },
-                                    onToggleEmbeddedConnect = onToggleEmbeddedTailnet,
-                                    onOpenTailscaleApp = onLaunchInstalledTailscaleApp,
-                                    onUpdateConfig = onUpdateEmbeddedTailnetConfig,
-                                    onOpenBuiltInBrowser = {
-                                        val target = settings.homeServerUrl.trim()
-                                            .ifBlank { lanUrl ?: "" }
-                                            .ifBlank { "https://login.tailscale.com/admin/machines" }
-                                        onOpenBuiltInBrowser(target, "Built-in Browser")
+                                val tsInstalled = uiState.installedStatus.tailscaleInstalled
+                                val isEmbeddedActive = embeddedTailnetState.isConnected || embeddedTailnetState.isConnecting
+                                val useEmbeddedTailnet = settings.tailnetRoutingPreference == ClientRoutingPreference.EMBEDDED ||
+                                    (isEmbeddedActive && settings.tailnetRoutingPreference != ClientRoutingPreference.EXTERNAL_APP) ||
+                                    (settings.tailnetRoutingPreference == ClientRoutingPreference.AUTO_PREFER_APP && !tsInstalled)
+                                val activeTsIp = uiState.networkSnapshot.tailscaleIp
+                                    ?: embeddedTailnetState.assignedLabel.takeIf { embeddedTailnetState.isConnected && it.isNotBlank() }
+                                    ?: embeddedTailnetState.localProxyRule
+                                MachinedCard(borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Filled.VpnLock, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
+                                            Column {
+                                                Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                                Text(
+                                                    text = when {
+                                                        activeTsIp != null -> activeTsIp
+                                                        useEmbeddedTailnet -> embeddedTailnetState.statusDetail
+                                                        tsInstalled -> "Tailscale VPN app installed"
+                                                        else -> "VPN & Embedded Tailnet add-on"
+                                                    },
+                                                    style = MonoTextStyle,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        TelemetryPill(
+                                            label = when {
+                                                activeTsIp != null -> "ACTIVE"
+                                                useEmbeddedTailnet -> "EMBEDDED"
+                                                tsInstalled -> "APP"
+                                                else -> "ADD-ON"
+                                            },
+                                            dotColor = if (activeTsIp != null || useEmbeddedTailnet) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            }
+                                        )
                                     }
-                                )
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                if (useEmbeddedTailnet) onToggleEmbeddedTailnet()
+                                                else if (tsInstalled) onLaunchInstalledTailscaleApp()
+                                                else onLaunchShortcut(item)
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (useEmbeddedTailnet && isEmbeddedActive) {
+                                                    MaterialTheme.colorScheme.error
+                                                } else {
+                                                    MaterialTheme.colorScheme.secondary
+                                                },
+                                                contentColor = if (useEmbeddedTailnet && isEmbeddedActive) {
+                                                    MaterialTheme.colorScheme.onError
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSecondary
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("launch_shortcut_${item.slug}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (useEmbeddedTailnet) Icons.Filled.PowerSettingsNew else Icons.AutoMirrored.Filled.OpenInNew,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = when {
+                                                    useEmbeddedTailnet && isEmbeddedActive -> stringResource(R.string.tailnet_disconnect_embedded)
+                                                    useEmbeddedTailnet -> stringResource(R.string.tailnet_connect_embedded)
+                                                    tsInstalled -> stringResource(R.string.tailnet_open_app)
+                                                    else -> stringResource(R.string.action_get_app)
+                                                },
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (!useEmbeddedTailnet) {
+                                            FilledTonalButton(
+                                                onClick = onToggleEmbeddedTailnet,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("hub_launch_embedded_tailnet_secondary")
+                                            ) {
+                                                Icon(Icons.Filled.VpnLock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Embedded", maxLines = 1)
+                                            }
+                                        } else if (tsInstalled) {
+                                            FilledTonalButton(
+                                                onClick = onLaunchInstalledTailscaleApp,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("hub_open_tailscale_app_secondary")
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(stringResource(R.string.hub_open_app_short), maxLines = 1)
+                                            }
+                                        }
+                                        OutlinedButton(
+                                            onClick = { activeFilter = HubFilter.ADDONS },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("hub_open_addons_from_tailscale")
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Extension,
+                                                contentDescription = stringResource(R.string.hub_filter_addons),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -586,6 +748,227 @@ fun HubScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3b. Dedicated Add-ons Page (Dynamic Feature Modules: Embedded Moonlight & Embedded Tailnet)
+        if (activeFilter == HubFilter.ADDONS) {
+            item(key = "hub_addons_page") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val readyCount = listOf(featureModulesState.moonlight, featureModulesState.tailnet).count { it.isReady }
+                    SectionHeader(
+                        title = stringResource(R.string.hub_addons_section_title),
+                        icon = Icons.Filled.Extension,
+                        trailing = {
+                            TelemetryPill(
+                                label = "$readyCount/2 READY",
+                                dotColor = if (readyCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    )
+
+                    // Add-on 1: Embedded Moonlight Client Module
+                    val moonlightMod = featureModulesState.moonlight
+                    MachinedCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SportsEsports,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.module_title_moonlight),
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Text(
+                                            text = moonlightMod.statusDetail,
+                                            style = MonoTextStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                TelemetryPill(
+                                    label = when {
+                                        moonlightMod.isReady -> "READY"
+                                        isMoonlightInstalled -> "APP"
+                                        else -> "MODULE"
+                                    },
+                                    dotColor = if (moonlightMod.isReady || isMoonlightInstalled) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiary
+                                    }
+                                )
+                            }
+
+                            Text(
+                                text = stringResource(R.string.hub_addon_moonlight_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ClientRoutingPreference.entries.forEach { pref ->
+                                    FilterChip(
+                                        selected = settings.moonlightRoutingPreference == pref,
+                                        onClick = { onSetMoonlightRoutingPreference(pref) },
+                                        label = {
+                                            Text(
+                                                text = when (pref) {
+                                                    ClientRoutingPreference.AUTO_PREFER_APP ->
+                                                        if (isMoonlightInstalled) "Auto ($moonlightDisplayName)" else "Auto"
+                                                    ClientRoutingPreference.EMBEDDED -> "Embedded"
+                                                    ClientRoutingPreference.EXTERNAL_APP -> "External"
+                                                },
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hub_addon_moonlight_routing_${pref.id}")
+                                    )
+                                }
+                            }
+
+                            if (moonlightMod.isInstalling) {
+                                LinearProgressIndicator(
+                                    progress = { moonlightMod.downloadProgress.coerceIn(0.05f, 1f) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (!moonlightMod.isReady) {
+                                    Button(
+                                        onClick = { onInstallFeatureModule(DynamicModuleIds.FEATURE_MOONLIGHT) },
+                                        enabled = !moonlightMod.isInstalling,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hub_addon_install_moonlight")
+                                    ) {
+                                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.moonlight_install_vplus_module),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = onOpenMoonlightInStream,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hub_addon_open_moonlight_stream")
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.hub_addon_open_in_stream),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onUninstallFeatureModule(DynamicModuleIds.FEATURE_MOONLIGHT) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hub_addon_remove_moonlight")
+                                    ) {
+                                        Text(stringResource(R.string.action_remove), maxLines = 1)
+                                    }
+                                }
+                                if (isMoonlightInstalled) {
+                                    FilledTonalButton(
+                                        onClick = onLaunchInstalledMoonlightApp,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hub_addon_launch_moonlight_app")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(stringResource(R.string.moonlight_launch_app_btn), maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Add-on 2: Embedded Tailnet Module
+                    EmbeddedTailnetCard(
+                        tailscaleAppInstalled = uiState.installedStatus.tailscaleInstalled,
+                        systemTailscaleIp = uiState.networkSnapshot.tailscaleIp,
+                        routingPreference = settings.tailnetRoutingPreference,
+                        moduleState = featureModulesState.tailnet,
+                        tailnetConfig = settings.embeddedTailnetConfig,
+                        tailnetState = embeddedTailnetState,
+                        onSetRoutingPreference = onSetTailnetRoutingPreference,
+                        onInstallModule = { onInstallFeatureModule(DynamicModuleIds.FEATURE_TAILNET) },
+                        onUninstallModule = { onUninstallFeatureModule(DynamicModuleIds.FEATURE_TAILNET) },
+                        onToggleEmbeddedConnect = onToggleEmbeddedTailnet,
+                        onOpenTailscaleApp = onLaunchInstalledTailscaleApp,
+                        onUpdateConfig = onUpdateEmbeddedTailnetConfig,
+                        onOpenBuiltInBrowser = {
+                            val target = settings.homeServerUrl.trim()
+                                .ifBlank { lanUrl ?: "" }
+                                .ifBlank { "https://login.tailscale.com/admin/machines" }
+                            onOpenBuiltInBrowser(target, "Built-in Browser")
+                        }
+                    )
+
+                    // Info note: Built-in Browser works for all links without any add-on
+                    MachinedCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = stringResource(R.string.hub_addons_browser_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val target = settings.homeServerUrl.trim()
+                                        .ifBlank { lanUrl ?: "" }
+                                        .ifBlank { "https://login.tailscale.com/admin/machines" }
+                                    onOpenBuiltInBrowser(target, "Built-in Browser")
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("hub_addons_open_browser_button")
+                            ) {
+                                Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_open_builtin_browser))
                             }
                         }
                     }

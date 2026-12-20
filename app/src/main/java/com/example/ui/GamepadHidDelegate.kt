@@ -39,6 +39,12 @@ class GamepadHidDelegate(
     @Volatile
     private var pendingHidAutoConnectAddress: String? = null
 
+    @Volatile
+    private var isInsideControlTab: Boolean = false
+
+    @Volatile
+    private var userManuallyDisconnectedHid: Boolean = false
+
     val hidState: StateFlow<BluetoothHidState> = bluetoothHidController.state
     val dsuServerStatus: StateFlow<DsuServerStatus> = dsuMotionServer.status
 
@@ -69,16 +75,32 @@ class GamepadHidDelegate(
             }
         }
 
-        if (savedSettings.autoReconnectHidOnResume &&
-            savedSettings.lastHidHostAddress.isNotBlank() &&
-            bluetoothHidController.hasConnectPermission()
-        ) {
-            pendingHidAutoConnectAddress = savedSettings.lastHidHostAddress
-            bluetoothHidController.registerHidProfile()
-        }
-
+        // Do NOT auto-reconnect to last Bluetooth HID host on app launch;
+        // auto-reconnect is strictly scoped to when the user opens the Control tab.
         if (savedSettings.gamepadDsuServerEnabled) {
             dsuMotionServer.start()
+        }
+    }
+
+    fun onControlTabVisibilityChanged(inControlTab: Boolean) {
+        isInsideControlTab = inControlTab
+        if (!inControlTab) {
+            pendingHidAutoConnectAddress = null
+            return
+        }
+        if (userManuallyDisconnectedHid || bluetoothHidController.isConnected()) return
+        val cur = settingsProvider()
+        if (cur.autoReconnectHidOnResume &&
+            cur.lastHidHostAddress.isNotBlank() &&
+            bluetoothHidController.hasConnectPermission()
+        ) {
+            if (bluetoothHidController.state.value.isRegistered) {
+                logEvent("HID", "Auto-reconnecting BT HID host ${cur.lastHidHostAddress} in Control tab...")
+                bluetoothHidController.connectHost(cur.lastHidHostAddress)
+            } else {
+                pendingHidAutoConnectAddress = cur.lastHidHostAddress
+                bluetoothHidController.registerHidProfile()
+            }
         }
     }
 
@@ -116,13 +138,15 @@ class GamepadHidDelegate(
                         lastHandledAddr = null
                         profileCoordinator?.onBtHidDisconnected()
                     }
-                    if (hid.isRegistered) {
+                    if (hid.isRegistered && isInsideControlTab && !userManuallyDisconnectedHid) {
                         val pending = pendingHidAutoConnectAddress
                         if (!pending.isNullOrBlank()) {
                             pendingHidAutoConnectAddress = null
                             logEvent("HID", "Auto-reconnecting BT HID host $pending...")
                             bluetoothHidController.connectHost(pending)
                         }
+                    } else if (!isInsideControlTab) {
+                        pendingHidAutoConnectAddress = null
                     }
                 }
             }
@@ -130,6 +154,7 @@ class GamepadHidDelegate(
 
         bluetoothHidController.startMonitoring {
             scope.launch(Dispatchers.IO) {
+                if (!isInsideControlTab || userManuallyDisconnectedHid) return@launch
                 val cur = settingsProvider()
                 if (cur.autoReconnectHidOnResume &&
                     cur.lastHidHostAddress.isNotBlank() &&
@@ -156,11 +181,14 @@ class GamepadHidDelegate(
     }
 
     fun connectBluetoothHost(address: String) {
+        userManuallyDisconnectedHid = false
         bluetoothHidController.connectHost(address)
         logEvent("HID", "Connecting BT HID host $address")
     }
 
     fun disconnectBluetoothHost() {
+        userManuallyDisconnectedHid = true
+        pendingHidAutoConnectAddress = null
         bluetoothHidController.disconnectHost()
         logEvent("HID", "Disconnected BT HID host")
     }

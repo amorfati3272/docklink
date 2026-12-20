@@ -187,7 +187,7 @@ fun EmbeddedTailnetCard(
                                 ClientRoutingPreference.AUTO_PREFER_APP ->
                                     if (tailscaleAppInstalled) "Auto (App)" else "Auto"
                                 ClientRoutingPreference.EMBEDDED -> "Embedded"
-                                ClientRoutingPreference.EXTERNAL_APP -> "Tailscale App"
+                                ClientRoutingPreference.EXTERNAL_APP -> "External"
                             },
                             style = MonoTextStyle,
                             maxLines = 1,

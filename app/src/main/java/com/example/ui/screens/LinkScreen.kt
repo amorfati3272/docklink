@@ -88,6 +88,7 @@ fun LinkScreen(
     onConnectPeer: (DiscoveredLinkPeer) -> Unit,
     onConnectDevice: (TargetDeviceEntity) -> Unit,
     onDisconnectLink: () -> Unit,
+    onSwitchToWatch: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onRefreshCategory: (LinkCategory, Boolean) -> Unit,
     // Sound & Media
@@ -187,6 +188,7 @@ fun LinkScreen(
                     onConnectPeer = onConnectPeer,
                     onConnectAdbDevice = onConnectDevice,
                     onDisconnectLink = onDisconnectLink,
+                    onSwitchToWatch = onSwitchToWatch,
                     onRefresh = { onRefreshCategory(selectedCategory, true) },
                     onOpenSettings = onOpenSettings
                 )

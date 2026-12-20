@@ -92,6 +92,30 @@ class DeviceLinkDelegate(
                 }
             }
         }
+        scope.launch(Dispatchers.IO) {
+            var lastRecordedWatchNodeId: String? = null
+            transportRouter.wearDataLayer.connectedNodeId.collect { nodeId ->
+                if (!nodeId.isNullOrBlank() && nodeId != lastRecordedWatchNodeId) {
+                    lastRecordedWatchNodeId = nodeId
+                    val watchName = transportRouter.wearDataLayer.connectedNodeName.value ?: "Wear Watch"
+                    val watchPeer = DiscoveredLinkPeer(
+                        id = "wear:$nodeId",
+                        name = watchName,
+                        transport = LinkTransportType.WEAR_DATA_LAYER,
+                        address = nodeId,
+                        detail = "Wear OS Data Layer",
+                        isPlayServicesFree = false
+                    )
+                    profileCoordinator?.onLinkPeerConnected(
+                        peer = watchPeer,
+                        remoteModel = watchName,
+                        setAsActiveLinkProfile = transportRouter.state.value.connectedPeer?.id == watchPeer.id
+                    )
+                } else if (nodeId.isNullOrBlank()) {
+                    lastRecordedWatchNodeId = null
+                }
+            }
+        }
     }
 
     private fun pickBestAutoConnectPeer(
@@ -303,9 +327,27 @@ class DeviceLinkDelegate(
         }
     }
 
+    fun switchActiveLinkToWatch() {
+        userManuallyDisconnected = false
+        scope.launch(Dispatchers.IO) {
+            transportRouter.switchActiveLinkToWatch()
+                .onSuccess {
+                    val peer = transportRouter.state.value.connectedWatchPeer
+                    if (peer != null) {
+                        rememberConnectedLinkPeer(peer)
+                    }
+                    refreshWatchQuickStatus()
+                    refreshCategory(LinkCategory.SOUND_MEDIA, force = true)
+                }
+                .onFailure { err ->
+                    showBanner(err.message ?: "Paired watch is not reachable")
+                }
+        }
+    }
+
     fun disconnectDirectPeer() {
         userManuallyDisconnected = true
-        transportRouter.disconnectDirectPeersOnly()
+        transportRouter.disconnectDirectPeersOnly(includeWear = false)
         profileCoordinator?.onLinkDisconnected()
         resetOnDisconnect()
     }

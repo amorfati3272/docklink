@@ -24,8 +24,14 @@ import com.example.core.model.ResolutionLabelStyle
 import com.example.core.model.SavedDeviceProfile
 import com.example.core.model.SavedDeviceProfileCodec
 import com.example.core.modules.ClientRoutingPreference
+import com.example.core.moonlight.MoonlightAudioBitrate
 import com.example.core.moonlight.MoonlightAudioChannels
+import com.example.core.moonlight.MoonlightAudioLatency
+import com.example.core.moonlight.MoonlightBrightnessSyncMode
+import com.example.core.moonlight.MoonlightControllerSpoof
 import com.example.core.moonlight.MoonlightFramePacingMode
+import com.example.core.moonlight.MoonlightHostRoute
+import com.example.core.moonlight.MoonlightPreferredCodec
 import com.example.core.moonlight.MoonlightTouchMode
 import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.power.BatteryPowerMode
@@ -1368,11 +1374,23 @@ class DockPreferences(private val context: Context) {
             put("adaptiveFloorMbps", cfg.adaptiveFloorMbps.toDouble())
             put("adaptiveCeilingMbps", cfg.adaptiveCeilingMbps.toDouble())
             put("framePacing", cfg.framePacing.id)
+            put("preferredCodec", cfg.preferredCodec.id)
+            put("chroma444", cfg.chroma444)
             put("hdrEnabled", cfg.hdrEnabled)
             put("virtualDisplayOnHost", cfg.virtualDisplayOnHost)
             put("audioChannels", cfg.audioChannels.id)
+            put("audioBitrate", cfg.audioBitrate.id)
+            put("audioLatency", cfg.audioLatency.id)
+            put("muteClientAudio", cfg.muteClientAudio)
+            put("micPassthrough", cfg.micPassthrough)
             put("playAudioOnHost", cfg.playAudioOnHost)
             put("touchMode", cfg.touchMode.id)
+            put("controllerSpoof", cfg.controllerSpoof.id)
+            put("brightnessSyncMode", cfg.brightnessSyncMode.id)
+            put("syncedBrightnessPct", cfg.syncedBrightnessPct)
+            put("wolEnabled", cfg.wolEnabled)
+            put("tailnetHost", cfg.tailnetHost)
+            put("hostRoute", cfg.hostRoute.id)
             put("showStatsOverlay", cfg.showStatsOverlay)
             put("rumbleEnabled", cfg.rumbleEnabled)
             put("gyroAimEnabled", cfg.gyroAimEnabled)
@@ -1390,11 +1408,23 @@ class DockPreferences(private val context: Context) {
                     adaptiveFloorMbps = o.optDouble("adaptiveFloorMbps", 4.0).toFloat().coerceIn(1f, 100f),
                     adaptiveCeilingMbps = o.optDouble("adaptiveCeilingMbps", 50.0).toFloat().coerceIn(4f, 150f),
                     framePacing = MoonlightFramePacingMode.fromId(o.optString("framePacing")),
+                    preferredCodec = MoonlightPreferredCodec.fromId(o.optString("preferredCodec")),
+                    chroma444 = o.optBoolean("chroma444", false),
                     hdrEnabled = o.optBoolean("hdrEnabled", false),
                     virtualDisplayOnHost = o.optBoolean("virtualDisplayOnHost", true),
                     audioChannels = MoonlightAudioChannels.fromId(o.optString("audioChannels")),
+                    audioBitrate = MoonlightAudioBitrate.fromId(o.optString("audioBitrate")),
+                    audioLatency = MoonlightAudioLatency.fromId(o.optString("audioLatency")),
+                    muteClientAudio = o.optBoolean("muteClientAudio", false),
+                    micPassthrough = o.optBoolean("micPassthrough", false),
                     playAudioOnHost = o.optBoolean("playAudioOnHost", false),
                     touchMode = MoonlightTouchMode.fromId(o.optString("touchMode")),
+                    controllerSpoof = MoonlightControllerSpoof.fromId(o.optString("controllerSpoof")),
+                    brightnessSyncMode = MoonlightBrightnessSyncMode.fromId(o.optString("brightnessSyncMode")),
+                    syncedBrightnessPct = o.optInt("syncedBrightnessPct", 70).coerceIn(1, 100),
+                    wolEnabled = o.optBoolean("wolEnabled", false),
+                    tailnetHost = o.optString("tailnetHost", ""),
+                    hostRoute = MoonlightHostRoute.fromId(o.optString("hostRoute")),
                     showStatsOverlay = o.optBoolean("showStatsOverlay", true),
                     rumbleEnabled = o.optBoolean("rumbleEnabled", true),
                     gyroAimEnabled = o.optBoolean("gyroAimEnabled", false),

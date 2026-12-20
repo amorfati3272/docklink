@@ -397,9 +397,9 @@ fun SettingsScreen(
                     SettingsSwitchRow(
                         title = "Auto-Reconnect Last Bluetooth HID Host",
                         subtitle = if (settings.lastHidHostAddress.isNotBlank()) {
-                            "Reconnects to ${settings.lastHidHostAddress} on launch when Bluetooth is enabled"
+                            "Reconnects to ${settings.lastHidHostAddress} only when opening the Control tab"
                         } else {
-                            "Reconnects to your last paired Bluetooth HID PC/TV on launch"
+                            "Reconnects to your last paired Bluetooth HID PC/TV only when opening the Control tab"
                         },
                         checked = settings.autoReconnectHidOnResume,
                         onCheckedChange = onSetAutoReconnectHid,
@@ -1036,7 +1036,7 @@ fun SettingsScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Local-first Wireless ADB, scrcpy control deck, Moonlight V+ client, Embedded Tailnet, Bluetooth HID & Wear OS companion. All preferences and keys stay on-device.",
+                        text = "Local-first Wireless ADB, scrcpy control deck, Moonlight client, Embedded Tailnet, Bluetooth HID & Wear OS companion. All preferences and keys stay on-device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

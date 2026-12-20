@@ -512,7 +512,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 val parts = buildList {
                     if (hubRunning) add("Web Hub :$hubPort")
                     if (stream.isStreaming) add("Live ${stream.activeMode.shortLabel}")
-                    if (moonlight.isStreaming && moonlight.isBackgroundPlayActive) add("Moonlight V+ BG")
+                    if (moonlight.isStreaming && moonlight.isBackgroundPlayActive) add("Moonlight BG")
                     val hostName = hid.connectedHostName
                     if (!hostName.isNullOrBlank()) add("BT HID ($hostName)")
                 }
@@ -1210,6 +1210,15 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             startMoonlightEmbeddedStream()
             return
         }
+        if (cfg.mode == RemoteMode.RDP) {
+            val (target, _) = resolveEffectivePcHost()
+            launchRdpClient(target)
+            return
+        }
+        if (cfg.mode == RemoteMode.CHROME_REMOTE) {
+            launchChromeRemoteAppOrBrowser()
+            return
+        }
         val targetHost = _uiState.value.selectedDevice?.host
             ?: adbClient.connectedEndpoint.value?.substringBefore(":")
             ?: ""
@@ -1574,6 +1583,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoReconnectHidOnResume(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) { preferences.setAutoReconnectHidOnResume(enabled) }
+    }
+
+    fun onControlTabVisibilityChanged(inControlTab: Boolean) {
+        gamepadHid.onControlTabVisibilityChanged(inControlTab)
     }
 
     fun setTrackpadSensitivity(value: Float) {
@@ -2100,6 +2113,30 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         if (!ok) showBanner("Could not open Tailscale")
     }
 
+    fun launchRdpClient(host: String) {
+        val ok = ecosystemLauncher.openRdpClient(host)
+        if (!ok) showBanner("Install Windows App / Microsoft Remote Desktop")
+    }
+
+    fun openRdpStore() {
+        ecosystemLauncher.openSafeUrl(EcosystemLauncher.URL_RDP_STORE)
+    }
+
+    fun launchChromeRemoteAppOrBrowser() {
+        val openedApp = ecosystemLauncher.openChromeRemoteDesktopAppOnly()
+        if (!openedApp) {
+            openChromeRemoteInBrowser()
+        }
+    }
+
+    fun openChromeRemoteInBrowser() {
+        openInBuiltInBrowser(EcosystemLauncher.URL_CHROME_REMOTE_WEB, "Chrome Remote Desktop")
+    }
+
+    fun openChromeRemoteStore() {
+        ecosystemLauncher.openSafeUrl(EcosystemLauncher.URL_CHROME_REMOTE_STORE)
+    }
+
     fun updateMoonlightVPlusConfig(transform: (MoonlightVPlusConfig) -> MoonlightVPlusConfig) {
         val next = transform(settings.value.moonlightVPlusConfig)
         viewModelScope.launch(Dispatchers.IO) {
@@ -2107,50 +2144,102 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun probeMoonlightHost(host: String) {
-        val clean = host.trim()
-        if (clean.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            if (clean != settings.value.sunshineHost) {
-                preferences.setSunshineEndpoint(clean, settings.value.sunshinePort)
+    private fun resolveEffectivePcHost(lanHostOverride: String = ""): Pair<String, String> {
+        val s = settings.value
+        val vPlus = s.moonlightVPlusConfig
+        val lan = lanHostOverride.trim()
+            .ifBlank { s.sunshineHost.trim() }
+            .ifBlank { homeServer.resolveHomeServerHost().trim() }
+        val tailnet = vPlus.tailnetHost.trim()
+        val tailnetActive = embeddedTailnetManager.state.value.isConnected
+        return when (vPlus.hostRoute) {
+            com.example.core.moonlight.MoonlightHostRoute.TAILNET ->
+                if (tailnet.isNotBlank()) tailnet to "TAILNET" else lan to "LAN"
+            com.example.core.moonlight.MoonlightHostRoute.LAN ->
+                if (lan.isNotBlank()) lan to "LAN" else tailnet to "TAILNET"
+            com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL -> when {
+                tailnetActive && tailnet.isNotBlank() -> tailnet to "TAILNET"
+                lan.isNotBlank() -> lan to "LAN"
+                tailnet.isNotBlank() -> tailnet to "TAILNET"
+                else -> "" to ""
             }
-            moonlightSessionClient.probeHost(clean)
+        }
+    }
+
+    fun probeMoonlightHost(host: String) {
+        val s = settings.value
+        val vPlus = s.moonlightVPlusConfig
+        val clean = host.trim()
+        val (primary, _) = resolveEffectivePcHost(clean)
+        val fallback = if (primary.equals(vPlus.tailnetHost.trim(), ignoreCase = true)) {
+            s.sunshineHost.trim()
+        } else {
+            vPlus.tailnetHost.trim()
+        }
+        if (primary.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (clean.isNotBlank() &&
+                !clean.equals(vPlus.tailnetHost.trim(), ignoreCase = true) &&
+                clean != s.sunshineHost
+            ) {
+                preferences.setSunshineEndpoint(clean, s.sunshinePort)
+            }
+            val firstRes = moonlightSessionClient.probeHost(primary)
+            if (firstRes.isFailure &&
+                vPlus.hostRoute == com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL &&
+                fallback.isNotBlank() &&
+                !fallback.equals(primary, ignoreCase = true)
+            ) {
+                moonlightSessionClient.probeHost(fallback)
+            }
         }
     }
 
     fun pairMoonlightHost(host: String) {
+        val s = settings.value
         val clean = host.trim()
-        if (clean.isBlank()) return
+        val (target, _) = resolveEffectivePcHost(clean)
+        if (target.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
-            if (clean != settings.value.sunshineHost) {
-                preferences.setSunshineEndpoint(clean, settings.value.sunshinePort)
+            if (clean.isNotBlank() &&
+                !clean.equals(s.moonlightVPlusConfig.tailnetHost.trim(), ignoreCase = true) &&
+                clean != s.sunshineHost
+            ) {
+                preferences.setSunshineEndpoint(clean, s.sunshinePort)
             }
-            val res = moonlightSessionClient.startPairing(clean)
+            val res = moonlightSessionClient.startPairing(target)
             res.onFailure { showBanner(it.message ?: "Pairing failed") }
         }
     }
 
     fun startMoonlightEmbeddedStream() {
         val s = settings.value
-        val host = s.sunshineHost.ifBlank { homeServer.resolveHomeServerHost() }
-        if (host.isBlank()) {
-            showBanner("Enter your Sunshine / Apollo PC host first")
+        val vPlus = s.moonlightVPlusConfig
+        val (primary, routeLabel) = resolveEffectivePcHost()
+        if (primary.isBlank()) {
+            showBanner("Enter a LAN or Tailnet PC host address first")
             return
         }
-        val vPlus = s.moonlightVPlusConfig
+        val lan = s.sunshineHost.trim().ifBlank { homeServer.resolveHomeServerHost().trim() }
+        val tailnet = vPlus.tailnetHost.trim()
+        val fallback = if (vPlus.hostRoute == com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL) {
+            if (primary.equals(tailnet, ignoreCase = true)) lan else tailnet
+        } else ""
         if (vPlus.backgroundPlay) {
             runCatching {
                 DockHubForegroundService.startSession(
                     app,
-                    "Moonlight V+ Background Play",
+                    "Moonlight Background Play",
                     needsWakeLock = true
                 )
             }
         }
         moonlightSessionClient.startStream(
-            rawHost = host,
+            rawHost = primary,
             streamConfig = _uiState.value.streamConfig,
             vPlusConfig = vPlus,
+            fallbackHost = fallback,
+            routeLabel = routeLabel,
             onLog = { logEvent("MOONLIGHT", it) }
         )
     }
@@ -2159,6 +2248,21 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         moonlightSessionClient.stopStream(quitRemoteApp = quitRemoteApp) {
             logEvent("MOONLIGHT", it)
         }
+    }
+
+    fun setMoonlightSyncedBrightness(pct: Int) {
+        val clamped = pct.coerceIn(1, 100)
+        val s = settings.value
+        val (host, _) = resolveEffectivePcHost()
+        val pushToHost = s.moonlightVPlusConfig.brightnessSyncMode ==
+            com.example.core.moonlight.MoonlightBrightnessSyncMode.TWO_WAY
+        updateMoonlightVPlusConfig { it.copy(syncedBrightnessPct = clamped) }
+        moonlightSessionClient.setManualSyncedBrightness(host = host, pct = clamped, pushToHost = pushToHost)
+    }
+
+    fun dispatchGameStreamInput(summary: String) {
+        val spoof = settings.value.moonlightVPlusConfig.controllerSpoof
+        moonlightSessionClient.dispatchGameStreamInput(summary = summary, spoofType = spoof)
     }
 
     fun clearLogs() {
@@ -2191,7 +2295,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         return AspectRatioOption.buildOptionsForDevice(w, h)
     }
 
-    private fun showBanner(message: String) {
+    fun showBanner(message: String) {
         _uiState.update { it.copy(statusBanner = message) }
     }
 

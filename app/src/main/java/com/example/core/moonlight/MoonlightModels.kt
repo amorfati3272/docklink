@@ -11,6 +11,18 @@ enum class MoonlightFramePacingMode(val id: String, val label: String) {
     }
 }
 
+enum class MoonlightPreferredCodec(val id: String, val label: String) {
+    AUTO("auto", "Auto"),
+    H264("h264", "H.264"),
+    HEVC("hevc", "HEVC"),
+    AV1("av1", "AV1");
+
+    companion object {
+        fun fromId(id: String?): MoonlightPreferredCodec =
+            entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 enum class MoonlightAudioChannels(val id: String, val label: String, val surroundInfo: Int) {
     STEREO("stereo", "Stereo", 0x30002),
     SURROUND_5_1("5_1", "5.1", 0x3F0006),
@@ -22,6 +34,29 @@ enum class MoonlightAudioChannels(val id: String, val label: String, val surroun
     }
 }
 
+enum class MoonlightAudioBitrate(val id: String, val label: String, val kbps: Int) {
+    KBPS_64("64k", "64k", 64),
+    KBPS_128("128k", "128k", 128),
+    KBPS_256("256k", "256k", 256),
+    KBPS_512("512k", "512k", 512);
+
+    companion object {
+        fun fromId(id: String?): MoonlightAudioBitrate =
+            entries.firstOrNull { it.id == id } ?: KBPS_256
+    }
+}
+
+enum class MoonlightAudioLatency(val id: String, val label: String) {
+    LOW("low", "Low Buf"),
+    BALANCED("balanced", "Bal Buf"),
+    SAFE("safe", "Safe Buf");
+
+    companion object {
+        fun fromId(id: String?): MoonlightAudioLatency =
+            entries.firstOrNull { it.id == id } ?: LOW
+    }
+}
+
 enum class MoonlightTouchMode(val id: String, val label: String) {
     NATIVE_MULTITOUCH("multitouch", "Multi-Touch"),
     TRACKPAD("trackpad", "Trackpad"),
@@ -30,6 +65,55 @@ enum class MoonlightTouchMode(val id: String, val label: String) {
     companion object {
         fun fromId(id: String?): MoonlightTouchMode =
             entries.firstOrNull { it.id == id } ?: NATIVE_MULTITOUCH
+    }
+}
+
+/**
+ * Controller type hint requested for Sunshine / Apollo / ViGEm host emulation.
+ * Actual emulation depends on the host driver (e.g. ViGEmBus / uinput support).
+ */
+enum class MoonlightControllerSpoof(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val queryValue: String
+) {
+    AUTO("auto", "Auto (Host Default)", "Auto", "auto"),
+    XBOX_360("x360", "Xbox 360 (XInput)", "X360", "x360"),
+    XBOX_ONE("xone", "Xbox One", "XOne", "xone"),
+    PS4_DS4("ds4", "PS4 DualShock 4", "DS4", "ds4"),
+    PS5_DUALSENSE("dualsense", "PS5 DualSense", "DS5", "dualsense"),
+    SWITCH_PRO("switch", "Switch Pro", "Switch", "switch");
+
+    companion object {
+        fun fromId(id: String?): MoonlightControllerSpoof =
+            entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
+/**
+ * DDC/CI (Display Data Channel / Command Interface) brightness sync mode between
+ * Windows/Sunshine host monitor brightness (VCP 0x10) and client window brightness.
+ */
+enum class MoonlightBrightnessSyncMode(val id: String, val label: String) {
+    OFF("off", "Off"),
+    HOST_TO_CLIENT("host_to_client", "Host → Client"),
+    TWO_WAY("two_way", "Two-Way");
+
+    companion object {
+        fun fromId(id: String?): MoonlightBrightnessSyncMode =
+            entries.firstOrNull { it.id == id } ?: OFF
+    }
+}
+
+enum class MoonlightHostRoute(val id: String, val label: String) {
+    AUTO_DUAL("auto", "Auto (Dual)"),
+    LAN("lan", "LAN"),
+    TAILNET("tailnet", "Tailnet");
+
+    companion object {
+        fun fromId(id: String?): MoonlightHostRoute =
+            entries.firstOrNull { it.id == id } ?: AUTO_DUAL
     }
 }
 
@@ -56,7 +140,7 @@ data class MoonlightHostInfo(
 )
 
 /**
- * Moonlight V+ enhanced feature set integrated into DockLink's Stream pipeline.
+ * Embedded Moonlight enhanced feature set integrated into DockLink's Stream pipeline.
  */
 data class MoonlightVPlusConfig(
     val backgroundPlay: Boolean = true,
@@ -64,11 +148,23 @@ data class MoonlightVPlusConfig(
     val adaptiveFloorMbps: Float = 4f,
     val adaptiveCeilingMbps: Float = 50f,
     val framePacing: MoonlightFramePacingMode = MoonlightFramePacingMode.ULTRA_LOW_LATENCY,
+    val preferredCodec: MoonlightPreferredCodec = MoonlightPreferredCodec.AUTO,
+    val chroma444: Boolean = false,
     val hdrEnabled: Boolean = false,
     val virtualDisplayOnHost: Boolean = true,
     val audioChannels: MoonlightAudioChannels = MoonlightAudioChannels.STEREO,
+    val audioBitrate: MoonlightAudioBitrate = MoonlightAudioBitrate.KBPS_256,
+    val audioLatency: MoonlightAudioLatency = MoonlightAudioLatency.LOW,
+    val muteClientAudio: Boolean = false,
+    val micPassthrough: Boolean = false,
     val playAudioOnHost: Boolean = false,
     val touchMode: MoonlightTouchMode = MoonlightTouchMode.NATIVE_MULTITOUCH,
+    val controllerSpoof: MoonlightControllerSpoof = MoonlightControllerSpoof.AUTO,
+    val brightnessSyncMode: MoonlightBrightnessSyncMode = MoonlightBrightnessSyncMode.OFF,
+    val syncedBrightnessPct: Int = 70,
+    val wolEnabled: Boolean = false,
+    val tailnetHost: String = "",
+    val hostRoute: MoonlightHostRoute = MoonlightHostRoute.AUTO_DUAL,
     val showStatsOverlay: Boolean = true,
     val rumbleEnabled: Boolean = true,
     val gyroAimEnabled: Boolean = false,
@@ -91,7 +187,16 @@ data class MoonlightSessionState(
     val packetLossPct: Float = 0f,
     val decodeMs: Float = 0f,
     val fps: Float = 0f,
+    val droppedNetworkFrames: Int = 0,
+    val droppedDecodeFrames: Int = 0,
+    val rttHistoryMs: List<Float> = emptyList(),
+    val hostBrightnessPct: Int? = null,
+    val brightnessBridgeStatus: String = "",
+    val lastInputPacketsSent: Long = 0L,
+    val lastInputSummary: String = "",
+    val controllerSpoofActive: MoonlightControllerSpoof = MoonlightControllerSpoof.AUTO,
     val activeCodec: String = "H.264",
+    val activeHostRouteLabel: String = "",
     val statusMessage: String = "Ready to connect to Sunshine / Apollo",
     val error: String? = null
 )

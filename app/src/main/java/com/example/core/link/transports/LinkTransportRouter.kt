@@ -66,6 +66,13 @@ class LinkTransportRouter(
     @Volatile
     private var activeTcpTransport: LinkTransportType? = null
 
+    /**
+     * When the user explicitly disconnects while viewing the watch, we detach the Link screen UI
+     * from the watch target while keeping [wearDataLayer] connected in the background.
+     */
+    @Volatile
+    private var linkViewDetachedFromWatch: Boolean = false
+
     @Volatile
     private var cachedSavedDevices: List<TargetDeviceEntity> = emptyList()
 
@@ -130,6 +137,9 @@ class LinkTransportRouter(
             wearDataLayer.connectedNodeId.collect { recomputeState() }
         }
         scope.launch {
+            wearDataLayer.connectedNodeName.collect { recomputeState() }
+        }
+        scope.launch {
             nearby.isDiscovering.collect { recomputeState() }
         }
         scope.launch {
@@ -174,7 +184,7 @@ class LinkTransportRouter(
             tcpChannel.stopServer()
             nearby.stopAdvertising()
             rfcomm.stopServer()
-            wearDataLayer.stopListening()
+            // Keep Wear Data Layer companion listener alive so the watch stays always connected
         }
         _state.update { it.copy(hostServerRunning = enabled) }
         recomputeState()
@@ -279,8 +289,9 @@ class LinkTransportRouter(
             )
         }
 
-        // Disconnect any other active direct P2P link first
-        disconnectDirectPeersOnly()
+        // Disconnect any other non-wear direct P2P link first, keeping the Wear OS watch always connected
+        disconnectNonWearDirectPeers()
+        linkViewDetachedFromWatch = false
 
         val result: Result<Unit> = when (peer.transport) {
             LinkTransportType.NEARBY -> nearby.connect(peer.address)
@@ -295,7 +306,13 @@ class LinkTransportRouter(
                 ).onFailure { activeTcpTransport = null }
             }
             LinkTransportType.BT_RFCOMM -> rfcomm.connect(peer.address)
-            LinkTransportType.WEAR_DATA_LAYER -> wearDataLayer.connect(peer.address)
+            LinkTransportType.WEAR_DATA_LAYER -> {
+                if (wearDataLayer.connectedNodeId.value == peer.address) {
+                    Result.success(Unit)
+                } else {
+                    wearDataLayer.connect(peer.address)
+                }
+            }
             LinkTransportType.WIRELESS_ADB, LinkTransportType.AUTO ->
                 Result.failure(IllegalArgumentException("Use ADB connection flow for Wireless ADB"))
         }
@@ -323,6 +340,16 @@ class LinkTransportRouter(
         return result
     }
 
+    /**
+     * Focuses the Link page back onto the already-connected Wear OS watch without dropping any session.
+     */
+    suspend fun switchActiveLinkToWatch(): Result<Unit> {
+        val watchPeer = _state.value.connectedWatchPeer
+            ?: wearDataLayer.peers.value.firstOrNull()
+            ?: return Result.failure(IllegalStateException("No paired Wear OS watch available"))
+        return connectPeer(watchPeer)
+    }
+
     suspend fun connectManualTailscalePeer(host: String, label: String = ""): Result<Unit> {
         val clean = host.trim()
         if (clean.isBlank()) return Result.failure(IllegalArgumentException("Enter a Tailscale IP or MagicDNS host"))
@@ -338,12 +365,23 @@ class LinkTransportRouter(
         return connectPeer(peer)
     }
 
-    fun disconnectDirectPeersOnly() {
+    private fun disconnectNonWearDirectPeers() {
         nearby.disconnect()
         tcpChannel.disconnectClient()
         activeTcpTransport = null
         rfcomm.disconnect()
-        wearDataLayer.disconnect()
+    }
+
+    fun disconnectDirectPeersOnly(includeWear: Boolean = false) {
+        val wasViewingWatchOnly = currentLiveDirectTransport() == LinkTransportType.WEAR_DATA_LAYER
+        disconnectNonWearDirectPeers()
+        if (includeWear) {
+            wearDataLayer.disconnect()
+            linkViewDetachedFromWatch = false
+        } else if (wasViewingWatchOnly) {
+            // Detach Link screen focus from the watch while keeping the watch companion live in background
+            linkViewDetachedFromWatch = true
+        }
         _state.update { it.copy(connectedPeer = null) }
         recomputeState()
     }
@@ -356,11 +394,17 @@ class LinkTransportRouter(
         return currentLiveDirectTransport() != null || adbClient.isConnected()
     }
 
+    fun isWatchConnected(): Boolean {
+        return wearDataLayer.connectedNodeId.value != null
+    }
+
     private fun currentLiveDirectTransport(): LinkTransportType? {
         if (nearby.connectedEndpointId.value != null) return LinkTransportType.NEARBY
         if (tcpChannel.isClientConnected()) return activeTcpTransport ?: LinkTransportType.WIFI_MDNS
         if (rfcomm.connectedAddress.value != null) return LinkTransportType.BT_RFCOMM
-        if (wearDataLayer.connectedNodeId.value != null) return LinkTransportType.WEAR_DATA_LAYER
+        if (wearDataLayer.connectedNodeId.value != null && !linkViewDetachedFromWatch) {
+            return LinkTransportType.WEAR_DATA_LAYER
+        }
         return null
     }
 
@@ -463,10 +507,26 @@ class LinkTransportRouter(
             else -> selected.subtitle
         }
 
+        val watchNodeId = wearDataLayer.connectedNodeId.value
+        val watchPeer: DiscoveredLinkPeer? = if (!watchNodeId.isNullOrBlank()) {
+            DiscoveredLinkPeer(
+                id = "wear:$watchNodeId",
+                name = wearDataLayer.connectedNodeName.value ?: "Wear Watch",
+                transport = LinkTransportType.WEAR_DATA_LAYER,
+                address = watchNodeId,
+                detail = "Wear OS Data Layer",
+                isPlayServicesFree = false
+            )
+        } else {
+            null
+        }
+
         _state.update {
             it.copy(
                 activeTransport = active,
                 connectedPeer = peer,
+                isWatchConnected = watchPeer != null,
+                connectedWatchPeer = watchPeer,
                 isScanning = activelyScanning,
                 status = status,
                 statusDetail = detail
@@ -503,7 +563,8 @@ class LinkTransportRouter(
     fun release() {
         stopDiscovery()
         setHostServerEnabled(false)
-        disconnectDirectPeersOnly()
+        wearDataLayer.stopListening()
+        disconnectDirectPeersOnly(includeWear = true)
         agent.release()
         tcpChannel.release()
         nearby.release()

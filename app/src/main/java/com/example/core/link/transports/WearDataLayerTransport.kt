@@ -53,6 +53,7 @@ class WearDataLayerTransport(
     private val pendingResponses = ConcurrentHashMap<String, CompletableDeferred<LinkRpcResponse>>()
     private val handledRequestTimestamps = ConcurrentHashMap<String, Long>()
     private val nodeNames = ConcurrentHashMap<String, String>()
+    private val lastAutoPingMs = ConcurrentHashMap<String, Long>()
 
     private val messageListener = MessageClient.OnMessageReceivedListener { event ->
         onIncomingMessage(event.sourceNodeId, event.path, event.data)
@@ -141,6 +142,29 @@ class WearDataLayerTransport(
             _connectedNodeName.value = null
             failAllPending("Wear node disconnected")
         }
+        // Keep paired watch automatically connected in background so watch link stays always-on
+        if (_connectedNodeId.value == null && discovered.isNotEmpty()) {
+            val preferred = nodes
+                .sortedWith(
+                    compareByDescending<com.google.android.gms.wearable.Node> { it.id in capableNodeIds }
+                        .thenByDescending { it.isNearby }
+                )
+                .firstOrNull { it.id in capableNodeIds || it.isNearby }
+            if (preferred != null) {
+                val now = System.currentTimeMillis()
+                val lastTry = lastAutoPingMs[preferred.id] ?: 0L
+                if (now - lastTry >= 15_000L) {
+                    lastAutoPingMs[preferred.id] = now
+                    scope.launch {
+                        val ping = sendRequestToNode(preferred.id, "ping", JSONObject(), timeoutMs = 4_000L)
+                        if (ping.isSuccess) {
+                            _connectedNodeId.value = preferred.id
+                            _connectedNodeName.value = preferred.displayName.ifBlank { "Wear Watch" }
+                        }
+                    }
+                }
+            }
+        }
         return discovered
     }
 
@@ -226,6 +250,10 @@ class WearDataLayerTransport(
     }
 
     fun onIncomingMessage(sourceNodeId: String, path: String, data: ByteArray) {
+        if (sourceNodeId.isNotBlank() && _connectedNodeId.value == null) {
+            _connectedNodeId.value = sourceNodeId
+            _connectedNodeName.value = nodeNames[sourceNodeId] ?: _connectedNodeName.value ?: "Wear Watch"
+        }
         val raw = runCatching { String(data, Charsets.UTF_8) }.getOrNull() ?: return
         when (path) {
             PATH_RPC_RESP -> {

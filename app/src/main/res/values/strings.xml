@@ -376,7 +376,7 @@
     <string name="link_play_services_free">No Play Services Needed</string>
 
     <!-- Saved Device Profiles -->
-    <string name="section_device_profiles">Remembered Devices &amp; Profiles</string>
+    <string name="section_device_profiles">Saved Devices</string>
     <string name="profiles_empty_hint">Connect any device over Wireless ADB, Bluetooth HID, or Link to remember its identity, role, stream setup, and controller profile automatically.</string>
     <string name="profiles_save_current">Save Here</string>
     <string name="profiles_apply">Apply</string>
@@ -510,10 +510,10 @@
     <string name="restore_hidden_modes_chip">Restore (%1$d)</string>
     <string name="cd_restore_hidden_modes">Restore hidden stream modes</string>
 
-    <!-- Dynamic Feature Modules, Built-in Browser, Moonlight V+ & Embedded Tailnet -->
-    <string name="module_title_moonlight">Moonlight V+ Client</string>
+    <!-- Dynamic Feature Modules, Built-in Browser, Moonlight & Embedded Tailnet -->
+    <string name="module_title_moonlight">Moonlight Client</string>
     <string name="module_title_tailnet">Embedded Tailnet</string>
-    <string name="stream_mode_short_moonlight">Moonlight V+</string>
+    <string name="stream_mode_short_moonlight">Moonlight</string>
     <string name="action_remove">Remove</string>
     <string name="action_install_module">Install Module</string>
     <string name="action_get_app">Get App</string>
@@ -525,16 +525,17 @@
     <string name="tailnet_browser_desktop_mode">Desktop site mode</string>
     <string name="tailnet_browser_open_external">Open in external browser</string>
 
-    <string name="moonlight_vplus_header">MOONLIGHT V+ CLIENT</string>
-    <string name="moonlight_using_installed_app">Using installed Moonlight app automatically. Switch to Embedded above for built-in V+ controls.</string>
+    <string name="moonlight_vplus_header">MOONLIGHT CLIENT</string>
+    <string name="moonlight_using_installed_app">Using installed Moonlight app automatically. Switch to Embedded above for built-in controls.</string>
     <string name="module_not_installed_hint">Optional dynamic module is not installed yet. Install it on demand or use your installed standalone app.</string>
     <string name="moonlight_launch_app_btn">Launch App</string>
-    <string name="moonlight_install_vplus_module">Install Moonlight V+ Module</string>
-    <string name="moonlight_start_embedded_btn">Start V+ Session</string>
+    <string name="moonlight_install_vplus_module">Install Moonlight Module</string>
+    <string name="moonlight_start_embedded_btn">Start Moonlight</string>
     <string name="moonlight_host_label">Sunshine / Apollo / Vibepollo Host</string>
+    <string name="moonlight_host_short_label">Host</string>
     <string name="moonlight_open_sunshine_ui">Sunshine UI</string>
     <string name="moonlight_pair_pin">Pair PIN</string>
-    <string name="moonlight_vplus_features_title">V+ FEATURES</string>
+    <string name="moonlight_vplus_features_title">STREAM FEATURES</string>
     <string name="moonlight_feat_background_play">Background Play</string>
     <string name="moonlight_feat_adaptive_bitrate">Adaptive Bitrate (ABR)</string>
     <string name="moonlight_feat_virtual_display">Virtual Display</string>
@@ -556,6 +557,18 @@
     <string name="tailnet_config_dialog_title">Embedded Tailnet Settings</string>
     <string name="tailnet_default_builtin_browser">Open Tailnet &amp; Web Hub links in Built-in Browser</string>
 
+    <!-- Hub Add-ons & Always-Connected Watch -->
+    <string name="hub_filter_addons">Add-ons</string>
+    <string name="hub_addons_section_title">Optional Add-ons</string>
+    <string name="hub_addons_browser_note">Built-in Browser is always included for all links — no add-on required. Installed standalone apps are used automatically when preferred.</string>
+    <string name="hub_addon_moonlight_subtitle">Embedded PC streaming client with Background Play, Adaptive Bitrate, Virtual Display &amp; Stats HUD inside the Stream tab.</string>
+    <string name="hub_addon_open_in_stream">Open in Stream</string>
+    <string name="hub_launch_embedded">Launch Embedded</string>
+    <string name="hub_open_app_short">App</string>
+    <string name="link_watch_always_connected">Watch Linked</string>
+    <string name="link_watch_always_connected_named">%1$s • Always Connected</string>
+    <string name="link_switch_to_watch">Switch</string>
+
     <!-- Battery & Power Management -->
     <string name="settings_battery_title">Battery &amp; Power Management</string>
     <string name="settings_battery_subtitle">Adaptive polling intervals, background pause &amp; smart wake-lock control for phone and Wear OS.</string>
@@ -569,5 +582,25 @@
     <string name="settings_licenses_button">Open-Source Licenses &amp; Credits (GPLv3)</string>
     <string name="licenses_dialog_title">Open-Source Licenses &amp; Credits</string>
     <string name="licenses_gpl_banner_title">GNU General Public License v3.0</string>
+    <string name="moonlight_disconnect_btn">Disconnect</string>
+    <string name="moonlight_quit_app_btn">Quit App</string>
+    <string name="moonlight_feat_chroma444">YUV 4:4:4</string>
+    <string name="moonlight_feat_mute_client">Mute Client</string>
+    <string name="moonlight_feat_mic">Mic Pass</string>
+    <string name="moonlight_feat_pip">PiP</string>
+    <string name="moonlight_feat_ddc_brightness">DDC/CI Brightness</string>
+    <string name="control_gs_live">GS LIVE</string>
+    <string name="control_gs_ready">GS READY</string>
+    <string name="control_gs_spoof_title">Controller Spoof (Sunshine / ViGEm)</string>
+    <string name="control_gs_spoof_note">Host maps the requested controller type if supported by Sunshine / Apollo / ViGEmBus.</string>
+    <string name="stream_mode_short_rdp">RDP</string>
+    <string name="stream_mode_short_chrome_rd">Chrome RD</string>
+    <string name="rdp_open_app_btn">Open Windows App</string>
+    <string name="rdp_open_rd_store_btn">Get Windows App</string>
+    <string name="rdp_copy_uri_btn">Copy rdp://</string>
+    <string name="chrome_rd_open_app_btn">Open Chrome Remote</string>
+    <string name="chrome_rd_open_browser_btn">Open in Browser</string>
+    <string name="moonlight_tailnet_host_short">Tailnet IP</string>
+    <string name="chrome_rd_get_app_btn">Get App</string>
     <string name="licenses_gpl_banner_body">DockLink respects and credits all open-source apps, protocols, and libraries integrated or supported. Components under GPLv3/GPLv2 remain licensed under their respective GNU licenses with full source attribution.</string>
 </resources>

@@ -98,6 +98,7 @@ fun LinkTransportHeaderCard(
     onConnectPeer: (DiscoveredLinkPeer) -> Unit,
     onConnectAdbDevice: (TargetDeviceEntity) -> Unit,
     onDisconnectLink: () -> Unit,
+    onSwitchToWatch: () -> Unit = {},
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -278,6 +279,72 @@ fun LinkTransportHeaderCard(
                             MaterialTheme.colorScheme.onSecondaryContainer
                         }).copy(alpha = 0.72f),
                         modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+
+        // Always-connected Wear OS watch indicator when Link page is controlling another device or idle
+        val watchPeer = transportState.connectedWatchPeer
+        val isViewingWatch = transportState.connectedPeer?.transport == LinkTransportType.WEAR_DATA_LAYER
+        if (transportState.isWatchConnected && watchPeer != null && !isViewingWatch) {
+            val watchProfile = remember(savedDeviceProfiles, watchPeer) {
+                DeviceProfileMatcher.findForLinkPeer(
+                    profiles = savedDeviceProfiles,
+                    peerName = watchPeer.name,
+                    address = watchPeer.address,
+                    transportId = watchPeer.transport.id
+                )
+            }
+            val watchLabel = watchProfile?.displayName?.takeIf { it.isNotBlank() } ?: watchPeer.name
+            Surface(
+                onClick = {
+                    onSwitchToWatch()
+                    onDrawerExpandedChange(false)
+                },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("link_watch_always_connected_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.secondary)
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.Watch,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.link_watch_always_connected_named, watchLabel),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = stringResource(R.string.link_switch_to_watch),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
