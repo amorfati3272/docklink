@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.DsuServerStatus
+import com.example.core.hid.HidControllerProfile
 import com.example.core.model.GamepadComboMacro
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
@@ -88,6 +90,7 @@ fun GamepadCustomizeDialog(
     initialScale: Float,
     initialOpacity: Float,
     initialHaptics: Boolean,
+    initialVibrationIntensity: Float = 0.75f,
     initialStyle: GamepadStyle = GamepadStyle.XBOX,
     initialLayoutMode: GamepadLayoutMode = GamepadLayoutMode.AUTO,
     initialTouchpadVisibility: GamepadTouchpadVisibility = GamepadTouchpadVisibility.AUTO,
@@ -99,10 +102,14 @@ fun GamepadCustomizeDialog(
     initialAbxyHoldLock: Boolean = false,
     initialStickClickL3R3: Boolean = false,
     initialDsuServerEnabled: Boolean = false,
+    initialHidProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT,
+    initialButtonBoxCount: Int = 32,
     dsuServerStatus: DsuServerStatus = DsuServerStatus(),
     initialShowReadouts: Boolean = true,
     macros: List<GamepadComboMacro>,
     onSaveAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit,
+    onSaveVibrationIntensity: (Float) -> Unit = {},
+    onTestVibration: (Float) -> Unit = {},
     onSaveStyle: (GamepadStyle) -> Unit = {},
     onSaveLayoutConfig: (GamepadLayoutMode, GamepadTouchpadVisibility, Boolean) -> Unit = { _, _, _ -> },
     onSaveGyro: (enabled: Boolean, sensitivity: Float) -> Unit = { _, _ -> },
@@ -111,6 +118,8 @@ fun GamepadCustomizeDialog(
     onSaveAbxyHoldLock: (Boolean) -> Unit = {},
     onSaveStickClickL3R3: (Boolean) -> Unit = {},
     onSaveDsuServerEnabled: (Boolean) -> Unit = {},
+    onSaveHidProfile: (HidControllerProfile) -> Unit = {},
+    onSaveButtonBoxCount: (Int) -> Unit = {},
     onSaveShowReadouts: (Boolean) -> Unit = {},
     onAddMacro: (label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean) -> Unit,
     onToggleMacroTurbo: (String) -> Unit = {},
@@ -123,6 +132,7 @@ fun GamepadCustomizeDialog(
     var scale by remember(initialScale) { mutableFloatStateOf(initialScale) }
     var opacity by remember(initialOpacity) { mutableFloatStateOf(initialOpacity) }
     var haptics by remember(initialHaptics) { mutableStateOf(initialHaptics) }
+    var vibrationIntensity by remember(initialVibrationIntensity) { mutableFloatStateOf(initialVibrationIntensity) }
     var selectedStyle by remember(initialStyle) { mutableStateOf(initialStyle) }
     var layoutMode by remember(initialLayoutMode) { mutableStateOf(initialLayoutMode) }
     var touchpadVisibility by remember(initialTouchpadVisibility) { mutableStateOf(initialTouchpadVisibility) }
@@ -134,6 +144,8 @@ fun GamepadCustomizeDialog(
     var abxyHoldLock by remember(initialAbxyHoldLock) { mutableStateOf(initialAbxyHoldLock) }
     var stickClickL3R3 by remember(initialStickClickL3R3) { mutableStateOf(initialStickClickL3R3) }
     var dsuServerEnabled by remember(initialDsuServerEnabled) { mutableStateOf(initialDsuServerEnabled) }
+    var selectedHidProfile by remember(initialHidProfile) { mutableStateOf(initialHidProfile) }
+    var buttonBoxCount by remember(initialButtonBoxCount) { mutableIntStateOf(initialButtonBoxCount) }
     var copiedEndpoint by remember { mutableStateOf(false) }
     var showReadouts by remember(initialShowReadouts) { mutableStateOf(initialShowReadouts) }
     var macroLabel by remember { mutableStateOf("") }
@@ -202,77 +214,118 @@ fun GamepadCustomizeDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Quick Ergonomic Presets
+                // HID Controller Profiles (replaces Ergonomic Presets)
                 Text(
-                    text = stringResource(R.string.gamepad_presets_title),
+                    text = stringResource(R.string.gamepad_hid_profiles_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val isStandard = !analogTriggers && !gyroEnabled && !abxyHoldLock && !freeSticks
-                    val isShooter = analogTriggers && gyroEnabled && freeSticks
-                    val isRacing = analogTriggers && !gyroEnabled && layoutMode == GamepadLayoutMode.ASYMMETRIC
-                    val isFighter = !analogTriggers && !gyroEnabled && abxyHoldLock
-                    FilterChip(
-                        selected = isStandard,
-                        onClick = {
-                            analogTriggers = false
-                            gyroEnabled = false
-                            abxyHoldLock = false
-                            freeSticks = false
-                            layoutMode = GamepadLayoutMode.AUTO
-                        },
-                        label = { Text(stringResource(R.string.gamepad_preset_standard), maxLines = 1, softWrap = false) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("gamepad_preset_standard")
-                    )
-                    FilterChip(
-                        selected = isShooter,
-                        onClick = {
-                            analogTriggers = true
-                            gyroEnabled = true
-                            gyroSensitivity = 1.8f
-                            freeSticks = true
-                            abxyHoldLock = false
-                        },
-                        label = { Text(stringResource(R.string.gamepad_preset_shooter), maxLines = 1, softWrap = false) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("gamepad_preset_shooter")
-                    )
-                    FilterChip(
-                        selected = isRacing,
-                        onClick = {
-                            analogTriggers = true
-                            gyroEnabled = false
-                            layoutMode = GamepadLayoutMode.ASYMMETRIC
-                            abxyHoldLock = false
-                            freeSticks = false
-                        },
-                        label = { Text(stringResource(R.string.gamepad_preset_racing), maxLines = 1, softWrap = false) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("gamepad_preset_racing")
-                    )
-                    FilterChip(
-                        selected = isFighter,
-                        onClick = {
-                            analogTriggers = false
-                            gyroEnabled = false
-                            abxyHoldLock = true
-                            freeSticks = false
-                        },
-                        label = { Text(stringResource(R.string.gamepad_preset_fighter), maxLines = 1, softWrap = false) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("gamepad_preset_fighter")
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HidControllerProfile.entries.forEach { profile ->
+                        val isSelected = selectedHidProfile == profile
+                        Surface(
+                            onClick = {
+                                selectedHidProfile = profile
+                                if (profile == HidControllerProfile.ADVANCED_GAMEPAD) {
+                                    analogTriggers = true
+                                }
+                            },
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("gamepad_hid_profile_${profile.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = profile.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    Text(
+                                        text = profile.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                                if (isSelected) {
+                                    Text(
+                                        text = "ACTIVE",
+                                        style = MonoTextStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
+                if (selectedHidProfile == HidControllerProfile.BUTTON_BOX) {
+                    Text(
+                        text = stringResource(R.string.gamepad_button_box_count_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HidControllerProfile.ALLOWED_BUTTON_BOX_COUNTS.forEach { count ->
+                            FilterChip(
+                                selected = buttonBoxCount == count,
+                                onClick = { buttonBoxCount = count },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.gamepad_button_box_count_label, count),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gamepad_button_box_count_$count")
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.gamepad_hid_profiles_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -677,9 +730,13 @@ fun GamepadCustomizeDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.gamepad_haptics_title), style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            stringResource(R.string.gamepad_haptics_desc),
+                            stringResource(R.string.gamepad_vibration_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            stringResource(R.string.gamepad_vibration_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -690,6 +747,40 @@ fun GamepadCustomizeDialog(
                         modifier = Modifier.testTag("gamepad_haptics_switch")
                     )
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.gamepad_vibration_intensity_label, (vibrationIntensity * 100).toInt()),
+                        style = MonoTextStyle,
+                        color = if (haptics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = { onTestVibration(vibrationIntensity) },
+                        enabled = haptics,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("gamepad_vibration_test_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Vibration,
+                            contentDescription = stringResource(R.string.gamepad_vibration_test),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.gamepad_vibration_test), maxLines = 1, softWrap = false)
+                    }
+                }
+                Slider(
+                    value = vibrationIntensity,
+                    onValueChange = { vibrationIntensity = it },
+                    valueRange = 0.2f..1.0f,
+                    enabled = haptics,
+                    modifier = Modifier.testTag("gamepad_vibration_intensity_slider")
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -872,6 +963,7 @@ fun GamepadCustomizeDialog(
             Button(
                 onClick = {
                     onSaveAppearance(scale, opacity, haptics)
+                    onSaveVibrationIntensity(vibrationIntensity)
                     onSaveStyle(selectedStyle)
                     onSaveLayoutConfig(layoutMode, touchpadVisibility, showL3R3)
                     onSaveGyro(gyroEnabled, gyroSensitivity)
@@ -880,6 +972,8 @@ fun GamepadCustomizeDialog(
                     onSaveAbxyHoldLock(abxyHoldLock)
                     onSaveStickClickL3R3(stickClickL3R3)
                     onSaveDsuServerEnabled(dsuServerEnabled)
+                    onSaveButtonBoxCount(buttonBoxCount)
+                    onSaveHidProfile(selectedHidProfile)
                     onSaveShowReadouts(showReadouts)
                     onDismiss()
                 },
@@ -896,6 +990,7 @@ fun GamepadCustomizeDialog(
                         scale = 1.0f
                         opacity = 1.0f
                         haptics = true
+                        vibrationIntensity = 0.75f
                         selectedStyle = GamepadStyle.XBOX
                         layoutMode = GamepadLayoutMode.AUTO
                         touchpadVisibility = GamepadTouchpadVisibility.AUTO
@@ -907,6 +1002,8 @@ fun GamepadCustomizeDialog(
                         abxyHoldLock = false
                         stickClickL3R3 = false
                         dsuServerEnabled = false
+                        selectedHidProfile = HidControllerProfile.WINDOWS_DINPUT
+                        buttonBoxCount = 32
                         showReadouts = true
                     },
                     modifier = Modifier.testTag("gamepad_customize_reset_button")

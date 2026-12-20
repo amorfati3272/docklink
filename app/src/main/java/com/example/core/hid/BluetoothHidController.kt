@@ -43,6 +43,8 @@ data class BluetoothHidState(
     val connectedHostName: String? = null,
     val connectedHostAddress: String? = null,
     val bondedHosts: List<BondedBtHost> = emptyList(),
+    val activeProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT,
+    val buttonBoxCount: Int = 32,
     val statusDetail: String = "Tap Enable BT HID to act as a Bluetooth Mouse & Keyboard"
 )
 
@@ -94,6 +96,15 @@ class BluetoothHidController(private val context: Context) {
     private var lastSentGamepadRy: Int = 0
     private var lastSentGamepadL2: Int = 0
     private var lastSentGamepadR2: Int = 0
+
+    @Volatile private var activeControllerProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT
+    @Volatile private var activeButtonBoxCount: Int = 32
+    @Volatile private var pendingReconnectAddressAfterProfileSwitch: String? = null
+    @Volatile private var activeAdvExtraButtons: Int = 0
+    @Volatile private var activeAdvSlider: Int = 0
+    @Volatile private var activeAdvDial: Int = 0
+    @Volatile private var lastCustomReportSendMs: Long = 0L
+    @Volatile var onHostRumble: ((strongMotor: Int, weakMotor: Int) -> Unit)? = null
 
     @Volatile private var isMonitoringBluetooth: Boolean = false
     @Volatile private var wasRegisteredBeforeBtOff: Boolean = false
@@ -283,6 +294,70 @@ class BluetoothHidController(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
+    fun setControllerProfile(
+        profile: HidControllerProfile,
+        buttonBoxCount: Int = activeButtonBoxCount
+    ) {
+        val cleanCount = HidControllerProfile.sanitizeButtonBoxCount(buttonBoxCount)
+        val changed = profile != activeControllerProfile ||
+            (profile == HidControllerProfile.BUTTON_BOX && cleanCount != activeButtonBoxCount)
+        activeControllerProfile = profile
+        activeButtonBoxCount = cleanCount
+        _state.update {
+            it.copy(
+                activeProfile = profile,
+                buttonBoxCount = cleanCount
+            )
+        }
+        if (!changed) return
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return
+        val proxy = hidDevice ?: return
+        if (!_state.value.isRegistered) return
+
+        val reconnectAddr = connectedDevice?.address
+        pendingReconnectAddressAfterProfileSwitch = reconnectAddr
+        resetGamepad()
+        _state.update {
+            it.copy(
+                statusDetail = "Switching BT HID profile to ${profile.title}..."
+            )
+        }
+        scope.launch {
+            runCatching {
+                connectedDevice?.let { dev -> proxy.disconnect(dev) }
+                proxy.unregisterApp()
+            }
+            delay(180L)
+            registerActiveDescriptorOnProxy(proxy)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun registerActiveDescriptorOnProxy(hid: BluetoothHidDevice) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return
+        val profile = activeControllerProfile
+        val count = activeButtonBoxCount
+        val descriptor = HidProfileDescriptors.buildCompositeDescriptor(profile, count)
+        val sdp = BluetoothHidDeviceAppSdpSettings(
+            profile.sdpName,
+            "Wireless Mouse, Keyboard, Media & ${profile.title}",
+            "DockLink",
+            HidProfileDescriptors.sdpSubclassFor(profile),
+            descriptor
+        )
+        val registered = runCatching {
+            hid.registerApp(sdp, null, null, callbackExecutor, hidCallback)
+        }.onFailure { err ->
+            Log.w(TAG, "registerApp(${profile.id}) threw: ${err.message}", err)
+        }.getOrDefault(false)
+        Log.i(TAG, "BluetoothHidDevice.registerApp(${profile.id}, btns=$count) -> $registered")
+        if (!registered) {
+            _state.update { it.copy(isRegistered = false, statusDetail = "Failed to register HID SDP app.") }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     fun registerHidProfile(): Result<Unit> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             val msg = "Bluetooth HID Device requires Android 9 (API 28) or higher."
@@ -307,7 +382,7 @@ class BluetoothHidController(private val context: Context) {
             return Result.success(Unit)
         }
 
-        _state.update { it.copy(statusDetail = "Registering Bluetooth HID Mouse & Keyboard profile...") }
+        _state.update { it.copy(statusDetail = "Registering Bluetooth HID (${activeControllerProfile.title})...") }
         val ok = adapter.getProfileProxy(context, serviceListener, BluetoothProfile.HID_DEVICE)
         return if (ok) {
             Result.success(Unit)
@@ -651,17 +726,49 @@ class BluetoothHidController(private val context: Context) {
         val proxy = hidDevice ?: return false
         val dev = connectedDevice ?: return false
 
-        val report = byteArrayOf(
-            (activeGamepadButtons and 0xFF).toByte(),
-            ((activeGamepadButtons ushr 8) and 0xFF).toByte(),
-            (activeGamepadHat and 0x0F).toByte(),
-            activeGamepadLx.toByte(),
-            activeGamepadLy.toByte(),
-            activeGamepadRx.toByte(),
-            activeGamepadRy.toByte(),
-            (activeGamepadL2 and 0xFF).toByte(),
-            (activeGamepadR2 and 0xFF).toByte()
-        )
+        val report: ByteArray = when (activeControllerProfile) {
+            HidControllerProfile.ANDROID_GAMEPAD -> {
+                val mappedButtons = HidProfileDescriptors.remapButtonsForAndroidGamepad(activeGamepadButtons)
+                byteArrayOf(
+                    (mappedButtons and 0xFF).toByte(),
+                    ((mappedButtons ushr 8) and 0xFF).toByte(),
+                    (activeGamepadHat and 0x0F).toByte(),
+                    activeGamepadLx.toByte(),
+                    activeGamepadLy.toByte(),
+                    activeGamepadRx.toByte(),
+                    activeGamepadRy.toByte(),
+                    (activeGamepadL2 and 0xFF).toByte(),
+                    (activeGamepadR2 and 0xFF).toByte()
+                )
+            }
+            HidControllerProfile.ADVANCED_GAMEPAD -> {
+                val mask24 = (activeGamepadButtons and 0xFFFF) or ((activeAdvExtraButtons and 0xFF) shl 16)
+                buildAdvancedGamepadBytes(
+                    buttonsMask24 = mask24,
+                    hat = activeGamepadHat,
+                    lx16 = scale8SignedTo16(activeGamepadLx),
+                    ly16 = scale8SignedTo16(activeGamepadLy),
+                    rx16 = scale8SignedTo16(activeGamepadRx),
+                    ry16 = scale8SignedTo16(activeGamepadRy),
+                    lt16 = scale8UnsignedTo16(activeGamepadL2),
+                    rt16 = scale8UnsignedTo16(activeGamepadR2),
+                    slider16 = activeAdvSlider,
+                    dial16 = activeAdvDial
+                )
+            }
+            HidControllerProfile.WINDOWS_DINPUT -> byteArrayOf(
+                (activeGamepadButtons and 0xFF).toByte(),
+                ((activeGamepadButtons ushr 8) and 0xFF).toByte(),
+                (activeGamepadHat and 0x0F).toByte(),
+                activeGamepadLx.toByte(),
+                activeGamepadLy.toByte(),
+                activeGamepadRx.toByte(),
+                activeGamepadRy.toByte(),
+                (activeGamepadL2 and 0xFF).toByte(),
+                (activeGamepadR2 and 0xFF).toByte()
+            )
+            else -> return false
+        }
         val result = runCatching { proxy.sendReport(dev, REPORT_ID_GAMEPAD, report) }
         val sent = result.getOrDefault(false)
         noteSendResult(sent, "gamepad", result.exceptionOrNull())
@@ -679,12 +786,175 @@ class BluetoothHidController(private val context: Context) {
         return sent
     }
 
+    fun updateAdvancedExtras(extraButtons8: Int, slider16: Int, dial16: Int): Boolean {
+        synchronized(gamepadLock) {
+            activeAdvExtraButtons = extraButtons8 and 0xFF
+            activeAdvSlider = slider16.coerceIn(0, 65535)
+            activeAdvDial = dial16.coerceIn(0, 65535)
+            if (activeControllerProfile != HidControllerProfile.ADVANCED_GAMEPAD) return false
+            return flushGamepadReportLocked()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun sendSpecialistReport(report: ByteArray, label: String, priority: Boolean = false): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
+        val proxy = hidDevice ?: return false
+        val dev = connectedDevice ?: return false
+        val now = SystemClock.elapsedRealtime()
+        if (!priority && now - lastCustomReportSendMs < GAMEPAD_REPORT_MIN_INTERVAL_MS) {
+            return true
+        }
+        val result = runCatching { proxy.sendReport(dev, REPORT_ID_GAMEPAD, report) }
+        val ok = result.getOrDefault(false)
+        noteSendResult(ok, label, result.exceptionOrNull())
+        if (ok) {
+            lastCustomReportSendMs = now
+        }
+        return ok
+    }
+
+    fun sendRacingWheelReport(
+        buttonsMask: Int,
+        hat: Int,
+        steering: Int,
+        accelerator: Int,
+        brake: Int,
+        clutch: Int,
+        priority: Boolean = false
+    ): Boolean {
+        if (activeControllerProfile != HidControllerProfile.RACING_WHEEL) return false
+        val report = ByteArray(11)
+        report[0] = (buttonsMask and 0xFF).toByte()
+        report[1] = ((buttonsMask ushr 8) and 0xFF).toByte()
+        report[2] = (hat and 0x0F).toByte()
+        putLe16(report, 3, steering.coerceIn(-32767, 32767))
+        putLe16(report, 5, accelerator.coerceIn(0, 65535))
+        putLe16(report, 7, brake.coerceIn(0, 65535))
+        putLe16(report, 9, clutch.coerceIn(0, 65535))
+        return sendSpecialistReport(report, "wheel", priority)
+    }
+
+    fun sendFlightStickReport(
+        buttonsMask: Int,
+        hat: Int,
+        roll: Int,
+        pitch: Int,
+        yaw: Int,
+        throttle: Int,
+        priority: Boolean = false
+    ): Boolean {
+        if (activeControllerProfile != HidControllerProfile.FLIGHT_STICK) return false
+        val report = ByteArray(11)
+        report[0] = (buttonsMask and 0xFF).toByte()
+        report[1] = ((buttonsMask ushr 8) and 0xFF).toByte()
+        report[2] = (hat and 0x0F).toByte()
+        putLe16(report, 3, roll.coerceIn(-32767, 32767))
+        putLe16(report, 5, pitch.coerceIn(-32767, 32767))
+        putLe16(report, 7, yaw.coerceIn(-32767, 32767))
+        putLe16(report, 9, throttle.coerceIn(0, 65535))
+        return sendSpecialistReport(report, "flight", priority)
+    }
+
+    fun sendMotionControllerReport(
+        buttonsMask: Int,
+        hat: Int,
+        accelX: Int,
+        accelY: Int,
+        accelZ: Int,
+        gyroPitch: Int,
+        gyroYaw: Int,
+        gyroRoll: Int,
+        priority: Boolean = false
+    ): Boolean {
+        if (activeControllerProfile != HidControllerProfile.MOTION_CONTROLLER) return false
+        val report = ByteArray(15)
+        report[0] = (buttonsMask and 0xFF).toByte()
+        report[1] = ((buttonsMask ushr 8) and 0xFF).toByte()
+        report[2] = (hat and 0x0F).toByte()
+        putLe16(report, 3, accelX.coerceIn(-32767, 32767))
+        putLe16(report, 5, accelY.coerceIn(-32767, 32767))
+        putLe16(report, 7, accelZ.coerceIn(-32767, 32767))
+        putLe16(report, 9, gyroPitch.coerceIn(-32767, 32767))
+        putLe16(report, 11, gyroYaw.coerceIn(-32767, 32767))
+        putLe16(report, 13, gyroRoll.coerceIn(-32767, 32767))
+        return sendSpecialistReport(report, "motion", priority)
+    }
+
+    fun sendButtonBoxReport(pressedButtonIndices: Set<Int>): Boolean {
+        if (activeControllerProfile != HidControllerProfile.BUTTON_BOX) return false
+        val count = HidControllerProfile.sanitizeButtonBoxCount(activeButtonBoxCount)
+        val report = ByteArray(count / 8)
+        for (btn1Based in pressedButtonIndices) {
+            if (btn1Based in 1..count) {
+                val zeroBased = btn1Based - 1
+                val byteIdx = zeroBased / 8
+                val bitIdx = zeroBased % 8
+                report[byteIdx] = (report[byteIdx].toInt() or (1 shl bitIdx)).toByte()
+            }
+        }
+        return sendSpecialistReport(report, "buttonbox", priority = true)
+    }
+
+    private fun buildAdvancedGamepadBytes(
+        buttonsMask24: Int,
+        hat: Int,
+        lx16: Int,
+        ly16: Int,
+        rx16: Int,
+        ry16: Int,
+        lt16: Int,
+        rt16: Int,
+        slider16: Int,
+        dial16: Int
+    ): ByteArray {
+        val report = ByteArray(20)
+        report[0] = (buttonsMask24 and 0xFF).toByte()
+        report[1] = ((buttonsMask24 ushr 8) and 0xFF).toByte()
+        report[2] = ((buttonsMask24 ushr 16) and 0xFF).toByte()
+        report[3] = (hat and 0x0F).toByte()
+        putLe16(report, 4, lx16.coerceIn(-32767, 32767))
+        putLe16(report, 6, ly16.coerceIn(-32767, 32767))
+        putLe16(report, 8, rx16.coerceIn(-32767, 32767))
+        putLe16(report, 10, ry16.coerceIn(-32767, 32767))
+        putLe16(report, 12, lt16.coerceIn(0, 65535))
+        putLe16(report, 14, rt16.coerceIn(0, 65535))
+        putLe16(report, 16, slider16.coerceIn(0, 65535))
+        putLe16(report, 18, dial16.coerceIn(0, 65535))
+        return report
+    }
+
+    private fun putLe16(buf: ByteArray, offset: Int, value: Int) {
+        buf[offset] = (value and 0xFF).toByte()
+        buf[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+    }
+
+    private fun scale8SignedTo16(v: Int): Int =
+        ((v.coerceIn(-127, 127) / 127f) * 32767f).toInt().coerceIn(-32767, 32767)
+
+    private fun scale8UnsignedTo16(v: Int): Int =
+        ((v.coerceIn(0, 255) / 255f) * 65535f).toInt().coerceIn(0, 65535)
+
+    @SuppressLint("MissingPermission")
     fun resetGamepad() {
         synchronized(gamepadLock) {
             pendingGamepadFlushJob?.cancel()
             pendingGamepadFlushJob = null
+            activeAdvExtraButtons = 0
+            activeAdvSlider = 0
+            activeAdvDial = 0
         }
-        sendGamepadReport(0, GAMEPAD_HAT_CENTER, 0, 0, 0, 0, 0, 0)
+        when (activeControllerProfile) {
+            HidControllerProfile.WINDOWS_DINPUT,
+            HidControllerProfile.ANDROID_GAMEPAD,
+            HidControllerProfile.ADVANCED_GAMEPAD -> {
+                sendGamepadReport(0, GAMEPAD_HAT_CENTER, 0, 0, 0, 0, 0, 0)
+            }
+            else -> {
+                val neutral = HidProfileDescriptors.defaultNeutralReport(activeControllerProfile, activeButtonBoxCount)
+                sendSpecialistReport(neutral, "reset", priority = true)
+            }
+        }
     }
 
     /**
@@ -726,24 +996,7 @@ class BluetoothHidController(private val context: Context) {
             val hid = proxy as? BluetoothHidDevice ?: return
             hidDevice = hid
             if (!hasConnectPermission()) return
-            val sdp = BluetoothHidDeviceAppSdpSettings(
-                "DockLink HID",
-                "Wireless Mouse, Keyboard, Media & Gamepad",
-                "DockLink",
-                BluetoothHidDevice.SUBCLASS1_COMBO,
-                HID_REPORT_DESCRIPTOR
-            )
-            // Pass null QoS so Android/host Bluetooth stacks negotiate proper L2CAP buffers.
-            // (A tiny tokenBucketSize like 9 bytes can silently choke 5-9 byte composite HID reports.)
-            val registered = runCatching {
-                hid.registerApp(sdp, null, null, callbackExecutor, hidCallback)
-            }.onFailure { err ->
-                Log.w(TAG, "registerApp threw: ${err.message}", err)
-            }.getOrDefault(false)
-            Log.i(TAG, "BluetoothHidDevice.registerApp -> $registered")
-            if (!registered) {
-                _state.update { it.copy(isRegistered = false, statusDetail = "Failed to register HID SDP app.") }
-            }
+            registerActiveDescriptorOnProxy(hid)
         }
 
         override fun onServiceDisconnected(profile: Int) {
@@ -778,6 +1031,14 @@ class BluetoothHidController(private val context: Context) {
             if (registered) {
                 refreshBondedHosts()
                 syncConnectedDeviceFromProxy(hidDevice)
+                val pendingReconnect = pendingReconnectAddressAfterProfileSwitch
+                if (!pendingReconnect.isNullOrBlank()) {
+                    pendingReconnectAddressAfterProfileSwitch = null
+                    scope.launch {
+                        delay(200L)
+                        connectHost(pendingReconnect)
+                    }
+                }
             }
         }
 
@@ -821,7 +1082,10 @@ class BluetoothHidController(private val context: Context) {
                 REPORT_ID_MOUSE -> ByteArray(4)
                 REPORT_ID_KEYBOARD -> ByteArray(8)
                 REPORT_ID_CONSUMER -> ByteArray(2)
-                REPORT_ID_GAMEPAD -> byteArrayOf(0, 0, GAMEPAD_HAT_CENTER.toByte(), 0, 0, 0, 0, 0, 0)
+                REPORT_ID_GAMEPAD -> HidProfileDescriptors.defaultNeutralReport(
+                    activeControllerProfile,
+                    activeButtonBoxCount
+                )
                 else -> null
             }
             if (payload != null) {
@@ -834,7 +1098,12 @@ class BluetoothHidController(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onSetReport(device: BluetoothDevice?, type: Byte, id: Byte, data: ByteArray?) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || device == null || !hasConnectPermission()) return
-            // Acknowledge keyboard LED / host output reports so the host never stalls enumeration
+            if (id.toInt() == REPORT_ID_GAMEPAD && data != null && data.isNotEmpty()) {
+                val strong = data[0].toInt() and 0xFF
+                val weak = if (data.size >= 2) data[1].toInt() and 0xFF else strong
+                onHostRumble?.invoke(strong, weak)
+            }
+            // Acknowledge keyboard LED / rumble host output reports so the host never stalls enumeration
             runCatching { hidDevice?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS) }
         }
 
@@ -846,7 +1115,13 @@ class BluetoothHidController(private val context: Context) {
             runCatching { hidDevice?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS) }
         }
 
-        override fun onInterruptData(device: BluetoothDevice?, reportId: Byte, data: ByteArray?) = Unit
+        override fun onInterruptData(device: BluetoothDevice?, reportId: Byte, data: ByteArray?) {
+            if (reportId.toInt() == REPORT_ID_GAMEPAD && data != null && data.isNotEmpty()) {
+                val strong = data[0].toInt() and 0xFF
+                val weak = if (data.size >= 2) data[1].toInt() and 0xFF else strong
+                onHostRumble?.invoke(strong, weak)
+            }
+        }
 
         @SuppressLint("MissingPermission")
         override fun onVirtualCableUnplug(device: BluetoothDevice?) {

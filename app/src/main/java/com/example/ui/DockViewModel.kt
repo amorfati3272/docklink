@@ -12,8 +12,10 @@ import com.example.core.adb.ShizukuBridge
 import com.example.core.adb.ShizukuStatus
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
+import com.example.core.hid.ControllerVibrationEngine
 import com.example.core.hid.DsuMotionServer
 import com.example.core.hid.DsuServerStatus
+import com.example.core.hid.HidControllerProfile
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.integrations.HomeServerClient
 import com.example.core.integrations.WakeOnLanClient
@@ -129,6 +131,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val networkInspector = app.networkInspector
     private val ecosystemLauncher = app.ecosystemLauncher
     private val bluetoothHidController = app.bluetoothHidController
+    private val vibrationEngine = ControllerVibrationEngine(app)
     private val dsuMotionServer = DsuMotionServer(app)
     private val homeServerClient = HomeServerClient()
     private val shizukuBridge = ShizukuBridge(app)
@@ -410,6 +413,16 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     logEvent("ADB", "Auto-reconnecting to ${lastTarget.name} (${lastTarget.host}:${lastTarget.adbPort})...")
                     connectAdb(lastTarget)
                 }
+            }
+
+            bluetoothHidController.setControllerProfile(
+                savedSettings.gamepadHidProfile,
+                savedSettings.gamepadButtonBoxCount
+            )
+            vibrationEngine.enabled = savedSettings.gamepadHapticsEnabled
+            vibrationEngine.intensity = savedSettings.gamepadVibrationIntensity
+            bluetoothHidController.onHostRumble = { strong, weak ->
+                vibrationEngine.playHostRumble(strong, weak)
             }
 
             // Optional auto-reconnect to last Bluetooth HID host on app launch (only if permission already granted)
@@ -1619,6 +1632,98 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun sendHidRacingWheelReport(
+        buttonsMask: Int,
+        hat: Int,
+        steering: Int,
+        accelerator: Int,
+        brake: Int,
+        clutch: Int,
+        priority: Boolean = false
+    ) {
+        bluetoothHidController.sendRacingWheelReport(
+            buttonsMask = buttonsMask,
+            hat = hat,
+            steering = steering,
+            accelerator = accelerator,
+            brake = brake,
+            clutch = clutch,
+            priority = priority
+        )
+        dsuMotionServer.updateGamepadState(
+            buttonsMask = buttonsMask,
+            hat = hat,
+            leftX = ((steering / 32767f) * 127f).toInt().coerceIn(-127, 127),
+            leftY = 0,
+            rightX = 0,
+            rightY = 0,
+            leftTrigger = ((brake / 65535f) * 255f).toInt().coerceIn(0, 255),
+            rightTrigger = ((accelerator / 65535f) * 255f).toInt().coerceIn(0, 255)
+        )
+    }
+
+    fun sendHidFlightStickReport(
+        buttonsMask: Int,
+        hat: Int,
+        roll: Int,
+        pitch: Int,
+        yaw: Int,
+        throttle: Int,
+        priority: Boolean = false
+    ) {
+        bluetoothHidController.sendFlightStickReport(
+            buttonsMask = buttonsMask,
+            hat = hat,
+            roll = roll,
+            pitch = pitch,
+            yaw = yaw,
+            throttle = throttle,
+            priority = priority
+        )
+        dsuMotionServer.updateGamepadState(
+            buttonsMask = buttonsMask,
+            hat = hat,
+            leftX = ((roll / 32767f) * 127f).toInt().coerceIn(-127, 127),
+            leftY = ((pitch / 32767f) * 127f).toInt().coerceIn(-127, 127),
+            rightX = ((yaw / 32767f) * 127f).toInt().coerceIn(-127, 127),
+            rightY = 0,
+            leftTrigger = 0,
+            rightTrigger = ((throttle / 65535f) * 255f).toInt().coerceIn(0, 255)
+        )
+    }
+
+    fun sendHidMotionControllerReport(
+        buttonsMask: Int,
+        hat: Int,
+        accelX: Int,
+        accelY: Int,
+        accelZ: Int,
+        gyroPitch: Int,
+        gyroYaw: Int,
+        gyroRoll: Int,
+        priority: Boolean = false
+    ) {
+        bluetoothHidController.sendMotionControllerReport(
+            buttonsMask = buttonsMask,
+            hat = hat,
+            accelX = accelX,
+            accelY = accelY,
+            accelZ = accelZ,
+            gyroPitch = gyroPitch,
+            gyroYaw = gyroYaw,
+            gyroRoll = gyroRoll,
+            priority = priority
+        )
+    }
+
+    fun sendHidButtonBoxReport(pressedButtonIndices: Set<Int>) {
+        bluetoothHidController.sendButtonBoxReport(pressedButtonIndices)
+    }
+
+    fun updateHidAdvancedExtras(extraButtons8: Int, slider16: Int, dial16: Int) {
+        bluetoothHidController.updateAdvancedExtras(extraButtons8, slider16, dial16)
+    }
+
     fun resetHidGamepad() {
         bluetoothHidController.resetGamepad()
         dsuMotionServer.resetGamepadState()
@@ -1814,9 +1919,23 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setGamepadAppearance(scale: Float, opacity: Float, haptics: Boolean) {
+        vibrationEngine.enabled = haptics
+        if (!haptics) vibrationEngine.stop()
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setGamepadAppearance(scale, opacity, haptics)
         }
+    }
+
+    fun setGamepadVibrationIntensity(intensity: Float) {
+        vibrationEngine.intensity = intensity.coerceIn(0.2f, 1.0f)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadVibrationIntensity(intensity)
+        }
+    }
+
+    fun testGamepadVibration(intensity: Float = settings.value.gamepadVibrationIntensity) {
+        vibrationEngine.intensity = intensity.coerceIn(0.2f, 1.0f)
+        vibrationEngine.playTestPattern()
     }
 
     fun setGamepadStyle(style: com.example.data.GamepadStyle) {
@@ -1872,6 +1991,31 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 dsuMotionServer.stop()
                 logEvent("HID", "DSU 6-Axis UDP server stopped")
             }
+        }
+    }
+
+    fun setGamepadHidProfile(profile: HidControllerProfile) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadHidProfile(profile)
+            val count = settings.value.gamepadButtonBoxCount
+            bluetoothHidController.setControllerProfile(profile, count)
+            logEvent("HID", "Controller profile -> ${profile.title}")
+            showBanner("HID Profile: ${profile.title}")
+        }
+    }
+
+    fun setGamepadButtonBoxCount(count: Int) {
+        val clean = HidControllerProfile.sanitizeButtonBoxCount(count)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadButtonBoxCount(clean)
+            bluetoothHidController.setControllerProfile(settings.value.gamepadHidProfile, clean)
+            logEvent("HID", "Button Box size -> $clean buttons")
+        }
+    }
+
+    fun setGamepadButtonBoxLabel(buttonIndex: Int, label: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setGamepadButtonBoxLabel(buttonIndex, label)
         }
     }
 
@@ -1944,6 +2088,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun resetGamepadCustomization() {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.resetGamepadCustomization()
+            bluetoothHidController.setControllerProfile(HidControllerProfile.WINDOWS_DINPUT, 32)
+            vibrationEngine.enabled = true
+            vibrationEngine.intensity = 0.75f
             dsuMotionServer.stop()
             showBanner("Gamepad layout & macros reset")
         }
@@ -2656,7 +2803,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         stopLiveTelemetryPolling()
         stopHomeServerPerformancePolling()
+        bluetoothHidController.onHostRumble = null
         bluetoothHidController.stopMonitoring()
+        vibrationEngine.stop()
         dsuMotionServer.stop()
         mdnsDiscovery.stopDiscovery()
         scrcpyClient.stopSession()

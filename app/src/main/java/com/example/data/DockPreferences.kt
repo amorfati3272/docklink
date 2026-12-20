@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.core.hid.HidControllerProfile
 import com.example.core.model.DeviceStreamProfile
 import com.example.core.model.DeviceStreamProfileCodec
 import com.example.core.model.GamepadComboMacro
@@ -330,6 +331,7 @@ data class DockSettings(
     val gamepadScale: Float = 1.0f,
     val gamepadOpacity: Float = 1.0f,
     val gamepadHapticsEnabled: Boolean = true,
+    val gamepadVibrationIntensity: Float = 0.75f,
     val gamepadStyle: GamepadStyle = GamepadStyle.XBOX,
     val gamepadLayoutMode: GamepadLayoutMode = GamepadLayoutMode.AUTO,
     val gamepadTouchpadVisibility: GamepadTouchpadVisibility = GamepadTouchpadVisibility.AUTO,
@@ -341,6 +343,9 @@ data class DockSettings(
     val gamepadAbxyHoldLockEnabled: Boolean = false,
     val gamepadStickClickL3R3Enabled: Boolean = false,
     val gamepadDsuServerEnabled: Boolean = false,
+    val gamepadHidProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT,
+    val gamepadButtonBoxCount: Int = 32,
+    val gamepadButtonBoxLabels: Map<Int, String> = emptyMap(),
     val gamepadShowReadouts: Boolean = true,
     val gamepadMacros: List<GamepadComboMacro> = GamepadComboMacro.DEFAULT_MACROS,
     val mediaMacros: List<MediaRemoteMacro> = MediaRemoteMacro.DEFAULT_MACROS,
@@ -411,6 +416,7 @@ class DockPreferences(private val context: Context) {
             gamepadScale = (prefs[KEY_GAMEPAD_SCALE] ?: 1.0f).coerceIn(0.8f, 1.25f),
             gamepadOpacity = (prefs[KEY_GAMEPAD_OPACITY] ?: 1.0f).coerceIn(0.4f, 1.0f),
             gamepadHapticsEnabled = prefs[KEY_GAMEPAD_HAPTICS] ?: true,
+            gamepadVibrationIntensity = (prefs[KEY_GAMEPAD_VIBRATION_INTENSITY] ?: 0.75f).coerceIn(0.2f, 1.0f),
             gamepadStyle = GamepadStyle.fromId(prefs[KEY_GAMEPAD_STYLE]),
             gamepadLayoutMode = GamepadLayoutMode.fromId(prefs[KEY_GAMEPAD_LAYOUT_MODE]),
             gamepadTouchpadVisibility = GamepadTouchpadVisibility.fromId(prefs[KEY_GAMEPAD_TOUCHPAD_VIS]),
@@ -422,6 +428,11 @@ class DockPreferences(private val context: Context) {
             gamepadAbxyHoldLockEnabled = prefs[KEY_GAMEPAD_ABXY_HOLD_LOCK] ?: false,
             gamepadStickClickL3R3Enabled = prefs[KEY_GAMEPAD_STICK_CLICK_L3R3] ?: false,
             gamepadDsuServerEnabled = prefs[KEY_GAMEPAD_DSU_SERVER] ?: false,
+            gamepadHidProfile = HidControllerProfile.fromId(prefs[KEY_GAMEPAD_HID_PROFILE]),
+            gamepadButtonBoxCount = HidControllerProfile.sanitizeButtonBoxCount(
+                prefs[KEY_GAMEPAD_BUTTON_BOX_COUNT] ?: 32
+            ),
+            gamepadButtonBoxLabels = decodeButtonBoxLabels(prefs[KEY_GAMEPAD_BUTTON_BOX_LABELS] ?: ""),
             gamepadShowReadouts = prefs[KEY_GAMEPAD_SHOW_READOUTS] ?: true,
             gamepadMacros = GamepadComboMacro.deserializeList(prefs[KEY_GAMEPAD_MACROS]),
             mediaMacros = MediaRemoteMacro.deserializeList(prefs[KEY_MEDIA_MACROS]),
@@ -685,6 +696,12 @@ class DockPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setGamepadVibrationIntensity(intensity: Float) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_VIBRATION_INTENSITY] = intensity.coerceIn(0.2f, 1.0f)
+        }
+    }
+
     suspend fun setGamepadStyle(style: GamepadStyle) {
         context.dockDataStore.edit {
             it[KEY_GAMEPAD_STYLE] = style.id
@@ -740,6 +757,32 @@ class DockPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setGamepadHidProfile(profile: HidControllerProfile) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_HID_PROFILE] = profile.id
+        }
+    }
+
+    suspend fun setGamepadButtonBoxCount(count: Int) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_BUTTON_BOX_COUNT] = HidControllerProfile.sanitizeButtonBoxCount(count)
+        }
+    }
+
+    suspend fun setGamepadButtonBoxLabel(buttonIndex: Int, label: String) {
+        if (buttonIndex !in 1..128) return
+        val clean = label.trim().take(12)
+        context.dockDataStore.edit { prefs ->
+            val current = decodeButtonBoxLabels(prefs[KEY_GAMEPAD_BUTTON_BOX_LABELS] ?: "").toMutableMap()
+            if (clean.isBlank()) {
+                current.remove(buttonIndex)
+            } else {
+                current[buttonIndex] = clean
+            }
+            prefs[KEY_GAMEPAD_BUTTON_BOX_LABELS] = encodeButtonBoxLabels(current)
+        }
+    }
+
     suspend fun setGamepadShowReadouts(show: Boolean) {
         context.dockDataStore.edit {
             it[KEY_GAMEPAD_SHOW_READOUTS] = show
@@ -775,6 +818,7 @@ class DockPreferences(private val context: Context) {
             it[KEY_GAMEPAD_SCALE] = 1.0f
             it[KEY_GAMEPAD_OPACITY] = 1.0f
             it[KEY_GAMEPAD_HAPTICS] = true
+            it[KEY_GAMEPAD_VIBRATION_INTENSITY] = 0.75f
             it[KEY_GAMEPAD_STYLE] = GamepadStyle.XBOX.id
             it[KEY_GAMEPAD_LAYOUT_MODE] = GamepadLayoutMode.AUTO.id
             it[KEY_GAMEPAD_TOUCHPAD_VIS] = GamepadTouchpadVisibility.AUTO.id
@@ -786,6 +830,9 @@ class DockPreferences(private val context: Context) {
             it[KEY_GAMEPAD_ABXY_HOLD_LOCK] = false
             it[KEY_GAMEPAD_STICK_CLICK_L3R3] = false
             it[KEY_GAMEPAD_DSU_SERVER] = false
+            it[KEY_GAMEPAD_HID_PROFILE] = HidControllerProfile.WINDOWS_DINPUT.id
+            it[KEY_GAMEPAD_BUTTON_BOX_COUNT] = 32
+            it[KEY_GAMEPAD_BUTTON_BOX_LABELS] = ""
             it[KEY_GAMEPAD_SHOW_READOUTS] = true
             it[KEY_GAMEPAD_MACROS] = GamepadComboMacro.serializeList(GamepadComboMacro.DEFAULT_MACROS)
         }
@@ -906,6 +953,7 @@ class DockPreferences(private val context: Context) {
         private val KEY_GAMEPAD_SCALE = floatPreferencesKey("gamepad_scale")
         private val KEY_GAMEPAD_OPACITY = floatPreferencesKey("gamepad_opacity")
         private val KEY_GAMEPAD_HAPTICS = booleanPreferencesKey("gamepad_haptics_enabled")
+        private val KEY_GAMEPAD_VIBRATION_INTENSITY = floatPreferencesKey("gamepad_vibration_intensity")
         private val KEY_GAMEPAD_STYLE = stringPreferencesKey("gamepad_style")
         private val KEY_GAMEPAD_LAYOUT_MODE = stringPreferencesKey("gamepad_layout_mode")
         private val KEY_GAMEPAD_TOUCHPAD_VIS = stringPreferencesKey("gamepad_touchpad_vis")
@@ -917,6 +965,9 @@ class DockPreferences(private val context: Context) {
         private val KEY_GAMEPAD_ABXY_HOLD_LOCK = booleanPreferencesKey("gamepad_abxy_hold_lock_enabled")
         private val KEY_GAMEPAD_STICK_CLICK_L3R3 = booleanPreferencesKey("gamepad_stick_click_l3r3_enabled")
         private val KEY_GAMEPAD_DSU_SERVER = booleanPreferencesKey("gamepad_dsu_server_enabled")
+        private val KEY_GAMEPAD_HID_PROFILE = stringPreferencesKey("gamepad_hid_profile")
+        private val KEY_GAMEPAD_BUTTON_BOX_COUNT = intPreferencesKey("gamepad_button_box_count")
+        private val KEY_GAMEPAD_BUTTON_BOX_LABELS = stringPreferencesKey("gamepad_button_box_labels")
         private val KEY_GAMEPAD_SHOW_READOUTS = booleanPreferencesKey("gamepad_show_readouts")
         private val KEY_GAMEPAD_MACROS = stringPreferencesKey("gamepad_macros")
         private val KEY_MEDIA_MACROS = stringPreferencesKey("media_macros")
@@ -927,5 +978,30 @@ class DockPreferences(private val context: Context) {
         private val KEY_CUSTOM_STREAM_PRESETS = stringPreferencesKey("custom_stream_presets")
         private val KEY_SYNCED_WATCH_SHORTCUTS = stringPreferencesKey("synced_watch_shortcuts")
         private val KEY_WEAR_SHOW_CLOCK = booleanPreferencesKey("wear_show_clock_header")
+
+        private fun encodeButtonBoxLabels(map: Map<Int, String>): String {
+            if (map.isEmpty()) return ""
+            val obj = JSONObject()
+            map.forEach { (k, v) -> obj.put(k.toString(), v) }
+            return obj.toString()
+        }
+
+        private fun decodeButtonBoxLabels(raw: String): Map<Int, String> {
+            if (raw.isBlank()) return emptyMap()
+            return runCatching {
+                val obj = JSONObject(raw)
+                val out = LinkedHashMap<Int, String>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val keyStr = keys.next()
+                    val idx = keyStr.toIntOrNull() ?: continue
+                    val label = obj.optString(keyStr).trim().take(12)
+                    if (idx in 1..128 && label.isNotBlank()) {
+                        out[idx] = label
+                    }
+                }
+                out
+            }.getOrDefault(emptyMap())
+        }
     }
 }
