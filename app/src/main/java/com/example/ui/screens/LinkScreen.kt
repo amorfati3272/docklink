@@ -22,9 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -57,12 +54,15 @@ import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.link.transports.LinkTransportType
 import com.example.core.model.AdbConnectionState
+import com.example.core.model.DeviceProfileMatcher
+import com.example.core.model.SavedDeviceProfile
 import com.example.data.local.TargetDeviceEntity
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.link.LinkDisplaySection
 import com.example.ui.components.link.LinkPowerSystemSection
 import com.example.ui.components.link.LinkSoundMediaSection
 import com.example.ui.components.link.LinkTransportHeaderCard
+import androidx.compose.material3.CircularProgressIndicator
 
 @Composable
 fun LinkScreen(
@@ -72,16 +72,14 @@ fun LinkScreen(
     connectedEndpoint: String?,
     activeDeviceName: String?,
     savedDevices: List<TargetDeviceEntity>,
-    onCycleTransport: () -> Unit,
-    onSelectTransport: (LinkTransportType) -> Unit,
-    onScanPeers: () -> Unit,
-    onRequestTransportPermissions: () -> Unit,
-    onToggleHostServer: (Boolean) -> Unit,
+    savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
+    onAutoConnect: () -> Unit = {},
+    onCycleTransport: () -> Unit = {},
+    onSelectTransport: (LinkTransportType) -> Unit = {},
     onConnectPeer: (DiscoveredLinkPeer) -> Unit,
-    onConnectManualTailscale: (String, String) -> Unit,
     onConnectDevice: (TargetDeviceEntity) -> Unit,
     onDisconnectLink: () -> Unit,
-    onOpenDockTab: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onRefreshCategory: (LinkCategory, Boolean) -> Unit,
     // Sound & Media
     onSetVolume: (VolumeStreamType, Int) -> Unit,
@@ -121,11 +119,23 @@ fun LinkScreen(
     onToggleAppEnabled: (String, Boolean) -> Unit,
     onUninstallApp: (String) -> Unit,
     onLoadRunningServices: () -> Unit,
+    isInstallingSelf: Boolean = false,
+    adbShellOutput: List<String> = emptyList(),
+    onInstallSelfToTarget: () -> Unit = {},
+    onLaunchSelfOnTarget: () -> Unit = {},
+    onPickCustomApkForTarget: () -> Unit = {},
+    onRunShellCommand: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedCategoryId by rememberSaveable { mutableStateOf(LinkCategory.SOUND_MEDIA.id) }
     val selectedCategory = LinkCategory.entries.firstOrNull { it.id == selectedCategoryId } ?: LinkCategory.SOUND_MEDIA
     val isConnected = transportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
+
+    LaunchedEffect(Unit) {
+        if (!isConnected) {
+            onAutoConnect()
+        }
+    }
 
     LaunchedEffect(isConnected, transportState.connectedPeer?.id, connectedEndpoint, selectedCategory) {
         if (isConnected) {
@@ -144,7 +154,6 @@ fun LinkScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top Multi-Transport Header with Tap-to-Change Transport Box
             item {
                 LinkTransportHeaderCard(
                     transportState = transportState,
@@ -153,25 +162,26 @@ fun LinkScreen(
                     activeDeviceName = activeDeviceName,
                     isRefreshing = state.isRefreshing,
                     savedDevices = savedDevices,
+                    savedDeviceProfiles = savedDeviceProfiles,
                     onCycleTransport = onCycleTransport,
                     onSelectTransport = onSelectTransport,
-                    onScanPeers = onScanPeers,
-                    onRequestTransportPermissions = onRequestTransportPermissions,
-                    onToggleHostServer = onToggleHostServer,
                     onConnectPeer = onConnectPeer,
-                    onConnectManualTailscale = onConnectManualTailscale,
                     onConnectAdbDevice = onConnectDevice,
                     onDisconnectLink = onDisconnectLink,
-                    onRefresh = { onRefreshCategory(selectedCategory, true) }
+                    onRefresh = { onRefreshCategory(selectedCategory, true) },
+                    onOpenSettings = onOpenSettings
                 )
             }
 
             if (!isConnected) {
                 item {
-                    DisconnectedLinkCard(
-                        hasPeersOrSaved = savedDevices.isNotEmpty() || transportState.discoveredPeers.isNotEmpty(),
-                        onScanPeers = onScanPeers,
-                        onOpenDockTab = onOpenDockTab
+                    AutoConnectingLinkCard(
+                        peers = transportState.discoveredPeers,
+                        savedDevices = savedDevices,
+                        savedDeviceProfiles = savedDeviceProfiles,
+                        onConnectPeer = onConnectPeer,
+                        onConnectDevice = onConnectDevice,
+                        onOpenSettings = onOpenSettings
                     )
                 }
             } else {
@@ -225,6 +235,9 @@ fun LinkScreen(
 
                             LinkCategory.POWER_SYSTEM -> LinkPowerSystemSection(
                                 state = state.powerSystem,
+                                adbState = adbState,
+                                isInstallingSelf = isInstallingSelf,
+                                adbShellOutput = adbShellOutput,
                                 onSetBatterySaver = onSetBatterySaver,
                                 onReboot = onReboot,
                                 onShutdown = onShutdown,
@@ -234,7 +247,11 @@ fun LinkScreen(
                                 onClearAppData = onClearAppData,
                                 onToggleAppEnabled = onToggleAppEnabled,
                                 onUninstallApp = onUninstallApp,
-                                onLoadRunningServices = onLoadRunningServices
+                                onLoadRunningServices = onLoadRunningServices,
+                                onInstallSelfToTarget = onInstallSelfToTarget,
+                                onLaunchSelfOnTarget = onLaunchSelfOnTarget,
+                                onPickCustomApkForTarget = onPickCustomApkForTarget,
+                                onRunShellCommand = onRunShellCommand
                             )
                         }
                     }
@@ -315,10 +332,13 @@ private fun LinkCategorySelector(
 }
 
 @Composable
-private fun DisconnectedLinkCard(
-    hasPeersOrSaved: Boolean,
-    onScanPeers: () -> Unit,
-    onOpenDockTab: () -> Unit
+private fun AutoConnectingLinkCard(
+    peers: List<DiscoveredLinkPeer>,
+    savedDevices: List<TargetDeviceEntity>,
+    savedDeviceProfiles: List<SavedDeviceProfile>,
+    onConnectPeer: (DiscoveredLinkPeer) -> Unit,
+    onConnectDevice: (TargetDeviceEntity) -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     MachinedCard {
         Column(
@@ -328,46 +348,117 @@ private fun DisconnectedLinkCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.Link,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(40.dp)
+            CircularProgressIndicator(
+                modifier = Modifier.size(32.dp),
+                strokeWidth = 2.5.dp
             )
             Text(
-                text = stringResource(R.string.link_disconnected_title),
+                text = stringResource(R.string.link_auto_connecting),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
-            Text(
-                text = if (hasPeersOrSaved) stringResource(R.string.link_disconnected_select_hint)
-                else stringResource(R.string.link_disconnected_pair_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(4.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+
+            if (peers.isNotEmpty() || savedDevices.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.link_tap_to_switch_device),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    peers.forEach { peer ->
+                        val profile = DeviceProfileMatcher.findForLinkPeer(
+                            profiles = savedDeviceProfiles,
+                            peerName = peer.name,
+                            address = peer.address,
+                            transportId = peer.transport.id
+                        )
+                        Surface(
+                            onClick = { onConnectPeer(peer) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("link_auto_peer_${peer.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = profile?.displayName ?: peer.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = listOfNotNull(profile?.role?.shortBadge, peer.transport.shortLabel).joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    savedDevices.forEach { dev ->
+                        val profile = DeviceProfileMatcher.findForAdb(
+                            profiles = savedDeviceProfiles,
+                            host = dev.host,
+                            port = dev.adbPort,
+                            adbTargetId = dev.id,
+                            friendlyName = dev.name
+                        )
+                        Surface(
+                            onClick = { onConnectDevice(dev) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("link_auto_adb_${dev.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = profile?.displayName ?: dev.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = listOfNotNull(profile?.role?.shortBadge, "ADB").joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenSettings,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("link_open_settings_card_btn")
             ) {
-                Button(
-                    onClick = onScanPeers,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("link_empty_scan_btn")
-                ) {
-                    Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.link_scan_peers))
-                }
-                OutlinedButton(
-                    onClick = onOpenDockTab,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("link_open_dock_btn")
-                ) {
-                    Text(stringResource(R.string.link_open_dock_button))
-                }
+                Text(stringResource(R.string.link_open_settings))
             }
         }
     }

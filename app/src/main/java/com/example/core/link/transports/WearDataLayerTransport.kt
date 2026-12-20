@@ -1,11 +1,11 @@
 package com.example.core.link.transports
 
 import android.content.Context
+import com.example.DockLinkApplication
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.MessageEvent
-import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import kotlinx.coroutines.CompletableDeferred
@@ -24,58 +24,16 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 /**
- * Process-wide Wear Data Layer message bus shared between [WearDataLayerTransport]
- * and [DockLinkWearableListenerService] so paired watches & phones exchange Link RPCs even from background.
- */
-object WearDataLayerBus {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val pendingResponses = ConcurrentHashMap<String, CompletableDeferred<LinkRpcResponse>>()
-
-    @Volatile
-    private var localAgent: LocalDeviceLinkAgent? = null
-
-    fun registerAgent(agent: LocalDeviceLinkAgent) {
-        localAgent = agent
-    }
-
-    fun handleIncomingMessage(context: Context, event: MessageEvent) {
-        val raw = String(event.data, Charsets.UTF_8)
-        when (event.path) {
-            WEAR_LINK_RESP_PATH -> {
-                val resp = LinkRpcResponse.fromJsonString(raw) ?: return
-                pendingResponses.remove(resp.id)?.complete(resp)
-            }
-            WEAR_LINK_REQ_PATH -> {
-                val req = LinkRpcRequest.fromJsonString(raw) ?: return
-                val agent = localAgent ?: LocalDeviceLinkAgent(context.applicationContext).also { localAgent = it }
-                scope.launch {
-                    val resp = agent.handleRequest(req)
-                    runCatching {
-                        Wearable.getMessageClient(context.applicationContext)
-                            .sendMessage(event.sourceNodeId, WEAR_LINK_RESP_PATH, resp.toJsonString().toByteArray(Charsets.UTF_8))
-                    }
-                }
-            }
-        }
-    }
-}
-
-class DockLinkWearableListenerService : WearableListenerService() {
-    override fun onMessageReceived(messageEvent: MessageEvent) {
-        WearDataLayerBus.handleIncomingMessage(this, messageEvent)
-    }
-}
-
-/**
- * Wear OS Data Layer transport (`NodeClient` + `MessageClient`) for paired Wear OS watch <-> phone control.
- * Protected by [GoogleApiAvailability] so GMS-less devices skip cleanly without crashing.
+ * Wear OS Data Layer transport using Play Services Wearable [NodeClient] and [MessageClient].
+ * Enables automatic paired watch <-> phone communication with zero IP entry and relays RPC
+ * commands directly to [LocalDeviceLinkAgent].
  */
 class WearDataLayerTransport(
     context: Context,
-    agent: LocalDeviceLinkAgent
-) : MessageClient.OnMessageReceivedListener {
-
+    private val agent: LocalDeviceLinkAgent
+) {
     private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _peers = MutableStateFlow<List<DiscoveredLinkPeer>>(emptyList())
     val peers: StateFlow<List<DiscoveredLinkPeer>> = _peers.asStateFlow()
@@ -86,113 +44,225 @@ class WearDataLayerTransport(
     private val _connectedNodeName = MutableStateFlow<String?>(null)
     val connectedNodeName: StateFlow<String?> = _connectedNodeName.asStateFlow()
 
-    private var listenerRegistered = false
+    private val _isListening = MutableStateFlow(false)
+    val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
 
-    init {
-        WearDataLayerBus.registerAgent(agent)
+    private val pendingResponses = ConcurrentHashMap<String, CompletableDeferred<LinkRpcResponse>>()
+    private val handledRequestTimestamps = ConcurrentHashMap<String, Long>()
+    private val nodeNames = ConcurrentHashMap<String, String>()
+
+    private val messageListener = MessageClient.OnMessageReceivedListener { event ->
+        onIncomingMessage(event.sourceNodeId, event.path, event.data)
     }
 
-    fun isAvailable(): Boolean = runCatching {
+    fun isPlayServicesAvailable(): Boolean = runCatching {
         GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(appContext) == ConnectionResult.SUCCESS
     }.getOrDefault(false)
 
+    private fun messageClientOrNull(): MessageClient? {
+        if (!isPlayServicesAvailable()) return null
+        return runCatching { Wearable.getMessageClient(appContext) }.getOrNull()
+    }
+
     fun startListening() {
-        if (!isAvailable() || listenerRegistered) return
-        runCatching {
-            Wearable.getMessageClient(appContext).addListener(this)
-            listenerRegistered = true
+        val client = messageClientOrNull() ?: return
+        if (!_isListening.value) {
+            runCatching { client.addListener(messageListener) }
+                .onSuccess { _isListening.value = true }
+                .onFailure { _isListening.value = false }
         }
+        scope.launch { refreshConnectedNodes() }
     }
 
     fun stopListening() {
-        if (!listenerRegistered) return
-        runCatching { Wearable.getMessageClient(appContext).removeListener(this) }
-        listenerRegistered = false
-    }
-
-    override fun onMessageReceived(messageEvent: MessageEvent) {
-        WearDataLayerBus.handleIncomingMessage(appContext, messageEvent)
+        if (_isListening.value) {
+            runCatching { messageClientOrNull()?.removeListener(messageListener) }
+        }
+        _isListening.value = false
     }
 
     suspend fun refreshConnectedNodes(): List<DiscoveredLinkPeer> {
-        if (!isAvailable()) {
+        if (!isPlayServicesAvailable()) {
             _peers.value = emptyList()
             return emptyList()
         }
-        startListening()
-        val nodes: List<Node> = suspendCancellableCoroutine { cont ->
-            runCatching {
-                Wearable.getNodeClient(appContext).connectedNodes
-                    .addOnSuccessListener { list ->
-                        if (cont.isActive) cont.resume(list ?: emptyList())
-                    }
-                    .addOnFailureListener {
-                        if (cont.isActive) cont.resume(emptyList())
-                    }
-            }.onFailure {
-                if (cont.isActive) cont.resume(emptyList())
-            }
+        val client = runCatching { Wearable.getNodeClient(appContext) }.getOrNull() ?: run {
+            _peers.value = emptyList()
+            return emptyList()
         }
-        val mapped = nodes.map { node ->
+        val nodes = suspendCancellableCoroutine<List<com.google.android.gms.wearable.Node>> { cont ->
+            client.connectedNodes
+                .addOnSuccessListener { list ->
+                    if (cont.isActive) cont.resume(list ?: emptyList())
+                }
+                .addOnFailureListener {
+                    if (cont.isActive) cont.resume(emptyList())
+                }
+        }
+        val discovered = nodes.map { node ->
+            val label = node.displayName.ifBlank { "Wear Node" }
+            nodeNames[node.id] = label
             DiscoveredLinkPeer(
                 id = "wear:${node.id}",
-                name = node.displayName.ifBlank { "Wear OS Device" },
+                name = label,
                 transport = LinkTransportType.WEAR_DATA_LAYER,
                 address = node.id,
-                detail = if (node.isNearby) "Wear Data Layer • Nearby" else "Wear Data Layer • Cloud/Relay",
+                detail = if (node.isNearby) "Wear Data Layer • Paired nearby" else "Wear Data Layer • Cloud sync",
                 isPlayServicesFree = false
             )
         }
-        _peers.value = mapped
-        return mapped
-    }
-
-    suspend fun connect(nodeId: String, displayName: String): Result<Unit> {
-        if (!isAvailable()) return Result.failure(IllegalStateException("Wear Data Layer unavailable without Play Services"))
-        startListening()
-        _connectedNodeId.value = nodeId
-        _connectedNodeName.value = displayName
-        return sendRequest("ping", timeoutMs = 4_500L).map { }.onFailure {
+        _peers.value = discovered
+        val curId = _connectedNodeId.value
+        if (curId != null && discovered.none { it.address == curId }) {
             _connectedNodeId.value = null
             _connectedNodeName.value = null
+            failAllPending("Wear node disconnected")
+        }
+        return discovered
+    }
+
+    suspend fun connect(nodeId: String): Result<Unit> {
+        if (!isPlayServicesAvailable()) {
+            return Result.failure(IllegalStateException("Google Play Services unavailable"))
+        }
+        startListening()
+        val refreshed = refreshConnectedNodes()
+        val targetPeer = refreshed.firstOrNull { it.address == nodeId }
+            ?: return Result.failure(IllegalStateException("Paired Wear node is offline"))
+
+        // Verify remote DockLink WearableListenerService / agent is reachable
+        val pingRes = sendRequestToNode(nodeId, "ping", JSONObject(), timeoutMs = 5_000L)
+        return pingRes.map {
+            _connectedNodeId.value = nodeId
+            _connectedNodeName.value = targetPeer.name
+        }.onFailure {
+            if (_connectedNodeId.value == nodeId) {
+                _connectedNodeId.value = null
+                _connectedNodeName.value = null
+            }
         }
     }
 
     fun disconnect() {
         _connectedNodeId.value = null
         _connectedNodeName.value = null
+        failAllPending("Wear Data Layer disconnected")
     }
 
-    suspend fun sendRequest(op: String, args: JSONObject = JSONObject(), timeoutMs: Long = 8_000L): Result<LinkRpcResponse> {
-        if (!isAvailable()) return Result.failure(IllegalStateException("Wear Data Layer unavailable"))
-        val nodeId = _connectedNodeId.value ?: return Result.failure(IllegalStateException("No Wear OS node selected"))
+    suspend fun sendRequest(
+        op: String,
+        args: JSONObject = JSONObject(),
+        timeoutMs: Long = 8_000L
+    ): Result<LinkRpcResponse> {
+        val nodeId = _connectedNodeId.value
+            ?: return Result.failure(IllegalStateException("No Wear Data Layer node connected"))
+        return sendRequestToNode(nodeId, op, args, timeoutMs)
+    }
 
-        val id = UUID.randomUUID().toString()
-        val req = LinkRpcRequest(id = id, op = op, args = args)
+    private suspend fun sendRequestToNode(
+        nodeId: String,
+        op: String,
+        args: JSONObject,
+        timeoutMs: Long
+    ): Result<LinkRpcResponse> {
+        val client = messageClientOrNull()
+            ?: return Result.failure(IllegalStateException("Wearable MessageClient unavailable"))
+
+        val reqId = UUID.randomUUID().toString()
+        val req = LinkRpcRequest(id = reqId, op = op, args = args)
         val deferred = CompletableDeferred<LinkRpcResponse>()
-        WearDataLayerBus.pendingResponses[id] = deferred
+        pendingResponses[reqId] = deferred
 
-        val sendOk = suspendCancellableCoroutine<Result<Unit>> { cont ->
-            runCatching {
-                Wearable.getMessageClient(appContext)
-                    .sendMessage(nodeId, WEAR_LINK_REQ_PATH, req.toJsonString().toByteArray(Charsets.UTF_8))
-                    .addOnSuccessListener { if (cont.isActive) cont.resume(Result.success(Unit)) }
-                    .addOnFailureListener { err -> if (cont.isActive) cont.resume(Result.failure(err)) }
-            }.onFailure { err ->
-                if (cont.isActive) cont.resume(Result.failure(err))
-            }
+        val sendRes = suspendCancellableCoroutine<Result<Unit>> { cont ->
+            val bytes = req.toJsonString().toByteArray(Charsets.UTF_8)
+            client.sendMessage(nodeId, PATH_RPC_REQ, bytes)
+                .addOnSuccessListener { if (cont.isActive) cont.resume(Result.success(Unit)) }
+                .addOnFailureListener { err -> if (cont.isActive) cont.resume(Result.failure(err)) }
         }
-        if (sendOk.isFailure) {
-            WearDataLayerBus.pendingResponses.remove(id)
-            return Result.failure(sendOk.exceptionOrNull() ?: IllegalStateException("Wear message failed"))
+        if (sendRes.isFailure) {
+            pendingResponses.remove(reqId)
+            return Result.failure(sendRes.exceptionOrNull() ?: IllegalStateException("Wear sendMessage failed"))
         }
 
         return try {
             val resp = withTimeout(timeoutMs) { deferred.await() }
-            if (resp.ok) Result.success(resp) else Result.failure(IllegalStateException(resp.error.ifBlank { "Wear RPC failed" }))
+            if (resp.ok) Result.success(resp)
+            else Result.failure(IllegalStateException(resp.error.ifBlank { "Wear RPC failed" }))
         } catch (t: Throwable) {
-            WearDataLayerBus.pendingResponses.remove(id)
+            pendingResponses.remove(reqId)
             Result.failure(t)
+        }
+    }
+
+    fun onIncomingMessage(sourceNodeId: String, path: String, data: ByteArray) {
+        val raw = runCatching { String(data, Charsets.UTF_8) }.getOrNull() ?: return
+        when (path) {
+            PATH_RPC_RESP -> {
+                val resp = LinkRpcResponse.fromJsonString(raw) ?: return
+                pendingResponses.remove(resp.id)?.complete(resp)
+            }
+            PATH_RPC_REQ -> {
+                val req = LinkRpcRequest.fromJsonString(raw) ?: return
+                val now = System.currentTimeMillis()
+                // Deduplicate in case both live MessageClient listener and WearableListenerService receive it
+                val prev = handledRequestTimestamps.putIfAbsent(req.id, now)
+                if (prev != null) return
+                pruneHandledIds(now)
+
+                scope.launch {
+                    val outResp = agent.handleRequest(req)
+                    val respBytes = outResp.toJsonString().toByteArray(Charsets.UTF_8)
+                    runCatching {
+                        Wearable.getMessageClient(appContext).sendMessage(sourceNodeId, PATH_RPC_RESP, respBytes)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pruneHandledIds(now: Long) {
+        if (handledRequestTimestamps.size > 64) {
+            handledRequestTimestamps.entries.removeIf { now - it.value > 30_000L }
+        }
+    }
+
+    private fun failAllPending(reason: String) {
+        pendingResponses.keys.toList().forEach { id ->
+            pendingResponses.remove(id)?.complete(LinkRpcResponse(id = id, ok = false, error = reason))
+        }
+    }
+
+    companion object {
+        const val PATH_RPC_REQ = "/docklink/link_rpc/req"
+        const val PATH_RPC_RESP = "/docklink/link_rpc/resp"
+    }
+}
+
+/**
+ * Background WearableListenerService allowing a paired Wear OS watch or Android phone
+ * to process incoming DockLink DeviceLink RPC requests even when the target app UI is backgrounded.
+ */
+class DockLinkWearableListenerService : WearableListenerService() {
+    override fun onMessageReceived(messageEvent: MessageEvent) {
+        val app = applicationContext as? DockLinkApplication
+        val transport = app?.linkTransportRouter?.wearDataLayer
+        if (transport != null) {
+            transport.onIncomingMessage(messageEvent.sourceNodeId, messageEvent.path, messageEvent.data)
+            return
+        }
+        // Fallback if router wasn't initialized yet
+        if (messageEvent.path == WearDataLayerTransport.PATH_RPC_REQ) {
+            val raw = runCatching { String(messageEvent.data, Charsets.UTF_8) }.getOrNull() ?: return
+            val req = LinkRpcRequest.fromJsonString(raw) ?: return
+            val agent = LocalDeviceLinkAgent(applicationContext)
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                val outResp = agent.handleRequest(req)
+                val bytes = outResp.toJsonString().toByteArray(Charsets.UTF_8)
+                runCatching {
+                    Wearable.getMessageClient(applicationContext)
+                        .sendMessage(messageEvent.sourceNodeId, WearDataLayerTransport.PATH_RPC_RESP, bytes)
+                }
+            }
         }
     }
 }

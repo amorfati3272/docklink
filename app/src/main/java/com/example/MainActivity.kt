@@ -72,6 +72,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.core.model.DeviceProfileMatcher
 import com.example.data.AppThemeMode
 import com.example.ui.DockViewModel
 import com.example.ui.components.rememberIsAndroidTv
@@ -263,20 +264,40 @@ private fun DockLinkApp(
     val deviceLinkState by viewModel.deviceLinkState.collectAsStateWithLifecycle()
     val linkTransportState by viewModel.linkTransportState.collectAsStateWithLifecycle()
     val shizukuStatus by viewModel.shizukuStatus.collectAsStateWithLifecycle()
+    val activeAdbProfileId by viewModel.activeAdbProfileId.collectAsStateWithLifecycle()
+    val activeHidProfileId by viewModel.activeHidProfileId.collectAsStateWithLifecycle()
+    val activeLinkProfileId by viewModel.activeLinkProfileId.collectAsStateWithLifecycle()
+
+    val activeProfileIds = remember(activeAdbProfileId, activeHidProfileId, activeLinkProfileId) {
+        setOfNotNull(activeAdbProfileId, activeHidProfileId, activeLinkProfileId)
+    }
 
     val activeDeviceKey = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" }
-    val activeDeviceName = remember(activeDeviceKey, savedDevices, uiState.selectedDevice) {
+    val matchedActiveAdbProfile = remember(activeDeviceKey, activeAdbProfileId, settings.savedDeviceProfiles) {
+        if (!activeAdbProfileId.isNullOrBlank()) {
+            settings.savedDeviceProfiles.firstOrNull { it.profileId == activeAdbProfileId }
+        } else if (activeDeviceKey != null) {
+            val host = activeDeviceKey.substringBefore(":")
+            val port = activeDeviceKey.substringAfter(":", "5555").toIntOrNull() ?: 5555
+            DeviceProfileMatcher.findForAdb(settings.savedDeviceProfiles, host = host, port = port)
+        } else {
+            null
+        }
+    }
+    val activeDeviceName = remember(activeDeviceKey, matchedActiveAdbProfile, savedDevices, uiState.selectedDevice) {
         if (activeDeviceKey != null) {
             val host = activeDeviceKey.substringBefore(":")
-            val port = activeDeviceKey.substringAfter(":", "5555").toIntOrNull()
-            savedDevices.firstOrNull { it.host == host && it.adbPort == port }?.name
+            val port = activeDeviceKey.substringAfter(":", "5555").toIntOrNull() ?: 5555
+            matchedActiveAdbProfile?.displayName
+                ?: savedDevices.firstOrNull { it.host == host && it.adbPort == port }?.name
                 ?: uiState.selectedDevice?.name
                 ?: host
         } else {
             null
         }
     }
-    val hasSavedDeviceProfile = activeDeviceKey != null && activeDeviceKey in settings.deviceStreamProfiles
+    val hasSavedDeviceProfile = (activeDeviceKey != null && activeDeviceKey in settings.deviceStreamProfiles) ||
+        (matchedActiveAdbProfile?.streamProfile != null)
     val pinnedPackagesForActiveDevice = remember(settings.pinnedRemoteApps, activeDeviceKey) {
         if (activeDeviceKey == null) emptySet()
         else settings.pinnedRemoteApps
@@ -468,7 +489,51 @@ private fun DockLinkApp(
             },
             onLaunchLocalShortcut = viewModel::launchShortcutBySlug,
             onSaveWatchHubEndpoint = viewModel::saveWatchHubEndpoint,
-            onApplyWatchSync = viewModel::applyWatchSync
+            onApplyWatchSync = viewModel::applyWatchSync,
+            deviceLinkState = deviceLinkState,
+            linkTransportState = linkTransportState,
+            onAutoConnectLink = {
+                val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                viewModel.deviceLink.triggerAutoConnectIfIdle(savedDevices, tsPeers)
+            },
+            onConnectLinkPeer = viewModel.deviceLink::connectPeer,
+            onRefreshAllLink = viewModel.deviceLink::refreshAll,
+            onSetLinkVolume = viewModel.deviceLink::setVolume,
+            onSetLinkRingerMode = viewModel.deviceLink::setRingerMode,
+            onSetLinkDndMode = viewModel.deviceLink::setDndMode,
+            onLinkMediaAction = viewModel.deviceLink::sendMediaAction,
+            onToggleLinkFindDevice = viewModel.deviceLink::toggleFindDeviceRinging,
+            onSetLinkBrightness = viewModel.deviceLink::setBrightness,
+            onSetLinkAutoBrightness = viewModel.deviceLink::setAutoBrightness,
+            onSetLinkDarkMode = viewModel.deviceLink::setDarkMode,
+            onSetLinkNightLight = viewModel.deviceLink::setNightLight,
+            onSetLinkAutoRotation = viewModel.deviceLink::setAutoRotation,
+            onSetLinkExtraDim = { enabled -> viewModel.deviceLink.setExtraDim(enabled, null) },
+            onSetLinkKeepScreenAwake = viewModel.deviceLink::setKeepScreenAwake,
+            onSetLinkScreenAwake = viewModel.deviceLink::setScreenAwake,
+            onSetLinkAod = viewModel.deviceLink::setAlwaysOnDisplay,
+            onSetLinkBatterySaver = viewModel.deviceLink::setBatterySaver,
+            onSetAutoConnectLink = viewModel.deviceLink::setAutoConnectEnabled,
+            onToggleLinkHostServer = viewModel.deviceLink::setHostServerEnabled,
+            onSelectLinkTransport = { type ->
+                val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                viewModel.deviceLink.selectTransport(type)
+                viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+            },
+            onScanLinkPeers = {
+                val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+            },
+            onDisconnectLinkPeer = viewModel.deviceLink::disconnectDirectPeer,
+            onSetWearShowClockHeader = viewModel::setWearShowClockHeader,
+            onSetAutoReconnectHid = viewModel::setAutoReconnectHidOnResume,
+            onSetKeepScreenOn = viewModel::setKeepScreenOn,
+            onSetThemeMode = viewModel::setThemeMode,
+            onRefreshWatchQuickStatus = viewModel.deviceLink::refreshWatchQuickStatus,
+            onToggleQuickSetting = viewModel.deviceLink::toggleQuickSetting,
+            onSetWatchQuickCardCount = viewModel::setWatchQuickCardCount,
+            onSetWatchQuickShortcutSlot = viewModel::setWatchQuickShortcutSlot,
+            onResetWatchQuickShortcuts = viewModel::resetWatchQuickShortcuts
         )
         return@DockLinkTheme
     }
@@ -565,11 +630,20 @@ private fun DockLinkApp(
                                 dirtyDisplaySession = settings.dirtyDisplaySession,
                                 pinnedRemoteApps = settings.pinnedRemoteApps,
                                 savedProfileKeys = settings.deviceStreamProfiles.keys,
+                                savedDeviceProfiles = settings.savedDeviceProfiles,
+                                activeProfileIds = activeProfileIds,
                                 activeControlInputMode = settings.lastControlInputMode,
                                 customStreamPresets = settings.customStreamPresets,
                                 onApplyStreamPreset = viewModel::applyStreamPreset,
                                 onSaveStreamPreset = viewModel::saveCurrentAsStreamPreset,
                                 onDeleteStreamPreset = viewModel::deleteStreamPreset,
+                                onApplyDeviceProfile = viewModel::applySavedDeviceProfileNow,
+                                onSaveCurrentToProfile = viewModel::saveCurrentSettingsToDeviceProfile,
+                                onRenameDeviceProfile = viewModel::renameDeviceProfile,
+                                onSetDeviceProfileRole = viewModel::setDeviceProfileRole,
+                                onResetSavedDeviceProfile = viewModel::clearSavedDeviceProfileSettings,
+                                onDeleteSavedDeviceProfile = viewModel::deleteSavedDeviceProfile,
+                                onMergeDeviceProfiles = viewModel::mergeSavedDeviceProfiles,
                                 onSelectControlInputMode = viewModel::setLastControlInputMode,
                                 onSelectMode = viewModel::selectRemoteMode,
                                 onOpenStream = { navigateTo(DockDestination.STREAM.route) },
@@ -622,27 +696,17 @@ private fun DockLinkApp(
                                 connectedEndpoint = connectedEndpoint,
                                 activeDeviceName = activeDeviceName,
                                 savedDevices = savedDevices,
+                                savedDeviceProfiles = settings.savedDeviceProfiles,
+                                onAutoConnect = { viewModel.deviceLink.triggerAutoConnectIfIdle(savedDevices, tsPeers) },
                                 onCycleTransport = {
                                     viewModel.deviceLink.cycleTransport()
                                     viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
                                 },
-                                onSelectTransport = { type ->
-                                    viewModel.deviceLink.selectTransport(type)
+                                onSelectTransport = { mode ->
+                                    viewModel.deviceLink.selectTransport(mode)
                                     viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
                                 },
-                                onScanPeers = { viewModel.deviceLink.scanPeers(savedDevices, tsPeers) },
-                                onRequestTransportPermissions = {
-                                    val perms = (viewModel.deviceLink.transportRouter.requiredNearbyPermissions() +
-                                        viewModel.deviceLink.transportRouter.requiredBluetoothPermissions()).distinct()
-                                    if (perms.isNotEmpty()) {
-                                        linkPermissionLauncher.launch(perms.toTypedArray())
-                                    } else {
-                                        viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
-                                    }
-                                },
-                                onToggleHostServer = viewModel.deviceLink::setHostServerEnabled,
                                 onConnectPeer = viewModel.deviceLink::connectPeer,
-                                onConnectManualTailscale = viewModel.deviceLink::connectManualTailscale,
                                 onConnectDevice = viewModel::connectAdb,
                                 onDisconnectLink = {
                                     if (linkTransportState.isDirectPeerConnected) {
@@ -651,7 +715,11 @@ private fun DockLinkApp(
                                         viewModel.disconnectAdb()
                                     }
                                 },
-                                onOpenDockTab = { navigateTo(DockDestination.DOCK.route) },
+                                onOpenSettings = {
+                                    navController.navigate(ROUTE_SETTINGS) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onRefreshCategory = viewModel.deviceLink::refreshCategory,
                                 onSetVolume = viewModel.deviceLink::setVolume,
                                 onSetRingerMode = viewModel.deviceLink::setRingerMode,
@@ -687,11 +755,24 @@ private fun DockLinkApp(
                                 onClearAppData = viewModel.deviceLink::clearAppData,
                                 onToggleAppEnabled = viewModel.deviceLink::toggleAppEnabled,
                                 onUninstallApp = viewModel.deviceLink::uninstallApp,
-                                onLoadRunningServices = viewModel.deviceLink::loadRunningServices
+                                onLoadRunningServices = viewModel.deviceLink::loadRunningServices,
+                                isInstallingSelf = uiState.isInstallingSelf,
+                                adbShellOutput = uiState.adbShellOutput,
+                                onInstallSelfToTarget = viewModel::installSelfOnConnectedTarget,
+                                onLaunchSelfOnTarget = viewModel::launchSelfOnConnectedTarget,
+                                onPickCustomApkForTarget = {
+                                    apkPickerLauncher.launch(
+                                        arrayOf("application/vnd.android.package-archive", "application/octet-stream")
+                                    )
+                                },
+                                onRunShellCommand = viewModel::runAdbShellCommand
                             )
                         }
 
                         composable(ROUTE_SETTINGS) {
+                            val tsPeers = remember(homeServerState.homeSnapshot) {
+                                homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                            }
                             SettingsScreen(
                                 uiState = uiState,
                                 settings = settings,
@@ -723,6 +804,28 @@ private fun DockLinkApp(
                                 shizukuStatus = shizukuStatus,
                                 onRequestShizukuPermission = viewModel::requestShizukuPermission,
                                 onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
+                                linkTransportState = linkTransportState,
+                                savedDeviceProfiles = settings.savedDeviceProfiles,
+                                onSetAutoConnectLink = viewModel.deviceLink::setAutoConnectEnabled,
+                                onToggleLinkHostServer = viewModel.deviceLink::setHostServerEnabled,
+                                onSelectLinkTransport = { type ->
+                                    viewModel.deviceLink.selectTransport(type)
+                                    viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+                                },
+                                onScanLinkPeers = { viewModel.deviceLink.scanPeers(savedDevices, tsPeers) },
+                                onRequestLinkPermissions = {
+                                    val perms = (viewModel.deviceLink.transportRouter.requiredNearbyPermissions() +
+                                        viewModel.deviceLink.transportRouter.requiredBluetoothPermissions()).distinct()
+                                    if (perms.isNotEmpty()) {
+                                        linkPermissionLauncher.launch(perms.toTypedArray())
+                                    } else {
+                                        viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+                                    }
+                                },
+                                onConnectManualTailscale = viewModel.deviceLink::connectManualTailscale,
+                                onConnectLinkPeer = viewModel.deviceLink::connectPeer,
+                                onDisconnectLinkPeer = viewModel.deviceLink::disconnectDirectPeer,
+                                onOpenWearPreview = { showWearPreview = true },
                                 onNavigateBack = { navController.popBackStack() }
                             )
                         }
@@ -917,7 +1020,6 @@ private fun DockLinkApp(
                                 resolvedHomeHost = remember(settings.homeServerUrl, homeServerState.homeSnapshot, settings.sunshineHost) {
                                     viewModel.resolveHomeServerHost()
                                 },
-                                adbState = adbState,
                                 isRunning = isWebHubRunning,
                                 activePort = webHubActivePort,
                                 clientCount = webHubClientCount,
@@ -933,14 +1035,6 @@ private fun DockLinkApp(
                                 },
                                 onRotatePin = viewModel::rotateWebHubPin,
                                 onClearLogs = viewModel::clearLogs,
-                                onOpenWearPreview = { showWearPreview = true },
-                                onInstallSelfToTarget = viewModel::installSelfOnConnectedTarget,
-                                onPickCustomApkForTarget = {
-                                    apkPickerLauncher.launch(
-                                        arrayOf("application/vnd.android.package-archive", "application/octet-stream")
-                                    )
-                                },
-                                onLaunchSelfOnTarget = viewModel::launchSelfOnConnectedTarget,
                                 onLaunchShortcut = viewModel::launchShortcut,
                                 onProbeHost = viewModel::probeShortcutHost,
                                 onUpdateSunshineEndpoint = viewModel::updateSunshineEndpoint,
@@ -958,8 +1052,7 @@ private fun DockLinkApp(
                                 onSetHomePerfExpanded = viewModel::setHomeServerPerformanceExpanded,
                                 onToggleHomePerfPause = viewModel::toggleHomeServerPerformancePause,
                                 onPingHomePeer = viewModel::pingHomeServerPeer,
-                                onRefreshHomeNetwork = viewModel::refreshHomeServerNetwork,
-                                onRunShellCommand = viewModel::runAdbShellCommand
+                                onRefreshHomeNetwork = viewModel::refreshHomeServerNetwork
                             )
                         }
                     }
@@ -994,7 +1087,51 @@ private fun DockLinkApp(
                 onLaunchLocalShortcut = viewModel::launchShortcutBySlug,
                 onSaveWatchHubEndpoint = viewModel::saveWatchHubEndpoint,
                 onApplyWatchSync = viewModel::applyWatchSync,
-                onExitPreview = { showWearPreview = false }
+                onExitPreview = { showWearPreview = false },
+                deviceLinkState = deviceLinkState,
+                linkTransportState = linkTransportState,
+                onAutoConnectLink = {
+                    val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                    viewModel.deviceLink.triggerAutoConnectIfIdle(savedDevices, tsPeers)
+                },
+                onConnectLinkPeer = viewModel.deviceLink::connectPeer,
+                onRefreshAllLink = viewModel.deviceLink::refreshAll,
+                onSetLinkVolume = viewModel.deviceLink::setVolume,
+                onSetLinkRingerMode = viewModel.deviceLink::setRingerMode,
+                onSetLinkDndMode = viewModel.deviceLink::setDndMode,
+                onLinkMediaAction = viewModel.deviceLink::sendMediaAction,
+                onToggleLinkFindDevice = viewModel.deviceLink::toggleFindDeviceRinging,
+                onSetLinkBrightness = viewModel.deviceLink::setBrightness,
+                onSetLinkAutoBrightness = viewModel.deviceLink::setAutoBrightness,
+                onSetLinkDarkMode = viewModel.deviceLink::setDarkMode,
+                onSetLinkNightLight = viewModel.deviceLink::setNightLight,
+                onSetLinkAutoRotation = viewModel.deviceLink::setAutoRotation,
+                onSetLinkExtraDim = { enabled -> viewModel.deviceLink.setExtraDim(enabled, null) },
+                onSetLinkKeepScreenAwake = viewModel.deviceLink::setKeepScreenAwake,
+                onSetLinkScreenAwake = viewModel.deviceLink::setScreenAwake,
+                onSetLinkAod = viewModel.deviceLink::setAlwaysOnDisplay,
+                onSetLinkBatterySaver = viewModel.deviceLink::setBatterySaver,
+                onSetAutoConnectLink = viewModel.deviceLink::setAutoConnectEnabled,
+                onToggleLinkHostServer = viewModel.deviceLink::setHostServerEnabled,
+                onSelectLinkTransport = { type ->
+                    val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                    viewModel.deviceLink.selectTransport(type)
+                    viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+                },
+                onScanLinkPeers = {
+                    val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                    viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+                },
+                onDisconnectLinkPeer = viewModel.deviceLink::disconnectDirectPeer,
+                onSetWearShowClockHeader = viewModel::setWearShowClockHeader,
+                onSetAutoReconnectHid = viewModel::setAutoReconnectHidOnResume,
+                onSetKeepScreenOn = viewModel::setKeepScreenOn,
+                onSetThemeMode = viewModel::setThemeMode,
+                onRefreshWatchQuickStatus = viewModel.deviceLink::refreshWatchQuickStatus,
+                onToggleQuickSetting = viewModel.deviceLink::toggleQuickSetting,
+                onSetWatchQuickCardCount = viewModel::setWatchQuickCardCount,
+                onSetWatchQuickShortcutSlot = viewModel::setWatchQuickShortcutSlot,
+                onResetWatchQuickShortcuts = viewModel::resetWatchQuickShortcuts
             )
         }
     }

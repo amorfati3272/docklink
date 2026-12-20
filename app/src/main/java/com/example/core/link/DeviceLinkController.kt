@@ -553,6 +553,82 @@ class DeviceLinkController(
         )
     }
 
+    suspend fun fetchQuickTogglesState(previous: QuickTogglesState): Result<QuickTogglesState> {
+        if (useDirectPeer()) {
+            return transportRouter!!.sendRpc("fetch_quick_toggles").map { resp ->
+                LinkRpcCodec.decodeQuickToggles(resp.data, previous)
+            }
+        }
+        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("No device connected"))
+        val script = buildString {
+            append("echo '===WIFI==='; settings get global wifi_on 2>/dev/null; ")
+            append("echo '===BT==='; settings get global bluetooth_on 2>/dev/null; ")
+            append("echo '===DATA==='; settings get global mobile_data 2>/dev/null; ")
+            append("echo '===AP==='; dumpsys wifi 2>/dev/null | grep -E 'SoftApManager|mWifiApState|curState=Started' | head -n 10")
+        }
+        val raw = adbClient.shell(script, timeoutMs = 5_000L).getOrElse { return Result.failure(it) }
+        val s = splitSections(raw)
+        val wifi = (s["WIFI"]?.trim()?.toIntOrNull() ?: 0) > 0
+        val bt = (s["BT"]?.trim()?.toIntOrNull() ?: 0) > 0
+        val data = (s["DATA"]?.trim()?.toIntOrNull() ?: 0) > 0
+        val apRaw = s["AP"].orEmpty()
+        val tether = apRaw.contains("curState=Started", ignoreCase = true) ||
+            apRaw.contains("WIFI_AP_STATE_ENABLED", ignoreCase = true)
+        return Result.success(
+            previous.copy(
+                wifiEnabled = wifi,
+                bluetoothEnabled = bt,
+                mobileDataEnabled = data,
+                tetherEnabled = tether
+            )
+        )
+    }
+
+    suspend fun setQuickToggle(key: String, enabled: Boolean): Result<Pair<QuickTogglesState, String>> {
+        if (useDirectPeer()) {
+            return transportRouter!!.sendRpc(
+                "set_quick_toggle",
+                JSONObject().put("key", key).put("enabled", enabled)
+            ).map { resp ->
+                val state = LinkRpcCodec.decodeQuickToggles(resp.data, QuickTogglesState())
+                val msg = resp.data.optString("output", if (enabled) "ON" else "OFF")
+                state to msg
+            }
+        }
+        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("No device connected"))
+        val cmd = when (key) {
+            "wifi" -> "svc wifi ${if (enabled) "enable" else "disable"}"
+            "bt" -> "svc bluetooth ${if (enabled) "enable" else "disable"}"
+            "mobile_data" -> "svc data ${if (enabled) "enable" else "disable"}"
+            "tether" -> if (enabled) {
+                "cmd wifi start-softap DockLink wpa2 docklink1234 2>/dev/null || am start -n com.android.settings/.TetherSettings"
+            } else {
+                "cmd wifi stop-softap 2>/dev/null || am start -n com.android.settings/.TetherSettings"
+            }
+            "flashlight" -> "am start -a android.settings.QUICK_LAUNCH_SETTINGS 2>/dev/null || true"
+            else -> return Result.failure(IllegalArgumentException("Unsupported toggle: $key"))
+        }
+        return adbClient.shell(cmd, 4_500L).mapCatching {
+            val state = fetchQuickTogglesState(QuickTogglesState()).getOrDefault(
+                QuickTogglesState(
+                    wifiEnabled = if (key == "wifi") enabled else false,
+                    bluetoothEnabled = if (key == "bt") enabled else false,
+                    mobileDataEnabled = if (key == "mobile_data") enabled else false,
+                    flashlightEnabled = if (key == "flashlight") enabled else false,
+                    tetherEnabled = if (key == "tether") enabled else false
+                )
+            )
+            val label = when (key) {
+                "wifi" -> "Wi-Fi ${if (state.wifiEnabled) "ON" else "OFF"}"
+                "bt" -> "BT ${if (state.bluetoothEnabled) "ON" else "OFF"}"
+                "mobile_data" -> "Data ${if (state.mobileDataEnabled) "ON" else "OFF"}"
+                "tether" -> "Tether ${if (state.tetherEnabled) "ON" else "OFF"}"
+                else -> "Flashlight"
+            }
+            state to label
+        }
+    }
+
     suspend fun rebootDevice(mode: String = ""): Result<String> {
         if (useDirectPeer()) return sendRpcOk("reboot", JSONObject().put("mode", mode))
         val safeCmd = when (mode) {

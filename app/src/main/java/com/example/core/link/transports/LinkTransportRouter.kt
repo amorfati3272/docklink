@@ -25,7 +25,7 @@ import org.json.JSONObject
  * - Tailscale Mesh (long-distance 100.64.0.0/10 VPN)
  * - Wi-Fi + mDNS (Play-Services-free LAN discovery & TCP)
  * - Bluetooth RFCOMM (completely offline local fallback)
- * - Wear OS Data Layer (paired watch <-> phone MessageClient)
+ * - Wear OS Data Layer (paired watch <-> phone via Play Services Wearable API)
  * - Wireless ADB (full shell privilege mode)
  */
 class LinkTransportRouter(
@@ -42,7 +42,7 @@ class LinkTransportRouter(
     val wifiMdns = WifiMdnsLinkTransport(appContext, tcpChannel)
     val tailscale = TailscaleLinkTransport(networkInspector)
     val rfcomm = BluetoothRfcommTransport(appContext, agent)
-    val wear = WearDataLayerTransport(appContext, agent)
+    val wearDataLayer = WearDataLayerTransport(appContext, agent)
 
     private val _state = MutableStateFlow(LinkTransportState())
     val state: StateFlow<LinkTransportState> = _state.asStateFlow()
@@ -63,9 +63,9 @@ class LinkTransportRouter(
                 wifiMdns.peers,
                 tailscale.peers,
                 rfcomm.peers,
-                wear.peers
+                wearDataLayer.peers
             ) { nPeers, mPeers, tPeers, bPeers, wPeers ->
-                (wPeers + nPeers + mPeers + tPeers + bPeers).distinctBy { it.id }
+                (nPeers + mPeers + tPeers + bPeers + wPeers).distinctBy { it.id }
             }.collect { merged ->
                 _state.update { it.copy(discoveredPeers = merged) }
                 recomputeState()
@@ -82,7 +82,7 @@ class LinkTransportRouter(
             rfcomm.connectedAddress.collect { recomputeState() }
         }
         scope.launch {
-            wear.connectedNodeId.collect { recomputeState() }
+            wearDataLayer.connectedNodeId.collect { recomputeState() }
         }
 
         refreshAvailability()
@@ -115,14 +115,15 @@ class LinkTransportRouter(
             if (rfcomm.isBluetoothEnabled() && rfcomm.hasConnectPermission()) {
                 rfcomm.startServer()
             }
-            if (wear.isAvailable()) {
-                wear.startListening()
+            if (wearDataLayer.isPlayServicesAvailable()) {
+                wearDataLayer.startListening()
             }
         } else {
             wifiMdns.stopAdvertising()
             tcpChannel.stopServer()
             nearby.stopAdvertising()
             rfcomm.stopServer()
+            wearDataLayer.stopListening()
         }
         _state.update { it.copy(hostServerRunning = enabled) }
         recomputeState()
@@ -181,13 +182,13 @@ class LinkTransportRouter(
             if (target == LinkTransportType.AUTO || target == LinkTransportType.BT_RFCOMM) {
                 rfcomm.refreshPairedPeers()
             }
-            if (target == LinkTransportType.AUTO || target == LinkTransportType.WEAR_DATA_LAYER) {
-                if (avail.playServicesAvailable) {
-                    wear.refreshConnectedNodes()
-                }
-            }
             if (target == LinkTransportType.AUTO || target == LinkTransportType.TAILSCALE) {
                 tailscale.refreshTailscalePeers(cachedSavedDevices, cachedExtraTailscalePeers)
+            }
+            if (target == LinkTransportType.AUTO || target == LinkTransportType.WEAR_DATA_LAYER) {
+                if (avail.playServicesAvailable) {
+                    wearDataLayer.refreshConnectedNodes()
+                }
             }
             _state.update { it.copy(isScanning = false) }
             recomputeState()
@@ -222,7 +223,7 @@ class LinkTransportRouter(
                 tcpChannel.connectClient(host, port).onFailure { activeTcpTransport = null }
             }
             LinkTransportType.BT_RFCOMM -> rfcomm.connect(peer.address)
-            LinkTransportType.WEAR_DATA_LAYER -> wear.connect(peer.address, peer.name)
+            LinkTransportType.WEAR_DATA_LAYER -> wearDataLayer.connect(peer.address)
             LinkTransportType.WIRELESS_ADB, LinkTransportType.AUTO ->
                 Result.failure(IllegalArgumentException("Use ADB connection flow for Wireless ADB"))
         }
@@ -270,7 +271,7 @@ class LinkTransportRouter(
         tcpChannel.disconnectClient()
         activeTcpTransport = null
         rfcomm.disconnect()
-        wear.disconnect()
+        wearDataLayer.disconnect()
         _state.update { it.copy(connectedPeer = null) }
         recomputeState()
     }
@@ -287,7 +288,7 @@ class LinkTransportRouter(
         if (nearby.connectedEndpointId.value != null) return LinkTransportType.NEARBY
         if (tcpChannel.isClientConnected()) return activeTcpTransport ?: LinkTransportType.WIFI_MDNS
         if (rfcomm.connectedAddress.value != null) return LinkTransportType.BT_RFCOMM
-        if (wear.connectedNodeId.value != null) return LinkTransportType.WEAR_DATA_LAYER
+        if (wearDataLayer.connectedNodeId.value != null) return LinkTransportType.WEAR_DATA_LAYER
         return null
     }
 
@@ -296,7 +297,7 @@ class LinkTransportRouter(
             LinkTransportType.NEARBY -> nearby.sendRequest(op, args, timeoutMs)
             LinkTransportType.WIFI_MDNS, LinkTransportType.TAILSCALE -> tcpChannel.sendRequest(op, args, timeoutMs)
             LinkTransportType.BT_RFCOMM -> rfcomm.sendRequest(op, args, timeoutMs)
-            LinkTransportType.WEAR_DATA_LAYER -> wear.sendRequest(op, args, timeoutMs)
+            LinkTransportType.WEAR_DATA_LAYER -> wearDataLayer.sendRequest(op, args, timeoutMs)
             else -> Result.failure(IllegalStateException("No direct Link peer transport connected"))
         }
     }
@@ -313,8 +314,6 @@ class LinkTransportRouter(
             liveDirect != null && !adbConnected -> liveDirect
             adbConnected -> LinkTransportType.WIRELESS_ADB
             selected != LinkTransportType.AUTO -> selected
-            avail.playServicesAvailable && _state.value.discoveredPeers.any { it.transport == LinkTransportType.WEAR_DATA_LAYER } ->
-                LinkTransportType.WEAR_DATA_LAYER
             avail.playServicesAvailable && avail.nearbyPermissionsGranted ->
                 LinkTransportType.NEARBY
             avail.tailscaleActive ->
@@ -349,11 +348,12 @@ class LinkTransportRouter(
                 isPlayServicesFree = true
             )
             LinkTransportType.WEAR_DATA_LAYER -> DiscoveredLinkPeer(
-                id = "wear:${wear.connectedNodeId.value}",
-                name = wear.connectedNodeName.value ?: "Wear OS Watch",
+                id = "wear:${wearDataLayer.connectedNodeId.value}",
+                name = wearDataLayer.connectedNodeName.value ?: "Wear Peer",
                 transport = LinkTransportType.WEAR_DATA_LAYER,
-                address = wear.connectedNodeId.value.orEmpty(),
-                detail = "Wear OS Data Layer"
+                address = wearDataLayer.connectedNodeId.value.orEmpty(),
+                detail = "Wear OS Data Layer",
+                isPlayServicesFree = false
             )
             else -> null
         }
@@ -380,7 +380,7 @@ class LinkTransportRouter(
             status == TransportLinkStatus.UNAVAILABLE && selected == LinkTransportType.NEARBY ->
                 "Google Play Services missing — use Wi-Fi mDNS or RFCOMM"
             status == TransportLinkStatus.UNAVAILABLE && selected == LinkTransportType.WEAR_DATA_LAYER ->
-                "Wear Data Layer requires Google Play Services"
+                "Google Play Services Wearable API unavailable"
             status == TransportLinkStatus.UNAVAILABLE && selected == LinkTransportType.TAILSCALE ->
                 "Start Tailscale VPN to connect long-distance 100.x peers"
             status == TransportLinkStatus.UNAVAILABLE && selected == LinkTransportType.BT_RFCOMM ->
@@ -428,7 +428,6 @@ class LinkTransportRouter(
         stopDiscovery()
         setHostServerEnabled(false)
         disconnectDirectPeersOnly()
-        wear.stopListening()
         agent.stopFindDeviceRing()
     }
 }

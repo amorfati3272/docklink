@@ -58,12 +58,14 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PanToolAlt
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.ScreenRotation
@@ -77,6 +79,7 @@ import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
@@ -133,12 +136,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
 import com.example.core.hid.HidKeyMap
+import com.example.core.link.DarkModeState
+import com.example.core.link.DeviceLinkState
+import com.example.core.link.DndMode
+import com.example.core.link.RingerMode
+import com.example.core.link.VolumeStreamType
+import com.example.core.link.transports.DiscoveredLinkPeer
+import com.example.core.link.transports.LinkTransportState
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.RemoteMode
 import com.example.core.model.StreamTelemetry
 import com.example.core.wear.AirMouseSensorController
 import com.example.core.wear.PinchGestureMode
 import com.example.core.wear.SensorTelemetrySample
+import com.example.core.wear.WatchQuickShortcut
 import com.example.core.wear.WearHubClient
 import com.example.core.wear.WearHubSnapshot
 import com.example.data.DockSettings
@@ -156,13 +167,20 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private enum class WearTab(val label: String, val icon: ImageVector) {
-    MOUSE("Mouse", Icons.Filled.Mouse),
-    MODES("Shortcuts", Icons.Filled.Bolt),
-    SETUP("Link", Icons.Filled.Settings)
+    DOCK("Dock", Icons.Filled.Dashboard),
+    LINK("Link", Icons.Filled.Link),
+    SETTINGS("Settings", Icons.Filled.Settings)
+}
+
+private enum class WearLinkSubTab {
+    PHONE,
+    SETTINGS,
+    BT
 }
 
 private enum class WearMouseSurface {
@@ -208,7 +226,44 @@ fun WearRemoteScreen(
     onLaunchLocalShortcut: (String) -> Unit,
     onSaveWatchHubEndpoint: (String, Int, String) -> Unit,
     onApplyWatchSync: (com.example.core.wear.WatchSyncPayload) -> Unit = {},
-    onExitPreview: (() -> Unit)? = null
+    onExitPreview: (() -> Unit)? = null,
+    // Device Link (Phone settings control over Wear OS Data Layer / Link transports)
+    deviceLinkState: DeviceLinkState = DeviceLinkState(),
+    linkTransportState: LinkTransportState = LinkTransportState(),
+    onAutoConnectLink: () -> Unit = {},
+    onConnectLinkPeer: (DiscoveredLinkPeer) -> Unit = {},
+    onRefreshAllLink: () -> Unit = {},
+    onSetLinkVolume: (VolumeStreamType, Int) -> Unit = { _, _ -> },
+    onSetLinkRingerMode: (RingerMode) -> Unit = {},
+    onSetLinkDndMode: (DndMode) -> Unit = {},
+    onLinkMediaAction: (String) -> Unit = {},
+    onToggleLinkFindDevice: () -> Unit = {},
+    onSetLinkBrightness: (Int) -> Unit = {},
+    onSetLinkAutoBrightness: (Boolean) -> Unit = {},
+    onSetLinkDarkMode: (DarkModeState) -> Unit = {},
+    onSetLinkNightLight: (Boolean) -> Unit = {},
+    onSetLinkAutoRotation: (Boolean) -> Unit = {},
+    onSetLinkExtraDim: (Boolean) -> Unit = {},
+    onSetLinkKeepScreenAwake: (Boolean) -> Unit = {},
+    onSetLinkScreenAwake: (Boolean) -> Unit = {},
+    onSetLinkAod: (Boolean) -> Unit = {},
+    onSetLinkBatterySaver: (Boolean) -> Unit = {},
+    // Link settings & Watch/App settings
+    onSetAutoConnectLink: (Boolean) -> Unit = {},
+    onToggleLinkHostServer: (Boolean) -> Unit = {},
+    onSelectLinkTransport: (com.example.core.link.transports.LinkTransportType) -> Unit = {},
+    onScanLinkPeers: () -> Unit = {},
+    onDisconnectLinkPeer: () -> Unit = {},
+    onSetWearShowClockHeader: (Boolean) -> Unit = {},
+    onSetAutoReconnectHid: (Boolean) -> Unit = {},
+    onSetKeepScreenOn: (Boolean) -> Unit = {},
+    onSetThemeMode: (com.example.data.AppThemeMode) -> Unit = {},
+    // Watch Face Quick-Controls Grid & Phone Battery
+    onRefreshWatchQuickStatus: () -> Unit = {},
+    onToggleQuickSetting: (key: String, enabled: Boolean, onResult: (String) -> Unit) -> Unit = { _, _, _ -> },
+    onSetWatchQuickCardCount: (Int) -> Unit = {},
+    onSetWatchQuickShortcutSlot: (Int, WatchQuickShortcut) -> Unit = { _, _ -> },
+    onResetWatchQuickShortcuts: () -> Unit = {}
 ) {
     if (isPreviewMode && onExitPreview != null) {
         BackHandler(onBack = onExitPreview)
@@ -232,8 +287,9 @@ fun WearRemoteScreen(
 
     val initialTab = remember(initialMouseSurface) {
         when (initialMouseSurface?.lowercase()) {
-            "dock", "mirror" -> WearTab.MODES
-            else -> WearTab.MOUSE
+            "link" -> WearTab.LINK
+            "mirror", "shortcuts", "web", "settings" -> WearTab.SETTINGS
+            else -> WearTab.DOCK
         }
     }
 
@@ -242,6 +298,17 @@ fun WearRemoteScreen(
     var feedbackText by remember { mutableStateOf<String?>(null) }
     var activeTab by remember { mutableStateOf(initialTab) }
     var mouseSurface by remember { mutableStateOf(initialSurface) }
+    var linkSubTab by remember { mutableStateOf(WearLinkSubTab.PHONE) }
+    var settingsSubTab by remember {
+        mutableStateOf(
+            when (initialMouseSurface?.lowercase()) {
+                "web" -> WearSettingsSubTab.WEB
+                "settings" -> WearSettingsSubTab.SETTINGS
+                else -> WearSettingsSubTab.SHORTCUTS
+            }
+        )
+    }
+    var phoneLinkFilter by remember { mutableStateOf(WearPhoneLinkFilter.ALL) }
 
     // WearMouse Air Mouse + Double-Touch / Pinch & Hold + Raw Sensor Lab state
     var airMouseActive by remember { mutableStateOf(initialSurface == WearMouseSurface.AIR_MOUSE) }
@@ -263,11 +330,37 @@ fun WearRemoteScreen(
     var slidesBezelControlsSlides by remember { mutableStateOf(true) }
     var rotaryAccumPx by remember { mutableFloatStateOf(0f) }
     var autoReconnectAttempted by remember { mutableStateOf(false) }
-    var setupShowHub by remember { mutableStateOf(false) }
     // Auto AMOLED idle blackout for Air Mouse mode (saves OLED battery & blocks accidental touches)
     var airMouseAmoled by remember { mutableStateOf(false) }
     val airMouseLastTouchMs = remember { LongArray(1) { SystemClock.uptimeMillis() } }
     val haptics = LocalHapticFeedback.current
+
+    LaunchedEffect(Unit) {
+        if (!isPreviewMode && !linkTransportState.isDirectPeerConnected && adbState != AdbConnectionState.CONNECTED) {
+            onAutoConnectLink()
+        }
+    }
+
+    LaunchedEffect(activeTab, mouseSurface, linkTransportState.isDirectPeerConnected, adbState) {
+        if (activeTab == WearTab.DOCK && mouseSurface == WearMouseSurface.PICKER &&
+            (linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED)
+        ) {
+            while (isActive) {
+                onRefreshWatchQuickStatus()
+                delay(25_000L)
+            }
+        }
+    }
+
+    LaunchedEffect(activeTab, linkSubTab) {
+        if (activeTab == WearTab.LINK && linkSubTab == WearLinkSubTab.PHONE) {
+            if (linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED) {
+                onRefreshAllLink()
+            } else {
+                onAutoConnectLink()
+            }
+        }
+    }
 
     LaunchedEffect(feedbackText) {
         val current = feedbackText
@@ -363,7 +456,7 @@ fun WearRemoteScreen(
         )
     }
 
-    val inActiveAirMouse = activeTab == WearTab.MOUSE &&
+    val inActiveAirMouse = activeTab == WearTab.DOCK &&
         mouseSurface == WearMouseSurface.AIR_MOUSE &&
         airMouseActive &&
         !showRawSensors
@@ -390,7 +483,7 @@ fun WearRemoteScreen(
         }
         sensorController.pinchClickEnabled = pinchClickEnabled
         sensorController.telemetryEnabled = showRawSensors
-        sensorController.impulseMeterEnabled = activeTab == WearTab.MOUSE &&
+        sensorController.impulseMeterEnabled = activeTab == WearTab.DOCK &&
             mouseSurface == WearMouseSurface.AIR_MOUSE &&
             pinchClickEnabled &&
             !airMouseAmoled
@@ -412,7 +505,7 @@ fun WearRemoteScreen(
         }
     }
 
-    BackHandler(enabled = activeTab == WearTab.MOUSE && mouseSurface != WearMouseSurface.PICKER) {
+    BackHandler(enabled = activeTab == WearTab.DOCK && mouseSurface != WearMouseSurface.PICKER) {
         if (airMouseAmoled) {
             airMouseAmoled = false
             airMouseLastTouchMs[0] = SystemClock.uptimeMillis()
@@ -424,7 +517,7 @@ fun WearRemoteScreen(
     }
 
     DisposableEffect(activeTab, mouseSurface, airMouseActive, pinchClickEnabled, showRawSensors) {
-        val shouldListen = activeTab == WearTab.MOUSE &&
+        val shouldListen = activeTab == WearTab.DOCK &&
             mouseSurface == WearMouseSurface.AIR_MOUSE &&
             (airMouseActive || pinchClickEnabled || showRawSensors)
         if (shouldListen) {
@@ -548,13 +641,17 @@ fun WearRemoteScreen(
 
     @Composable
     fun WatchFaceContent(modifier: Modifier = Modifier) {
+        val dockPickerListState = rememberLazyListState()
         val listState = rememberLazyListState()
-        val setupListState = rememberLazyListState()
+        val settingsListState = rememberLazyListState()
+        val linkListState = rememberLazyListState()
         val rotaryFocusRequester = remember { FocusRequester() }
 
-        LaunchedEffect(activeTab, mouseSurface, setupShowHub) {
+        LaunchedEffect(activeTab, mouseSurface, linkSubTab, phoneLinkFilter, settingsSubTab) {
+            dockPickerListState.scrollToItem(0)
             listState.scrollToItem(0)
-            setupListState.scrollToItem(0)
+            settingsListState.scrollToItem(0)
+            linkListState.scrollToItem(0)
             rotaryAccumPx = 0f
             airMouseAmoled = false
             airMouseLastTouchMs[0] = SystemClock.uptimeMillis()
@@ -563,6 +660,7 @@ fun WearRemoteScreen(
 
         val statusLabel = feedbackText?.takeIf { it.isNotBlank() } ?: when {
             isHidConnected -> "BT: ${hidState.connectedHostName?.take(8)}"
+            linkTransportState.isDirectPeerConnected -> linkTransportState.connectedPeer?.transport?.badgeTag ?: "LINK"
             hasRemoteHub && hubConnected -> "HUB LIVE"
             hasRemoteHub -> "HUB OFF"
             adbState == AdbConnectionState.CONNECTED -> "ADB"
@@ -574,7 +672,7 @@ fun WearRemoteScreen(
             MaterialTheme.colorScheme.onSurfaceVariant
         }
 
-        val isMouseSubScreen = activeTab == WearTab.MOUSE && mouseSurface != WearMouseSurface.PICKER
+        val isMouseSubScreen = activeTab == WearTab.DOCK && mouseSurface != WearMouseSurface.PICKER
 
         BoxWithConstraints(
             modifier = modifier
@@ -607,10 +705,10 @@ fun WearRemoteScreen(
                 }
                 .onRotaryScrollEvent { rotaryEvent ->
                     val deltaPx = rotaryEvent.verticalScrollPixels
-                    val inPointerMode = activeTab == WearTab.MOUSE &&
+                    val inPointerMode = activeTab == WearTab.DOCK &&
                         (mouseSurface == WearMouseSurface.TOUCHPAD || mouseSurface == WearMouseSurface.AIR_MOUSE)
-                    val inMediaMode = activeTab == WearTab.MOUSE && mouseSurface == WearMouseSurface.MEDIA
-                    val inSlidesMode = activeTab == WearTab.MOUSE && mouseSurface == WearMouseSurface.SLIDES
+                    val inMediaMode = activeTab == WearTab.DOCK && mouseSurface == WearMouseSurface.MEDIA
+                    val inSlidesMode = activeTab == WearTab.DOCK && mouseSurface == WearMouseSurface.SLIDES
                     when {
                         inPointerMode && mouseBezelScrollsWheel -> {
                             rotaryAccumPx += deltaPx
@@ -656,9 +754,47 @@ fun WearRemoteScreen(
                             }
                             true
                         }
-                        activeTab == WearTab.MOUSE && mouseSurface == WearMouseSurface.AIR_MOUSE && !mouseBezelScrollsWheel -> {
+                        activeTab == WearTab.DOCK && mouseSurface == WearMouseSurface.PICKER -> {
+                            if (deltaPx != 0f) {
+                                dockPickerListState.dispatchRawDelta(deltaPx)
+                                rotaryAccumPx += deltaPx
+                                if (abs(rotaryAccumPx) >= 56f) {
+                                    rotaryAccumPx = 0f
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                            true
+                        }
+                        activeTab == WearTab.DOCK && mouseSurface == WearMouseSurface.AIR_MOUSE && !mouseBezelScrollsWheel -> {
                             if (deltaPx != 0f) {
                                 listState.dispatchRawDelta(deltaPx)
+                                rotaryAccumPx += deltaPx
+                                if (abs(rotaryAccumPx) >= 64f) {
+                                    rotaryAccumPx = 0f
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                            true
+                        }
+                        activeTab == WearTab.LINK -> {
+                            if (deltaPx != 0f) {
+                                linkListState.dispatchRawDelta(deltaPx)
+                                rotaryAccumPx += deltaPx
+                                if (abs(rotaryAccumPx) >= 56f) {
+                                    rotaryAccumPx = 0f
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                            true
+                        }
+                        activeTab == WearTab.SETTINGS -> {
+                            if (deltaPx != 0f) {
+                                settingsListState.dispatchRawDelta(deltaPx)
+                                rotaryAccumPx += deltaPx
+                                if (abs(rotaryAccumPx) >= 56f) {
+                                    rotaryAccumPx = 0f
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
                             }
                             true
                         }
@@ -727,14 +863,17 @@ fun WearRemoteScreen(
                             maxLines = 1,
                             modifier = Modifier.testTag("wear_clock_text")
                         )
-                        val battPct = remoteSnapshot?.dockBatteryPct?.takeIf { it in 0..100 }
+                        val phoneBattPct = deviceLinkState.powerSystem.batteryPercent.takeIf { it in 0..100 }
+                            ?: remoteSnapshot?.targetBatteryPct?.takeIf { it in 0..100 }
+                            ?: remoteSnapshot?.dockBatteryPct?.takeIf { it in 0..100 }
                             ?: uiState.networkSnapshot.dockBatteryPct.takeIf { it in 0..100 }
-                        if (battPct != null) {
+                        if (phoneBattPct != null) {
+                            val bolt = if (deviceLinkState.powerSystem.isCharging) "⚡" else ""
                             Text(
-                                text = "$battPct%",
+                                text = "$bolt$phoneBattPct%",
                                 style = MonoTextStyle,
                                 fontSize = 10.sp,
-                                color = if (battPct <= 20) AlertCoral else MeshEmerald,
+                                color = if (phoneBattPct <= 20) AlertCoral else MeshEmerald,
                                 maxLines = 1,
                                 modifier = Modifier.testTag("wear_battery_text")
                             )
@@ -747,6 +886,7 @@ fun WearRemoteScreen(
                             .background(
                                 when {
                                     isHidConnected -> MeshEmerald
+                                    linkTransportState.isDirectPeerConnected -> MeshEmerald
                                     hasRemoteHub && hubConnected -> SignalCyan
                                     hasRemoteHub && !hubConnected -> AlertCoral
                                     adbState == AdbConnectionState.CONNECTED -> SignalCyan
@@ -774,74 +914,230 @@ fun WearRemoteScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     when (activeTab) {
-                        WearTab.MOUSE -> when (mouseSurface) {
+                        WearTab.DOCK -> when (mouseSurface) {
                             WearMouseSurface.PICKER -> {
-                                Column(
-                                    modifier = Modifier.widthIn(max = bodyMaxWidth),
-                                    verticalArrangement = Arrangement.spacedBy(bodyGap, Alignment.CenterVertically),
+                                val isPhoneLinked = linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
+                                val cardPhoneBattPct = deviceLinkState.powerSystem.batteryPercent.takeIf { it in 0..100 }
+                                    ?: remoteSnapshot?.targetBatteryPct?.takeIf { it in 0..100 }
+                                    ?: remoteSnapshot?.dockBatteryPct?.takeIf { it in 0..100 }
+                                    ?: if (isPreviewMode) uiState.networkSnapshot.dockBatteryPct.takeIf { it in 0..100 } else null
+                                LazyColumn(
+                                    state = dockPickerListState,
+                                    modifier = Modifier
+                                        .widthIn(max = bodyMaxWidth)
+                                        .fillMaxHeight()
+                                        .testTag("wear_dock_picker_lazy_column"),
+                                    contentPadding = PaddingValues(vertical = 2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(bodyGap),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(bodyGap)
-                                    ) {
-                                        WearCompactModeTile(
-                                            title = "Touchpad",
-                                            icon = Icons.Filled.TouchApp,
-                                            accentColor = SignalCyan,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                airMouseActive = false
-                                                mouseSurface = WearMouseSurface.TOUCHPAD
-                                                feedbackText = null
+                                    item(key = "wear_watchface_quick_card") {
+                                        WearWatchFaceQuickCard(
+                                            clockText = clockText,
+                                            showClockInCard = !settings.wearShowClockHeader,
+                                            phoneBatteryPercent = cardPhoneBattPct,
+                                            phoneIsCharging = deviceLinkState.powerSystem.isCharging,
+                                            isPhoneLinked = isPhoneLinked,
+                                            isStreaming = effectiveIsStreaming,
+                                            deviceLinkState = deviceLinkState,
+                                            cardCount = settings.watchQuickCardCount,
+                                            configuredSlots = settings.watchQuickShortcuts,
+                                            haptics = haptics,
+                                            onRefreshPhoneStatus = {
+                                                if (isPhoneLinked) {
+                                                    onRefreshWatchQuickStatus()
+                                                    feedbackText = "Syncing phone..."
+                                                } else {
+                                                    onAutoConnectLink()
+                                                    feedbackText = "Linking phone..."
+                                                }
                                             },
-                                            testTag = "wear_select_touchpad",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
-                                        WearCompactModeTile(
-                                            title = "Air Mouse",
-                                            icon = Icons.Filled.ScreenRotation,
-                                            accentColor = MeshEmerald,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                airMouseActive = true
-                                                mouseSurface = WearMouseSurface.AIR_MOUSE
-                                                feedbackText = "Tilt wrist to aim"
+                                            onToggleQuickShortcut = { shortcut ->
+                                                when (shortcut) {
+                                                    WatchQuickShortcut.WIFI -> onToggleQuickSetting(
+                                                        "wifi",
+                                                        !deviceLinkState.quickToggles.wifiEnabled
+                                                    ) { feedbackText = it }
+                                                    WatchQuickShortcut.BLUETOOTH -> onToggleQuickSetting(
+                                                        "bt",
+                                                        !deviceLinkState.quickToggles.bluetoothEnabled
+                                                    ) { feedbackText = it }
+                                                    WatchQuickShortcut.MOBILE_DATA -> onToggleQuickSetting(
+                                                        "mobile_data",
+                                                        !deviceLinkState.quickToggles.mobileDataEnabled
+                                                    ) { feedbackText = it }
+                                                    WatchQuickShortcut.FLASHLIGHT -> onToggleQuickSetting(
+                                                        "flashlight",
+                                                        !deviceLinkState.quickToggles.flashlightEnabled
+                                                    ) { feedbackText = it }
+                                                    WatchQuickShortcut.TETHER -> onToggleQuickSetting(
+                                                        "tether",
+                                                        !deviceLinkState.quickToggles.tetherEnabled
+                                                    ) { feedbackText = it }
+                                                    WatchQuickShortcut.RING_MODE -> {
+                                                        val next = when (deviceLinkState.soundMedia.ringerMode) {
+                                                            RingerMode.NORMAL -> RingerMode.VIBRATE
+                                                            RingerMode.VIBRATE -> RingerMode.SILENT
+                                                            RingerMode.SILENT -> RingerMode.NORMAL
+                                                        }
+                                                        onSetLinkRingerMode(next)
+                                                        feedbackText = "Ring: ${next.label}"
+                                                    }
+                                                    WatchQuickShortcut.DND -> {
+                                                        val next = if (deviceLinkState.soundMedia.dndMode == DndMode.OFF) {
+                                                            DndMode.PRIORITY
+                                                        } else {
+                                                            DndMode.OFF
+                                                        }
+                                                        onSetLinkDndMode(next)
+                                                        feedbackText = "DND: ${next.label}"
+                                                    }
+                                                    WatchQuickShortcut.DARK_MODE -> {
+                                                        val next = if (deviceLinkState.display.darkMode == DarkModeState.YES) {
+                                                            DarkModeState.NO
+                                                        } else {
+                                                            DarkModeState.YES
+                                                        }
+                                                        onSetLinkDarkMode(next)
+                                                        feedbackText = "Theme: ${next.label}"
+                                                    }
+                                                    WatchQuickShortcut.BATTERY_SAVER -> {
+                                                        val next = !deviceLinkState.powerSystem.batterySaverEnabled
+                                                        onSetLinkBatterySaver(next)
+                                                        feedbackText = if (next) "Saver ON" else "Saver OFF"
+                                                    }
+                                                    WatchQuickShortcut.AUTO_ROTATE -> {
+                                                        val next = !deviceLinkState.display.autoRotation
+                                                        onSetLinkAutoRotation(next)
+                                                        feedbackText = if (next) "Rotate ON" else "Rotate Lock"
+                                                    }
+                                                    WatchQuickShortcut.NIGHT_LIGHT -> {
+                                                        val next = !deviceLinkState.display.nightLightEnabled
+                                                        onSetLinkNightLight(next)
+                                                        feedbackText = if (next) "Night ON" else "Night OFF"
+                                                    }
+                                                    WatchQuickShortcut.KEEP_AWAKE -> {
+                                                        val next = !deviceLinkState.display.keepScreenAwake
+                                                        onSetLinkKeepScreenAwake(next)
+                                                        feedbackText = if (next) "Awake ON" else "Awake OFF"
+                                                    }
+                                                    WatchQuickShortcut.FIND_PHONE -> {
+                                                        onToggleLinkFindDevice()
+                                                        feedbackText = if (deviceLinkState.soundMedia.isFindingDevice) "Stop Ring" else "Ringing Phone"
+                                                    }
+                                                    WatchQuickShortcut.MEDIA_PLAY_PAUSE -> {
+                                                        if (isHidConnected) {
+                                                            sendKey(85, "Play/Pause", BluetoothHidController.CONSUMER_PLAY_PAUSE)
+                                                        } else {
+                                                            onLinkMediaAction("play_pause")
+                                                            feedbackText = "Play / Pause"
+                                                        }
+                                                    }
+                                                    WatchQuickShortcut.VOL_UP -> {
+                                                        if (isHidConnected) {
+                                                            sendKey(24, "Vol +", BluetoothHidController.CONSUMER_VOL_UP)
+                                                        } else {
+                                                            val vs = deviceLinkState.soundMedia.volumes[VolumeStreamType.MEDIA]
+                                                            if (vs != null) {
+                                                                onSetLinkVolume(VolumeStreamType.MEDIA, (vs.current + 1).coerceAtMost(vs.max))
+                                                                feedbackText = "Vol +"
+                                                            } else {
+                                                                sendKey(24, "Vol +")
+                                                            }
+                                                        }
+                                                    }
+                                                    WatchQuickShortcut.VOL_DOWN -> {
+                                                        if (isHidConnected) {
+                                                            sendKey(25, "Vol -", BluetoothHidController.CONSUMER_VOL_DOWN)
+                                                        } else {
+                                                            val vs = deviceLinkState.soundMedia.volumes[VolumeStreamType.MEDIA]
+                                                            if (vs != null) {
+                                                                onSetLinkVolume(VolumeStreamType.MEDIA, (vs.current - 1).coerceAtLeast(vs.min))
+                                                                feedbackText = "Vol -"
+                                                            } else {
+                                                                sendKey(25, "Vol -")
+                                                            }
+                                                        }
+                                                    }
+                                                    WatchQuickShortcut.WAKE_PC -> launchApp("wake_pc", "Wake PC")
+                                                    WatchQuickShortcut.STREAM_TOGGLE -> {
+                                                        if (effectiveIsStreaming) onStopLocalStream() else onStartLocalStream()
+                                                        feedbackText = if (effectiveIsStreaming) "Stopping" else "Starting"
+                                                    }
+                                                }
                                             },
-                                            testTag = "wear_select_air_mouse",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                            onSetCardCount = onSetWatchQuickCardCount,
+                                            onSetSlotShortcut = onSetWatchQuickShortcutSlot,
+                                            onResetShortcuts = onResetWatchQuickShortcuts
                                         )
                                     }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(bodyGap)
-                                    ) {
-                                        WearCompactModeTile(
-                                            title = "Media",
-                                            icon = Icons.Filled.PlayArrow,
-                                            accentColor = TelemetryAmber,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                airMouseActive = false
-                                                mouseSurface = WearMouseSurface.MEDIA
-                                                feedbackText = null
-                                            },
-                                            testTag = "wear_select_media",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
-                                        WearCompactModeTile(
-                                            title = "Slides",
-                                            icon = Icons.Filled.Slideshow,
-                                            accentColor = Color(0xFFF8A8BC),
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                airMouseActive = false
-                                                mouseSurface = WearMouseSurface.SLIDES
-                                                feedbackText = null
-                                            },
-                                            testTag = "wear_select_slides",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
+
+                                    item(key = "wear_dock_picker_row_1") {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                        ) {
+                                            WearCompactModeTile(
+                                                title = "Touchpad",
+                                                icon = Icons.Filled.TouchApp,
+                                                accentColor = SignalCyan,
+                                                onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    airMouseActive = false
+                                                    mouseSurface = WearMouseSurface.TOUCHPAD
+                                                    feedbackText = null
+                                                },
+                                                testTag = "wear_select_touchpad",
+                                                modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                            )
+                                            WearCompactModeTile(
+                                                title = "Air Mouse",
+                                                icon = Icons.Filled.ScreenRotation,
+                                                accentColor = MeshEmerald,
+                                                onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    airMouseActive = true
+                                                    mouseSurface = WearMouseSurface.AIR_MOUSE
+                                                    feedbackText = "Tilt wrist to aim"
+                                                },
+                                                testTag = "wear_select_air_mouse",
+                                                modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                            )
+                                        }
+                                    }
+
+                                    item(key = "wear_dock_picker_row_2") {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                        ) {
+                                            WearCompactModeTile(
+                                                title = "Media",
+                                                icon = Icons.Filled.PlayArrow,
+                                                accentColor = TelemetryAmber,
+                                                onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    airMouseActive = false
+                                                    mouseSurface = WearMouseSurface.MEDIA
+                                                    feedbackText = null
+                                                },
+                                                testTag = "wear_select_media",
+                                                modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                            )
+                                            WearCompactModeTile(
+                                                title = "Slides",
+                                                icon = Icons.Filled.Slideshow,
+                                                accentColor = Color(0xFFF8A8BC),
+                                                onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    airMouseActive = false
+                                                    mouseSurface = WearMouseSurface.SLIDES
+                                                    feedbackText = null
+                                                },
+                                                testTag = "wear_select_slides",
+                                                modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1386,224 +1682,384 @@ fun WearRemoteScreen(
                             }
                         }
 
-                        WearTab.MODES -> {
+                        WearTab.SETTINGS -> {
                             LazyColumn(
+                                state = settingsListState,
                                 modifier = Modifier
                                     .widthIn(max = bodyMaxWidth)
-                                    .fillMaxHeight(),
+                                    .fillMaxHeight()
+                                    .testTag("wear_settings_lazy_column"),
                                 contentPadding = PaddingValues(vertical = 2.dp),
                                 verticalArrangement = Arrangement.spacedBy(bodyGap),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                item {
+                                item(key = "wear_settings_subtab_bar") {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        WearCompactModeTile(
-                                            title = "Moonlight",
-                                            icon = Icons.Filled.SportsEsports,
-                                            accentColor = SignalCyan,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                launchApp("moonlight", "Moonlight")
-                                            },
-                                            testTag = "wear_shortcut_moonlight",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
-                                        WearCompactModeTile(
-                                            title = "Web Hub",
-                                            icon = Icons.Filled.Language,
-                                            accentColor = MeshEmerald,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onLaunchLocalShortcut("web_hub")
-                                                feedbackText = "Opened Web Hub"
-                                            },
-                                            testTag = "wear_shortcut_web_hub",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
-                                    }
-                                }
-                                item {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(bodyGap)
-                                    ) {
-                                        WearCompactModeTile(
-                                            title = "Sunshine",
-                                            icon = Icons.Filled.WbSunny,
-                                            accentColor = TelemetryAmber,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                launchApp("sunshine", "Sunshine")
-                                            },
-                                            testTag = "wear_shortcut_sunshine",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
-                                        WearCompactModeTile(
-                                            title = "Tailscale",
-                                            icon = Icons.Filled.VpnLock,
-                                            accentColor = Color(0xFFF8A8BC),
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                launchApp("tailscale", "Tailscale")
-                                            },
-                                            testTag = "wear_shortcut_tailscale",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
-                                    }
-                                }
-                                item {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(bodyGap)
-                                    ) {
-                                        WearCompactModeTile(
-                                            title = "Wake PC",
-                                            icon = Icons.Filled.PowerSettingsNew,
-                                            accentColor = Color(0xFF8AB4F8),
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                launchApp("wake_pc", "Wake PC")
-                                            },
-                                            testTag = "wear_shortcut_wake_pc",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
-                                        WearCompactModeTile(
-                                            title = if (hasRemoteHub) "Ping Phone" else "Stream",
-                                            icon = if (hasRemoteHub) Icons.Filled.TouchApp else Icons.Filled.PlayArrow,
-                                            accentColor = if (hasRemoteHub) TelemetryAmber else MeshEmerald,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                if (hasRemoteHub) {
-                                                    scope.launch {
-                                                        val res = wearHubClient.pingDevice(
-                                                            settings.watchHubHost,
-                                                            settings.watchHubPort,
-                                                            settings.watchHubPin
-                                                        )
-                                                        feedbackText = if (res.isSuccess) "Pinged Phone" else "Hub offline"
-                                                    }
-                                                } else {
-                                                    if (streamTelemetry.isStreaming) onStopLocalStream() else onStartLocalStream()
-                                                    feedbackText = if (streamTelemetry.isStreaming) "Stopping" else "Starting"
+                                        WearSettingsSubTab.entries.forEach { tab ->
+                                            val selected = settingsSubTab == tab
+                                            val accent = when (tab) {
+                                                WearSettingsSubTab.SHORTCUTS -> SignalCyan
+                                                WearSettingsSubTab.WEB -> TelemetryAmber
+                                                WearSettingsSubTab.SETTINGS -> MeshEmerald
+                                            }
+                                            Surface(
+                                                onClick = { settingsSubTab = tab },
+                                                shape = RoundedCornerShape(99.dp),
+                                                color = if (selected) accent else Color(0xFF1C1E23),
+                                                border = BorderStroke(1.dp, if (selected) accent else Color(0xFF363943)),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("wear_settings_tab_${tab.id}")
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = tab.label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (selected) ObsidianBg else Color.White,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
-                                            },
-                                            testTag = "wear_shortcut_wear_action",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
+                                            }
+                                        }
                                     }
                                 }
-                                val syncedCustom = settings.syncedWatchShortcuts
-                                if (syncedCustom.isNotEmpty()) {
-                                    val rows = syncedCustom.chunked(2)
-                                    items(rows.size) { rowIndex ->
-                                        val pair = rows[rowIndex]
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(bodyGap)
-                                        ) {
-                                            pair.forEach { custom ->
+
+                                when (settingsSubTab) {
+                                    WearSettingsSubTab.SHORTCUTS -> {
+                                        item {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                            ) {
                                                 WearCompactModeTile(
-                                                    title = custom.title,
-                                                    icon = Icons.Filled.Hub,
+                                                    title = "Moonlight",
+                                                    icon = Icons.Filled.SportsEsports,
                                                     accentColor = SignalCyan,
                                                     onClick = {
                                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        launchApp(custom.slug, custom.title)
+                                                        launchApp("moonlight", "Moonlight")
                                                     },
-                                                    testTag = "wear_shortcut_synced_${custom.slug}",
+                                                    testTag = "wear_shortcut_moonlight",
+                                                    modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                                )
+                                                WearCompactModeTile(
+                                                    title = "Web Hub",
+                                                    icon = Icons.Filled.Language,
+                                                    accentColor = MeshEmerald,
+                                                    onClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onLaunchLocalShortcut("web_hub")
+                                                        feedbackText = "Opened Web Hub"
+                                                    },
+                                                    testTag = "wear_shortcut_web_hub",
                                                     modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
                                                 )
                                             }
-                                            if (pair.size == 1) {
-                                                Spacer(Modifier.weight(1f))
+                                        }
+                                        item {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                            ) {
+                                                WearCompactModeTile(
+                                                    title = "Sunshine",
+                                                    icon = Icons.Filled.WbSunny,
+                                                    accentColor = TelemetryAmber,
+                                                    onClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        launchApp("sunshine", "Sunshine")
+                                                    },
+                                                    testTag = "wear_shortcut_sunshine",
+                                                    modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                                )
+                                                WearCompactModeTile(
+                                                    title = "Tailscale",
+                                                    icon = Icons.Filled.VpnLock,
+                                                    accentColor = Color(0xFFF8A8BC),
+                                                    onClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        launchApp("tailscale", "Tailscale")
+                                                    },
+                                                    testTag = "wear_shortcut_tailscale",
+                                                    modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                                )
                                             }
                                         }
+                                        item {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                            ) {
+                                                WearCompactModeTile(
+                                                    title = "Wake PC",
+                                                    icon = Icons.Filled.PowerSettingsNew,
+                                                    accentColor = Color(0xFF8AB4F8),
+                                                    onClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        launchApp("wake_pc", "Wake PC")
+                                                    },
+                                                    testTag = "wear_shortcut_wake_pc",
+                                                    modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                                )
+                                                WearCompactModeTile(
+                                                    title = if (streamTelemetry.isStreaming) "Stop" else "Stream",
+                                                    icon = if (streamTelemetry.isStreaming) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                                    accentColor = if (streamTelemetry.isStreaming) AlertCoral else MeshEmerald,
+                                                    onClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        if (streamTelemetry.isStreaming) onStopLocalStream() else onStartLocalStream()
+                                                        feedbackText = if (streamTelemetry.isStreaming) "Stopping" else "Starting"
+                                                    },
+                                                    testTag = "wear_shortcut_wear_action",
+                                                    modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                                )
+                                            }
+                                        }
+                                        val syncedCustom = settings.syncedWatchShortcuts
+                                        if (syncedCustom.isNotEmpty()) {
+                                            val rows = syncedCustom.chunked(2)
+                                            items(rows.size) { rowIndex ->
+                                                val pair = rows[rowIndex]
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(bodyGap)
+                                                ) {
+                                                    pair.forEach { custom ->
+                                                        WearCompactModeTile(
+                                                            title = custom.title,
+                                                            icon = Icons.Filled.Hub,
+                                                            accentColor = SignalCyan,
+                                                            onClick = {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                launchApp(custom.slug, custom.title)
+                                                            },
+                                                            testTag = "wear_shortcut_synced_${custom.slug}",
+                                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
+                                                        )
+                                                    }
+                                                    if (pair.size == 1) {
+                                                        Spacer(Modifier.weight(1f))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    WearSettingsSubTab.WEB -> {
+                                        wearSettingsWebItems(
+                                            settings = settings,
+                                            hasRemoteHub = hasRemoteHub,
+                                            hubConnected = hubConnected,
+                                            wearHubClient = wearHubClient,
+                                            scope = scope,
+                                            onFeedback = { feedbackText = it },
+                                            onSaveWatchHubEndpoint = onSaveWatchHubEndpoint,
+                                            onApplyWatchSync = onApplyWatchSync
+                                        )
+                                    }
+
+                                    WearSettingsSubTab.SETTINGS -> {
+                                        wearSettingsAppItems(
+                                            settings = settings,
+                                            isPreviewMode = isPreviewMode,
+                                            airMouseSpeedLevel = airMouseSpeedLevel,
+                                            pinchClickEnabled = pinchClickEnabled,
+                                            haptics = haptics,
+                                            onFeedback = { feedbackText = it },
+                                            onCycleAirMouseSpeed = {
+                                                airMouseSpeedLevel = (airMouseSpeedLevel + 1) % 3
+                                                val label = when (airMouseSpeedLevel) {
+                                                    0 -> "Slow"
+                                                    2 -> "Fast"
+                                                    else -> "Normal"
+                                                }
+                                                feedbackText = "Speed: $label"
+                                            },
+                                            onTogglePinchClick = {
+                                                pinchClickEnabled = !pinchClickEnabled
+                                                feedbackText = if (pinchClickEnabled) "Pinch ON" else "Pinch OFF"
+                                            },
+                                            onSetWearShowClockHeader = onSetWearShowClockHeader,
+                                            onSetAutoReconnectHid = onSetAutoReconnectHid,
+                                            onSetKeepScreenOn = onSetKeepScreenOn,
+                                            onSetThemeMode = onSetThemeMode,
+                                            onSetWatchQuickCardCount = onSetWatchQuickCardCount,
+                                            onExitPreview = onExitPreview
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        WearTab.SETUP -> {
+                        WearTab.LINK -> {
                             LazyColumn(
-                                state = setupListState,
+                                state = linkListState,
                                 modifier = Modifier
                                     .widthIn(max = bodyMaxWidth)
-                                    .fillMaxHeight(),
+                                    .fillMaxHeight()
+                                    .testTag("wear_link_lazy_column"),
                                 contentPadding = PaddingValues(vertical = 2.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                item {
+                                item(key = "wear_link_subtab_bar") {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Surface(
-                                            onClick = { setupShowHub = false },
+                                            onClick = { linkSubTab = WearLinkSubTab.PHONE },
                                             shape = RoundedCornerShape(99.dp),
-                                            color = if (!setupShowHub) MeshEmerald else Color(0xFF1C1E23),
-                                            border = BorderStroke(1.dp, if (!setupShowHub) MeshEmerald else Color(0xFF363943)),
+                                            color = if (linkSubTab == WearLinkSubTab.PHONE) SignalCyan else Color(0xFF1C1E23),
+                                            border = BorderStroke(1.dp, if (linkSubTab == WearLinkSubTab.PHONE) SignalCyan else Color(0xFF363943)),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 48.dp)
-                                                .testTag("wear_setup_tab_bt")
+                                                .testTag("wear_link_tab_phone")
                                         ) {
                                             Row(
                                                 horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 4.dp)
                                             ) {
                                                 Icon(
-                                                    Icons.Filled.Bluetooth,
+                                                    Icons.Filled.PhoneAndroid,
                                                     contentDescription = null,
-                                                    tint = if (!setupShowHub) ObsidianBg else MeshEmerald,
-                                                    modifier = Modifier.size(16.dp)
+                                                    tint = if (linkSubTab == WearLinkSubTab.PHONE) ObsidianBg else SignalCyan,
+                                                    modifier = Modifier.size(14.dp)
                                                 )
-                                                Spacer(Modifier.width(4.dp))
+                                                Spacer(Modifier.width(3.dp))
                                                 Text(
-                                                    "BT",
+                                                    "Phone",
                                                     style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = if (!setupShowHub) ObsidianBg else Color.White,
+                                                    color = if (linkSubTab == WearLinkSubTab.PHONE) ObsidianBg else Color.White,
                                                     maxLines = 1
                                                 )
                                             }
                                         }
                                         Surface(
-                                            onClick = { setupShowHub = true },
+                                            onClick = { linkSubTab = WearLinkSubTab.SETTINGS },
                                             shape = RoundedCornerShape(99.dp),
-                                            color = if (setupShowHub) SignalCyan else Color(0xFF1C1E23),
-                                            border = BorderStroke(1.dp, if (setupShowHub) SignalCyan else Color(0xFF363943)),
+                                            color = if (linkSubTab == WearLinkSubTab.SETTINGS) TelemetryAmber else Color(0xFF1C1E23),
+                                            border = BorderStroke(1.dp, if (linkSubTab == WearLinkSubTab.SETTINGS) TelemetryAmber else Color(0xFF363943)),
                                             modifier = Modifier
-                                                .weight(1f)
+                                                .weight(1.1f)
                                                 .heightIn(min = 48.dp)
-                                                .testTag("wear_setup_tab_hub")
+                                                .testTag("wear_link_tab_settings")
                                         ) {
                                             Row(
                                                 horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 4.dp)
                                             ) {
                                                 Icon(
-                                                    Icons.Filled.Hub,
+                                                    Icons.Filled.Tune,
                                                     contentDescription = null,
-                                                    tint = if (setupShowHub) ObsidianBg else SignalCyan,
-                                                    modifier = Modifier.size(16.dp)
+                                                    tint = if (linkSubTab == WearLinkSubTab.SETTINGS) ObsidianBg else TelemetryAmber,
+                                                    modifier = Modifier.size(14.dp)
                                                 )
-                                                Spacer(Modifier.width(4.dp))
+                                                Spacer(Modifier.width(3.dp))
                                                 Text(
-                                                    "Hub",
+                                                    "Settings",
                                                     style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = if (setupShowHub) ObsidianBg else Color.White,
+                                                    color = if (linkSubTab == WearLinkSubTab.SETTINGS) ObsidianBg else Color.White,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = { linkSubTab = WearLinkSubTab.BT },
+                                            shape = RoundedCornerShape(99.dp),
+                                            color = if (linkSubTab == WearLinkSubTab.BT) MeshEmerald else Color(0xFF1C1E23),
+                                            border = BorderStroke(1.dp, if (linkSubTab == WearLinkSubTab.BT) MeshEmerald else Color(0xFF363943)),
+                                            modifier = Modifier
+                                                .weight(0.85f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("wear_setup_tab_bt")
+                                        ) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Bluetooth,
+                                                    contentDescription = null,
+                                                    tint = if (linkSubTab == WearLinkSubTab.BT) ObsidianBg else MeshEmerald,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(Modifier.width(2.dp))
+                                                Text(
+                                                    "BT",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (linkSubTab == WearLinkSubTab.BT) ObsidianBg else Color.White,
                                                     maxLines = 1
                                                 )
                                             }
                                         }
                                     }
                                 }
-                                    if (!setupShowHub) {
+                                when (linkSubTab) {
+                                    WearLinkSubTab.PHONE -> {
+                                        wearPhoneLinkItems(
+                                            filter = phoneLinkFilter,
+                                            onSelectFilter = { phoneLinkFilter = it },
+                                            deviceLinkState = deviceLinkState,
+                                            linkTransportState = linkTransportState,
+                                            adbState = adbState,
+                                            haptics = haptics,
+                                            onFeedback = { feedbackText = it },
+                                            onAutoConnectLink = onAutoConnectLink,
+                                            onConnectLinkPeer = onConnectLinkPeer,
+                                            onRefreshAllLink = onRefreshAllLink,
+                                            onSetLinkVolume = onSetLinkVolume,
+                                            onSetLinkRingerMode = onSetLinkRingerMode,
+                                            onSetLinkDndMode = onSetLinkDndMode,
+                                            onLinkMediaAction = onLinkMediaAction,
+                                            onToggleLinkFindDevice = onToggleLinkFindDevice,
+                                            onSetLinkBrightness = onSetLinkBrightness,
+                                            onSetLinkAutoBrightness = onSetLinkAutoBrightness,
+                                            onSetLinkDarkMode = onSetLinkDarkMode,
+                                            onSetLinkNightLight = onSetLinkNightLight,
+                                            onSetLinkAutoRotation = onSetLinkAutoRotation,
+                                            onSetLinkExtraDim = onSetLinkExtraDim,
+                                            onSetLinkKeepScreenAwake = onSetLinkKeepScreenAwake,
+                                            onSetLinkScreenAwake = onSetLinkScreenAwake,
+                                            onSetLinkAod = onSetLinkAod,
+                                            onSetLinkBatterySaver = onSetLinkBatterySaver
+                                        )
+                                    }
+                                    WearLinkSubTab.SETTINGS -> {
+                                        wearLinkSettingsItems(
+                                            autoConnectEnabled = settings.autoConnectLinkPeer,
+                                            transportState = linkTransportState,
+                                            haptics = haptics,
+                                            onFeedback = { feedbackText = it },
+                                            onSetAutoConnectLink = onSetAutoConnectLink,
+                                            onToggleLinkHostServer = onToggleLinkHostServer,
+                                            onSelectLinkTransport = onSelectLinkTransport,
+                                            onScanLinkPeers = onScanLinkPeers,
+                                            onConnectLinkPeer = onConnectLinkPeer,
+                                            onDisconnectLinkPeer = onDisconnectLinkPeer
+                                        )
+                                    }
+                                    WearLinkSubTab.BT -> {
                                         item {
                                             Text(
                                                 text = hidState.statusDetail,
@@ -1663,104 +2119,9 @@ fun WearRemoteScreen(
                                                 )
                                             }
                                         }
-                                    } else {
-                                        item {
-                                            var hostInput by remember(settings.watchHubHost) { mutableStateOf(settings.watchHubHost) }
-                                            var portInput by remember(settings.watchHubPort) { mutableStateOf(settings.watchHubPort.toString()) }
-                                            var pinInput by remember(settings.watchHubPin) { mutableStateOf(settings.watchHubPin) }
-
-                                            Column(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                OutlinedTextField(
-                                                    value = hostInput,
-                                                    onValueChange = { hostInput = it },
-                                                    label = { Text("Dock IP") },
-                                                    placeholder = { Text("192.168.1.42") },
-                                                    singleLine = true,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .testTag("wear_hub_host_input")
-                                                )
-                                                OutlinedTextField(
-                                                    value = portInput,
-                                                    onValueChange = { portInput = it.filter(Char::isDigit).take(5) },
-                                                    label = { Text("Port") },
-                                                    singleLine = true,
-                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .testTag("wear_hub_port_input")
-                                                )
-                                                OutlinedTextField(
-                                                    value = pinInput,
-                                                    onValueChange = { pinInput = it.filter(Char::isDigit).take(6) },
-                                                    label = { Text("6-Digit PIN") },
-                                                    singleLine = true,
-                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .testTag("wear_hub_pin_input")
-                                                )
-                                                WearPillButton(
-                                                    label = "Save Hub",
-                                                    icon = Icons.Filled.Hub,
-                                                    containerColor = SignalCyan,
-                                                    contentColor = ObsidianBg,
-                                                    onClick = {
-                                                        onSaveWatchHubEndpoint(
-                                                            hostInput.trim(),
-                                                            portInput.toIntOrNull() ?: 8765,
-                                                            pinInput.trim()
-                                                        )
-                                                        feedbackText = "Hub saved"
-                                                        activeTab = WearTab.MOUSE
-                                                    },
-                                                    testTag = "wear_save_hub_btn"
-                                                )
-                                                if (hasRemoteHub) {
-                                                    WearPillButton(
-                                                        label = "Sync from Hub",
-                                                        icon = Icons.Filled.Sync,
-                                                        containerColor = MeshEmerald,
-                                                        contentColor = ObsidianBg,
-                                                        onClick = {
-                                                            scope.launch {
-                                                                val res = wearHubClient.fetchWatchSync(
-                                                                    settings.watchHubHost,
-                                                                    settings.watchHubPort,
-                                                                    settings.watchHubPin
-                                                                )
-                                                                res.onSuccess { payload ->
-                                                                    onApplyWatchSync(payload)
-                                                                    feedbackText = "Synced (${payload.shortcuts.size} links)"
-                                                                }.onFailure {
-                                                                    feedbackText = "Sync failed"
-                                                                }
-                                                            }
-                                                        },
-                                                        testTag = "wear_sync_hub_btn"
-                                                    )
-                                                    OutlinedButton(
-                                                        onClick = {
-                                                            onSaveWatchHubEndpoint("", 8765, "")
-                                                            feedbackText = "Local mode"
-                                                        },
-                                                        shape = RoundedCornerShape(99.dp),
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .heightIn(min = 48.dp)
-                                                            .testTag("wear_clear_hub_btn")
-                                                    ) {
-                                                        Text("Clear Hub")
-                                                    }
-                                                }
-                                            }
-                                        }
                                     }
                                 }
+                            }
                         }
                     }
                 }
@@ -1786,7 +2147,7 @@ fun WearRemoteScreen(
                             }
                             Surface(
                                 onClick = {
-                                    if (tab != WearTab.MOUSE) {
+                                    if (tab != WearTab.DOCK) {
                                         airMouseActive = false
                                     }
                                     activeTab = tab

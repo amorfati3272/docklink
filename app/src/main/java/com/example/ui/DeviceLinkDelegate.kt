@@ -14,8 +14,11 @@ import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LinkTransportRouter
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.link.transports.LinkTransportType
+import com.example.core.link.transports.TransportLinkStatus
+import com.example.core.model.DeviceProfileMatcher
 import com.example.data.DockPreferences
 import com.example.data.local.TargetDeviceEntity
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,7 +32,7 @@ import kotlinx.coroutines.launch
 
 /**
  * ViewModel delegate owning remote device Link controls (Sound & Media, Display, Power & System)
- * backed by Nearby Connections, Tailscale Mesh, Wi-Fi + mDNS, BT RFCOMM, Wear Data Layer, and Wireless ADB.
+ * backed by Nearby Connections, Tailscale Mesh, Wi-Fi + mDNS, BT RFCOMM, and Wireless ADB.
  */
 class DeviceLinkDelegate(
     private val scope: CoroutineScope,
@@ -37,6 +40,7 @@ class DeviceLinkDelegate(
     val transportRouter: LinkTransportRouter,
     private val preferences: DockPreferences,
     private val displayRecovery: DisplayRecoveryManager,
+    private val profileCoordinator: DeviceProfileCoordinator? = null,
     private val logEvent: (category: String, message: String) -> Unit,
     private val showBanner: (String) -> Unit
 ) {
@@ -52,7 +56,108 @@ class DeviceLinkDelegate(
     private var savedNotifVolBeforeFind: Int? = null
     private var savedMediaVolBeforeFind: Int? = null
 
+    @Volatile
+    private var userManuallyDisconnected: Boolean = false
+
+    @Volatile
+    private var isAutoConnecting: Boolean = false
+
+    private val failedAutoConnectPeerIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            transportRouter.state.collect { tState ->
+                if (!userManuallyDisconnected &&
+                    !isAutoConnecting &&
+                    !transportRouter.isAnyLinkConnected() &&
+                    tState.status != TransportLinkStatus.CONNECTING &&
+                    tState.discoveredPeers.isNotEmpty()
+                ) {
+                    val curSettings = preferences.settingsFlow.first()
+                    if (curSettings.autoConnectLinkPeer) {
+                        val candidate = pickBestAutoConnectPeer(
+                            peers = tState.discoveredPeers,
+                            selectedTransport = tState.selectedTransport,
+                            lastLinkedPeerKey = curSettings.lastLinkedPeerKey,
+                            savedProfiles = curSettings.savedDeviceProfiles
+                        )
+                        if (candidate != null) {
+                            autoConnectPeerInternal(candidate)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pickBestAutoConnectPeer(
+        peers: List<DiscoveredLinkPeer>,
+        selectedTransport: LinkTransportType,
+        lastLinkedPeerKey: String,
+        savedProfiles: List<com.example.core.model.SavedDeviceProfile>
+    ): DiscoveredLinkPeer? {
+        val eligible = when (selectedTransport) {
+            LinkTransportType.AUTO -> peers
+            LinkTransportType.WIRELESS_ADB -> emptyList()
+            else -> peers.filter { it.transport == selectedTransport }
+        }.filterNot { it.id in failedAutoConnectPeerIds }
+        if (eligible.isEmpty()) return null
+
+        if (lastLinkedPeerKey.isNotBlank()) {
+            eligible.firstOrNull {
+                it.id == lastLinkedPeerKey || it.address == lastLinkedPeerKey
+            }?.let { return it }
+        }
+
+        val rememberedPeer = eligible.firstOrNull { peer ->
+            DeviceProfileMatcher.findForLinkPeer(
+                profiles = savedProfiles,
+                peerName = peer.name,
+                address = peer.address,
+                transportId = peer.transport.id
+            ) != null
+        }
+        if (rememberedPeer != null) return rememberedPeer
+
+        val priority = listOf(
+            LinkTransportType.NEARBY,
+            LinkTransportType.WEAR_DATA_LAYER,
+            LinkTransportType.WIFI_MDNS,
+            LinkTransportType.TAILSCALE,
+            LinkTransportType.BT_RFCOMM
+        )
+        priority.forEach { t ->
+            eligible.firstOrNull { it.transport == t }?.let { return it }
+        }
+        return eligible.firstOrNull()
+    }
+
+    private fun autoConnectPeerInternal(peer: DiscoveredLinkPeer) {
+        if (isAutoConnecting || transportRouter.isAnyLinkConnected()) return
+        isAutoConnecting = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                transportRouter.connectPeer(peer)
+                    .onSuccess {
+                        failedAutoConnectPeerIds.remove(peer.id)
+                        rememberConnectedLinkPeer(peer)
+                        preferences.setLastLinkedPeerKey(peer.id)
+                        logEvent("LINK", "Auto-linked to ${peer.name} via ${peer.transport.shortLabel}")
+                        refreshWatchQuickStatus()
+                        refreshCategory(LinkCategory.SOUND_MEDIA, force = true)
+                    }
+                    .onFailure {
+                        failedAutoConnectPeerIds.add(peer.id)
+                    }
+            } finally {
+                isAutoConnecting = false
+            }
+        }
+    }
+
     fun selectTransport(type: LinkTransportType) {
+        userManuallyDisconnected = false
+        failedAutoConnectPeerIds.clear()
         transportRouter.selectTransport(type)
         scope.launch(Dispatchers.IO) {
             preferences.setLastLinkTransportId(type.id)
@@ -61,6 +166,8 @@ class DeviceLinkDelegate(
     }
 
     fun cycleTransport(): LinkTransportType {
+        userManuallyDisconnected = false
+        failedAutoConnectPeerIds.clear()
         val next = transportRouter.cycleTransport()
         scope.launch(Dispatchers.IO) {
             preferences.setLastLinkTransportId(next.id)
@@ -71,7 +178,18 @@ class DeviceLinkDelegate(
 
     fun setHostServerEnabled(enabled: Boolean) {
         transportRouter.setHostServerEnabled(enabled)
-        logEvent("LINK", if (enabled) "Peer listener enabled (mDNS/Nearby/RFCOMM/Wear)" else "Peer listener paused")
+        scope.launch(Dispatchers.IO) {
+            preferences.setLinkHostServerEnabled(enabled)
+        }
+        logEvent("LINK", if (enabled) "Peer listener enabled (mDNS/Nearby/RFCOMM)" else "Peer listener paused")
+    }
+
+    fun setAutoConnectEnabled(enabled: Boolean) {
+        if (enabled) userManuallyDisconnected = false
+        scope.launch(Dispatchers.IO) {
+            preferences.setAutoConnectLinkPeer(enabled)
+        }
+        logEvent("LINK", "Auto-connect Link -> ${if (enabled) "ON" else "OFF"}")
     }
 
     fun updateCachedTargets(
@@ -83,17 +201,58 @@ class DeviceLinkDelegate(
 
     fun scanPeers(
         savedDevices: List<TargetDeviceEntity>,
-        extraTailscalePeers: List<Pair<String, String>> = emptyList()
+        extraTailscalePeers: List<Pair<String, String>> = emptyList(),
+        allowAutoConnect: Boolean = true
     ) {
+        if (allowAutoConnect) userManuallyDisconnected = false
         transportRouter.scanForPeers(savedDevices, extraTailscalePeers)
     }
 
+    fun triggerAutoConnectIfIdle(
+        savedDevices: List<TargetDeviceEntity>,
+        extraTailscalePeers: List<Pair<String, String>> = emptyList()
+    ) {
+        if (userManuallyDisconnected || transportRouter.isAnyLinkConnected() || isAutoConnecting) return
+        scope.launch(Dispatchers.IO) {
+            val curSettings = preferences.settingsFlow.first()
+            if (!curSettings.autoConnectLinkPeer) return@launch
+            val existingPeers = transportRouter.state.value.discoveredPeers
+            val immediate = pickBestAutoConnectPeer(
+                peers = existingPeers,
+                selectedTransport = transportRouter.state.value.selectedTransport,
+                lastLinkedPeerKey = curSettings.lastLinkedPeerKey,
+                savedProfiles = curSettings.savedDeviceProfiles
+            )
+            if (immediate != null) {
+                autoConnectPeerInternal(immediate)
+            } else {
+                transportRouter.scanForPeers(savedDevices, extraTailscalePeers)
+            }
+        }
+    }
+
+    private suspend fun rememberConnectedLinkPeer(peer: DiscoveredLinkPeer) {
+        val pingData = transportRouter.sendRpc("ping", timeoutMs = 3_000L).getOrNull()?.data
+        val remotePeerId = pingData?.optString("peerId", "").orEmpty()
+        val remoteModel = pingData?.optString("model", "").orEmpty()
+            .ifBlank { pingData?.optString("device", "").orEmpty() }
+        profileCoordinator?.onLinkPeerConnected(
+            peer = peer,
+            remoteHardwareId = remotePeerId,
+            remoteModel = remoteModel
+        )
+    }
+
     fun connectPeer(peer: DiscoveredLinkPeer) {
+        userManuallyDisconnected = false
         scope.launch(Dispatchers.IO) {
             transportRouter.connectPeer(peer)
                 .onSuccess {
+                    rememberConnectedLinkPeer(peer)
+                    preferences.setLastLinkedPeerKey(peer.id)
                     logEvent("LINK", "Linked to ${peer.name} via ${peer.transport.title}")
                     showBanner("Linked ${peer.name} (${peer.transport.shortLabel})")
+                    refreshWatchQuickStatus()
                     refreshCategory(LinkCategory.SOUND_MEDIA, force = true)
                 }
                 .onFailure { err ->
@@ -103,9 +262,20 @@ class DeviceLinkDelegate(
     }
 
     fun connectManualTailscale(host: String, label: String = "") {
+        userManuallyDisconnected = false
         scope.launch(Dispatchers.IO) {
             transportRouter.connectManualTailscalePeer(host, label)
                 .onSuccess {
+                    val peer = transportRouter.state.value.connectedPeer ?: DiscoveredLinkPeer(
+                        id = "tailscale:${host.trim()}",
+                        name = label.ifBlank { host.trim() },
+                        transport = LinkTransportType.TAILSCALE,
+                        address = host.trim(),
+                        detail = "Tailscale • ${host.trim()}",
+                        isPlayServicesFree = true
+                    )
+                    rememberConnectedLinkPeer(peer)
+                    preferences.setLastLinkedPeerKey(peer.id)
                     logEvent("LINK", "Tailscale P2P linked to $host")
                     showBanner("Tailscale linked: ${label.ifBlank { host }}")
                     refreshCategory(LinkCategory.SOUND_MEDIA, force = true)
@@ -117,7 +287,9 @@ class DeviceLinkDelegate(
     }
 
     fun disconnectDirectPeer() {
+        userManuallyDisconnected = true
         transportRouter.disconnectDirectPeersOnly()
+        profileCoordinator?.onLinkDisconnected()
         resetOnDisconnect()
     }
 
@@ -171,7 +343,45 @@ class DeviceLinkDelegate(
             controller.fetchPowerSystemState(_state.value.powerSystem).onSuccess { pwr ->
                 _state.update { it.copy(powerSystem = pwr) }
             }
+            controller.fetchQuickTogglesState(_state.value.quickToggles).onSuccess { qt ->
+                _state.update { it.copy(quickToggles = qt) }
+            }
             _state.update { it.copy(isRefreshing = false, lastSyncedAtMs = System.currentTimeMillis()) }
+        }
+    }
+
+    fun refreshWatchQuickStatus() {
+        if (!transportRouter.isAnyLinkConnected()) return
+        scope.launch(Dispatchers.IO) {
+            controller.fetchPowerSystemState(_state.value.powerSystem).onSuccess { pwr ->
+                _state.update { it.copy(powerSystem = pwr) }
+            }
+            controller.fetchQuickTogglesState(_state.value.quickToggles).onSuccess { qt ->
+                _state.update { it.copy(quickToggles = qt) }
+            }
+            controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
+                _state.update { it.copy(soundMedia = sm.copy(isFindingDevice = it.soundMedia.isFindingDevice)) }
+            }
+        }
+    }
+
+    fun toggleQuickSetting(key: String, enabled: Boolean, onResultFeedback: (String) -> Unit = {}) {
+        if (!transportRouter.isAnyLinkConnected()) {
+            onResultFeedback("Connect phone in Link first")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            controller.setQuickToggle(key, enabled)
+                .onSuccess { (updated, message) ->
+                    _state.update { it.copy(quickToggles = updated) }
+                    logEvent("LINK", "Quick toggle $key -> $message")
+                    onResultFeedback(message)
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "Toggle failed"
+                    showBanner(msg)
+                    onResultFeedback(msg)
+                }
         }
     }
 

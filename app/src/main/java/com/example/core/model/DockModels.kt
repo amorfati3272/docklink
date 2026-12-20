@@ -558,6 +558,8 @@ enum class AdbConnectionState {
  */
 data class DeviceTelemetry(
     val model: String = "Unknown",
+    val manufacturer: String = "",
+    val hardwareId: String = "",
     val androidVersion: String = "-",
     val batteryLevel: Int = -1,
     val isCharging: Boolean = false,

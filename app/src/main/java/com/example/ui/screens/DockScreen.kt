@@ -82,9 +82,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.AdbConnectionState
+import com.example.core.model.DeviceProfileMatcher
+import com.example.core.model.DeviceRole
 import com.example.core.model.DiscoveredAdbService
 import com.example.core.model.PinnedRemoteApp
 import com.example.core.model.RemoteMode
+import com.example.core.model.SavedDeviceProfile
 import com.example.core.model.StreamTelemetry
 import com.example.data.local.TargetDeviceEntity
 import com.example.ui.DockUiState
@@ -93,6 +96,7 @@ import com.example.ui.components.LiveTargetTelemetryCard
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.PairWirelessAdbDialog
 import com.example.ui.components.PinnedRemoteAppsCard
+import com.example.ui.components.SavedDeviceProfilesCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
 import com.example.ui.components.tvFocusHighlight
@@ -112,12 +116,21 @@ fun DockScreen(
     dirtyDisplaySession: Boolean,
     pinnedRemoteApps: List<PinnedRemoteApp> = emptyList(),
     savedProfileKeys: Set<String> = emptySet(),
+    savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
+    activeProfileIds: Set<String> = emptySet(),
     isTv: Boolean = false,
     activeControlInputMode: String = "mouse",
     customStreamPresets: List<com.example.data.StreamPreset> = emptyList(),
     onApplyStreamPreset: (com.example.data.StreamPreset) -> Unit = {},
     onSaveStreamPreset: (String) -> Unit = {},
     onDeleteStreamPreset: (String) -> Unit = {},
+    onApplyDeviceProfile: (SavedDeviceProfile) -> Unit = {},
+    onSaveCurrentToProfile: (String) -> Unit = {},
+    onRenameDeviceProfile: (String, String) -> Unit = { _, _ -> },
+    onSetDeviceProfileRole: (String, DeviceRole) -> Unit = { _, _ -> },
+    onResetSavedDeviceProfile: (String) -> Unit = {},
+    onDeleteSavedDeviceProfile: (String) -> Unit = {},
+    onMergeDeviceProfiles: (String, String) -> Unit = { _, _ -> },
     onSelectControlInputMode: (String) -> Unit = {},
     onSelectMode: (RemoteMode) -> Unit,
     onOpenStream: () -> Unit,
@@ -740,12 +753,21 @@ fun DockScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         savedDevices.forEach { device ->
                             val epKey = "${device.host}:${device.adbPort}"
-                            val isActive = connectedEndpoint == epKey
-                            val hasProfile = epKey in savedProfileKeys
+                            val isActive = connectedEndpoint == epKey ||
+                                (connectedEndpoint?.substringBefore(":") == device.host && adbState == AdbConnectionState.CONNECTED)
+                            val matchedProfile = DeviceProfileMatcher.findForAdb(
+                                profiles = savedDeviceProfiles,
+                                host = device.host,
+                                port = device.adbPort,
+                                adbTargetId = device.id,
+                                friendlyName = device.name
+                            )
+                            val hasProfile = epKey in savedProfileKeys || matchedProfile?.streamProfile != null
                             SavedDeviceRow(
                                 device = device,
                                 isConnected = isActive,
                                 hasSavedProfile = hasProfile,
+                                roleBadge = matchedProfile?.role?.shortBadge,
                                 onConnect = { onConnectDevice(device) },
                                 onRename = { renamingDevice = device },
                                 onResetProfile = { onResetDeviceProfile(epKey) },
@@ -755,6 +777,21 @@ fun DockScreen(
                     }
                 }
             }
+        }
+
+        // Remembered Device Identity Registry (ADB + BT HID + Link unified profiles)
+        item {
+            SavedDeviceProfilesCard(
+                profiles = savedDeviceProfiles,
+                activeProfileIds = activeProfileIds,
+                onApplyProfile = onApplyDeviceProfile,
+                onSaveCurrentToProfile = onSaveCurrentToProfile,
+                onRenameProfile = onRenameDeviceProfile,
+                onSetRole = onSetDeviceProfileRole,
+                onResetSettings = onResetSavedDeviceProfile,
+                onDeleteProfile = onDeleteSavedDeviceProfile,
+                onMergeProfiles = onMergeDeviceProfiles
+            )
         }
     }
 }
@@ -951,6 +988,7 @@ private fun SavedDeviceRow(
     device: TargetDeviceEntity,
     isConnected: Boolean,
     hasSavedProfile: Boolean,
+    roleBadge: String? = null,
     onConnect: () -> Unit,
     onRename: () -> Unit,
     onResetProfile: () -> Unit,
@@ -987,6 +1025,15 @@ private fun SavedDeviceRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (!roleBadge.isNullOrBlank()) {
+                        Text(
+                            text = roleBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                     if (device.isTailscale) {
                         Text(
                             text = "TAILSCALE",

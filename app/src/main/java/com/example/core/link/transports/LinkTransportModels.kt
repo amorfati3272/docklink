@@ -8,6 +8,7 @@ import com.example.core.link.ForcedOrientation
 import com.example.core.link.ManagedAppInfo
 import com.example.core.link.MediaSessionInfo
 import com.example.core.link.PowerSystemState
+import com.example.core.link.QuickTogglesState
 import com.example.core.link.RingerMode
 import com.example.core.link.RunningServiceInfo
 import com.example.core.link.SoundMediaState
@@ -20,8 +21,6 @@ import org.json.JSONObject
 const val LINK_TCP_PORT = 38765
 const val LINK_MDNS_SERVICE_TYPE = "_docklink-link._tcp."
 const val NEARBY_SERVICE_ID = "com.example.docklink.link"
-const val WEAR_LINK_REQ_PATH = "/docklink/link/req"
-const val WEAR_LINK_RESP_PATH = "/docklink/link/resp"
 val DOCKLINK_RFCOMM_UUID: java.util.UUID =
     java.util.UUID.fromString("8d2c6a90-4b3e-4d5a-9c84-5b6e2f1a9042")
 
@@ -37,7 +36,7 @@ enum class LinkTransportType(
         shortLabel = "Auto",
         badgeTag = "AUTO",
         title = "Auto Best Link",
-        subtitle = "Automatically picks Wear, Nearby, Wi-Fi mDNS, Tailscale, RFCOMM, or ADB"
+        subtitle = "Automatically picks Nearby, Wi-Fi mDNS, Tailscale, RFCOMM, Wear, or ADB"
     ),
     NEARBY(
         id = "nearby",
@@ -71,8 +70,8 @@ enum class LinkTransportType(
         id = "wear",
         shortLabel = "Wear",
         badgeTag = "WEAR",
-        title = "Wear Data Layer",
-        subtitle = "Direct MessageClient link with paired Wear OS watch"
+        title = "Wear OS Data Layer",
+        subtitle = "Paired watch ↔ phone sync via Play Services Wearable API"
     ),
     WIRELESS_ADB(
         id = "adb",
@@ -484,4 +483,20 @@ object LinkRpcCodec {
             )
         }
     }
+
+    fun encodeQuickToggles(state: QuickTogglesState): JSONObject = JSONObject()
+        .put("wifi", state.wifiEnabled)
+        .put("bt", state.bluetoothEnabled)
+        .put("mobileData", state.mobileDataEnabled)
+        .put("flashlight", state.flashlightEnabled)
+        .put("tether", state.tetherEnabled)
+
+    fun decodeQuickToggles(obj: JSONObject, fallback: QuickTogglesState): QuickTogglesState =
+        fallback.copy(
+            wifiEnabled = obj.optBoolean("wifi", fallback.wifiEnabled),
+            bluetoothEnabled = obj.optBoolean("bt", fallback.bluetoothEnabled),
+            mobileDataEnabled = obj.optBoolean("mobileData", fallback.mobileDataEnabled),
+            flashlightEnabled = obj.optBoolean("flashlight", fallback.flashlightEnabled),
+            tetherEnabled = obj.optBoolean("tether", fallback.tetherEnabled)
+        )
 }

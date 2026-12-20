@@ -149,9 +149,11 @@ import com.example.core.hid.HidControllerProfile
 import com.example.core.hid.HidKeyMap
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.CursorMode
+import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.InputSubset
 import com.example.core.model.MediaMacroActionType
 import com.example.core.model.MediaRemoteMacro
+import com.example.core.model.SavedDeviceProfile
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
 import com.example.core.wear.AirMouseSensorController
@@ -617,6 +619,31 @@ fun ControlScreen(
         onSetGamepadStyle(styles[(settings.gamepadStyle.ordinal + 1) % styles.size])
     }
 
+    val activeBtProfile = remember(settings.savedDeviceProfiles, hidState.connectedHostAddress, hidState.connectedHostName) {
+        if (hidState.connectedHostAddress.isNullOrBlank() && hidState.connectedHostName.isNullOrBlank()) null
+        else DeviceProfileMatcher.findForBluetooth(
+            profiles = settings.savedDeviceProfiles,
+            macAddress = hidState.connectedHostAddress.orEmpty(),
+            btName = hidState.connectedHostName.orEmpty()
+        )
+    }
+    val activeAdbProfile = remember(settings.savedDeviceProfiles, connectedEndpoint) {
+        if (connectedEndpoint.isNullOrBlank()) null
+        else {
+            val host = connectedEndpoint.substringBefore(":")
+            val port = connectedEndpoint.substringAfter(":", "5555").toIntOrNull() ?: 5555
+            DeviceProfileMatcher.findForAdb(
+                profiles = settings.savedDeviceProfiles,
+                host = host,
+                port = port
+            )
+        }
+    }
+    val activeControllerProfileName = when (transport) {
+        ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName ?: hidState.connectedHostName
+        ControlTransport.WIRELESS_ADB -> activeAdbProfile?.displayName ?: connectedEndpoint
+    }
+
     if (showGamepadCustomize) {
         GamepadCustomizeDialog(
             initialScale = settings.gamepadScale,
@@ -641,6 +668,7 @@ fun ControlScreen(
             initialButtonBoxCount = settings.gamepadButtonBoxCount,
             dsuServerStatus = dsuServerStatus,
             initialShowReadouts = settings.gamepadShowReadouts,
+            activeDeviceProfileName = activeControllerProfileName,
             macros = settings.gamepadMacros,
             onSaveAppearance = onSetGamepadAppearance,
             onSaveVibrationIntensity = onSetGamepadVibrationIntensity,
@@ -925,12 +953,16 @@ fun ControlScreen(
         else -> MaterialTheme.colorScheme.outline
     }
     val compactConnectionTitle = when (transport) {
-        ControlTransport.BLUETOOTH_HID -> hidState.connectedHostName
+        ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName
+            ?: hidState.connectedHostName
             ?: stringResource(
                 if (hidState.isRegistered) R.string.control_hid_ready_tap else R.string.control_hid_standby_tap
             )
         ControlTransport.WIRELESS_ADB -> if (adbState == AdbConnectionState.CONNECTED) {
-            stringResource(R.string.control_adb_connected, connectedEndpoint ?: stringResource(R.string.action_connect))
+            stringResource(
+                R.string.control_adb_connected,
+                activeAdbProfile?.displayName ?: connectedEndpoint ?: stringResource(R.string.action_connect)
+            )
         } else {
             stringResource(R.string.control_adb_not_connected)
         }
@@ -1092,6 +1124,7 @@ fun ControlScreen(
                     if (transport == ControlTransport.BLUETOOTH_HID) {
                         BluetoothHidConnectionCard(
                             hidState = hidState,
+                            savedDeviceProfiles = settings.savedDeviceProfiles,
                             onEnableHid = onEnableHid,
                             onMakeDiscoverable = onMakeDiscoverable,
                             onRefreshHosts = onRefreshHosts,
@@ -2573,12 +2606,21 @@ fun ControlScreen(
 @Composable
 private fun BluetoothHidConnectionCard(
     hidState: BluetoothHidState,
+    savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
     onEnableHid: () -> Unit,
     onMakeDiscoverable: () -> Unit,
     onRefreshHosts: () -> Unit,
     onConnectHost: (String) -> Unit,
     onDisconnectHost: () -> Unit
 ) {
+    val activeHostProfile = remember(savedDeviceProfiles, hidState.connectedHostAddress, hidState.connectedHostName) {
+        if (hidState.connectedHostAddress.isNullOrBlank() && hidState.connectedHostName.isNullOrBlank()) null
+        else DeviceProfileMatcher.findForBluetooth(
+            profiles = savedDeviceProfiles,
+            macAddress = hidState.connectedHostAddress.orEmpty(),
+            btName = hidState.connectedHostName.orEmpty()
+        )
+    }
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -2607,7 +2649,7 @@ private fun BluetoothHidConnectionCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = hidState.connectedHostName ?: stringResource(R.string.control_bt_peripheral),
+                    text = activeHostProfile?.displayName ?: hidState.connectedHostName ?: stringResource(R.string.control_bt_peripheral),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -2704,12 +2746,28 @@ private fun BluetoothHidConnectionCard(
                 ) {
                     hidState.bondedHosts.forEach { host ->
                         val isConnected = hidState.connectedHostAddress == host.address
+                        val matchedProfile = remember(savedDeviceProfiles, host) {
+                            DeviceProfileMatcher.findForBluetooth(
+                                profiles = savedDeviceProfiles,
+                                macAddress = host.address,
+                                btName = host.name
+                            )
+                        }
+                        val chipLabel = if (matchedProfile != null) {
+                            val hidTag = matchedProfile.hidProfileId?.let { id ->
+                                HidControllerProfile.fromId(id).shortLabel
+                            }
+                            if (hidTag != null) "${matchedProfile.displayName} • $hidTag"
+                            else "${matchedProfile.displayName} • ${matchedProfile.role.shortBadge}"
+                        } else {
+                            host.name
+                        }
                         FilterChip(
                             selected = isConnected,
                             onClick = {
                                 if (isConnected) onDisconnectHost() else onConnectHost(host.address)
                             },
-                            label = { Text(host.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            label = { Text(chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("hid_host_chip_${host.address}")

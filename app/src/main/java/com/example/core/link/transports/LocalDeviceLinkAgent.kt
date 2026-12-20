@@ -1,19 +1,26 @@
 package com.example.core.link.transports
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.NotificationManager
 import android.app.UiModeManager
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
@@ -24,9 +31,11 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import android.util.DisplayMetrics
 import android.view.KeyEvent
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import com.example.core.adb.ShizukuBridge
 import com.example.core.link.AudioOutputRoute
 import com.example.core.link.DarkModeState
@@ -36,12 +45,14 @@ import com.example.core.link.ForcedOrientation
 import com.example.core.link.ManagedAppInfo
 import com.example.core.link.MediaSessionInfo
 import com.example.core.link.PowerSystemState
+import com.example.core.link.QuickTogglesState
 import com.example.core.link.RingerMode
 import com.example.core.link.RunningServiceInfo
 import com.example.core.link.SoundMediaState
 import com.example.core.link.ThermalThrottleStatus
 import com.example.core.link.VolumeStreamState
 import com.example.core.link.VolumeStreamType
+import java.net.NetworkInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -64,7 +75,42 @@ class LocalDeviceLinkAgent(context: Context) {
     private val uiModeManager = appContext.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
     private val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
     private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    private val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    private val bluetoothManager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    private val connectivityManager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val telephonyManager = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+    private val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
     private val shizukuBridge = ShizukuBridge(appContext)
+
+    @Volatile
+    private var torchEnabled: Boolean = false
+
+    @Volatile
+    private var torchCallbackRegistered: Boolean = false
+
+    private val torchCallback = object : CameraManager.TorchCallback() {
+        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+            torchEnabled = enabled
+        }
+    }
+
+    private fun ensureTorchCallback() {
+        if (torchCallbackRegistered) return
+        val cm = cameraManager ?: return
+        runCatching {
+            cm.registerTorchCallback(torchCallback, null)
+            torchCallbackRegistered = true
+        }
+    }
+
+    private val localPeerId: String by lazy {
+        val prefs = appContext.getSharedPreferences("docklink_identity", Context.MODE_PRIVATE)
+        prefs.getString("peer_uuid", null)?.takeIf { it.isNotBlank() } ?: run {
+            val fresh = java.util.UUID.randomUUID().toString()
+            prefs.edit().putString("peer_uuid", fresh).apply()
+            fresh
+        }
+    }
 
     @Volatile
     private var findPlayer: MediaPlayer? = null
@@ -75,6 +121,8 @@ class LocalDeviceLinkAgent(context: Context) {
             val data = when (req.op) {
                 "ping" -> JSONObject()
                     .put("device", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                    .put("model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                    .put("peerId", localPeerId)
                     .put("sdk", Build.VERSION.SDK_INT)
 
                 "fetch_sound_media" -> LinkRpcCodec.encodeSoundMedia(readSoundMediaState())
@@ -281,6 +329,17 @@ class LocalDeviceLinkAgent(context: Context) {
                 }
                 "fetch_running_services" -> {
                     JSONObject().put("services", LinkRpcCodec.encodeRunningServices(readRunningServices()))
+                }
+
+                "fetch_quick_toggles" -> {
+                    LinkRpcCodec.encodeQuickToggles(readQuickTogglesState())
+                }
+                "set_quick_toggle" -> {
+                    val key = args.optString("key")
+                    val enabled = args.optBoolean("enabled", false)
+                    val msg = applyQuickToggle(key, enabled)
+                    val updated = readQuickTogglesState()
+                    LinkRpcCodec.encodeQuickToggles(updated).put("output", msg)
                 }
 
                 else -> error("Unsupported Link op: ${req.op}")
@@ -862,6 +921,174 @@ class LocalDeviceLinkAgent(context: Context) {
             ?: error("No launch activity for $clean")
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         appContext.startActivity(launchIntent)
+    }
+
+    private suspend fun readQuickTogglesState(): QuickTogglesState {
+        ensureTorchCallback()
+        val wifi = runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(false)
+        val bt = runCatching { bluetoothManager?.adapter?.isEnabled == true }.getOrDefault(false)
+
+        val mobileData = runCatching {
+            val tm = telephonyManager
+            when {
+                shizukuBridge.status.value.isReady -> {
+                    val v = shizukuBridge.runShell("settings get global mobile_data 2>/dev/null").getOrNull()?.trim()
+                    v == "1"
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    tm != null &&
+                    ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED -> {
+                    @SuppressLint("MissingPermission")
+                    tm.isDataEnabled
+                }
+                else -> {
+                    val settingVal = runCatching { Settings.Global.getInt(appContext.contentResolver, "mobile_data", -1) }.getOrDefault(-1)
+                    if (settingVal in 0..1) {
+                        settingVal == 1
+                    } else {
+                        val cm = connectivityManager
+                        val active = cm?.activeNetwork
+                        val caps = active?.let { cm.getNetworkCapabilities(it) }
+                        caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+                    }
+                }
+            }
+        }.getOrDefault(false)
+
+        val tether = runCatching {
+            val apMethod = wifiManager?.javaClass?.getMethod("isWifiApEnabled")
+            val apEnabled = apMethod?.invoke(wifiManager) as? Boolean
+            if (apEnabled != null) {
+                apEnabled
+            } else {
+                val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                ifaces.any { ni ->
+                    ni.isUp && !ni.isLoopback && (
+                        ni.name.startsWith("ap") ||
+                            ni.name.startsWith("rndis") ||
+                            ni.name.contains("tether", ignoreCase = true)
+                        )
+                }
+            }
+        }.getOrDefault(false)
+
+        return QuickTogglesState(
+            wifiEnabled = wifi,
+            bluetoothEnabled = bt,
+            mobileDataEnabled = mobileData,
+            flashlightEnabled = torchEnabled,
+            tetherEnabled = tether
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun applyQuickToggle(key: String, enabled: Boolean): String {
+        return when (key) {
+            "wifi" -> {
+                if (shizukuBridge.status.value.isReady) {
+                    shizukuBridge.runShell("svc wifi ${if (enabled) "enable" else "disable"}").getOrThrow()
+                    if (enabled) "Wi-Fi ON" else "Wi-Fi OFF"
+                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && wifiManager != null) {
+                    wifiManager.isWifiEnabled = enabled
+                    if (enabled) "Wi-Fi ON" else "Wi-Fi OFF"
+                } else {
+                    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        Intent(Settings.Panel.ACTION_WIFI)
+                    } else {
+                        Intent(Settings.ACTION_WIFI_SETTINGS)
+                    }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { appContext.startActivity(intent) }
+                    "Opened Wi-Fi panel on phone"
+                }
+            }
+            "bt" -> {
+                if (shizukuBridge.status.value.isReady) {
+                    shizukuBridge.runShell("svc bluetooth ${if (enabled) "enable" else "disable"}").getOrThrow()
+                    if (enabled) "Bluetooth ON" else "Bluetooth OFF"
+                } else {
+                    val adapter = bluetoothManager?.adapter
+                    val hasConnect = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                        ContextCompat.checkSelfPermission(appContext, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                    if (adapter != null && hasConnect && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        @SuppressLint("MissingPermission")
+                        val ok = if (enabled) adapter.enable() else adapter.disable()
+                        if (ok) {
+                            if (enabled) "Bluetooth ON" else "Bluetooth OFF"
+                        } else {
+                            openSettingsIntent(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                            "Opened Bluetooth settings"
+                        }
+                    } else {
+                        openSettingsIntent(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                        "Opened Bluetooth settings"
+                    }
+                }
+            }
+            "mobile_data" -> {
+                if (shizukuBridge.status.value.isReady) {
+                    shizukuBridge.runShell("svc data ${if (enabled) "enable" else "disable"}").getOrThrow()
+                    if (enabled) "Mobile Data ON" else "Mobile Data OFF"
+                } else {
+                    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                    } else {
+                        Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+                    }
+                    openSettingsIntent(intent)
+                    "Opened Data panel on phone"
+                }
+            }
+            "flashlight" -> {
+                ensureTorchCallback()
+                val cm = cameraManager ?: error("Flashlight unavailable")
+                val camId = cm.cameraIdList.firstOrNull { id ->
+                    val chars = cm.getCameraCharacteristics(id)
+                    chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                } ?: error("No camera flash found")
+                cm.setTorchMode(camId, enabled)
+                torchEnabled = enabled
+                if (enabled) "Flashlight ON" else "Flashlight OFF"
+            }
+            "tether" -> {
+                if (shizukuBridge.status.value.isReady) {
+                    val cmd = if (enabled) {
+                        "cmd wifi start-softap DockLink wpa2 docklink1234 2>/dev/null || settings put global tether_dun_required 0"
+                    } else {
+                        "cmd wifi stop-softap 2>/dev/null || true"
+                    }
+                    val res = shizukuBridge.runShell(cmd)
+                    if (res.isSuccess && (cmd.contains("softap"))) {
+                        if (enabled) "Hotspot ON" else "Hotspot OFF"
+                    } else {
+                        openTetherSettings()
+                        "Opened Tether settings"
+                    }
+                } else {
+                    openTetherSettings()
+                    "Opened Tether settings"
+                }
+            }
+            else -> error("Unsupported quick toggle: $key")
+        }
+    }
+
+    private fun openSettingsIntent(intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { appContext.startActivity(intent) }
+    }
+
+    private fun openTetherSettings() {
+        val launched = runCatching {
+            val i = Intent().apply {
+                setClassName("com.android.settings", "com.android.settings.TetherSettings")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(i)
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            openSettingsIntent(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+        }
     }
 
     private suspend fun execPrivileged(cmd: String): String {

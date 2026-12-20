@@ -7,7 +7,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,23 +26,19 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,11 +57,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.link.transports.DiscoveredLinkPeer
-import com.example.core.link.transports.LINK_TCP_PORT
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.link.transports.LinkTransportType
 import com.example.core.link.transports.TransportLinkStatus
 import com.example.core.model.AdbConnectionState
+import com.example.core.model.DeviceProfileMatcher
+import com.example.core.model.SavedDeviceProfile
 import com.example.data.local.TargetDeviceEntity
 import com.example.ui.components.MachinedCard
 import com.example.ui.theme.MonoTextStyle
@@ -90,49 +85,78 @@ fun LinkTransportHeaderCard(
     activeDeviceName: String?,
     isRefreshing: Boolean,
     savedDevices: List<TargetDeviceEntity>,
-    onCycleTransport: () -> Unit,
-    onSelectTransport: (LinkTransportType) -> Unit,
-    onScanPeers: () -> Unit,
-    onRequestTransportPermissions: () -> Unit,
-    onToggleHostServer: (Boolean) -> Unit,
+    savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
+    onCycleTransport: () -> Unit = {},
+    onSelectTransport: (LinkTransportType) -> Unit = {},
     onConnectPeer: (DiscoveredLinkPeer) -> Unit,
-    onConnectManualTailscale: (String, String) -> Unit,
     onConnectAdbDevice: (TargetDeviceEntity) -> Unit,
     onDisconnectLink: () -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
-    var drawerExpanded by rememberSaveable { mutableStateOf(!transportState.isDirectPeerConnected && adbState != AdbConnectionState.CONNECTED) }
-    var tailscaleHostInput by rememberSaveable { mutableStateOf("") }
+    var drawerExpanded by rememberSaveable { mutableStateOf(false) }
 
     val isConnected = transportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
+    val activePeerProfile = remember(
+        transportState.connectedPeer,
+        connectedEndpoint,
+        savedDeviceProfiles
+    ) {
+        val peer = transportState.connectedPeer
+        when {
+            peer != null -> DeviceProfileMatcher.findForLinkPeer(
+                profiles = savedDeviceProfiles,
+                peerName = peer.name,
+                address = peer.address,
+                transportId = peer.transport.id
+            )
+            !connectedEndpoint.isNullOrBlank() -> {
+                val host = connectedEndpoint.substringBefore(":")
+                val port = connectedEndpoint.substringAfter(":", "5555").toIntOrNull() ?: 5555
+                DeviceProfileMatcher.findForAdb(
+                    profiles = savedDeviceProfiles,
+                    host = host,
+                    port = port
+                )
+            }
+            else -> null
+        }
+    }
+
     val dotColor = when {
         isConnected -> MaterialTheme.colorScheme.secondary
-        transportState.status == TransportLinkStatus.CONNECTING || adbState == AdbConnectionState.CONNECTING ->
-            MaterialTheme.colorScheme.tertiary
-        transportState.status == TransportLinkStatus.DISCOVERING ->
-            MaterialTheme.colorScheme.primary
-        transportState.status == TransportLinkStatus.ERROR ->
-            MaterialTheme.colorScheme.error
+        transportState.status == TransportLinkStatus.CONNECTING ||
+            transportState.status == TransportLinkStatus.DISCOVERING ||
+            transportState.isScanning ||
+            adbState == AdbConnectionState.CONNECTING -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.outline
     }
 
     val headerTitle = when {
+        activePeerProfile != null && isConnected -> activePeerProfile.displayName
         transportState.connectedPeer != null -> transportState.connectedPeer.name
         adbState == AdbConnectionState.CONNECTED -> activeDeviceName ?: stringResource(R.string.link_connected_device)
         else -> stringResource(R.string.link_header_title)
     }
 
     val headerSubtitle = when {
-        transportState.connectedPeer != null -> transportState.connectedPeer.detail
-        adbState == AdbConnectionState.CONNECTED -> "ADB • ${connectedEndpoint ?: "Connected"}"
-        else -> transportState.statusDetail
+        transportState.connectedPeer != null -> {
+            val roleTag = activePeerProfile?.role?.shortBadge?.let { "$it • " } ?: ""
+            "$roleTag${transportState.connectedPeer.transport.shortLabel}"
+        }
+        adbState == AdbConnectionState.CONNECTED -> {
+            val roleTag = activePeerProfile?.role?.shortBadge?.let { "$it • " } ?: ""
+            "${roleTag}ADB"
+        }
+        else -> stringResource(R.string.link_auto_connecting)
     }
+
+    val hasAnySwitchTargets = transportState.discoveredPeers.isNotEmpty() || savedDevices.isNotEmpty()
 
     MachinedCard(
         borderColor = if (isConnected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
         else MaterialTheme.colorScheme.outlineVariant
     ) {
-        // Pinned Top Bar: Connection Pill + Control-style Tap-to-Change Transport Box
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -182,71 +206,45 @@ fun LinkTransportHeaderCard(
                     }
                     Icon(
                         imageVector = if (drawerExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (drawerExpanded) "Collapse peer drawer" else "Expand peer drawer",
+                        contentDescription = if (drawerExpanded) "Collapse devices & modes" else "Switch device or transport mode",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
-            // Tap-to-change Transport Icon Box (modeled on Control tab's BT / ADB toggle pill)
-            val displayTransport = if (isConnected && transportState.selectedTransport == LinkTransportType.AUTO) {
-                transportState.activeTransport
-            } else {
-                transportState.selectedTransport
-            }
-            val boxContainer = when (displayTransport) {
-                LinkTransportType.NEARBY -> MaterialTheme.colorScheme.secondaryContainer
-                LinkTransportType.TAILSCALE -> MaterialTheme.colorScheme.tertiaryContainer
-                LinkTransportType.WIFI_MDNS -> MaterialTheme.colorScheme.primaryContainer
-                LinkTransportType.BT_RFCOMM -> MaterialTheme.colorScheme.secondaryContainer
-                LinkTransportType.WEAR_DATA_LAYER -> MaterialTheme.colorScheme.tertiaryContainer
-                LinkTransportType.WIRELESS_ADB -> MaterialTheme.colorScheme.primaryContainer
-                LinkTransportType.AUTO -> MaterialTheme.colorScheme.surfaceContainerHigh
-            }
-            val boxContent = when (displayTransport) {
-                LinkTransportType.NEARBY, LinkTransportType.BT_RFCOMM -> MaterialTheme.colorScheme.onSecondaryContainer
-                LinkTransportType.TAILSCALE, LinkTransportType.WEAR_DATA_LAYER -> MaterialTheme.colorScheme.onTertiaryContainer
-                LinkTransportType.WIFI_MDNS, LinkTransportType.WIRELESS_ADB -> MaterialTheme.colorScheme.onPrimaryContainer
-                LinkTransportType.AUTO -> MaterialTheme.colorScheme.onSurface
-            }
-            val boxBorder = when (displayTransport) {
-                LinkTransportType.AUTO -> MaterialTheme.colorScheme.outline
-                else -> boxContent.copy(alpha = 0.45f)
-            }
-
+            // Tap-to-change Transport Mode badge (matching Control tab BT/ADB switcher ergonomics)
             Surface(
                 onClick = onCycleTransport,
                 shape = RoundedCornerShape(14.dp),
-                color = boxContainer,
-                border = BorderStroke(1.dp, boxBorder),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .testTag("link_transport_toggle")
+                    .testTag("link_transport_cycle_btn")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = displayTransport.iconVector(),
+                        imageVector = transportState.selectedTransport.iconVector(),
                         contentDescription = stringResource(R.string.cd_link_cycle_transport),
-                        tint = boxContent,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = displayTransport.shortLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = boxContent,
-                        maxLines = 1,
-                        softWrap = false
+                        text = transportState.selectedTransport.shortLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1
                     )
                     Icon(
                         imageVector = Icons.Filled.SwapHoriz,
                         contentDescription = null,
-                        tint = boxContent.copy(alpha = 0.72f),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -277,201 +275,66 @@ fun LinkTransportHeaderCard(
                     )
                 }
             }
+
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("link_open_settings_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = stringResource(R.string.cd_link_settings),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
-        // Expandable Transport Picker, Peer Discovery, Tailscale Manual Connect & Host Mode
+        // Expandable Transport Mode selector + Device Switcher
         AnimatedVisibility(visible = drawerExpanded) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Direct 7-Transport Selector Strip
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    LinkTransportType.cycleOrder.forEach { t ->
-                        val selected = transportState.selectedTransport == t
+                    LinkTransportType.cycleOrder.forEach { mode ->
                         FilterChip(
-                            selected = selected,
-                            onClick = { onSelectTransport(t) },
-                            label = { Text(t.shortLabel, maxLines = 1) },
+                            selected = transportState.selectedTransport == mode,
+                            onClick = { onSelectTransport(mode) },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = t.iconVector(),
+                                    imageVector = mode.iconVector(),
                                     contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             },
+                            label = { Text(mode.shortLabel, maxLines = 1, softWrap = false) },
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag("link_transport_chip_${t.id}")
+                                .testTag("link_header_transport_${mode.id}")
                         )
                     }
                 }
 
-                // GMS / Play Services Availability Info + Permission / Scan Controls
-                val avail = transportState.availability
-                val needsPerms = (transportState.selectedTransport == LinkTransportType.NEARBY && !avail.nearbyPermissionsGranted) ||
-                    (transportState.selectedTransport == LinkTransportType.BT_RFCOMM && !avail.bluetoothPermissionsGranted) ||
-                    (transportState.selectedTransport == LinkTransportType.AUTO && (!avail.nearbyPermissionsGranted || !avail.bluetoothPermissionsGranted))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = {
-                            if (needsPerms) onRequestTransportPermissions() else onScanPeers()
-                        },
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("link_scan_peers_btn")
-                    ) {
-                        if (transportState.isScanning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.link_scanning_peers))
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Radar,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (needsPerms) stringResource(R.string.link_grant_nearby_perms)
-                                else stringResource(R.string.link_scan_peers),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    if (!avail.playServicesAvailable) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Text(
-                                text = stringResource(R.string.link_play_services_free),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Incoming Peer Host Mode Switch (makes THIS device controllable via Nearby, mDNS, Tailscale, RFCOMM, Wear)
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.link_allow_incoming_title),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            val ips = buildList {
-                                avail.localLanIp?.let { add("LAN $it:$LINK_TCP_PORT") }
-                                avail.localTailscaleIp?.let { add("TS $it:$LINK_TCP_PORT") }
-                            }.joinToString(" • ")
-                            Text(
-                                text = if (ips.isNotBlank()) ips else stringResource(R.string.link_allow_incoming_desc),
-                                style = MonoTextStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2
-                            )
-                        }
-                        Switch(
-                            checked = transportState.hostServerRunning,
-                            onCheckedChange = onToggleHostServer,
-                            modifier = Modifier.testTag("link_host_server_switch")
-                        )
-                    }
-                }
-
-                // Tailscale Quick Connect Input (for long-distance remote control)
-                if (transportState.selectedTransport == LinkTransportType.TAILSCALE ||
-                    transportState.selectedTransport == LinkTransportType.AUTO
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = tailscaleHostInput,
-                            onValueChange = { tailscaleHostInput = it },
-                            placeholder = { Text(stringResource(R.string.link_tailscale_host_hint), maxLines = 1) },
-                            singleLine = true,
-                            leadingIcon = {
-                                Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp))
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("link_tailscale_host_input")
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                val h = tailscaleHostInput.trim()
-                                if (h.isNotBlank()) {
-                                    onConnectManualTailscale(h, h)
-                                    drawerExpanded = false
-                                }
-                            },
-                            enabled = tailscaleHostInput.isNotBlank(),
-                            modifier = Modifier
-                                .heightIn(min = 52.dp)
-                                .testTag("link_tailscale_connect_btn")
-                        ) {
-                            Text(stringResource(R.string.link_tailscale_connect))
-                        }
-                    }
-                }
-
-                // Discovered Multi-Transport Peers
-                val visiblePeers = remember(transportState.discoveredPeers, transportState.selectedTransport) {
-                    when (transportState.selectedTransport) {
-                        LinkTransportType.AUTO -> transportState.discoveredPeers
-                        LinkTransportType.WIRELESS_ADB -> emptyList()
-                        else -> transportState.discoveredPeers.filter { it.transport == transportState.selectedTransport }
-                    }
-                }
-                if (visiblePeers.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.link_discovered_peers, visiblePeers.size),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                if (transportState.discoveredPeers.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        visiblePeers.forEach { peer ->
+                        transportState.discoveredPeers.forEach { peer ->
                             val isSelected = transportState.connectedPeer?.id == peer.id
+                            val matchedProfile = remember(savedDeviceProfiles, peer) {
+                                DeviceProfileMatcher.findForLinkPeer(
+                                    profiles = savedDeviceProfiles,
+                                    peerName = peer.name,
+                                    address = peer.address,
+                                    transportId = peer.transport.id
+                                )
+                            }
                             Surface(
                                 onClick = {
                                     if (!isSelected) {
@@ -507,19 +370,34 @@ fun LinkTransportHeaderCard(
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = peer.name,
+                                            text = matchedProfile?.displayName ?: peer.name,
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = peer.detail,
+                                            text = matchedProfile?.hardwareModel?.takeIf { it.isNotBlank() }
+                                                ?: peer.address,
                                             style = MonoTextStyle,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+                                    if (matchedProfile != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                        ) {
+                                            Text(
+                                                text = matchedProfile.role.shortBadge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                            )
+                                        }
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
@@ -537,42 +415,52 @@ fun LinkTransportHeaderCard(
                         }
                     }
                 }
-            }
-        }
 
-        // Quick Saved Wireless ADB Targets strip (always handy)
-        if (savedDevices.isNotEmpty() &&
-            (transportState.selectedTransport == LinkTransportType.AUTO ||
-                transportState.selectedTransport == LinkTransportType.WIRELESS_ADB ||
-                transportState.selectedTransport == LinkTransportType.TAILSCALE)
-        ) {
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                savedDevices.forEach { dev ->
-                    val endpoint = "${dev.host}:${dev.adbPort}"
-                    val selected = adbState == AdbConnectionState.CONNECTED &&
-                        !transportState.isDirectPeerConnected &&
-                        (connectedEndpoint == endpoint || connectedEndpoint?.substringBefore(":") == dev.host)
-                    FilterChip(
-                        selected = selected,
-                        onClick = { if (!selected) onConnectAdbDevice(dev) },
-                        label = { Text("${dev.name} (ADB)", maxLines = 1) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.PhoneAndroid,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
+                if (savedDevices.isNotEmpty()) {
+                    Row(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("link_device_chip_${dev.id}")
-                    )
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        savedDevices.forEach { dev ->
+                            val endpoint = "${dev.host}:${dev.adbPort}"
+                            val matchedProfile = remember(savedDeviceProfiles, dev) {
+                                DeviceProfileMatcher.findForAdb(
+                                    profiles = savedDeviceProfiles,
+                                    host = dev.host,
+                                    port = dev.adbPort,
+                                    adbTargetId = dev.id,
+                                    friendlyName = dev.name
+                                )
+                            }
+                            val selected = adbState == AdbConnectionState.CONNECTED &&
+                                !transportState.isDirectPeerConnected &&
+                                (connectedEndpoint == endpoint || connectedEndpoint?.substringBefore(":") == dev.host)
+                            val labelText = matchedProfile?.let { "${it.displayName} (${it.role.shortBadge})" }
+                                ?: "${dev.name} (ADB)"
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    if (!selected) {
+                                        onConnectAdbDevice(dev)
+                                        drawerExpanded = false
+                                    }
+                                },
+                                label = { Text(labelText, maxLines = 1) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.PhoneAndroid,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("link_device_chip_${dev.id}")
+                            )
+                        }
+                    }
                 }
             }
         }

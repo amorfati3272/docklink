@@ -66,6 +66,7 @@ import com.example.core.link.ManagedAppInfo
 import com.example.core.link.PowerSystemState
 import com.example.core.link.RunningServiceInfo
 import com.example.core.link.ThermalThrottleStatus
+import com.example.core.model.AdbConnectionState
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.MonoTextStyle
@@ -73,6 +74,9 @@ import com.example.ui.theme.MonoTextStyle
 @Composable
 fun LinkPowerSystemSection(
     state: PowerSystemState,
+    adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
+    isInstallingSelf: Boolean = false,
+    adbShellOutput: List<String> = emptyList(),
     onSetBatterySaver: (Boolean) -> Unit,
     onReboot: (String) -> Unit,
     onShutdown: () -> Unit,
@@ -83,6 +87,10 @@ fun LinkPowerSystemSection(
     onToggleAppEnabled: (String, Boolean) -> Unit,
     onUninstallApp: (String) -> Unit,
     onLoadRunningServices: () -> Unit,
+    onInstallSelfToTarget: () -> Unit = {},
+    onLaunchSelfOnTarget: () -> Unit = {},
+    onPickCustomApkForTarget: () -> Unit = {},
+    onRunShellCommand: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showRebootDialog by remember { mutableStateOf(false) }
@@ -419,6 +427,21 @@ fun LinkPowerSystemSection(
             isLoading = state.isLoadingServices,
             onLoadServices = onLoadRunningServices,
             onForceStopPackage = onForceStopApp
+        )
+
+        // 6. ADB Remote Install & Shell Console (moved from Hub)
+        LinkAdbRemoteInstallCard(
+            adbState = adbState,
+            isInstallingSelf = isInstallingSelf,
+            onInstallSelfToTarget = onInstallSelfToTarget,
+            onLaunchSelfOnTarget = onLaunchSelfOnTarget,
+            onPickCustomApkForTarget = onPickCustomApkForTarget
+        )
+
+        LinkAdbShellConsoleCard(
+            adbState = adbState,
+            adbShellOutput = adbShellOutput,
+            onRunShellCommand = onRunShellCommand
         )
     }
 }

@@ -7,6 +7,7 @@ import com.example.core.hid.DsuMotionServer
 import com.example.core.hid.DsuServerStatus
 import com.example.core.hid.HidControllerProfile
 import com.example.core.model.GamepadComboMacro
+import com.example.core.model.SavedDeviceProfile
 import com.example.data.DockPreferences
 import com.example.data.DockSettings
 import com.example.data.GamepadGyroTarget
@@ -16,6 +17,7 @@ import com.example.data.GamepadTouchpadVisibility
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -30,6 +32,7 @@ class GamepadHidDelegate(
     private val dsuMotionServer: DsuMotionServer,
     private val preferences: DockPreferences,
     private val settingsProvider: () -> DockSettings,
+    private val profileCoordinator: DeviceProfileCoordinator? = null,
     private val logEvent: (category: String, message: String) -> Unit,
     private val showBanner: (String) -> Unit
 ) {
@@ -82,6 +85,7 @@ class GamepadHidDelegate(
     fun startObservers() {
         scope.launch(Dispatchers.IO) {
             var lastSavedAddr: String? = null
+            var lastHandledAddr: String? = null
             bluetoothHidController.state.collect { hid ->
                 val connectedAddr = hid.connectedHostAddress
                 if (!connectedAddr.isNullOrBlank()) {
@@ -90,12 +94,35 @@ class GamepadHidDelegate(
                         lastSavedAddr = connectedAddr
                         preferences.setLastHidHostAddress(connectedAddr)
                     }
-                } else if (hid.isRegistered) {
-                    val pending = pendingHidAutoConnectAddress
-                    if (!pending.isNullOrBlank()) {
-                        pendingHidAutoConnectAddress = null
-                        logEvent("HID", "Auto-reconnecting BT HID host $pending...")
-                        bluetoothHidController.connectHost(pending)
+                    if (connectedAddr != lastHandledAddr) {
+                        lastHandledAddr = connectedAddr
+                        val coordinator = profileCoordinator
+                        if (coordinator != null) {
+                            val curSettings = preferences.settingsFlow.first()
+                            val (profile, shouldRestore) = coordinator.onBtHidConnected(
+                                macAddress = connectedAddr,
+                                hostName = hid.connectedHostName ?: connectedAddr,
+                                currentSettings = curSettings
+                            )
+                            if (shouldRestore) {
+                                applyControllerProfileToSettings(profile)
+                                val hidTitle = HidControllerProfile.fromId(profile.hidProfileId).shortLabel
+                                showBanner("Loaded ${profile.displayName} • $hidTitle")
+                            }
+                        }
+                    }
+                } else {
+                    if (lastHandledAddr != null) {
+                        lastHandledAddr = null
+                        profileCoordinator?.onBtHidDisconnected()
+                    }
+                    if (hid.isRegistered) {
+                        val pending = pendingHidAutoConnectAddress
+                        if (!pending.isNullOrBlank()) {
+                            pendingHidAutoConnectAddress = null
+                            logEvent("HID", "Auto-reconnecting BT HID host $pending...")
+                            bluetoothHidController.connectHost(pending)
+                        }
                     }
                 }
             }
@@ -379,33 +406,72 @@ class GamepadHidDelegate(
         vibrationEngine.playTestPattern()
     }
 
+    suspend fun applyControllerProfileToSettings(profile: SavedDeviceProfile) {
+        if (!profile.hasControllerProfile) return
+        val hidProfile = HidControllerProfile.fromId(profile.hidProfileId)
+        val style = GamepadStyle.fromId(profile.gamepadStyleId)
+        val gyroTarget = GamepadGyroTarget.fromId(profile.gyroTargetId)
+        val btnCount = HidControllerProfile.sanitizeButtonBoxCount(profile.buttonBoxCount)
+        val interval = if (profile.reportIntervalMs == 4 || profile.reportIntervalMs == 8 || profile.reportIntervalMs == 16) {
+            profile.reportIntervalMs
+        } else 8
+
+        preferences.setGamepadHidProfile(hidProfile)
+        preferences.setGamepadButtonBoxCount(btnCount)
+        preferences.setGamepadStyle(style)
+        preferences.setGamepadReportIntervalMs(interval)
+        preferences.setGamepadAnalogTriggers(profile.analogTriggersEnabled)
+        preferences.setGamepadDigitalTriggerButtons(profile.digitalTriggerButtonsEnabled)
+        preferences.setGamepadGyro(profile.gyroEnabled, profile.gyroSensitivity)
+        preferences.setGamepadGyroTarget(gyroTarget)
+        preferences.setGamepadFreeSticks(profile.freeSticksEnabled)
+        preferences.setGamepadAbxyHoldLock(profile.abxyHoldLockEnabled)
+        preferences.setGamepadStickClickL3R3(profile.stickClickL3R3Enabled)
+        preferences.setTrackpadSensitivity(profile.trackpadSensitivity)
+
+        bluetoothHidController.setGamepadReportIntervalMs(interval)
+        bluetoothHidController.setControllerProfile(hidProfile, btnCount)
+    }
+
+    private suspend fun syncToActiveDeviceProfile() {
+        profileCoordinator?.saveControllerSettingsToActiveHost(
+            settings = preferences.settingsFlow.first(),
+            fallbackToAdbDevice = true
+        )
+    }
+
     fun setGamepadStyle(style: GamepadStyle) {
         scope.launch(Dispatchers.IO) {
             preferences.setGamepadStyle(style)
+            syncToActiveDeviceProfile()
         }
     }
 
     fun setGamepadGyro(enabled: Boolean, sensitivity: Float) {
         scope.launch(Dispatchers.IO) {
             preferences.setGamepadGyro(enabled, sensitivity)
+            syncToActiveDeviceProfile()
         }
     }
 
     fun setGamepadGyroTarget(target: GamepadGyroTarget) {
         scope.launch(Dispatchers.IO) {
             preferences.setGamepadGyroTarget(target)
+            syncToActiveDeviceProfile()
         }
     }
 
     fun setGamepadAnalogTriggers(enabled: Boolean) {
         scope.launch(Dispatchers.IO) {
             preferences.setGamepadAnalogTriggers(enabled)
+            syncToActiveDeviceProfile()
         }
     }
 
     fun setGamepadDigitalTriggerButtons(enabled: Boolean) {
         scope.launch(Dispatchers.IO) {
             preferences.setGamepadDigitalTriggerButtons(enabled)
+            syncToActiveDeviceProfile()
         }
     }
 
@@ -417,6 +483,7 @@ class GamepadHidDelegate(
         bluetoothHidController.setGamepadReportIntervalMs(clean)
         scope.launch(Dispatchers.IO) {
             preferences.setGamepadReportIntervalMs(clean)
+            syncToActiveDeviceProfile()
             logEvent("HID", "Gamepad report interval -> ${clean}ms")
         }
     }
@@ -424,18 +491,21 @@ class GamepadHidDelegate(
     fun setGamepadFreeSticks(enabled: Boolean) {
         scope.launch(Dispatchers.IO) {
             preferences.setGamepadFreeSticks(enabled)
+            syncToActiveDeviceProfile()
         }
     }
 
     fun setGamepadAbxyHoldLock(enabled: Boolean) {
         scope.launch(Dispatchers.IO) {
             preferences.setGamepadAbxyHoldLock(enabled)
+            syncToActiveDeviceProfile()
         }
     }
 
     fun setGamepadStickClickL3R3(enabled: Boolean) {
         scope.launch(Dispatchers.IO) {
             preferences.setGamepadStickClickL3R3(enabled)
+            syncToActiveDeviceProfile()
         }
     }
 
@@ -464,6 +534,7 @@ class GamepadHidDelegate(
             preferences.setGamepadHidProfile(profile)
             val count = settingsProvider().gamepadButtonBoxCount
             bluetoothHidController.setControllerProfile(profile, count)
+            syncToActiveDeviceProfile()
             logEvent("HID", "Controller profile -> ${profile.title}")
             showBanner("HID Profile: ${profile.title}")
         }
@@ -474,6 +545,7 @@ class GamepadHidDelegate(
         scope.launch(Dispatchers.IO) {
             preferences.setGamepadButtonBoxCount(clean)
             bluetoothHidController.setControllerProfile(settingsProvider().gamepadHidProfile, clean)
+            syncToActiveDeviceProfile()
             logEvent("HID", "Button Box size -> $clean buttons")
         }
     }

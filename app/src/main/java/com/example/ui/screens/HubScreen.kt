@@ -21,32 +21,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.NetworkPing
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VpnLock
-import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.WbSunny
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,7 +44,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,7 +66,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.integrations.HomeServerClient
-import com.example.core.model.AdbConnectionState
 import com.example.data.DockSettings
 import com.example.data.local.AppShortcutEntity
 import com.example.data.local.SessionLogEntity
@@ -99,12 +85,12 @@ private enum class HubFilter(val label: String) {
     ALL("All"),
     APPS("Apps"),
     HOME_SERVER("Home PC"),
-    WEB_WATCH("Web & Watch")
+    WEB_HUB("Web Hub")
 }
 
 /**
- * Single unified Hub menu combining Moonlight (+ Pick App), Ecosystem & Personal Shortcuts,
- * Tailscale Home Server dashboard, Local Web Hub, Wear OS Watch Companion, and Activity Log.
+ * Unified Hub menu combining Moonlight (+ Pick App), Ecosystem & Personal Shortcuts,
+ * Tailscale Home Server dashboard, and Local Web Hub for browsers/external clients.
  */
 @Composable
 fun HubScreen(
@@ -112,7 +98,6 @@ fun HubScreen(
     settings: DockSettings,
     homeServerState: HomeServerUiState,
     resolvedHomeHost: String,
-    adbState: AdbConnectionState,
     isRunning: Boolean,
     activePort: Int,
     clientCount: Int,
@@ -122,10 +107,6 @@ fun HubScreen(
     onToggleHub: () -> Unit,
     onRotatePin: () -> Unit,
     onClearLogs: () -> Unit,
-    onOpenWearPreview: () -> Unit,
-    onInstallSelfToTarget: () -> Unit,
-    onPickCustomApkForTarget: () -> Unit,
-    onLaunchSelfOnTarget: () -> Unit,
     onLaunchShortcut: (AppShortcutEntity) -> Unit,
     onProbeHost: (AppShortcutEntity) -> Unit,
     onUpdateSunshineEndpoint: (String, Int) -> Unit,
@@ -144,7 +125,6 @@ fun HubScreen(
     onToggleHomePerfPause: () -> Unit,
     onPingHomePeer: (HomeServerClient.PeerStatus) -> Unit,
     onRefreshHomeNetwork: () -> Unit,
-    onRunShellCommand: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -158,10 +138,7 @@ fun HubScreen(
     var editingShortcut by remember { mutableStateOf<AppShortcutEntity?>(null) }
     var showHomeServerDialog by remember { mutableStateOf(false) }
     var showQrCard by rememberSaveable { mutableStateOf(false) }
-    var qrForWatch by rememberSaveable { mutableStateOf(false) }
     var logsExpanded by rememberSaveable { mutableStateOf(false) }
-    var shellInput by remember { mutableStateOf("") }
-    var shellExpanded by rememberSaveable { mutableStateOf(false) }
 
     val activeMoonlightPkg = settings.preferredMoonlightPackage
         .ifBlank { uiState.installedStatus.moonlightPackage }
@@ -223,7 +200,6 @@ fun HubScreen(
     val builtIn = remember(shortcuts) { shortcuts.filter { it.isBuiltIn } }
     val custom = remember(shortcuts) { shortcuts.filterNot { it.isBuiltIn } }
     val lanUrl = uiState.networkSnapshot.lanIp?.let { "http://$it:$activePort" }
-    val watchUrl = uiState.networkSnapshot.lanIp?.let { "http://$it:$activePort/watch" }
     val tailscaleUrl = uiState.networkSnapshot.tailscaleIp?.let { "http://$it:$activePort" }
 
     LazyColumn(
@@ -246,7 +222,7 @@ fun HubScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Apps, Home PC & Watch",
+                            text = "Apps, Home PC & Web Hub",
                             style = MaterialTheme.typography.headlineSmall
                         )
                     }
@@ -606,12 +582,12 @@ fun HubScreen(
             }
         }
 
-        // 5. Local Web Hub & ADB Remote Install
-        if (activeFilter == HubFilter.ALL || activeFilter == HubFilter.WEB_WATCH) {
+        // 5. Local Web Hub
+        if (activeFilter == HubFilter.ALL || activeFilter == HubFilter.WEB_HUB) {
             item(key = "hub_local_web_and_watch") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(
-                        title = "Local Web Hub & Remote",
+                        title = "Local Web Hub",
                         icon = Icons.Filled.Hub
                     )
 
@@ -630,7 +606,7 @@ fun HubScreen(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "Browser mouse, media remote, clipboard push, ADB shell & /watch mode.",
+                                    text = "Browser mouse, media remote & clipboard push over LAN or Tailscale.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -694,8 +670,6 @@ fun HubScreen(
 
                         Spacer(Modifier.height(10.dp))
                         HubEndpointRow("LAN", MaterialTheme.colorScheme.primary, lanUrl ?: "Connect Wi-Fi", lanUrl != null, { lanUrl?.let { clipboard.setText(AnnotatedString(it)) } }, "copy_lan_url_button")
-                        Spacer(Modifier.height(6.dp))
-                        HubEndpointRow("WATCH (/watch)", MaterialTheme.colorScheme.tertiary, watchUrl ?: "Connect Wi-Fi", watchUrl != null, { watchUrl?.let { clipboard.setText(AnnotatedString(it)) } }, "copy_watch_url_button")
                         if (tailscaleUrl != null) {
                             Spacer(Modifier.height(6.dp))
                             HubEndpointRow("TAILSCALE", MaterialTheme.colorScheme.secondary, tailscaleUrl, true, { clipboard.setText(AnnotatedString(tailscaleUrl)) }, "copy_tailscale_url_button")
@@ -758,28 +732,9 @@ fun HubScreen(
 
                         if (showQrCard && lanUrl != null && settings.webHubPin.isNotBlank()) {
                             Spacer(Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FilterChip(
-                                    selected = !qrForWatch,
-                                    onClick = { qrForWatch = false },
-                                    label = { Text("Desktop / Phone") },
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("qr_target_desktop")
-                                )
-                                FilterChip(
-                                    selected = qrForWatch,
-                                    onClick = { qrForWatch = true },
-                                    label = { Text("Watch (/watch)") },
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("qr_target_watch")
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            val targetBase = if (qrForWatch && watchUrl != null) watchUrl else lanUrl
                             QrCodeCard(
-                                payload = "$targetBase?pin=${settings.webHubPin}",
-                                caption = if (qrForWatch) "Scan to open /watch unlocked" else "Scan from any browser on LAN"
+                                payload = "$lanUrl?pin=${settings.webHubPin}",
+                                caption = "Scan from any browser on LAN"
                             )
                         }
 
@@ -809,186 +764,6 @@ fun HubScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f)
                             )
-                        }
-                    }
-
-                    // ADB Remote Install Card
-                    MachinedCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) {
-                        SectionHeader(
-                            title = "ADB Remote Install",
-                            icon = Icons.Filled.Download,
-                            trailing = {
-                                TelemetryPill(
-                                    label = if (adbState == AdbConnectionState.CONNECTED) "ADB READY" else "CONNECT ADB",
-                                    dotColor = if (adbState == AdbConnectionState.CONNECTED) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
-                                )
-                            }
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = onInstallSelfToTarget,
-                                enabled = adbState == AdbConnectionState.CONNECTED && !uiState.isInstallingSelf,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("hub_install_watch_adb_button")
-                            ) {
-                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (uiState.isInstallingSelf) "Installing..." else "Install DockLink", fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(
-                                onClick = onLaunchSelfOnTarget,
-                                enabled = adbState == AdbConnectionState.CONNECTED,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("hub_launch_watch_adb_button")
-                            ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Launch")
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onPickCustomApkForTarget,
-                                enabled = adbState == AdbConnectionState.CONNECTED && !uiState.isInstallingSelf,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("hub_pick_apk_adb_button")
-                            ) {
-                                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Push .APK")
-                            }
-                            FilledTonalButton(
-                                onClick = onOpenWearPreview,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("open_wear_preview_button")
-                            ) {
-                                Icon(Icons.Filled.Watch, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Preview UI")
-                            }
-                        }
-                    }
-
-                    // Collapsible Pure-Kotlin ADB Shell Console
-                    MachinedCard {
-                        SectionHeader(
-                            title = stringResource(R.string.section_adb_console),
-                            icon = Icons.Filled.Terminal,
-                            trailing = {
-                                IconButton(
-                                    onClick = { shellExpanded = !shellExpanded },
-                                    modifier = Modifier.testTag("toggle_adb_shell_expand_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (shellExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                        contentDescription = if (shellExpanded) "Collapse ADB shell" else "Expand ADB shell"
-                                    )
-                                }
-                            }
-                        )
-
-                        AnimatedVisibility(visible = shellExpanded) {
-                            Column {
-                                Spacer(Modifier.height(10.dp))
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    AssistChip(
-                                        onClick = { onRunShellCommand("wm size") },
-                                        label = { Text("wm size", style = MonoTextStyle) },
-                                        modifier = Modifier.testTag("chip_wm_size")
-                                    )
-                                    AssistChip(
-                                        onClick = { onRunShellCommand("dumpsys battery | grep level") },
-                                        label = { Text("battery", style = MonoTextStyle) },
-                                        modifier = Modifier.testTag("chip_battery")
-                                    )
-                                    AssistChip(
-                                        onClick = { onRunShellCommand("dumpsys display | grep mDisplayId") },
-                                        label = { Text("displays", style = MonoTextStyle) },
-                                        modifier = Modifier.testTag("chip_displays")
-                                    )
-                                }
-
-                                Spacer(Modifier.height(8.dp))
-
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    shape = MaterialTheme.shapes.small,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        uiState.adbShellOutput.takeLast(8).forEach { line ->
-                                            Text(
-                                                text = line,
-                                                style = MonoTextStyle,
-                                                color = if (line.startsWith("$")) MaterialTheme.colorScheme.primary
-                                                else if (line.startsWith("error:") || line.startsWith("pair error:")) MaterialTheme.colorScheme.error
-                                                else if (line.startsWith("Successfully paired")) MaterialTheme.colorScheme.secondary
-                                                else MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(Modifier.height(10.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedTextField(
-                                        value = shellInput,
-                                        onValueChange = { shellInput = it },
-                                        placeholder = { Text("adb shell command...", style = MonoTextStyle) },
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("adb_shell_input")
-                                    )
-                                    Button(
-                                        onClick = {
-                                            onRunShellCommand(shellInput)
-                                            shellInput = ""
-                                        },
-                                        enabled = shellInput.isNotBlank() && adbState == AdbConnectionState.CONNECTED,
-                                        modifier = Modifier.testTag("adb_shell_run_button")
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(stringResource(R.string.action_send_command))
-                                    }
-                                }
-                            }
                         }
                     }
                 }

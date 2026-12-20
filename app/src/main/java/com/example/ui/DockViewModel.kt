@@ -20,9 +20,12 @@ import com.example.core.integrations.EcosystemLauncher
 import com.example.core.integrations.HomeServerClient
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.AspectRatioOption
+import com.example.core.model.DeviceProfileMatcher
+import com.example.core.model.DeviceRole
 import com.example.core.model.DeviceStreamProfile
 import com.example.core.model.DeviceTelemetry
 import com.example.core.model.DiscoveredAdbService
+import com.example.core.model.SavedDeviceProfile
 import com.example.core.model.HardwareCodecInfo
 import com.example.core.model.MediaMacroActionType
 import com.example.core.model.MediaRemoteMacro
@@ -176,6 +179,12 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         showBanner = ::showBanner
     )
 
+    private val profileCoordinator: DeviceProfileCoordinator = DeviceProfileCoordinator(
+        preferences = preferences,
+        repository = repository,
+        logEvent = ::logEvent
+    )
+
     private val gamepadHid: GamepadHidDelegate = GamepadHidDelegate(
         scope = viewModelScope,
         bluetoothHidController = bluetoothHidController,
@@ -183,6 +192,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         dsuMotionServer = DsuMotionServer(app),
         preferences = preferences,
         settingsProvider = { settings.value },
+        profileCoordinator = profileCoordinator,
         logEvent = ::logEvent,
         showBanner = ::showBanner
     )
@@ -267,6 +277,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         transportRouter = app.linkTransportRouter,
         preferences = preferences,
         displayRecovery = displayRecovery,
+        profileCoordinator = profileCoordinator,
         logEvent = ::logEvent,
         showBanner = ::showBanner
     )
@@ -280,6 +291,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val webHubActivePort: StateFlow<Int> = webHubBridge.webHubActivePort
     val webHubClientCount: StateFlow<Int> = webHubBridge.webHubClientCount
     val webHubLastError: StateFlow<String?> = webHubBridge.webHubLastError
+    val activeAdbProfileId: StateFlow<String?> = profileCoordinator.activeAdbProfileId
+    val activeHidProfileId: StateFlow<String?> = profileCoordinator.activeHidProfileId
+    val activeLinkProfileId: StateFlow<String?> = profileCoordinator.activeLinkProfileId
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -334,10 +348,15 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             gamepadHid.initialize(savedSettings)
+            val savedDevicesList = repository.devices.first()
+            deviceLink.updateCachedTargets(savedDevicesList)
+            deviceLink.transportRouter.setHostServerEnabled(savedSettings.linkHostServerEnabled)
             deviceLink.selectTransport(
                 com.example.core.link.transports.LinkTransportType.fromId(savedSettings.lastLinkTransportId)
             )
-            deviceLink.updateCachedTargets(repository.devices.first())
+            if (savedSettings.autoConnectLinkPeer) {
+                deviceLink.scanPeers(savedDevicesList)
+            }
         }
 
         // Observe unexpected ADB drops and retry with exponential backoff
@@ -353,6 +372,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     AdbConnectionState.DISCONNECTED -> {
                         stopLiveTelemetryPolling()
+                        profileCoordinator.onAdbDisconnected()
                         deviceLink.resetOnDisconnect()
                         if (wasConnected && !userRequestedAdbDisconnect) {
                             val target = lastConnectedDevice
@@ -605,6 +625,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             if (!activeKey.isNullOrBlank()) {
                 preferences.saveDeviceStreamProfile(activeKey, nextProfile)
             }
+            profileCoordinator.onStreamConfigChanged(next, activeKey)
         }
     }
 
@@ -625,6 +646,16 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         if (cleanKey.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             preferences.removeDeviceStreamProfile(cleanKey)
+            val host = cleanKey.substringBefore(":")
+            val port = cleanKey.substringAfter(":", "5555").toIntOrNull() ?: 5555
+            val matchedProfile = DeviceProfileMatcher.findForAdb(
+                profiles = preferences.settingsFlow.first().savedDeviceProfiles,
+                host = host,
+                port = port
+            )
+            if (matchedProfile != null) {
+                profileCoordinator.resetProfileSettings(matchedProfile.profileId)
+            }
             val prefix = "$cleanKey#"
             sessionModeProfiles.keys.removeAll { it.startsWith(prefix) }
             if (currentActiveDeviceKey() == cleanKey) {
@@ -836,13 +867,27 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 val telemetry = adbClient.fetchDeviceTelemetry()
                 _uiState.update { it.copy(deviceTelemetry = telemetry) }
 
+                val (recognizedProfile, restoredFromIdentity) = profileCoordinator.onAdbDeviceConnected(
+                    device = resolvedDevice,
+                    telemetry = telemetry,
+                    currentConfig = _uiState.value.streamConfig
+                )
+                recognizedProfile.modeStreamProfiles.forEach { (modeId, prof) ->
+                    sessionModeProfiles["$endpoint#$modeId"] = prof
+                }
+
                 val currentSettings = preferences.settingsFlow.first()
                 val deviceProfile = currentSettings.deviceStreamProfiles[endpoint]
-                if (deviceProfile != null) {
+                val effectiveConfig = restoredFromIdentity ?: deviceProfile?.applyTo(_uiState.value.streamConfig)
+                if (effectiveConfig != null) {
                     _uiState.update { state ->
-                        state.copy(streamConfig = deviceProfile.applyTo(state.streamConfig))
+                        state.copy(streamConfig = effectiveConfig)
                     }
-                    logEvent("SCRCPY", "Applied saved stream profile for $endpoint")
+                    logEvent("SCRCPY", "Applied remembered stream profile for ${recognizedProfile.displayName} ($endpoint)")
+                    showBanner("Loaded profile for ${recognizedProfile.displayName}")
+                }
+                if (!bluetoothHidController.isConnected() && recognizedProfile.hasControllerProfile) {
+                    gamepadHid.applyControllerProfileToSettings(recognizedProfile)
                 }
 
                 startLiveTelemetryPolling()
@@ -1369,7 +1414,80 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setTrackpadSensitivity(value: Float) {
-        viewModelScope.launch(Dispatchers.IO) { preferences.setTrackpadSensitivity(value) }
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setTrackpadSensitivity(value)
+            profileCoordinator.saveControllerSettingsToActiveHost(
+                settings = preferences.settingsFlow.first(),
+                fallbackToAdbDevice = true
+            )
+        }
+    }
+
+    // --- Unified Device Profile Management ---
+
+    fun renameDeviceProfile(profileId: String, newName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            profileCoordinator.renameProfile(profileId, newName)
+            showBanner("Saved name: ${newName.trim()}")
+        }
+    }
+
+    fun setDeviceProfileRole(profileId: String, role: DeviceRole) {
+        viewModelScope.launch(Dispatchers.IO) {
+            profileCoordinator.setProfileRole(profileId, role)
+        }
+    }
+
+    fun saveCurrentSettingsToDeviceProfile(profileId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val curSettings = preferences.settingsFlow.first()
+            profileCoordinator.saveCurrentSettingsIntoProfile(
+                profileId = profileId,
+                streamConfig = _uiState.value.streamConfig,
+                settings = curSettings
+            )
+            val name = curSettings.savedDeviceProfiles.firstOrNull { it.profileId == profileId }?.displayName ?: "device"
+            showBanner("Saved current profile to $name")
+        }
+    }
+
+    fun applySavedDeviceProfileNow(profile: SavedDeviceProfile) {
+        viewModelScope.launch(Dispatchers.IO) {
+            profile.streamProfile?.let { sp ->
+                val updatedCfg = sp.applyTo(_uiState.value.streamConfig)
+                _uiState.update { it.copy(streamConfig = updatedCfg) }
+            }
+            if (profile.hasControllerProfile) {
+                gamepadHid.applyControllerProfileToSettings(profile)
+            }
+            if (profile.preferredLinkTransportId != "auto") {
+                deviceLink.selectTransport(
+                    com.example.core.link.transports.LinkTransportType.fromId(profile.preferredLinkTransportId)
+                )
+            }
+            showBanner("Applied profile: ${profile.displayName}")
+        }
+    }
+
+    fun clearSavedDeviceProfileSettings(profileId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            profileCoordinator.resetProfileSettings(profileId)
+            showBanner("Cleared saved settings for profile")
+        }
+    }
+
+    fun deleteSavedDeviceProfile(profileId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            profileCoordinator.deleteProfile(profileId)
+            showBanner("Removed device profile")
+        }
+    }
+
+    fun mergeSavedDeviceProfiles(primaryId: String, secondaryId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            profileCoordinator.mergeProfiles(primaryId, secondaryId)
+            showBanner("Merged matching device profiles")
+        }
     }
 
     fun setAirMouseSensitivity(value: Float) {
@@ -1410,6 +1528,18 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setWearShowClockHeader(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) { preferences.setWearShowClockHeader(enabled) }
+    }
+
+    fun setWatchQuickCardCount(count: Int) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setWatchQuickCardCount(count) }
+    }
+
+    fun setWatchQuickShortcutSlot(slotIndex: Int, shortcut: com.example.core.wear.WatchQuickShortcut) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setWatchQuickShortcutSlot(slotIndex, shortcut) }
+    }
+
+    fun resetWatchQuickShortcuts() {
+        viewModelScope.launch(Dispatchers.IO) { preferences.resetWatchQuickShortcuts() }
     }
 
     fun saveWatchHubEndpoint(host: String, port: Int, pin: String) {

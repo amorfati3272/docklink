@@ -110,6 +110,7 @@ fun GamepadCustomizeDialog(
     initialButtonBoxCount: Int = 32,
     dsuServerStatus: DsuServerStatus = DsuServerStatus(),
     initialShowReadouts: Boolean = true,
+    activeDeviceProfileName: String? = null,
     macros: List<GamepadComboMacro>,
     onSaveAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit,
     onSaveVibrationIntensity: (Float) -> Unit = {},
@@ -224,6 +225,21 @@ fun GamepadCustomizeDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (!activeDeviceProfileName.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(R.string.profiles_auto_saving_for, activeDeviceProfileName),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
                 // HID Controller Profiles (replaces Ergonomic Presets)
                 Text(
                     text = stringResource(R.string.gamepad_hid_profiles_title),

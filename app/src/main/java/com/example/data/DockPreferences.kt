@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.hid.HidControllerProfile
+import com.example.core.model.DeviceProfileMatcher
+import com.example.core.model.DeviceRole
 import com.example.core.model.DeviceStreamProfile
 import com.example.core.model.DeviceStreamProfileCodec
 import com.example.core.model.GamepadComboMacro
@@ -18,6 +20,8 @@ import com.example.core.model.MediaRemoteMacro
 import com.example.core.model.PinnedRemoteApp
 import com.example.core.model.RemoteMode
 import com.example.core.model.ResolutionLabelStyle
+import com.example.core.model.SavedDeviceProfile
+import com.example.core.model.SavedDeviceProfileCodec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -373,7 +377,14 @@ data class DockSettings(
     val customStreamPresets: List<StreamPreset> = emptyList(),
     val syncedWatchShortcuts: List<SyncedWatchShortcut> = emptyList(),
     val wearShowClockHeader: Boolean = true,
-    val lastLinkTransportId: String = "auto"
+    val lastLinkTransportId: String = "auto",
+    val autoConnectLinkPeer: Boolean = true,
+    val linkHostServerEnabled: Boolean = true,
+    val lastLinkedPeerKey: String = "",
+    val savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
+    val watchQuickCardCount: Int = 6,
+    val watchQuickShortcuts: List<com.example.core.wear.WatchQuickShortcut> =
+        com.example.core.wear.WatchQuickShortcut.DEFAULT_NINE
 )
 
 class DockPreferences(private val context: Context) {
@@ -466,7 +477,22 @@ class DockPreferences(private val context: Context) {
             customStreamPresets = StreamPreset.deserializeCustomList(prefs[KEY_CUSTOM_STREAM_PRESETS] ?: ""),
             syncedWatchShortcuts = SyncedWatchShortcut.deserializeList(prefs[KEY_SYNCED_WATCH_SHORTCUTS] ?: ""),
             wearShowClockHeader = prefs[KEY_WEAR_SHOW_CLOCK] ?: true,
-            lastLinkTransportId = prefs[KEY_LAST_LINK_TRANSPORT_ID] ?: "auto"
+            lastLinkTransportId = prefs[KEY_LAST_LINK_TRANSPORT_ID] ?: "auto",
+            autoConnectLinkPeer = prefs[KEY_AUTO_CONNECT_LINK_PEER] ?: true,
+            linkHostServerEnabled = prefs[KEY_LINK_HOST_SERVER_ENABLED] ?: true,
+            lastLinkedPeerKey = prefs[KEY_LAST_LINKED_PEER_KEY] ?: "",
+            savedDeviceProfiles = run {
+                val decoded = SavedDeviceProfileCodec.decodeList(prefs[KEY_SAVED_DEVICE_PROFILES] ?: "")
+                val legacyDev = DeviceStreamProfileCodec.decodeMap(prefs[KEY_DEVICE_STREAM_PROFILES] ?: "")
+                val legacyMode = DeviceStreamProfileCodec.decodeMap(prefs[KEY_MODE_STREAM_PROFILES] ?: "")
+                DeviceProfileMatcher.migrateLegacyProfiles(decoded, legacyDev, legacyMode)
+            },
+            watchQuickCardCount = com.example.core.wear.WatchQuickShortcut.sanitizeCount(
+                prefs[KEY_WATCH_QUICK_CARD_COUNT] ?: 6
+            ),
+            watchQuickShortcuts = com.example.core.wear.WatchQuickShortcut.deserializeSlots(
+                prefs[KEY_WATCH_QUICK_SHORTCUTS]
+            )
         )
     }
 
@@ -607,8 +633,180 @@ class DockPreferences(private val context: Context) {
         context.dockDataStore.edit { it[KEY_WEAR_SHOW_CLOCK] = enabled }
     }
 
+    suspend fun setWatchQuickCardCount(count: Int) {
+        val safe = com.example.core.wear.WatchQuickShortcut.sanitizeCount(count)
+        context.dockDataStore.edit { it[KEY_WATCH_QUICK_CARD_COUNT] = safe }
+    }
+
+    suspend fun setWatchQuickShortcutSlot(slotIndex: Int, shortcut: com.example.core.wear.WatchQuickShortcut) {
+        if (slotIndex !in 0..8) return
+        context.dockDataStore.edit { prefs ->
+            val current = com.example.core.wear.WatchQuickShortcut.deserializeSlots(
+                prefs[KEY_WATCH_QUICK_SHORTCUTS]
+            ).toMutableList()
+            current[slotIndex] = shortcut
+            prefs[KEY_WATCH_QUICK_SHORTCUTS] = com.example.core.wear.WatchQuickShortcut.serializeSlots(current)
+        }
+    }
+
+    suspend fun resetWatchQuickShortcuts() {
+        context.dockDataStore.edit { prefs ->
+            prefs[KEY_WATCH_QUICK_CARD_COUNT] = 6
+            prefs[KEY_WATCH_QUICK_SHORTCUTS] = com.example.core.wear.WatchQuickShortcut.serializeSlots(
+                com.example.core.wear.WatchQuickShortcut.DEFAULT_NINE
+            )
+        }
+    }
+
     suspend fun setLastLinkTransportId(transportId: String) {
         context.dockDataStore.edit { it[KEY_LAST_LINK_TRANSPORT_ID] = transportId }
+    }
+
+    suspend fun setAutoConnectLinkPeer(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_AUTO_CONNECT_LINK_PEER] = enabled }
+    }
+
+    suspend fun setLinkHostServerEnabled(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_LINK_HOST_SERVER_ENABLED] = enabled }
+    }
+
+    suspend fun setLastLinkedPeerKey(peerKey: String) {
+        context.dockDataStore.edit { it[KEY_LAST_LINKED_PEER_KEY] = peerKey.trim() }
+    }
+
+    suspend fun upsertSavedDeviceProfile(profile: SavedDeviceProfile) {
+        context.dockDataStore.edit { prefs ->
+            val legacyDev = DeviceStreamProfileCodec.decodeMap(prefs[KEY_DEVICE_STREAM_PROFILES] ?: "")
+            val legacyMode = DeviceStreamProfileCodec.decodeMap(prefs[KEY_MODE_STREAM_PROFILES] ?: "")
+            val current = DeviceProfileMatcher.migrateLegacyProfiles(
+                SavedDeviceProfileCodec.decodeList(prefs[KEY_SAVED_DEVICE_PROFILES] ?: ""),
+                legacyDev,
+                legacyMode
+            ).toMutableList()
+            val idx = current.indexOfFirst { it.profileId == profile.profileId }
+            val stamped = profile.copy(updatedAtMs = System.currentTimeMillis())
+            if (idx >= 0) {
+                current[idx] = stamped
+            } else {
+                current.add(0, stamped)
+            }
+            prefs[KEY_SAVED_DEVICE_PROFILES] = SavedDeviceProfileCodec.encodeList(
+                current.sortedByDescending { maxOf(it.lastSeenAtMs, it.updatedAtMs) }
+            )
+        }
+    }
+
+    suspend fun updateSavedDeviceProfile(
+        profileId: String,
+        transform: (SavedDeviceProfile) -> SavedDeviceProfile
+    ) {
+        val cleanId = profileId.trim()
+        if (cleanId.isBlank()) return
+        context.dockDataStore.edit { prefs ->
+            val legacyDev = DeviceStreamProfileCodec.decodeMap(prefs[KEY_DEVICE_STREAM_PROFILES] ?: "")
+            val legacyMode = DeviceStreamProfileCodec.decodeMap(prefs[KEY_MODE_STREAM_PROFILES] ?: "")
+            val current = DeviceProfileMatcher.migrateLegacyProfiles(
+                SavedDeviceProfileCodec.decodeList(prefs[KEY_SAVED_DEVICE_PROFILES] ?: ""),
+                legacyDev,
+                legacyMode
+            ).toMutableList()
+            val idx = current.indexOfFirst { it.profileId == cleanId }
+            if (idx >= 0) {
+                current[idx] = transform(current[idx]).copy(updatedAtMs = System.currentTimeMillis())
+                prefs[KEY_SAVED_DEVICE_PROFILES] = SavedDeviceProfileCodec.encodeList(
+                    current.sortedByDescending { maxOf(it.lastSeenAtMs, it.updatedAtMs) }
+                )
+            }
+        }
+    }
+
+    suspend fun deleteSavedDeviceProfile(profileId: String) {
+        val cleanId = profileId.trim()
+        if (cleanId.isBlank()) return
+        context.dockDataStore.edit { prefs ->
+            val current = SavedDeviceProfileCodec.decodeList(prefs[KEY_SAVED_DEVICE_PROFILES] ?: "")
+            val removed = current.firstOrNull { it.profileId == cleanId }
+            val remaining = current.filterNot { it.profileId == cleanId }
+            prefs[KEY_SAVED_DEVICE_PROFILES] = SavedDeviceProfileCodec.encodeList(remaining)
+            if (removed != null) {
+                val keysToDrop = buildSet {
+                    addAll(removed.legacyEndpointKeys)
+                    removed.endpointKeyOrNull()?.let { add(it) }
+                }
+                if (keysToDrop.isNotEmpty()) {
+                    val devMap = DeviceStreamProfileCodec.decodeMap(prefs[KEY_DEVICE_STREAM_PROFILES] ?: "").toMutableMap()
+                    var devChanged = false
+                    keysToDrop.forEach { k -> if (devMap.remove(k) != null) devChanged = true }
+                    if (devChanged) {
+                        prefs[KEY_DEVICE_STREAM_PROFILES] = DeviceStreamProfileCodec.encodeMap(devMap)
+                    }
+                    val modeMap = DeviceStreamProfileCodec.decodeMap(prefs[KEY_MODE_STREAM_PROFILES] ?: "").toMutableMap()
+                    val modeChanged = modeMap.keys.removeAll { key -> keysToDrop.any { ep -> key.startsWith("$ep#") } }
+                    if (modeChanged) {
+                        prefs[KEY_MODE_STREAM_PROFILES] = DeviceStreamProfileCodec.encodeMap(modeMap)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun resetSavedDeviceProfileSettings(profileId: String) {
+        updateSavedDeviceProfile(profileId) { p ->
+            p.copy(
+                streamProfile = null,
+                modeStreamProfiles = emptyMap(),
+                hasControllerProfile = false,
+                preferredLinkTransportId = "auto"
+            )
+        }
+    }
+
+    suspend fun mergeSavedDeviceProfiles(primaryId: String, secondaryId: String) {
+        if (primaryId == secondaryId) return
+        context.dockDataStore.edit { prefs ->
+            val current = SavedDeviceProfileCodec.decodeList(prefs[KEY_SAVED_DEVICE_PROFILES] ?: "").toMutableList()
+            val primary = current.firstOrNull { it.profileId == primaryId } ?: return@edit
+            val secondary = current.firstOrNull { it.profileId == secondaryId } ?: return@edit
+            val merged = primary.copy(
+                hardwareModel = primary.hardwareModel.ifBlank { secondary.hardwareModel },
+                hardwareId = primary.hardwareId.ifBlank { secondary.hardwareId },
+                role = if (primary.role != DeviceRole.OTHER) primary.role else secondary.role,
+                adbHost = primary.adbHost.ifBlank { secondary.adbHost },
+                adbPort = if (primary.adbHost.isNotBlank()) primary.adbPort else secondary.adbPort,
+                adbTargetId = if (primary.adbTargetId > 0L) primary.adbTargetId else secondary.adbTargetId,
+                btMacAddress = primary.btMacAddress.ifBlank { secondary.btMacAddress },
+                btName = primary.btName.ifBlank { secondary.btName },
+                tailscaleHost = primary.tailscaleHost.ifBlank { secondary.tailscaleHost },
+                wearNodeId = primary.wearNodeId.ifBlank { secondary.wearNodeId },
+                mdnsServiceName = primary.mdnsServiceName.ifBlank { secondary.mdnsServiceName },
+                nearbyName = primary.nearbyName.ifBlank { secondary.nearbyName },
+                legacyEndpointKeys = primary.legacyEndpointKeys + secondary.legacyEndpointKeys +
+                    listOfNotNull(secondary.endpointKeyOrNull()),
+                streamProfile = primary.streamProfile ?: secondary.streamProfile,
+                modeStreamProfiles = secondary.modeStreamProfiles + primary.modeStreamProfiles,
+                hasControllerProfile = primary.hasControllerProfile || secondary.hasControllerProfile,
+                hidProfileId = if (primary.hasControllerProfile) primary.hidProfileId else secondary.hidProfileId,
+                gamepadStyleId = if (primary.hasControllerProfile) primary.gamepadStyleId else secondary.gamepadStyleId,
+                buttonBoxCount = if (primary.hasControllerProfile) primary.buttonBoxCount else secondary.buttonBoxCount,
+                reportIntervalMs = if (primary.hasControllerProfile) primary.reportIntervalMs else secondary.reportIntervalMs,
+                analogTriggersEnabled = if (primary.hasControllerProfile) primary.analogTriggersEnabled else secondary.analogTriggersEnabled,
+                digitalTriggerButtonsEnabled = if (primary.hasControllerProfile) primary.digitalTriggerButtonsEnabled else secondary.digitalTriggerButtonsEnabled,
+                gyroEnabled = if (primary.hasControllerProfile) primary.gyroEnabled else secondary.gyroEnabled,
+                gyroTargetId = if (primary.hasControllerProfile) primary.gyroTargetId else secondary.gyroTargetId,
+                gyroSensitivity = if (primary.hasControllerProfile) primary.gyroSensitivity else secondary.gyroSensitivity,
+                freeSticksEnabled = if (primary.hasControllerProfile) primary.freeSticksEnabled else secondary.freeSticksEnabled,
+                abxyHoldLockEnabled = if (primary.hasControllerProfile) primary.abxyHoldLockEnabled else secondary.abxyHoldLockEnabled,
+                stickClickL3R3Enabled = if (primary.hasControllerProfile) primary.stickClickL3R3Enabled else secondary.stickClickL3R3Enabled,
+                trackpadSensitivity = if (primary.hasControllerProfile) primary.trackpadSensitivity else secondary.trackpadSensitivity,
+                preferredLinkTransportId = if (primary.preferredLinkTransportId != "auto") primary.preferredLinkTransportId else secondary.preferredLinkTransportId,
+                lastSeenAtMs = maxOf(primary.lastSeenAtMs, secondary.lastSeenAtMs),
+                updatedAtMs = System.currentTimeMillis()
+            )
+            val next = current
+                .filterNot { it.profileId == secondaryId }
+                .map { if (it.profileId == primaryId) merged else it }
+            prefs[KEY_SAVED_DEVICE_PROFILES] = SavedDeviceProfileCodec.encodeList(next)
+        }
     }
 
     suspend fun setPinchCalibration(thresholdMs2: Float, gyroGate: Float) {
@@ -946,6 +1144,13 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_WEAR_SHOW_CLOCK] = true
             prefs[KEY_LAST_REMOTE_MODE_ID] = RemoteMode.VIRTUAL_DISPLAY.id
             prefs[KEY_LAST_CONTROL_INPUT_MODE] = "mouse"
+            prefs[KEY_LAST_LINK_TRANSPORT_ID] = "auto"
+            prefs[KEY_AUTO_CONNECT_LINK_PEER] = true
+            prefs[KEY_LINK_HOST_SERVER_ENABLED] = true
+            prefs[KEY_WATCH_QUICK_CARD_COUNT] = 6
+            prefs[KEY_WATCH_QUICK_SHORTCUTS] = com.example.core.wear.WatchQuickShortcut.serializeSlots(
+                com.example.core.wear.WatchQuickShortcut.DEFAULT_NINE
+            )
         }
     }
 
@@ -1032,6 +1237,12 @@ class DockPreferences(private val context: Context) {
         private val KEY_SYNCED_WATCH_SHORTCUTS = stringPreferencesKey("synced_watch_shortcuts")
         private val KEY_WEAR_SHOW_CLOCK = booleanPreferencesKey("wear_show_clock_header")
         private val KEY_LAST_LINK_TRANSPORT_ID = stringPreferencesKey("last_link_transport_id")
+        private val KEY_AUTO_CONNECT_LINK_PEER = booleanPreferencesKey("auto_connect_link_peer")
+        private val KEY_LINK_HOST_SERVER_ENABLED = booleanPreferencesKey("link_host_server_enabled")
+        private val KEY_LAST_LINKED_PEER_KEY = stringPreferencesKey("last_linked_peer_key")
+        private val KEY_SAVED_DEVICE_PROFILES = stringPreferencesKey("saved_device_profiles")
+        private val KEY_WATCH_QUICK_CARD_COUNT = intPreferencesKey("watch_quick_card_count")
+        private val KEY_WATCH_QUICK_SHORTCUTS = stringPreferencesKey("watch_quick_shortcuts")
 
         private fun encodeButtonBoxLabels(map: Map<Int, String>): String {
             if (map.isEmpty()) return ""

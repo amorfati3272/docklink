@@ -616,7 +616,15 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
 
     suspend fun fetchDeviceTelemetry(): DeviceTelemetry {
         if (!isConnected()) return DeviceTelemetry()
+        val manufacturer = shell("getprop ro.product.manufacturer", 2_500L).getOrDefault("").trim()
         val model = shell("getprop ro.product.model", 3_000L).getOrDefault("Android Device").ifBlank { "Android Device" }
+        val rawSerial = shell("getprop ro.serialno", 2_000L).getOrDefault("").trim()
+            .takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+            ?: shell("getprop ro.boot.serialno", 2_000L).getOrDefault("").trim()
+                .takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+            ?: shell("settings get secure android_id", 2_000L).getOrDefault("").trim()
+                .takeIf { it.isNotBlank() && it != "null" }
+            ?: ""
         val ver = shell("getprop ro.build.version.release", 3_000L).getOrDefault("-")
         val wm = shell("wm size", 3_000L).getOrDefault("")
         val res = wm.substringAfter("Override size:", wm.substringAfter("Physical size:", "-")).trim()
@@ -637,6 +645,8 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         }
         return DeviceTelemetry(
             model = model,
+            manufacturer = manufacturer,
+            hardwareId = rawSerial,
             androidVersion = "Android $ver",
             batteryLevel = batt.level,
             isCharging = batt.isCharging,

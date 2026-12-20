@@ -70,9 +70,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.core.adb.ShizukuStatus
+import com.example.core.link.transports.DiscoveredLinkPeer
+import com.example.core.link.transports.LinkTransportState
+import com.example.core.link.transports.LinkTransportType
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.ResolutionLabelStyle
 import com.example.core.model.ResolutionTier
+import com.example.core.model.SavedDeviceProfile
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
 import com.example.data.DockSettings
@@ -84,6 +88,7 @@ import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.components.TelemetryPill
+import com.example.ui.components.link.LinkSettingsCard
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.accentPreviewColor
 import java.text.SimpleDateFormat
@@ -122,6 +127,17 @@ fun SettingsScreen(
     shizukuStatus: ShizukuStatus = ShizukuStatus(),
     onRequestShizukuPermission: () -> Unit = {},
     onRefreshShizukuStatus: () -> Unit = {},
+    linkTransportState: LinkTransportState = LinkTransportState(),
+    savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
+    onSetAutoConnectLink: (Boolean) -> Unit = {},
+    onToggleLinkHostServer: (Boolean) -> Unit = {},
+    onSelectLinkTransport: (LinkTransportType) -> Unit = {},
+    onScanLinkPeers: () -> Unit = {},
+    onRequestLinkPermissions: () -> Unit = {},
+    onConnectManualTailscale: (String, String) -> Unit = { _, _ -> },
+    onConnectLinkPeer: (DiscoveredLinkPeer) -> Unit = {},
+    onDisconnectLinkPeer: () -> Unit = {},
+    onOpenWearPreview: () -> Unit = {},
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -694,6 +710,24 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+
+            // 4a. Device Link Transport & Auto-Connect Settings
+            item {
+                LinkSettingsCard(
+                    autoConnectEnabled = settings.autoConnectLinkPeer,
+                    transportState = linkTransportState,
+                    savedDeviceProfiles = savedDeviceProfiles,
+                    onSetAutoConnect = onSetAutoConnectLink,
+                    onToggleHostServer = onToggleLinkHostServer,
+                    onSelectTransport = onSelectLinkTransport,
+                    onScanPeers = onScanLinkPeers,
+                    onRequestPermissions = onRequestLinkPermissions,
+                    onConnectManualTailscale = onConnectManualTailscale,
+                    onConnectPeer = onConnectLinkPeer,
+                    onDisconnectPeer = onDisconnectLinkPeer,
+                    onOpenWearPreview = onOpenWearPreview
+                )
             }
 
             // 4b. Shizuku Local Privileged Bridge

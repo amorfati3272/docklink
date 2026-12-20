@@ -178,11 +178,20 @@ data class PowerSystemState(
     val isLoadingServices: Boolean = false
 )
 
+data class QuickTogglesState(
+    val wifiEnabled: Boolean = false,
+    val bluetoothEnabled: Boolean = false,
+    val mobileDataEnabled: Boolean = false,
+    val flashlightEnabled: Boolean = false,
+    val tetherEnabled: Boolean = false
+)
+
 data class DeviceLinkState(
     val isRefreshing: Boolean = false,
     val lastSyncedAtMs: Long = 0L,
     val lastError: String? = null,
     val soundMedia: SoundMediaState = SoundMediaState(),
     val display: DisplayControlState = DisplayControlState(),
-    val powerSystem: PowerSystemState = PowerSystemState()
+    val powerSystem: PowerSystemState = PowerSystemState(),
+    val quickToggles: QuickTogglesState = QuickTogglesState()
 )
