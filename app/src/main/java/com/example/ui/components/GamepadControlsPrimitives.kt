@@ -136,7 +136,8 @@ internal fun DpadCluster(
     buttonSize: Dp,
     hapticsEnabled: Boolean = true,
     accent: Color = MaterialTheme.colorScheme.primary,
-    armCornerDp: Int = 14
+    armCornerDp: Int = 14,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -163,7 +164,7 @@ internal fun DpadCluster(
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .size(padSpan)
             .testTag("gamepad_dpad_8way")
             .pointerInput(Unit) {
@@ -324,7 +325,8 @@ internal fun AbxyCluster(
     buttonSize: Dp,
     hapticsEnabled: Boolean = true,
     gamepadStyle: GamepadStyle = GamepadStyle.XBOX,
-    holdLockEnabled: Boolean = false
+    holdLockEnabled: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     val vibCtx = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -370,7 +372,7 @@ internal fun AbxyCluster(
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .size(padSpan)
             .testTag("gamepad_abxy_pad")
             .pointerInput(buttonSize, holdLockEnabled) {
@@ -424,59 +426,35 @@ internal fun AbxyCluster(
                     }
 
                     var lastMask = 0
-                    var initialSingleBit = 0
-                    var latchedDuringGesture = false
-                    var unlatchCandidateBit = 0
-                    var latchJob: Job? = null
+                    var heldLockMask = 0
 
-                    fun scheduleLatchIfNeeded(combined: Int) {
-                        latchJob?.cancel()
-                        latchJob = null
-                        if (!latestHoldLock) return
-                        val isSingle = combined != 0 && (combined and (combined - 1)) == 0
-                        if (!isSingle) return
-                        if ((latchedMask and combined) != 0) return
-                        latchJob = scope.launch {
-                            delay(450L)
-                            if (lastMask == combined) {
-                                latchedDuringGesture = true
-                                latchedMask = latchedMask or combined
-                                if (hapticsEnabled) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    ControllerVibrationEngine.quickPulse(vibCtx, true, vibStrength, heavy = true)
-                                }
-                                latestOnAbxyMaskChanged(lastMask or latchedMask)
-                            }
-                        }
-                    }
-
-                    fun dispatchPositions(positions: List<Offset>, isInitial: Boolean = false) {
-                        var combined = 0
+                    fun dispatchPositions(positions: List<Offset>) {
+                        var touchMask = 0
                         for (pos in positions) {
-                            combined = combined or maskForPosition(pos)
+                            touchMask = touchMask or maskForPosition(pos)
                         }
-                        if (isInitial) {
-                            val isSingle = combined != 0 && (combined and (combined - 1)) == 0
-                            initialSingleBit = if (isSingle) combined else 0
-                            if (latestHoldLock && isSingle && (latchedMask and combined) != 0) {
-                                unlatchCandidateBit = combined
-                            }
-                        } else if (combined != initialSingleBit) {
-                            unlatchCandidateBit = 0
+                        if (latestHoldLock) {
+                            // Keep every face button touched during this press locked while any finger stays down;
+                            // release them all cleanly the instant all fingers lift.
+                            heldLockMask = heldLockMask or touchMask
+                            latchedMask = heldLockMask and touchMask.inv()
+                        } else {
+                            heldLockMask = touchMask
+                            latchedMask = 0
                         }
-                        if (combined != lastMask) {
-                            val newlyPressed = combined and lastMask.inv()
-                            lastMask = combined
+                        val nextMask = heldLockMask
+                        if (nextMask != lastMask) {
+                            val newlyPressed = nextMask and lastMask.inv()
+                            lastMask = nextMask
                             if (hapticsEnabled && newlyPressed != 0) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 ControllerVibrationEngine.quickPulse(vibCtx, true, vibStrength, heavy = false)
                             }
-                            latestOnAbxyMaskChanged(combined or latchedMask)
-                            scheduleLatchIfNeeded(combined)
+                            latestOnAbxyMaskChanged(nextMask)
                         }
                     }
 
-                    dispatchPositions(listOf(firstDown.position), isInitial = true)
+                    dispatchPositions(listOf(firstDown.position))
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -485,12 +463,9 @@ internal fun AbxyCluster(
                             if (activePointers.isEmpty()) break
                             dispatchPositions(activePointers.map { it.position })
                         }
-                        if (unlatchCandidateBit != 0 && !latchedDuringGesture) {
-                            latchedMask = latchedMask and unlatchCandidateBit.inv()
-                        }
                     } finally {
-                        latchJob?.cancel()
-                        latestOnAbxyMaskChanged(latchedMask)
+                        latchedMask = 0
+                        latestOnAbxyMaskChanged(0)
                     }
                 }
             }
@@ -1033,41 +1008,38 @@ internal fun AnalogStickPad(
                 }
             }
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier.fillMaxSize()
+        ) {
             val center = Offset(this.size.width / 2f, this.size.height / 2f)
             val stickDiamPx = size.toPx().coerceAtMost(this.size.minDimension)
             val outerR = stickDiamPx / 2f - 4.dp.toPx()
             val knobR = outerR * 0.42f
 
             if (hasExpandedFreeZone) {
-                val pad = 2.dp.toPx()
-                drawRoundRect(
-                    color = (if (active) accent else outlineColor).copy(alpha = if (active) 0.24f else 0.14f),
-                    topLeft = Offset(pad, pad),
-                    size = androidx.compose.ui.geometry.Size(this.size.width - pad * 2f, this.size.height - pad * 2f),
-                    cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
+                val zoneRadius = (this.size.minDimension / 2f - 1.dp.toPx()).coerceAtLeast(outerR)
+                drawCircle(
+                    color = (if (active) accent else outlineColor).copy(alpha = if (active) 0.10f else 0.06f),
+                    radius = zoneRadius,
+                    center = center
+                )
+                drawCircle(
+                    color = (if (active) accent else outlineColor).copy(alpha = if (active) 0.40f else 0.22f),
+                    radius = zoneRadius,
+                    center = center,
                     style = Stroke(width = 1.dp.toPx())
                 )
             }
 
-            val activeFreeOrigin = if (freeStick) freeOrigin else null
-            val drawCenter = if (activeFreeOrigin != null) {
-                val minX = outerR + 3.dp.toPx()
-                val maxX = (this.size.width - outerR - 3.dp.toPx()).coerceAtLeast(minX)
-                val minY = outerR + 3.dp.toPx()
-                val maxY = (this.size.height - outerR - 3.dp.toPx()).coerceAtLeast(minY)
-                Offset(
-                    x = activeFreeOrigin.x.coerceIn(minX, maxX),
-                    y = activeFreeOrigin.y.coerceIn(minY, maxY)
-                )
-            } else {
-                center
-            }
+            // Always draw the whole floating stick ring at the exact touch-down origin (never clipped)
+            // so every press visually and logically starts from exact (0, 0) under the thumb.
+            val activeOrigin = if (freeStick) freeOrigin else null
+            val drawCenter = activeOrigin ?: center
 
             if (freeStick && active && drawCenter != center) {
                 drawCircle(
-                    color = outlineColor.copy(alpha = 0.22f),
-                    radius = outerR,
+                    color = outlineColor.copy(alpha = 0.20f),
+                    radius = outerR * 0.55f,
                     center = center,
                     style = Stroke(width = 1.dp.toPx())
                 )

@@ -590,6 +590,21 @@ class GamepadHidDelegate(
         }
     }
 
+    fun setGamepadControlOffsets(offsets: Map<String, com.example.data.GamepadControlOffset>) {
+        scope.launch(Dispatchers.IO) {
+            preferences.setGamepadControlOffsets(offsets)
+        }
+    }
+
+    fun applyGamepadGenrePreset(preset: com.example.data.GamepadGenrePreset) {
+        scope.launch(Dispatchers.IO) {
+            preferences.applyGamepadGenrePreset(preset)
+            syncToActiveDeviceProfile()
+            logEvent("HID", "Applied gamepad preset -> ${preset.label}")
+            showBanner("${preset.label} gamepad preset applied")
+        }
+    }
+
     fun setGamepadLayoutConfig(
         layoutMode: GamepadLayoutMode,
         touchpadVisibility: GamepadTouchpadVisibility,

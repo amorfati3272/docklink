@@ -25,5 +25,3 @@ dependencyResolutionManagement {
 rootProject.name = "DockLink"
 
 include(":app")
-include(":feature_moonlight")
-include(":feature_tailnet")

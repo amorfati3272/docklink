@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,9 +35,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import com.example.ui.icons.automirrored.filled.KeyboardReturn
 import com.example.ui.icons.automirrored.filled.VolumeDown
+import com.example.ui.icons.automirrored.filled.VolumeOff
 import com.example.ui.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import com.example.ui.icons.filled.Bookmark
@@ -44,24 +51,34 @@ import androidx.compose.material.icons.filled.Close
 import com.example.ui.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import com.example.ui.icons.filled.ExpandLess
+import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.Fullscreen
 import com.example.ui.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Home
 import com.example.ui.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import com.example.ui.icons.filled.Mic
 import com.example.ui.icons.filled.Mouse
+import com.example.ui.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import com.example.ui.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import com.example.ui.icons.filled.RestartAlt
 import com.example.ui.icons.filled.RotateRight
 import com.example.ui.icons.filled.ScreenRotation
+import com.example.ui.icons.filled.SkipNext
+import com.example.ui.icons.filled.SkipPrevious
+import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.StayCurrentLandscape
 import com.example.ui.icons.filled.StayCurrentPortrait
 import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.Terminal
 import com.example.ui.icons.filled.TouchApp
+import com.example.ui.icons.filled.Touchpad
 import com.example.ui.icons.filled.Tune
+import com.example.ui.icons.filled.Tv
 import com.example.ui.icons.filled.ViewCarousel
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -97,6 +114,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -135,6 +153,7 @@ import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.ModuleInstallState
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
+import com.example.data.GamepadControlOffset
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
@@ -170,15 +189,17 @@ internal fun StreamInputModeStrip(
         StreamInputMode.entries.forEach { mode ->
             val icon = when (mode) {
                 StreamInputMode.TOUCH -> Icons.Filled.TouchApp
-                StreamInputMode.TOUCHPAD -> Icons.Filled.Mouse
+                StreamInputMode.TOUCHPAD -> Icons.Filled.Touchpad
                 StreamInputMode.KEYBOARD -> Icons.Filled.Keyboard
-                StreamInputMode.GAMEPAD -> Icons.Filled.Gamepad
+                StreamInputMode.GAMEPAD -> Icons.Filled.SportsEsports
+                StreamInputMode.MEDIA -> Icons.Filled.Tv
             }
             val labelRes = when (mode) {
                 StreamInputMode.TOUCH -> R.string.stream_input_touch
                 StreamInputMode.TOUCHPAD -> R.string.stream_input_touchpad
                 StreamInputMode.KEYBOARD -> R.string.stream_input_keyboard
                 StreamInputMode.GAMEPAD -> R.string.stream_input_gamepad
+                StreamInputMode.MEDIA -> R.string.control_pane_media
             }
             FilterChip(
                 selected = activeInput == mode,
@@ -188,20 +209,30 @@ internal fun StreamInputModeStrip(
                 modifier = Modifier.testTag("stream_input_${mode.name.lowercase()}")
             )
         }
-        Button(
+        Surface(
             onClick = onEnterFullScreen,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            ),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
-                .heightIn(min = 48.dp)
+                .minimumInteractiveComponentSize()
+                .height(32.dp)
                 .testTag("stream_fullscreen_btn")
         ) {
-            Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.control_fullscreen_btn), fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text(
+                    text = stringResource(R.string.control_fullscreen_btn),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }
@@ -230,6 +261,10 @@ internal fun StreamActiveInputDeck(
     gamepadAbxyHoldLockEnabled: Boolean = false,
     gamepadStickClickL3R3Enabled: Boolean = false,
     gamepadShowReadouts: Boolean = true,
+    gamepadControlOffsets: Map<String, GamepadControlOffset> = emptyMap(),
+    gamepadEditLayoutMode: Boolean = false,
+    onSetGamepadEditLayoutMode: (Boolean) -> Unit = {},
+    onUpdateGamepadControlOffsets: (Map<String, GamepadControlOffset>) -> Unit = {},
     gamepadHidProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT,
     gamepadButtonBoxCount: Int = 32,
     gamepadButtonBoxLabels: Map<Int, String> = emptyMap(),
@@ -237,6 +272,9 @@ internal fun StreamActiveInputDeck(
     onCycleGamepadStyle: () -> Unit = {},
     onToggleGamepadGyro: () -> Unit = {},
     gamepadMacros: List<GamepadComboMacro>,
+    activeRouteLabel: String = "",
+    isMoonlightMode: Boolean = false,
+    fillAvailableHeight: Boolean = false,
     onRelativeMove: (Float, Float) -> Unit,
     onRelativeTap: () -> Unit,
     onRelativeLongPressChanged: (Boolean) -> Unit,
@@ -271,7 +309,10 @@ internal fun StreamActiveInputDeck(
             }
         }
         StreamInputMode.TOUCHPAD -> {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = if (fillAvailableHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 TrackpadSurface(
                     isBluetoothHid = false,
                     sensitivity = trackpadSensitivity,
@@ -281,9 +322,15 @@ internal fun StreamActiveInputDeck(
                     ),
                     hintSubtitle = stringResource(R.string.stream_touchpad_subtitle),
                     testTagName = "stream_inline_touchpad",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(padHeightDp.dp),
+                    modifier = if (fillAvailableHeight) {
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .height(padHeightDp.dp)
+                    },
                     onRelativeMove = onRelativeMove,
                     onRelativeTap = onRelativeTap,
                     onRelativeLongPressChanged = onRelativeLongPressChanged
@@ -301,36 +348,52 @@ internal fun StreamActiveInputDeck(
                     ) {
                         Text(stringResource(R.string.stream_touchpad_click_btn), fontWeight = FontWeight.SemiBold)
                     }
-                    OutlinedButton(
-                        onClick = { onSendKey(4) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 50.dp)
-                            .testTag("stream_touchpad_back_btn")
-                    ) {
-                        Text(stringResource(R.string.stream_touchpad_back_btn))
+                    if (!isMoonlightMode) {
+                        OutlinedButton(
+                            onClick = { onSendKey(4) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp)
+                                .testTag("stream_touchpad_back_btn")
+                        ) {
+                            Text(stringResource(R.string.stream_touchpad_back_btn))
+                        }
                     }
                 }
             }
         }
         StreamInputMode.KEYBOARD -> {
-            RemoteKeyboardDeck(
-                isBluetoothHid = false,
-                showModifiers = showKeyboardModifiers,
-                onToggleShowModifiers = onToggleShowModifiers,
-                onSendText = onSendText,
-                onSendKey = { _, _, adbKey ->
-                    if (adbKey != null) onSendKey(adbKey)
-                },
-                autoFocus = true,
-                onClose = onCloseKeyboard
-            )
+            Box(
+                modifier = if (fillAvailableHeight) {
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                } else {
+                    Modifier.fillMaxWidth()
+                }
+            ) {
+                RemoteKeyboardDeck(
+                    isBluetoothHid = false,
+                    showModifiers = showKeyboardModifiers,
+                    onToggleShowModifiers = onToggleShowModifiers,
+                    onSendText = onSendText,
+                    onSendKey = { _, _, adbKey ->
+                        if (adbKey != null) onSendKey(adbKey)
+                    },
+                    autoFocus = true,
+                    onClose = onCloseKeyboard
+                )
+            }
         }
         StreamInputMode.GAMEPAD -> {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height((padHeightDp + 160).dp)
+                modifier = if (fillAvailableHeight) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .height((padHeightDp + 160).dp)
+                }
             ) {
                 VirtualControllerPanel(
                     gamepadState = gamepadState,
@@ -346,11 +409,15 @@ internal fun StreamActiveInputDeck(
                     gyroEnabled = gamepadGyroEnabled,
                     gyroSensitivity = gamepadGyroSensitivity,
                     gyroTarget = gamepadGyroTarget,
-                    analogTriggersEnabled = gamepadAnalogTriggersEnabled,
+                    analogTriggersEnabled = false,
                     freeSticksEnabled = gamepadFreeSticksEnabled,
                     abxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
                     stickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
                     showReadouts = gamepadShowReadouts,
+                    controlOffsets = gamepadControlOffsets,
+                    editLayoutMode = gamepadEditLayoutMode,
+                    onEditLayoutModeChange = onSetGamepadEditLayoutMode,
+                    onControlOffsetsChange = onUpdateGamepadControlOffsets,
                     hidProfile = gamepadHidProfile,
                     buttonBoxCount = gamepadButtonBoxCount,
                     buttonBoxLabels = gamepadButtonBoxLabels,
@@ -366,9 +433,309 @@ internal fun StreamActiveInputDeck(
                 )
             }
         }
+        StreamInputMode.MEDIA -> {
+            val stageAccent = MaterialTheme.colorScheme.primary
+            val stageCenterColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            val stageEdgeColor = MaterialTheme.colorScheme.surfaceContainerLow
+            val dotGridColor = MaterialTheme.colorScheme.outlineVariant
+            Column(
+                modifier = (if (fillAvailableHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+                    .testTag("stream_media_deck"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // 1. Transport Bar: Prev | Play / Pause | Next
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { onSendKey(88) },
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_media_prev")
+                    ) {
+                        Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(R.string.media_prev), modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.media_prev),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = { onSendKey(85) },
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_media_play_pause")
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.media_play_pause), modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.media_play_pause),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onSendKey(87) },
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_media_next")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.media_next),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Filled.SkipNext, contentDescription = stringResource(R.string.media_next), modifier = Modifier.size(20.dp))
+                    }
+                }
+
+                // 2. Center D-pad Stage (matches Control tab Media focal stage)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.2.dp, stageAccent.copy(alpha = 0.5f)),
+                    color = stageEdgeColor,
+                    modifier = if (fillAvailableHeight) {
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .height(216.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                    }
+                ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Brush.radialGradient(colors = listOf(stageCenterColor, stageEdgeColor)))
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val step = 32.dp.toPx()
+                            val dotColor = dotGridColor.copy(alpha = 0.65f)
+                            var x = step
+                            while (x < size.width) {
+                                var y = step
+                                while (y < size.height) {
+                                    drawCircle(color = dotColor, radius = 1.4.dp.toPx(), center = Offset(x, y))
+                                    y += step
+                                }
+                                x += step
+                            }
+                        }
+                        if (activeRouteLabel.isNotBlank()) {
+                            Text(
+                                text = activeRouteLabel,
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                        val dpadScale = when {
+                            maxHeight < 185.dp -> 0.72f
+                            maxHeight < 225.dp -> 0.84f
+                            else -> 0.96f
+                        }
+                        val petalLong = (72.dp * dpadScale).coerceAtLeast(52.dp)
+                        val petalShort = (56.dp * dpadScale).coerceAtLeast(48.dp)
+                        val okSize = (64.dp * dpadScale).coerceAtLeast(48.dp)
+                        val gap = (8.dp * dpadScale).coerceAtLeast(5.dp)
+
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(gap)
+                        ) {
+                            StreamMediaDpadKey(
+                                icon = Icons.Filled.KeyboardArrowUp,
+                                contentDescription = "Up",
+                                tag = "stream_media_dpad_up",
+                                widthDp = petalLong.value,
+                                heightDp = petalShort.value,
+                                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 14.dp, bottomEnd = 14.dp),
+                                onClick = { onSendKey(19) }
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(gap),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StreamMediaDpadKey(
+                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = "Left",
+                                    tag = "stream_media_dpad_left",
+                                    widthDp = petalShort.value,
+                                    heightDp = petalLong.value,
+                                    shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 14.dp, bottomEnd = 14.dp),
+                                    onClick = { onSendKey(21) }
+                                )
+                                StreamMediaDpadKey(
+                                    icon = Icons.AutoMirrored.Filled.KeyboardReturn,
+                                    contentDescription = "OK",
+                                    label = "OK",
+                                    tag = "stream_media_dpad_ok",
+                                    widthDp = okSize.value,
+                                    heightDp = okSize.value,
+                                    shape = RoundedCornerShape(22.dp),
+                                    primary = true,
+                                    onClick = { onSendKey(66) }
+                                )
+                                StreamMediaDpadKey(
+                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Right",
+                                    tag = "stream_media_dpad_right",
+                                    widthDp = petalShort.value,
+                                    heightDp = petalLong.value,
+                                    shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp, topEnd = 24.dp, bottomEnd = 24.dp),
+                                    onClick = { onSendKey(22) }
+                                )
+                            }
+                            StreamMediaDpadKey(
+                                icon = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Down",
+                                tag = "stream_media_dpad_down",
+                                widthDp = petalLong.value,
+                                heightDp = petalShort.value,
+                                shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
+                                onClick = { onSendKey(20) }
+                            )
+                        }
+                    }
+                }
+
+                // 3. Volume Bar: Vol- | Mute | Vol+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { onSendKey(25) },
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_media_vol_down")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.VolumeDown, contentDescription = stringResource(R.string.media_vol_down), modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.media_vol_down),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = { onSendKey(164) },
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_media_mute")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = stringResource(R.string.media_mute), modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.media_mute),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onSendKey(24) },
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_media_vol_up")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = stringResource(R.string.media_vol_up), modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.media_vol_up),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
+@Composable
+private fun StreamMediaDpadKey(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tag: String,
+    widthDp: Float,
+    heightDp: Float,
+    shape: RoundedCornerShape,
+    label: String? = null,
+    primary: Boolean = false,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(
+            width = if (primary) 1.5.dp else 1.dp,
+            color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .width(widthDp.dp)
+            .height(heightDp.dp)
+            .testTag(tag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (label != null) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            } else {
+                Icon(imageVector = icon, contentDescription = contentDescription, modifier = Modifier.size(24.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StreamViewportCard(
     uiState: DockUiState,
@@ -393,6 +760,8 @@ internal fun StreamViewportCard(
     cursorY: Float = 0.5f,
     cursorHeld: Boolean = false,
     onEnterFullScreen: (() -> Unit)? = null,
+    topBarHidden: Boolean = false,
+    onToggleTopBarHidden: (() -> Unit)? = null,
     fillViewportHeight: Boolean = true,
     sunshineHost: String = "",
     moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
@@ -404,6 +773,7 @@ internal fun StreamViewportCard(
     var decoderSurface by remember { mutableStateOf<Surface?>(null) }
 
     val isCameraMode = uiState.streamConfig.mode == RemoteMode.REMOTE_CAM
+    val isMoonlightMode = uiState.streamConfig.mode == RemoteMode.MOONLIGHT
     val isVideoMode = uiState.streamConfig.mode != RemoteMode.MIC_AUDIO
 
     // Effective rotation applied to the incoming remote stream viewport
@@ -461,7 +831,11 @@ internal fun StreamViewportCard(
     ) {
         Column(modifier = if (fillViewportHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
             // Top HUD bar placed ABOVE the video viewport so buttons never overlap the screen
-            if (!isFullScreen) {
+            AnimatedVisibility(
+                visible = !isFullScreen && !topBarHidden,
+                enter = DockMotion.rowEnter,
+                exit = DockMotion.rowExit
+            ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
@@ -469,8 +843,8 @@ internal fun StreamViewportCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                            .heightIn(min = 50.dp)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -504,7 +878,7 @@ internal fun StreamViewportCard(
                                     label = "${"%.1f".format(telemetry.bitrateMbps)}M",
                                     dotColor = MaterialTheme.colorScheme.primary
                                 )
-                            } else if (!telemetry.isStreaming && uiState.streamConfig.mode == RemoteMode.MOONLIGHT) {
+                            } else if (!telemetry.isStreaming && isMoonlightMode) {
                                 TelemetryPill(
                                     label = moonlightVPlusConfig.selectedAppTitle.ifBlank { "Desktop" },
                                     dotColor = MaterialTheme.colorScheme.primary
@@ -516,14 +890,14 @@ internal fun StreamViewportCard(
                                     uiState.streamConfig.resolutionTier.labelFor(resolutionLabelStyle)
                                 }
                                 TelemetryPill(
-                                    label = "$resTag · ${StreamConfig.formatFpsLabel(uiState.streamConfig.maxFps)}",
+                                    label = "$resTag · ${StreamConfig.formatFpsLabel(uiState.streamConfig.maxFps)} · ${StreamConfig.formatBitrateLabel(uiState.streamConfig.bitrateMbps)}",
                                     dotColor = MaterialTheme.colorScheme.outline
                                 )
                             }
                         }
 
-                        if (telemetry.isStreaming && uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (telemetry.isStreaming && uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
                                 if (onEnterFullScreen != null) {
                                     IconButton(
                                         onClick = onEnterFullScreen,
@@ -536,15 +910,17 @@ internal fun StreamViewportCard(
                                         )
                                     }
                                 }
-                                IconButton(
-                                    onClick = { quickOverlayOpen = !quickOverlayOpen },
-                                    modifier = Modifier.testTag("hud_quick_overlay_toggle")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Tune,
-                                        contentDescription = stringResource(R.string.cd_stream_quick_overlay),
-                                        tint = if (quickOverlayOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
+                                if (!isMoonlightMode) {
+                                    IconButton(
+                                        onClick = { quickOverlayOpen = !quickOverlayOpen },
+                                        modifier = Modifier.testTag("hud_quick_overlay_toggle")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Tune,
+                                            contentDescription = stringResource(R.string.cd_stream_quick_overlay),
+                                            tint = if (quickOverlayOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                                 IconButton(
                                     onClick = onStopStream,
@@ -554,6 +930,18 @@ internal fun StreamViewportCard(
                                         imageVector = Icons.Filled.Stop,
                                         contentDescription = stringResource(R.string.action_stop_stream),
                                         tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            if (onToggleTopBarHidden != null) {
+                                IconButton(
+                                    onClick = onToggleTopBarHidden,
+                                    modifier = Modifier.testTag("hud_hide_topbar_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ExpandLess,
+                                        contentDescription = "Hide top bar",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -570,10 +958,10 @@ internal fun StreamViewportCard(
                     .weight(1f)
                 !showStandby && isVideoMode -> Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 10f)
+                    .aspectRatio(if (topBarHidden) 16f / 9.2f else 16f / 10f)
                 else -> Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 196.dp)
+                    .heightIn(min = 180.dp)
             }
             Box(
                 modifier = viewportBoxModifier.onSizeChanged { viewportSize = it }
@@ -733,25 +1121,15 @@ internal fun StreamViewportCard(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (activeHost.isNotBlank()) {
-                                    TelemetryPill(
-                                        label = activeHost,
-                                        dotColor = if (moonlightSessionState.hostInfo?.isPaired == true) {
-                                            MaterialTheme.colorScheme.secondary
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        }
-                                    )
-                                }
+                            if (activeHost.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
                                 TelemetryPill(
-                                    label = "${uiState.streamConfig.width}×${uiState.streamConfig.height} · ${StreamConfig.formatFpsLabel(uiState.streamConfig.maxFps)}",
-                                    dotColor = MaterialTheme.colorScheme.outline
+                                    label = activeHost,
+                                    dotColor = if (moonlightSessionState.hostInfo?.isPaired == true) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
                                 )
                             }
                         } else if (uiState.streamConfig.mode == RemoteMode.RDP) {
@@ -823,22 +1201,22 @@ internal fun StreamViewportCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            if (targetLabel != null) {
                                 TelemetryPill(
-                                    label = targetLabel ?: stringResource(R.string.stream_select_device_hint),
+                                    label = targetLabel,
                                     dotColor = if (connectedEndpoint != null) {
                                         MaterialTheme.colorScheme.secondary
                                     } else {
                                         MaterialTheme.colorScheme.outline
                                     }
                                 )
-                                TelemetryPill(
-                                    label = "${uiState.streamConfig.width}×${uiState.streamConfig.height} · ${StreamConfig.formatFpsLabel(uiState.streamConfig.maxFps)} · ${StreamConfig.formatBitrateLabel(uiState.streamConfig.bitrateMbps)}",
-                                    dotColor = MaterialTheme.colorScheme.primary
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.stream_select_device_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
                                 )
                             }
                         }
@@ -899,11 +1277,38 @@ internal fun StreamViewportCard(
                         )
                     }
                 }
+                if (!isFullScreen && topBarHidden && onToggleTopBarHidden != null) {
+                    Surface(
+                        onClick = onToggleTopBarHidden,
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .minimumInteractiveComponentSize()
+                            .height(30.dp)
+                            .testTag("hud_show_topbar_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ExpandMore,
+                                contentDescription = "Show top bar",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             // Quick-Overlay Control Strip placed BELOW the video viewport so it never overlaps
             AnimatedVisibility(
-                visible = !isFullScreen && telemetry.isStreaming && isVideoMode && quickOverlayOpen,
+                visible = !isFullScreen && !isMoonlightMode && telemetry.isStreaming && isVideoMode && quickOverlayOpen,
                 enter = DockMotion.rowEnter,
                 exit = DockMotion.rowExit
             ) {

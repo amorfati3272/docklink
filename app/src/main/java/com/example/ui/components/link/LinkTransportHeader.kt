@@ -68,6 +68,7 @@ import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.SavedDeviceProfile
 import com.example.data.local.TargetDeviceEntity
+import com.example.ui.components.iconVector
 import com.example.ui.theme.MonoTextStyle
 
 fun LinkTransportType.iconVector(): ImageVector = when (this) {
@@ -503,17 +504,31 @@ fun LinkTransportHeaderCard(
                     }
 
                     if (transportState.discoveredPeers.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            transportState.discoveredPeers.forEach { peer ->
-                                val isSelected = transportState.connectedPeer?.id == peer.id
-                                val matchedProfile = remember(savedDeviceProfiles, peer) {
-                                    DeviceProfileMatcher.findForLinkPeer(
-                                        profiles = savedDeviceProfiles,
-                                        peerName = peer.name,
-                                        address = peer.address,
-                                        transportId = peer.transport.id
-                                    )
+                        val dedupedPeers = remember(transportState.discoveredPeers, savedDeviceProfiles, transportState.connectedPeer) {
+                            val entries = transportState.discoveredPeers.map { peer ->
+                                val profile = DeviceProfileMatcher.findForLinkPeer(
+                                    profiles = savedDeviceProfiles,
+                                    peerName = peer.name,
+                                    address = peer.address,
+                                    transportId = peer.transport.id
+                                )
+                                peer to profile
+                            }
+                            entries
+                                .groupBy { (peer, profile) ->
+                                    val identityKey = profile?.profileId
+                                        ?: peer.name.trim().lowercase().ifBlank { peer.address.lowercase() }
+                                    "$identityKey::${peer.transport.id}"
                                 }
+                                .values
+                                .map { group ->
+                                    group.firstOrNull { (peer, _) -> transportState.connectedPeer?.id == peer.id }
+                                        ?: group.first()
+                                }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            dedupedPeers.forEach { (peer, matchedProfile) ->
+                                val isSelected = transportState.connectedPeer?.id == peer.id
                                 Surface(
                                     onClick = {
                                         if (!isSelected) {
@@ -541,7 +556,7 @@ fun LinkTransportHeaderCard(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(
-                                            imageVector = peer.transport.iconVector(),
+                                            imageVector = matchedProfile?.role?.iconVector() ?: peer.transport.iconVector(),
                                             contentDescription = null,
                                             tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
                                             else MaterialTheme.colorScheme.primary,
@@ -600,23 +615,38 @@ fun LinkTransportHeaderCard(
                     }
 
                     if (savedDevices.isNotEmpty()) {
+                        val dedupedSavedDevices = remember(savedDevices, savedDeviceProfiles, connectedEndpoint, adbState) {
+                            val entries = savedDevices.map { dev ->
+                                val profile = DeviceProfileMatcher.findForAdb(
+                                    profiles = savedDeviceProfiles,
+                                    host = dev.host,
+                                    port = dev.adbPort,
+                                    adbTargetId = dev.id,
+                                    friendlyName = dev.name
+                                )
+                                dev to profile
+                            }
+                            entries
+                                .groupBy { (dev, profile) ->
+                                    profile?.profileId ?: dev.host.trim().lowercase().ifBlank { dev.name.trim().lowercase() }
+                                }
+                                .values
+                                .map { group ->
+                                    group.firstOrNull { (dev, _) ->
+                                        adbState == AdbConnectionState.CONNECTED &&
+                                            (connectedEndpoint == "${dev.host}:${dev.adbPort}" ||
+                                                connectedEndpoint?.substringBefore(":") == dev.host)
+                                    } ?: group.maxByOrNull { (dev, _) -> dev.lastConnectedAt } ?: group.first()
+                                }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            savedDevices.forEach { dev ->
+                            dedupedSavedDevices.forEach { (dev, matchedProfile) ->
                                 val endpoint = "${dev.host}:${dev.adbPort}"
-                                val matchedProfile = remember(savedDeviceProfiles, dev) {
-                                    DeviceProfileMatcher.findForAdb(
-                                        profiles = savedDeviceProfiles,
-                                        host = dev.host,
-                                        port = dev.adbPort,
-                                        adbTargetId = dev.id,
-                                        friendlyName = dev.name
-                                    )
-                                }
                                 val selected = adbState == AdbConnectionState.CONNECTED &&
                                     !transportState.isDirectPeerConnected &&
                                     (connectedEndpoint == endpoint || connectedEndpoint?.substringBefore(":") == dev.host)
@@ -633,7 +663,7 @@ fun LinkTransportHeaderCard(
                                     label = { Text(labelText, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Filled.PhoneAndroid,
+                                            imageVector = matchedProfile?.role?.iconVector() ?: Icons.Filled.PhoneAndroid,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )

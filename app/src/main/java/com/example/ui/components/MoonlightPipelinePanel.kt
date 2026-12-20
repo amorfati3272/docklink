@@ -307,6 +307,21 @@ fun MoonlightPipelinePanel(
                     onClick = onEnterPipMode,
                     testTag = "moonlight_pip_btn"
                 )
+            }
+
+            if (showEmbeddedControls && sessionState.hostInfo?.isPaired != true) {
+                PipelineActionChip(
+                    label = sessionState.activePairPin?.let { "PIN $it" }
+                        ?: stringResource(R.string.moonlight_pair_pin),
+                    icon = Icons.Filled.Key,
+                    enabled = !sessionState.isPairing && activeEndpointDraft.isNotBlank(),
+                    emphasized = sessionState.activePairPin != null,
+                    onClick = { onPairHost(activeEndpointDraft) },
+                    testTag = "moonlight_pair_pin_btn"
+                )
+            }
+
+            if (moduleState.isReady && !preferInstalledApp) {
                 PipelineActionChip(
                     label = stringResource(R.string.action_remove),
                     icon = Icons.Filled.Delete,
@@ -377,18 +392,6 @@ fun MoonlightPipelinePanel(
                     },
                     modifier = Modifier.testTag("moonlight_tailnet_host_chip")
                 )
-
-                if (sessionState.hostInfo?.isPaired != true) {
-                    PipelineActionChip(
-                        label = sessionState.activePairPin?.let { "PIN $it" }
-                            ?: stringResource(R.string.moonlight_pair_pin),
-                        icon = Icons.Filled.Key,
-                        enabled = !sessionState.isPairing && activeEndpointDraft.isNotBlank(),
-                        emphasized = sessionState.activePairPin != null,
-                        onClick = { onPairHost(activeEndpointDraft) },
-                        testTag = "moonlight_pair_pin_btn"
-                    )
-                }
 
                 PipelineActionChip(
                     label = stringResource(R.string.moonlight_open_sunshine_ui),

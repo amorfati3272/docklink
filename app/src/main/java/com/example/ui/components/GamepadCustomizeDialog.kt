@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,15 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import com.example.ui.icons.filled.Bolt
-import com.example.ui.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import com.example.ui.icons.filled.Sensors
-import com.example.ui.icons.filled.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -52,17 +50,30 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.DsuServerStatus
 import com.example.core.hid.HidControllerProfile
 import com.example.core.model.GamepadComboMacro
+import com.example.data.GamepadGenrePreset
 import com.example.data.GamepadGyroTarget
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
+import com.example.ui.icons.filled.Bolt
+import com.example.ui.icons.filled.ContentCopy
+import com.example.ui.icons.filled.Sensors
+import com.example.ui.icons.filled.Vibration
 import com.example.ui.theme.MonoTextStyle
+
+private enum class GamepadTuneSection(val id: String, val label: String) {
+    LAYOUT("layout", "Layout"),
+    INPUT("input", "Input"),
+    LOOK("look", "Look"),
+    MACROS("macros", "Macros")
+}
 
 private data class MacroButtonOption(
     val label: String,
@@ -133,10 +144,13 @@ fun GamepadCustomizeDialog(
     onToggleMacroTurbo: (String) -> Unit = {},
     onRenameMacro: (id: String, newLabel: String) -> Unit = { _, _ -> },
     onDeleteMacro: (String) -> Unit,
+    onApplyGenrePreset: (GamepadGenrePreset) -> Unit = {},
+    onEnterEditLayoutMode: () -> Unit = {},
     onResetAll: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    var activeSection by remember { mutableStateOf(GamepadTuneSection.LAYOUT) }
     var scale by remember(initialScale) { mutableFloatStateOf(initialScale) }
     var opacity by remember(initialOpacity) { mutableFloatStateOf(initialOpacity) }
     var haptics by remember(initialHaptics) { mutableStateOf(initialHaptics) }
@@ -213,878 +227,815 @@ fun GamepadCustomizeDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(
-                text = stringResource(R.string.gamepad_customize_title),
-                style = MaterialTheme.typography.titleLarge
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.gamepad_customize_title),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                if (!activeDeviceProfileName.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(R.string.profiles_auto_saving_for, activeDeviceProfileName),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                // Compact 4-tab switcher replacing one endless scroll wall
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        GamepadTuneSection.entries.forEach { section ->
+                            val selected = activeSection == section
+                            Surface(
+                                onClick = { activeSection = section },
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gamepad_tune_tab_${section.id}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                    Text(
+                                        text = if (section == GamepadTuneSection.MACROS && macros.isNotEmpty()) {
+                                            "${section.label} (${macros.size})"
+                                        } else {
+                                            section.label
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (!activeDeviceProfileName.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                when (activeSection) {
+                    GamepadTuneSection.LAYOUT -> {
                         Text(
-                            text = stringResource(R.string.profiles_auto_saving_for, activeDeviceProfileName),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            text = stringResource(R.string.gamepad_genre_presets_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
                         )
-                    }
-                }
-
-                // HID Controller Profiles (replaces Ergonomic Presets)
-                Text(
-                    text = stringResource(R.string.gamepad_hid_profiles_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HidControllerProfile.entries.forEach { profile ->
-                        val isSelected = selectedHidProfile == profile
-                        Surface(
+                        var activePresetHint by remember { mutableStateOf<GamepadGenrePreset?>(null) }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            GamepadGenrePreset.entries.forEach { preset ->
+                                val isSelected = activePresetHint == preset
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        activePresetHint = preset
+                                        scale = preset.scale
+                                        opacity = preset.opacity
+                                        freeSticks = preset.freeSticks
+                                        abxyHoldLock = preset.abxyHoldLock
+                                        stickClickL3R3 = preset.stickClickL3R3
+                                        analogTriggers = preset.analogTriggers
+                                        gyroEnabled = preset.gyroEnabled
+                                        gyroSensitivity = preset.gyroSensitivity
+                                        gyroTarget = preset.gyroTarget
+                                        showReadouts = preset.showReadouts
+                                        onApplyGenrePreset(preset)
+                                    },
+                                    label = { Text(preset.label, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("gamepad_preset_${preset.id}")
+                                )
+                            }
+                        }
+                        activePresetHint?.let { preset ->
+                            Text(
+                                text = preset.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
                             onClick = {
-                                selectedHidProfile = profile
-                                if (profile == HidControllerProfile.ADVANCED_GAMEPAD) {
-                                    analogTriggers = true
-                                }
+                                onEnterEditLayoutMode()
+                                onDismiss()
                             },
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                            border = BorderStroke(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .testTag("gamepad_hid_profile_${profile.id}")
+                                .testTag("gamepad_enter_edit_layout_btn")
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = profile.title,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        }
-                                    )
-                                    Text(
-                                        text = profile.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                }
-                                if (isSelected) {
-                                    Text(
-                                        text = "ACTIVE",
-                                        style = MonoTextStyle,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.gamepad_edit_layout_btn),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Text(
+                            text = stringResource(R.string.gamepad_layout_style_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            GamepadStyle.entries.forEach { style ->
+                                FilterChip(
+                                    selected = selectedStyle == style,
+                                    onClick = { selectedStyle = style },
+                                    label = { Text(style.label, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("gamepad_style_${style.id}")
+                                )
                             }
                         }
-                    }
-                }
-                if (selectedHidProfile == HidControllerProfile.BUTTON_BOX) {
-                    Text(
-                        text = stringResource(R.string.gamepad_button_box_count_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HidControllerProfile.ALLOWED_BUTTON_BOX_COUNTS.forEach { count ->
-                            FilterChip(
-                                selected = buttonBoxCount == count,
-                                onClick = { buttonBoxCount = count },
-                                label = {
-                                    Text(
-                                        text = stringResource(R.string.gamepad_button_box_count_label, count),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("gamepad_button_box_count_$count")
-                            )
+                        Text(
+                            text = "${selectedStyle.topLabel}/${selectedStyle.leftLabel}/${selectedStyle.rightLabel}/${selectedStyle.bottomLabel}  •  ${selectedStyle.l2Label}/${selectedStyle.l1Label}  ${selectedStyle.r1Label}/${selectedStyle.r2Label}",
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Text(
+                            text = stringResource(R.string.gamepad_config_layout_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            GamepadLayoutMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = layoutMode == mode,
+                                    onClick = { layoutMode = mode },
+                                    label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("gamepad_layout_mode_${mode.id}")
+                                )
+                            }
                         }
-                    }
-                }
-                Text(
-                    text = stringResource(R.string.gamepad_hid_profiles_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Text(
-                    text = stringResource(R.string.gamepad_layout_style_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    GamepadStyle.entries.forEach { style ->
-                        FilterChip(
-                            selected = selectedStyle == style,
-                            onClick = { selectedStyle = style },
-                            label = { Text(style.label, maxLines = 1, softWrap = false) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("gamepad_style_${style.id}")
-                        )
-                    }
-                }
-                Text(
-                    text = "${selectedStyle.topLabel}/${selectedStyle.leftLabel}/${selectedStyle.rightLabel}/${selectedStyle.bottomLabel}  •  ${selectedStyle.l2Label}/${selectedStyle.l1Label}  ${selectedStyle.r1Label}/${selectedStyle.r2Label}  •  ${selectedStyle.selectLabel}/${selectedStyle.startLabel}",
-                    style = MonoTextStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                // Configure Layout section (physical stick/D-pad arrangement, touchpad bar, L3/R3)
-                Text(
-                    text = stringResource(R.string.gamepad_config_layout_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    GamepadLayoutMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = layoutMode == mode,
-                            onClick = { layoutMode = mode },
-                            label = { Text(mode.label, maxLines = 1, softWrap = false) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("gamepad_layout_mode_${mode.id}")
-                        )
-                    }
-                }
-                Text(
-                    text = layoutMode.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Text(
-                    text = stringResource(R.string.gamepad_touchpad_vis_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    GamepadTouchpadVisibility.entries.forEach { vis ->
-                        FilterChip(
-                            selected = touchpadVisibility == vis,
-                            onClick = { touchpadVisibility = vis },
-                            label = { Text(vis.label, maxLines = 1, softWrap = false) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("gamepad_touchpad_vis_${vis.id}")
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.gamepad_show_l3r3_title),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            text = stringResource(R.string.gamepad_show_l3r3_desc),
+                            text = layoutMode.description,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                    Switch(
-                        checked = showL3R3,
-                        onCheckedChange = { showL3R3 = it },
-                        modifier = Modifier.testTag("gamepad_show_l3r3_switch")
-                    )
-                }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.gamepad_gyro_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = stringResource(R.string.gamepad_gyro_desc),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = stringResource(R.string.gamepad_touchpad_vis_title),
+                            style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                    Switch(
-                        checked = gyroEnabled,
-                        onCheckedChange = { gyroEnabled = it },
-                        modifier = Modifier.testTag("gamepad_gyro_switch")
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.gamepad_gyro_sensitivity_label, "%.1f".format(gyroSensitivity)),
-                    style = MonoTextStyle,
-                    color = if (gyroEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Slider(
-                    value = gyroSensitivity,
-                    onValueChange = { gyroSensitivity = it },
-                    valueRange = 0.5f..3.5f,
-                    enabled = gyroEnabled,
-                    modifier = Modifier.testTag("gamepad_gyro_sensitivity_slider")
-                )
-
-                // Independent Gyro Output Target (Right Stick vs Advanced Slider/Dial Axes)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.gamepad_gyro_target_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = gyroTarget == GamepadGyroTarget.RIGHT_STICK,
-                            onClick = { gyroTarget = GamepadGyroTarget.RIGHT_STICK },
-                            label = { Text(stringResource(R.string.gamepad_gyro_target_right_stick), maxLines = 1, softWrap = false) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("gamepad_gyro_target_right_stick")
-                        )
-                        FilterChip(
-                            selected = gyroTarget == GamepadGyroTarget.ADVANCED_AXES,
-                            onClick = { gyroTarget = GamepadGyroTarget.ADVANCED_AXES },
-                            label = { Text(stringResource(R.string.gamepad_gyro_target_advanced_axes), maxLines = 1, softWrap = false) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("gamepad_gyro_target_advanced_axes")
-                        )
-                    }
-                    if (gyroTarget == GamepadGyroTarget.ADVANCED_AXES) {
-                        Text(
-                            text = stringResource(R.string.gamepad_gyro_target_advanced_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                // Analog Trigger Sliders (UI & analog axis control)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(
-                                R.string.gamepad_analog_triggers_title,
-                                selectedStyle.l2Label,
-                                selectedStyle.r2Label
-                            ),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.gamepad_analog_triggers_desc,
-                                selectedStyle.l2Label,
-                                selectedStyle.r2Label
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = analogTriggers,
-                        onCheckedChange = { analogTriggers = it },
-                        modifier = Modifier.testTag("gamepad_analog_triggers_switch")
-                    )
-                }
-
-                // Separate Digital Trigger Buttons Configuration
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(
-                                R.string.gamepad_digital_triggers_title,
-                                selectedStyle.l2Label,
-                                selectedStyle.r2Label
-                            ),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = stringResource(R.string.gamepad_digital_triggers_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = digitalTriggerButtons,
-                        onCheckedChange = { digitalTriggerButtons = it },
-                        modifier = Modifier.testTag("gamepad_digital_triggers_switch")
-                    )
-                }
-
-                if (analogTriggers) {
-                    Text(
-                        text = stringResource(R.string.gamepad_bt_trigger_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                // Configurable HID Transmission Interval (4 / 8 / 16 ms)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.gamepad_report_interval_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = stringResource(R.string.gamepad_report_interval_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            4 to R.string.gamepad_report_interval_4ms,
-                            8 to R.string.gamepad_report_interval_8ms,
-                            16 to R.string.gamepad_report_interval_16ms
-                        ).forEach { (ms, labelRes) ->
-                            FilterChip(
-                                selected = reportIntervalMs == ms,
-                                onClick = { reportIntervalMs = ms },
-                                label = { Text(stringResource(labelRes), maxLines = 1, softWrap = false) },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("gamepad_report_interval_${ms}ms")
-                            )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            GamepadTouchpadVisibility.entries.forEach { vis ->
+                                FilterChip(
+                                    selected = touchpadVisibility == vis,
+                                    onClick = { touchpadVisibility = vis },
+                                    label = { Text(vis.label, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("gamepad_touchpad_vis_${vis.id}")
+                                )
+                            }
                         }
-                    }
-                }
 
-                // Real 6-Axis IMU over Wi-Fi UDP (Cemuhook / DSU v1001)
-                Surface(
-                    color = if (dsuServerStatus.isRunning) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainer
-                    },
-                    shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(
-                        1.dp,
-                        if (dsuServerStatus.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Text(
+                            text = stringResource(R.string.gamepad_stick_mode_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
+                            FilterChip(
+                                selected = !freeSticks,
+                                onClick = { freeSticks = false },
+                                label = { Text(stringResource(R.string.gamepad_stick_fixed), maxLines = 1, softWrap = false) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gamepad_stick_mode_fixed")
+                            )
+                            FilterChip(
+                                selected = freeSticks,
+                                onClick = { freeSticks = true },
+                                label = { Text(stringResource(R.string.gamepad_stick_free), maxLines = 1, softWrap = false) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gamepad_stick_mode_free")
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                if (freeSticks) R.string.gamepad_stick_mode_free_desc else R.string.gamepad_stick_mode_fixed_desc
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        TuneToggleRow(
+                            title = stringResource(R.string.gamepad_show_l3r3_title),
+                            description = stringResource(R.string.gamepad_show_l3r3_desc),
+                            checked = showL3R3,
+                            onCheckedChange = { showL3R3 = it },
+                            testTag = "gamepad_show_l3r3_switch"
+                        )
+                        TuneToggleRow(
+                            title = stringResource(R.string.gamepad_abxy_lock_title),
+                            description = stringResource(R.string.gamepad_abxy_lock_desc),
+                            checked = abxyHoldLock,
+                            onCheckedChange = { abxyHoldLock = it },
+                            testTag = "gamepad_abxy_hold_lock_switch"
+                        )
+                        TuneToggleRow(
+                            title = stringResource(R.string.gamepad_stick_click_title),
+                            description = stringResource(R.string.gamepad_stick_click_desc),
+                            checked = stickClickL3R3,
+                            onCheckedChange = { stickClickL3R3 = it },
+                            testTag = "gamepad_stick_click_l3r3_switch"
+                        )
+                    }
+
+                    GamepadTuneSection.INPUT -> {
+                        Text(
+                            text = stringResource(R.string.gamepad_hid_profiles_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            HidControllerProfile.entries.forEach { profile ->
+                                val isSelected = selectedHidProfile == profile
+                                Surface(
+                                    onClick = {
+                                        selectedHidProfile = profile
+                                        if (profile == HidControllerProfile.ADVANCED_GAMEPAD) {
+                                            analogTriggers = true
+                                        }
+                                    },
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("gamepad_hid_profile_${profile.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = profile.title,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = profile.description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Text(
+                                                text = "ACTIVE",
+                                                style = MonoTextStyle,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (selectedHidProfile == HidControllerProfile.BUTTON_BOX) {
+                            Text(
+                                text = stringResource(R.string.gamepad_button_box_count_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Sensors,
-                                    contentDescription = null,
-                                    tint = if (dsuServerStatus.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = stringResource(R.string.gamepad_dsu_server_title),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.gamepad_dsu_server_desc),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                HidControllerProfile.ALLOWED_BUTTON_BOX_COUNTS.forEach { count ->
+                                    FilterChip(
+                                        selected = buttonBoxCount == count,
+                                        onClick = { buttonBoxCount = count },
+                                        label = {
+                                            Text(
+                                                text = stringResource(R.string.gamepad_button_box_count_label, count),
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("gamepad_button_box_count_$count")
                                     )
                                 }
                             }
-                            Switch(
-                                checked = dsuServerEnabled,
-                                onCheckedChange = { enabled ->
-                                    dsuServerEnabled = enabled
-                                    onSaveDsuServerEnabled(enabled)
-                                },
-                                modifier = Modifier.testTag("gamepad_dsu_server_switch")
+                        }
+                        Text(
+                            text = stringResource(R.string.gamepad_hid_profiles_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        TuneToggleRow(
+                            title = stringResource(R.string.gamepad_analog_triggers_title, selectedStyle.l2Label, selectedStyle.r2Label),
+                            description = stringResource(R.string.gamepad_analog_triggers_desc, selectedStyle.l2Label, selectedStyle.r2Label),
+                            checked = analogTriggers,
+                            onCheckedChange = { analogTriggers = it },
+                            testTag = "gamepad_analog_triggers_switch"
+                        )
+                        TuneToggleRow(
+                            title = stringResource(R.string.gamepad_digital_triggers_title, selectedStyle.l2Label, selectedStyle.r2Label),
+                            description = stringResource(R.string.gamepad_digital_triggers_desc),
+                            checked = digitalTriggerButtons,
+                            onCheckedChange = { digitalTriggerButtons = it },
+                            testTag = "gamepad_digital_triggers_switch"
+                        )
+                        if (analogTriggers) {
+                            Text(
+                                text = stringResource(R.string.gamepad_bt_trigger_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        val endpointText = "${dsuServerStatus.localIp.ifBlank { "127.0.0.1" }}:${dsuServerStatus.port}"
+
+                        Text(
+                            text = stringResource(R.string.gamepad_report_interval_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(
+                                4 to R.string.gamepad_report_interval_4ms,
+                                8 to R.string.gamepad_report_interval_8ms,
+                                16 to R.string.gamepad_report_interval_16ms
+                            ).forEach { (ms, labelRes) ->
+                                FilterChip(
+                                    selected = reportIntervalMs == ms,
+                                    onClick = { reportIntervalMs = ms },
+                                    label = { Text(stringResource(labelRes), maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("gamepad_report_interval_${ms}ms")
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        TuneToggleRow(
+                            title = stringResource(R.string.gamepad_gyro_title),
+                            description = stringResource(R.string.gamepad_gyro_desc),
+                            checked = gyroEnabled,
+                            onCheckedChange = { gyroEnabled = it },
+                            testTag = "gamepad_gyro_switch"
+                        )
+                        Text(
+                            text = stringResource(R.string.gamepad_gyro_sensitivity_label, "%.1f".format(gyroSensitivity)),
+                            style = MonoTextStyle,
+                            color = if (gyroEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Slider(
+                            value = gyroSensitivity,
+                            onValueChange = { gyroSensitivity = it },
+                            valueRange = 0.5f..3.5f,
+                            enabled = gyroEnabled,
+                            modifier = Modifier.testTag("gamepad_gyro_sensitivity_slider")
+                        )
+                        Text(
+                            text = stringResource(R.string.gamepad_gyro_target_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = gyroTarget == GamepadGyroTarget.RIGHT_STICK,
+                                onClick = { gyroTarget = GamepadGyroTarget.RIGHT_STICK },
+                                label = { Text(stringResource(R.string.gamepad_gyro_target_right_stick), maxLines = 1, softWrap = false) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gamepad_gyro_target_right_stick")
+                            )
+                            FilterChip(
+                                selected = gyroTarget == GamepadGyroTarget.ADVANCED_AXES,
+                                onClick = { gyroTarget = GamepadGyroTarget.ADVANCED_AXES },
+                                label = { Text(stringResource(R.string.gamepad_gyro_target_advanced_axes), maxLines = 1, softWrap = false) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gamepad_gyro_target_advanced_axes")
+                            )
+                        }
+                        if (gyroTarget == GamepadGyroTarget.ADVANCED_AXES) {
+                            Text(
+                                text = stringResource(R.string.gamepad_gyro_target_advanced_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        // Real 6-Axis IMU over Wi-Fi UDP (Cemuhook / DSU v1001)
+                        Surface(
+                            color = if (dsuServerStatus.isRunning) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(
+                                1.dp,
+                                if (dsuServerStatus.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Sensors,
+                                            contentDescription = null,
+                                            tint = if (dsuServerStatus.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = stringResource(R.string.gamepad_dsu_server_title),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.gamepad_dsu_server_desc),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = dsuServerEnabled,
+                                        onCheckedChange = { enabled ->
+                                            dsuServerEnabled = enabled
+                                            onSaveDsuServerEnabled(enabled)
+                                        },
+                                        modifier = Modifier.testTag("gamepad_dsu_server_switch")
+                                    )
+                                }
+                                val endpointText = "${dsuServerStatus.localIp.ifBlank { "127.0.0.1" }}:${dsuServerStatus.port}"
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = when {
+                                            !dsuServerStatus.hasGyroscope && !dsuServerStatus.hasAccelerometer ->
+                                                stringResource(R.string.gamepad_dsu_no_imu)
+                                            dsuServerStatus.isRunning ->
+                                                stringResource(
+                                                    R.string.gamepad_dsu_status_running,
+                                                    dsuServerStatus.localIp.ifBlank { "127.0.0.1" },
+                                                    dsuServerStatus.port,
+                                                    dsuServerStatus.connectedClients
+                                                )
+                                            else -> stringResource(R.string.gamepad_dsu_status_stopped)
+                                        },
+                                        style = MonoTextStyle,
+                                        color = if (dsuServerStatus.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (dsuServerStatus.isRunning) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(endpointText))
+                                                copiedEndpoint = true
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("gamepad_dsu_copy_ip_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ContentCopy,
+                                                contentDescription = stringResource(R.string.gamepad_dsu_copy_ip),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = if (copiedEndpoint) "Copied" else stringResource(R.string.gamepad_dsu_copy_ip),
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    GamepadTuneSection.LOOK -> {
+                        Text(
+                            text = stringResource(R.string.gamepad_scale_label, (scale * 100).toInt()),
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Slider(
+                            value = scale,
+                            onValueChange = { scale = it },
+                            valueRange = 0.8f..1.25f,
+                            modifier = Modifier.testTag("gamepad_scale_slider")
+                        )
+
+                        Text(
+                            text = stringResource(R.string.gamepad_opacity_label, (opacity * 100).toInt()),
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Slider(
+                            value = opacity,
+                            onValueChange = { opacity = it },
+                            valueRange = 0.4f..1.0f,
+                            modifier = Modifier.testTag("gamepad_opacity_slider")
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        TuneToggleRow(
+                            title = stringResource(R.string.gamepad_vibration_title),
+                            description = stringResource(R.string.gamepad_vibration_desc),
+                            checked = haptics,
+                            onCheckedChange = { haptics = it },
+                            testTag = "gamepad_haptics_switch"
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = when {
-                                    !dsuServerStatus.hasGyroscope && !dsuServerStatus.hasAccelerometer ->
-                                        stringResource(R.string.gamepad_dsu_no_imu)
-                                    dsuServerStatus.isRunning ->
-                                        stringResource(
-                                            R.string.gamepad_dsu_status_running,
-                                            dsuServerStatus.localIp.ifBlank { "127.0.0.1" },
-                                            dsuServerStatus.port,
-                                            dsuServerStatus.connectedClients
-                                        )
-                                    else -> stringResource(R.string.gamepad_dsu_status_stopped)
-                                },
+                                text = stringResource(R.string.gamepad_vibration_intensity_label, (vibrationIntensity * 100).toInt()),
                                 style = MonoTextStyle,
-                                color = if (dsuServerStatus.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (haptics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (dsuServerStatus.isRunning) {
-                                OutlinedButton(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(endpointText))
-                                        copiedEndpoint = true
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("gamepad_dsu_copy_ip_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ContentCopy,
-                                        contentDescription = stringResource(R.string.gamepad_dsu_copy_ip),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = if (copiedEndpoint) "Copied" else stringResource(R.string.gamepad_dsu_copy_ip),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                            OutlinedButton(
+                                onClick = { onTestVibration(vibrationIntensity) },
+                                enabled = haptics,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gamepad_vibration_test_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Vibration,
+                                    contentDescription = stringResource(R.string.gamepad_vibration_test),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.gamepad_vibration_test), maxLines = 1, softWrap = false)
                             }
                         }
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.gamepad_stick_mode_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = stringResource(
-                            if (freeSticks) R.string.gamepad_stick_mode_free_desc else R.string.gamepad_stick_mode_fixed_desc
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = !freeSticks,
-                            onClick = { freeSticks = false },
-                            label = { Text(stringResource(R.string.gamepad_stick_fixed), maxLines = 1, softWrap = false) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("gamepad_stick_mode_fixed")
+                        Slider(
+                            value = vibrationIntensity,
+                            onValueChange = { vibrationIntensity = it },
+                            valueRange = 0.2f..1.0f,
+                            enabled = haptics,
+                            modifier = Modifier.testTag("gamepad_vibration_intensity_slider")
                         )
-                        FilterChip(
-                            selected = freeSticks,
-                            onClick = { freeSticks = true },
-                            label = { Text(stringResource(R.string.gamepad_stick_free), maxLines = 1, softWrap = false) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("gamepad_stick_mode_free")
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        TuneToggleRow(
+                            title = stringResource(R.string.gamepad_hide_readouts_title),
+                            description = stringResource(R.string.gamepad_hide_readouts_desc),
+                            checked = !showReadouts,
+                            onCheckedChange = { showReadouts = !it },
+                            testTag = "gamepad_hide_readouts_switch"
                         )
                     }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    GamepadTuneSection.MACROS -> {
                         Text(
-                            text = stringResource(R.string.gamepad_abxy_lock_title),
+                            text = stringResource(R.string.gamepad_macros_title, macros.size),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Text(
-                            text = stringResource(R.string.gamepad_abxy_lock_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = abxyHoldLock,
-                        onCheckedChange = { abxyHoldLock = it },
-                        modifier = Modifier.testTag("gamepad_abxy_hold_lock_switch")
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.gamepad_stick_click_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = stringResource(R.string.gamepad_stick_click_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = stickClickL3R3,
-                        onCheckedChange = { stickClickL3R3 = it },
-                        modifier = Modifier.testTag("gamepad_stick_click_l3r3_switch")
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Text(
-                    text = stringResource(R.string.gamepad_scale_label, (scale * 100).toInt()),
-                    style = MonoTextStyle,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Slider(
-                    value = scale,
-                    onValueChange = { scale = it },
-                    valueRange = 0.8f..1.25f,
-                    modifier = Modifier.testTag("gamepad_scale_slider")
-                )
-
-                Text(
-                    text = stringResource(R.string.gamepad_opacity_label, (opacity * 100).toInt()),
-                    style = MonoTextStyle,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Slider(
-                    value = opacity,
-                    onValueChange = { opacity = it },
-                    valueRange = 0.4f..1.0f,
-                    modifier = Modifier.testTag("gamepad_opacity_slider")
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            stringResource(R.string.gamepad_vibration_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            stringResource(R.string.gamepad_vibration_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = haptics,
-                        onCheckedChange = { haptics = it },
-                        modifier = Modifier.testTag("gamepad_haptics_switch")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.gamepad_vibration_intensity_label, (vibrationIntensity * 100).toInt()),
-                        style = MonoTextStyle,
-                        color = if (haptics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedButton(
-                        onClick = { onTestVibration(vibrationIntensity) },
-                        enabled = haptics,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("gamepad_vibration_test_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Vibration,
-                            contentDescription = stringResource(R.string.gamepad_vibration_test),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.gamepad_vibration_test), maxLines = 1, softWrap = false)
-                    }
-                }
-                Slider(
-                    value = vibrationIntensity,
-                    onValueChange = { vibrationIntensity = it },
-                    valueRange = 0.2f..1.0f,
-                    enabled = haptics,
-                    modifier = Modifier.testTag("gamepad_vibration_intensity_slider")
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.gamepad_hide_readouts_title), style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            stringResource(R.string.gamepad_hide_readouts_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = !showReadouts,
-                        onCheckedChange = { showReadouts = !it },
-                        modifier = Modifier.testTag("gamepad_hide_readouts_switch")
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Text(
-                    text = stringResource(R.string.gamepad_macros_title, macros.size),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (macros.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        macros.forEach { macro ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                shape = MaterialTheme.shapes.small,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                        if (macros.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                macros.forEach { macro ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        shape = MaterialTheme.shapes.small,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    ) {
                                         Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(macro.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                            if (macro.turbo) {
-                                                Text(
-                                                    text = stringResource(R.string.gamepad_macro_turbo_badge),
-                                                    style = MonoTextStyle,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.tertiary
-                                                )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(macro.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                                    if (macro.turbo) {
+                                                        Text(
+                                                            text = stringResource(R.string.gamepad_macro_turbo_badge),
+                                                            style = MonoTextStyle,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.tertiary
+                                                        )
+                                                    }
+                                                }
+                                                Text(macro.buttonLabels(), style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IconButton(
+                                                    onClick = { onToggleMacroTurbo(macro.id) },
+                                                    modifier = Modifier.testTag("toggle_turbo_macro_${macro.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Bolt,
+                                                        contentDescription = "Toggle turbo for ${macro.label}",
+                                                        tint = if (macro.turbo) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { renamingMacro = macro },
+                                                    modifier = Modifier.testTag("rename_macro_${macro.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Edit,
+                                                        contentDescription = "Rename macro ${macro.label}",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { onDeleteMacro(macro.id) },
+                                                    modifier = Modifier.testTag("delete_macro_${macro.id}")
+                                                ) {
+                                                    Icon(Icons.Filled.Delete, contentDescription = "Delete macro ${macro.label}", modifier = Modifier.size(18.dp))
+                                                }
                                             }
                                         }
-                                        Text(macro.buttonLabels(), style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = { onToggleMacroTurbo(macro.id) },
-                                            modifier = Modifier.testTag("toggle_turbo_macro_${macro.id}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Bolt,
-                                                contentDescription = "Toggle turbo for ${macro.label}",
-                                                tint = if (macro.turbo) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { renamingMacro = macro },
-                                            modifier = Modifier.testTag("rename_macro_${macro.id}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Edit,
-                                                contentDescription = "Rename macro ${macro.label}",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onDeleteMacro(macro.id) },
-                                            modifier = Modifier.testTag("delete_macro_${macro.id}")
-                                        ) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Delete macro ${macro.label}", modifier = Modifier.size(18.dp))
-                                        }
                                     }
                                 }
                             }
+                        } else {
+                            Text(
+                                text = stringResource(R.string.gamepad_macros_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    }
-                } else {
-                    Text(
-                        text = stringResource(R.string.gamepad_macros_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
 
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = stringResource(R.string.gamepad_add_macro_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                OutlinedTextField(
-                    value = macroLabel,
-                    onValueChange = { macroLabel = it.take(14) },
-                    label = { Text(stringResource(R.string.gamepad_macro_label_hint)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("new_macro_label_input")
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MACRO_BUTTON_OPTIONS.forEach { opt ->
-                        val selected = (macroMask and opt.hidBit) != 0
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                macroMask = if (selected) macroMask and opt.hidBit.inv() else macroMask or opt.hidBit
-                            },
-                            label = { Text(opt.label) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("macro_pick_${opt.label.lowercase()}")
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.gamepad_macro_turbo_title), style = MaterialTheme.typography.bodyMedium)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                         Text(
-                            stringResource(R.string.gamepad_macro_turbo_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = stringResource(R.string.gamepad_add_macro_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
                         )
+                        OutlinedTextField(
+                            value = macroLabel,
+                            onValueChange = { macroLabel = it.take(14) },
+                            label = { Text(stringResource(R.string.gamepad_macro_label_hint)) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("new_macro_label_input")
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            MACRO_BUTTON_OPTIONS.forEach { opt ->
+                                val selected = (macroMask and opt.hidBit) != 0
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        macroMask = if (selected) macroMask and opt.hidBit.inv() else macroMask or opt.hidBit
+                                    },
+                                    label = { Text(opt.label) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("macro_pick_${opt.label.lowercase()}")
+                                )
+                            }
+                        }
+                        TuneToggleRow(
+                            title = stringResource(R.string.gamepad_macro_turbo_title),
+                            description = stringResource(R.string.gamepad_macro_turbo_desc),
+                            checked = macroTurbo,
+                            onCheckedChange = { macroTurbo = it },
+                            testTag = "new_macro_turbo_switch"
+                        )
+                        Button(
+                            onClick = {
+                                val keys = MACRO_BUTTON_OPTIONS.filter { (macroMask and it.hidBit) != 0 }.map { it.adbKey }
+                                val resolvedLabel = macroLabel.trim().ifBlank {
+                                    MACRO_BUTTON_OPTIONS.filter { (macroMask and it.hidBit) != 0 }.joinToString("+") { it.label }
+                                }
+                                if (macroMask != 0 && resolvedLabel.isNotBlank()) {
+                                    onAddMacro(resolvedLabel, macroMask, keys, macroTurbo)
+                                    macroLabel = ""
+                                    macroMask = 0
+                                    macroTurbo = false
+                                }
+                            },
+                            enabled = macroMask != 0,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("add_macro_confirm_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.gamepad_save_macro_button))
+                        }
                     }
-                    Switch(
-                        checked = macroTurbo,
-                        onCheckedChange = { macroTurbo = it },
-                        modifier = Modifier.testTag("new_macro_turbo_switch")
-                    )
-                }
-                Button(
-                    onClick = {
-                        val keys = MACRO_BUTTON_OPTIONS.filter { (macroMask and it.hidBit) != 0 }.map { it.adbKey }
-                        val resolvedLabel = macroLabel.trim().ifBlank {
-                            MACRO_BUTTON_OPTIONS.filter { (macroMask and it.hidBit) != 0 }.joinToString("+") { it.label }
-                        }
-                        if (macroMask != 0 && resolvedLabel.isNotBlank()) {
-                            onAddMacro(resolvedLabel, macroMask, keys, macroTurbo)
-                            macroLabel = ""
-                            macroMask = 0
-                            macroTurbo = false
-                        }
-                    },
-                    enabled = macroMask != 0,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("add_macro_confirm_button")
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(" ${stringResource(R.string.gamepad_save_macro_button)}")
                 }
             }
         },
@@ -1151,4 +1102,37 @@ fun GamepadCustomizeDialog(
             }
         }
     )
+}
+
+@Composable
+private fun TuneToggleRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
 }

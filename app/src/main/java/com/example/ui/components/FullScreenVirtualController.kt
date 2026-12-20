@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -24,15 +27,20 @@ import com.example.ui.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Home
 import com.example.ui.icons.filled.SwapHoriz
 import com.example.ui.icons.filled.Tune
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -47,6 +55,8 @@ import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.HidControllerProfile
 import com.example.core.model.GamepadComboMacro
+import com.example.data.GamepadControlIds
+import com.example.data.GamepadControlOffset
 import com.example.data.GamepadGyroTarget
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
@@ -55,6 +65,7 @@ import com.example.ui.theme.MonoTextStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FullScreenVirtualController(
     gamepadState: VirtualGamepadControllerState,
@@ -76,6 +87,10 @@ fun FullScreenVirtualController(
     abxyHoldLockEnabled: Boolean = false,
     stickClickL3R3Enabled: Boolean = false,
     showReadouts: Boolean = true,
+    controlOffsets: Map<String, GamepadControlOffset> = emptyMap(),
+    editLayoutMode: Boolean = false,
+    onEditLayoutModeChange: (Boolean) -> Unit = {},
+    onControlOffsetsChange: (Map<String, GamepadControlOffset>) -> Unit = {},
     hidProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT,
     buttonBoxCount: Int = 32,
     buttonBoxLabels: Map<Int, String> = emptyMap(),
@@ -94,9 +109,15 @@ fun FullScreenVirtualController(
     macros: List<GamepadComboMacro> = emptyList(),
     onOpenCustomize: () -> Unit = {},
     onToggleAmoled: () -> Unit,
-    onExitFullScreen: () -> Unit
+    onExitFullScreen: () -> Unit,
+    overlayMode: Boolean = false,
+    overlayHeaderContent: (@Composable () -> Unit)? = null
 ) {
-    val bgColor = if (amoledBlack) Color.Black else MaterialTheme.colorScheme.background
+    val bgColor = when {
+        overlayMode -> Color.Transparent
+        amoledBlack -> Color.Black
+        else -> MaterialTheme.colorScheme.background
+    }
     val safeScale = controlScale.coerceIn(0.8f, 1.25f)
     val safeOpacity = controlOpacity.coerceIn(0.4f, 1.0f)
     val isSpecialistStage = hidProfile == HidControllerProfile.RACING_WHEEL ||
@@ -106,6 +127,17 @@ fun FullScreenVirtualController(
     val palette = rememberGamepadStylePalette(gamepadStyle)
     val useAsymmetricLayout = resolveAsymmetricLayout(gamepadStyle, layoutMode)
     val showTouchpad = resolveShowTouchpad(gamepadStyle, touchpadVisibility)
+    val effectiveAnalogTriggers = analogTriggersEnabled && gamepadStyle != GamepadStyle.NINTENDO
+    var dragGuideState by remember(editLayoutMode) { mutableStateOf(GamepadDragGuideState()) }
+    val updateControlOffset: (String, GamepadControlOffset) -> Unit = { id, next ->
+        val mutable = controlOffsets.toMutableMap()
+        if (next.xDp == 0f && next.yDp == 0f) {
+            mutable.remove(id)
+        } else {
+            mutable[id] = next
+        }
+        onControlOffsetsChange(mutable)
+    }
     val stickClickScope = rememberCoroutineScope()
     val pulseStickClick: (Boolean) -> Unit = remember(gamepadState, stickClickScope) {
         { isLeft ->
@@ -138,8 +170,13 @@ fun FullScreenVirtualController(
                 .background(bgColor)
                 .windowInsetsPadding(WindowInsets.displayCutout)
                 .alpha(safeOpacity)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 8.dp,
+                    bottom = 8.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (overlayMode) 4.dp else 8.dp)
         ) {
             if (isSpecialistStage) {
                 Row(
@@ -188,26 +225,31 @@ fun FullScreenVirtualController(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        IconButton(
-                            onClick = onToggleAmoled,
-                            modifier = Modifier.testTag("fullscreen_gamepad_amoled_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.DarkMode,
-                                contentDescription = "Toggle AMOLED Black background",
-                                tint = if (amoledBlack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        if (!overlayMode) {
+                            IconButton(
+                                onClick = onToggleAmoled,
+                                modifier = Modifier.testTag("fullscreen_gamepad_amoled_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DarkMode,
+                                    contentDescription = "Toggle AMOLED Black background",
+                                    tint = if (amoledBlack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = onExitFullScreen,
+                                modifier = Modifier.testTag("fullscreen_gamepad_exit_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Exit full-screen controller",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
-                        IconButton(
-                            onClick = onExitFullScreen,
-                            modifier = Modifier.testTag("fullscreen_gamepad_exit_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Exit full-screen controller",
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
+                    }
+                    if (overlayMode && overlayHeaderContent != null) {
+                        overlayHeaderContent()
                     }
                 }
                 Box(
@@ -253,12 +295,148 @@ fun FullScreenVirtualController(
                     }
                 }
             } else {
-                Row(
+                if (editLayoutMode) {
+                    GamepadEditToolbar(
+                        hasOffsets = controlOffsets.isNotEmpty(),
+                        onResetPositions = { onControlOffsetsChange(emptyMap()) },
+                        onDone = {
+                            dragGuideState = GamepadDragGuideState()
+                            onEditLayoutModeChange(false)
+                        }
+                    )
+                } else if (overlayMode) {
+                    val leftShoulders: @Composable (Modifier) -> Unit = { groupMod ->
+                        Row(
+                            modifier = groupMod,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (effectiveAnalogTriggers) {
+                                AnalogTriggerSlider(
+                                    label = gamepadStyle.l2Label,
+                                    value = gamepadState.leftTrigger16 / 65535f,
+                                    fillFromRight = true,
+                                    accent = MaterialTheme.colorScheme.primary,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onValueChanged = { f -> gamepadState.setAnalogTrigger(isLeft = true, fraction = f) },
+                                    modifier = Modifier
+                                        .weight(1.35f)
+                                        .height(48.dp)
+                                        .testTag("fullscreen_gamepad_btn_l2")
+                                )
+                            } else {
+                                HoldablePadButton(
+                                    label = gamepadStyle.l2Label,
+                                    pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L2) != 0 || gamepadState.leftTrigger16 > 0,
+                                    accent = MaterialTheme.colorScheme.primary,
+                                    isTrigger = true,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L2, 104, p) },
+                                    modifier = Modifier
+                                        .weight(1.35f)
+                                        .height(48.dp)
+                                        .testTag("fullscreen_gamepad_btn_l2")
+                                )
+                            }
+                            HoldablePadButton(
+                                label = gamepadStyle.l1Label,
+                                pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L1) != 0,
+                                accent = MaterialTheme.colorScheme.primary,
+                                hapticsEnabled = hapticsEnabled,
+                                onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L1, 102, p) },
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .height(48.dp)
+                            )
+                        }
+                    }
+                    val rightShoulders: @Composable (Modifier) -> Unit = { groupMod ->
+                        Row(
+                            modifier = groupMod,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HoldablePadButton(
+                                label = gamepadStyle.r1Label,
+                                pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R1) != 0,
+                                accent = MaterialTheme.colorScheme.tertiary,
+                                hapticsEnabled = hapticsEnabled,
+                                onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R1, 103, p) },
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .height(48.dp)
+                            )
+                            if (effectiveAnalogTriggers) {
+                                AnalogTriggerSlider(
+                                    label = gamepadStyle.r2Label,
+                                    value = gamepadState.rightTrigger16 / 65535f,
+                                    fillFromRight = false,
+                                    accent = MaterialTheme.colorScheme.tertiary,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onValueChanged = { f -> gamepadState.setAnalogTrigger(isLeft = false, fraction = f) },
+                                    modifier = Modifier
+                                        .weight(1.35f)
+                                        .height(48.dp)
+                                        .testTag("fullscreen_gamepad_btn_r2")
+                                )
+                            } else {
+                                HoldablePadButton(
+                                    label = gamepadStyle.r2Label,
+                                    pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R2) != 0 || gamepadState.rightTrigger16 > 0,
+                                    accent = MaterialTheme.colorScheme.tertiary,
+                                    isTrigger = true,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R2, 105, p) },
+                                    modifier = Modifier
+                                        .weight(1.35f)
+                                        .height(48.dp)
+                                        .testTag("fullscreen_gamepad_btn_r2")
+                                )
+                            }
+                        }
+                    }
+
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        if (maxWidth >= 680.dp) {
+                            val shoulderGroupW = ((maxWidth - 360.dp) / 2f).coerceIn(132.dp, 210.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                leftShoulders(Modifier.width(shoulderGroupW))
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    overlayHeaderContent?.invoke()
+                                }
+                                rightShoulders(Modifier.width(shoulderGroupW))
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                overlayHeaderContent?.invoke()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    leftShoulders(Modifier.weight(1f))
+                                    rightShoulders(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                } else Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (analogTriggersEnabled) {
+                    if (effectiveAnalogTriggers) {
                         AnalogTriggerSlider(
                             label = gamepadStyle.l2Label,
                             value = gamepadState.leftTrigger16 / 65535f,
@@ -377,7 +555,7 @@ fun FullScreenVirtualController(
                             .weight(0.75f)
                             .height(48.dp)
                     )
-                    if (analogTriggersEnabled) {
+                    if (effectiveAnalogTriggers) {
                         AnalogTriggerSlider(
                             label = gamepadStyle.r2Label,
                             value = gamepadState.rightTrigger16 / 65535f,
@@ -415,7 +593,8 @@ fun FullScreenVirtualController(
                     val availH = maxHeight
                     val centerBtnW = if (availW < 760.dp) 48.dp else 54.dp
                     val centerSpacing = 6.dp
-                    val centerW = (centerBtnW * 3 + centerSpacing * 2 + 8.dp).coerceAtMost(availW * 0.26f)
+                    val centerW = (centerBtnW * 3 + centerSpacing * 2 + 8.dp)
+                        .coerceAtMost(availW * if (overlayMode) 0.25f else 0.26f)
                     val zoneOuterGap = 6.dp
                     val sideW = ((availW - centerW - zoneOuterGap * 2) / 2f).coerceAtLeast(160.dp)
                     val innerGap = if (sideW < 290.dp) 6.dp else 10.dp
@@ -445,15 +624,20 @@ fun FullScreenVirtualController(
                         baseStickSize
                     }
                     val landscapeFreeZoneW = if (freeSticksEnabled) {
-                        maxStickByWidth.coerceIn(stickSize, stickSize + 72.dp)
+                        val safeMaxW = (maxStickByWidth - 8.dp).coerceAtLeast(stickSize)
+                        safeMaxW.coerceAtMost(stickSize + 56.dp)
                     } else {
                         stickSize
                     }
                     val landscapeFreeZoneH = if (freeSticksEnabled) {
-                        (availH - verticalL3Reserve - 4.dp).coerceAtLeast(stickSize + 56.dp)
+                        val safeMaxH = (availH - verticalL3Reserve - 8.dp).coerceAtLeast(stickSize)
+                        safeMaxH.coerceAtMost(stickSize + 56.dp)
                     } else {
                         stickSize
                     }
+
+                    val safeMaxX = (availW.value * 0.14f).coerceIn(28f, 96f)
+                    val safeMaxY = (availH.value * 0.20f).coerceIn(24f, 84f)
 
                     Row(
                         modifier = Modifier.fillMaxSize(),
@@ -463,8 +647,9 @@ fun FullScreenVirtualController(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxHeight(),
-                            contentAlignment = Alignment.CenterStart
+                                .fillMaxHeight()
+                                .padding(bottom = if (overlayMode) 4.dp else 0.dp),
+                            contentAlignment = if (overlayMode) Alignment.BottomStart else Alignment.CenterStart
                         ) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(innerGap),
@@ -488,7 +673,16 @@ fun FullScreenVirtualController(
                                                 hapticsEnabled = hapticsEnabled,
                                                 onStickClickTap = { pulseStickClick(true) },
                                                 onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(true) },
-                                                onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) }
+                                                onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) },
+                                                modifier = Modifier.editableControlSlot(
+                                                    controlId = GamepadControlIds.LEFT_STICK,
+                                                    editMode = editLayoutMode,
+                                                    offset = controlOffsets[GamepadControlIds.LEFT_STICK] ?: GamepadControlOffset(),
+                                                    maxOffsetXDp = safeMaxX,
+                                                    maxOffsetYDp = safeMaxY,
+                                                    onOffsetChange = updateControlOffset,
+                                                    onDragGuideChange = { dragGuideState = it }
+                                                )
                                             )
                                             HoldablePadButton(
                                                 label = "L3",
@@ -499,6 +693,15 @@ fun FullScreenVirtualController(
                                                 modifier = Modifier
                                                     .width(48.dp)
                                                     .height(48.dp)
+                                                    .editableControlSlot(
+                                                        controlId = GamepadControlIds.L3,
+                                                        editMode = editLayoutMode,
+                                                        offset = controlOffsets[GamepadControlIds.L3] ?: GamepadControlOffset(),
+                                                        maxOffsetXDp = safeMaxX,
+                                                        maxOffsetYDp = safeMaxY,
+                                                        onOffsetChange = updateControlOffset,
+                                                        onDragGuideChange = { dragGuideState = it }
+                                                    )
                                                     .testTag("fullscreen_gamepad_btn_l3")
                                             )
                                         }
@@ -519,7 +722,16 @@ fun FullScreenVirtualController(
                                                 hapticsEnabled = hapticsEnabled,
                                                 onStickClickTap = { pulseStickClick(true) },
                                                 onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(true) },
-                                                onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) }
+                                                onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) },
+                                                modifier = Modifier.editableControlSlot(
+                                                    controlId = GamepadControlIds.LEFT_STICK,
+                                                    editMode = editLayoutMode,
+                                                    offset = controlOffsets[GamepadControlIds.LEFT_STICK] ?: GamepadControlOffset(),
+                                                    maxOffsetXDp = safeMaxX,
+                                                    maxOffsetYDp = safeMaxY,
+                                                    onOffsetChange = updateControlOffset,
+                                                    onDragGuideChange = { dragGuideState = it }
+                                                )
                                             )
                                             if (showL3R3) {
                                                 HoldablePadButton(
@@ -531,6 +743,15 @@ fun FullScreenVirtualController(
                                                     modifier = Modifier
                                                         .width(64.dp)
                                                         .height(48.dp)
+                                                        .editableControlSlot(
+                                                            controlId = GamepadControlIds.L3,
+                                                            editMode = editLayoutMode,
+                                                            offset = controlOffsets[GamepadControlIds.L3] ?: GamepadControlOffset(),
+                                                            maxOffsetXDp = safeMaxX,
+                                                            maxOffsetYDp = safeMaxY,
+                                                            onOffsetChange = updateControlOffset,
+                                                            onDragGuideChange = { dragGuideState = it }
+                                                        )
                                                         .testTag("fullscreen_gamepad_btn_l3")
                                                 )
                                             }
@@ -544,7 +765,16 @@ fun FullScreenVirtualController(
                                         buttonSize = clusterBtnSize,
                                         hapticsEnabled = hapticsEnabled,
                                         accent = palette.leftAccent,
-                                        armCornerDp = palette.dpadCornerDp
+                                        armCornerDp = palette.dpadCornerDp,
+                                        modifier = Modifier.editableControlSlot(
+                                            controlId = GamepadControlIds.DPAD,
+                                            editMode = editLayoutMode,
+                                            offset = controlOffsets[GamepadControlIds.DPAD] ?: GamepadControlOffset(),
+                                            maxOffsetXDp = safeMaxX,
+                                            maxOffsetYDp = safeMaxY,
+                                            onOffsetChange = updateControlOffset,
+                                            onDragGuideChange = { dragGuideState = it }
+                                        )
                                     )
                                 }
                                 if (useAsymmetricLayout) {
@@ -559,11 +789,79 @@ fun FullScreenVirtualController(
 
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                            verticalArrangement = Arrangement.spacedBy(
+                                if (overlayMode) 6.dp else 8.dp,
+                                if (overlayMode) Alignment.Bottom else Alignment.CenterVertically
+                            ),
                             modifier = Modifier
                                 .width(centerW)
                                 .fillMaxHeight()
+                                .padding(bottom = if (overlayMode) 4.dp else 0.dp)
                         ) {
+                            if (overlayMode && !editLayoutMode) {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = Color.Black.copy(alpha = 0.52f)
+                                ) {
+                                    FlowRow(
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        FilterChip(
+                                            selected = true,
+                                            onClick = onCycleStyle,
+                                            leadingIcon = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = gamepadStyle.label,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            trailingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Filled.SwapHoriz,
+                                                    contentDescription = stringResource(R.string.gamepad_switch_style_cd),
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("fullscreen_gamepad_style_toggle_chip")
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            GyroToggleChip(
+                                                enabled = gyroEnabled,
+                                                available = hasGyro,
+                                                onToggle = onToggleGyro,
+                                                modifier = Modifier.testTag("fullscreen_gamepad_gyro_toggle_chip")
+                                            )
+                                            IconButton(
+                                                onClick = onOpenCustomize,
+                                                modifier = Modifier.testTag("fullscreen_gamepad_customize_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Tune,
+                                                    contentDescription = stringResource(R.string.cd_customize_gamepad),
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             if (showTouchpad) {
                                 DualSenseTouchpadSurface(
                                     hapticsEnabled = hapticsEnabled,
@@ -630,22 +928,41 @@ fun FullScreenVirtualController(
                                 }
                             }
                             if (showReadouts) {
-                                Text(
-                                    text = "L(${gamepadState.leftX},${gamepadState.leftY}) R(${gamepadState.rightX},${gamepadState.rightY})",
-                                    style = MonoTextStyle,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("fullscreen_gamepad_live_readout")
-                                )
+                                if (overlayMode) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.Black.copy(alpha = 0.48f)
+                                    ) {
+                                        Text(
+                                            text = "L(${gamepadState.leftX},${gamepadState.leftY}) R(${gamepadState.rightX},${gamepadState.rightY})",
+                                            style = MonoTextStyle,
+                                            color = Color.White.copy(alpha = 0.9f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                .testTag("fullscreen_gamepad_live_readout")
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "L(${gamepadState.leftX},${gamepadState.leftY}) R(${gamepadState.rightX},${gamepadState.rightY})",
+                                        style = MonoTextStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("fullscreen_gamepad_live_readout")
+                                    )
+                                }
                             }
                         }
 
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxHeight(),
-                            contentAlignment = Alignment.CenterEnd
+                                .fillMaxHeight()
+                                .padding(bottom = if (overlayMode) 4.dp else 0.dp),
+                            contentAlignment = if (overlayMode) Alignment.BottomEnd else Alignment.CenterEnd
                         ) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(innerGap),
@@ -665,6 +982,15 @@ fun FullScreenVirtualController(
                                             modifier = Modifier
                                                 .width(48.dp)
                                                 .height(48.dp)
+                                                .editableControlSlot(
+                                                    controlId = GamepadControlIds.R3,
+                                                    editMode = editLayoutMode,
+                                                    offset = controlOffsets[GamepadControlIds.R3] ?: GamepadControlOffset(),
+                                                    maxOffsetXDp = safeMaxX,
+                                                    maxOffsetYDp = safeMaxY,
+                                                    onOffsetChange = updateControlOffset,
+                                                    onDragGuideChange = { dragGuideState = it }
+                                                )
                                                 .testTag("fullscreen_gamepad_btn_r3")
                                         )
                                         AnalogStickPad(
@@ -679,7 +1005,16 @@ fun FullScreenVirtualController(
                                             hapticsEnabled = hapticsEnabled,
                                             onStickClickTap = { pulseStickClick(false) },
                                             onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(false) },
-                                            onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) }
+                                            onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) },
+                                            modifier = Modifier.editableControlSlot(
+                                                controlId = GamepadControlIds.RIGHT_STICK,
+                                                editMode = editLayoutMode,
+                                                offset = controlOffsets[GamepadControlIds.RIGHT_STICK] ?: GamepadControlOffset(),
+                                                maxOffsetXDp = safeMaxX,
+                                                maxOffsetYDp = safeMaxY,
+                                                onOffsetChange = updateControlOffset,
+                                                onDragGuideChange = { dragGuideState = it }
+                                            )
                                         )
                                     }
                                 } else {
@@ -699,7 +1034,16 @@ fun FullScreenVirtualController(
                                             hapticsEnabled = hapticsEnabled,
                                             onStickClickTap = { pulseStickClick(false) },
                                             onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(false) },
-                                            onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) }
+                                            onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) },
+                                            modifier = Modifier.editableControlSlot(
+                                                controlId = GamepadControlIds.RIGHT_STICK,
+                                                editMode = editLayoutMode,
+                                                offset = controlOffsets[GamepadControlIds.RIGHT_STICK] ?: GamepadControlOffset(),
+                                                maxOffsetXDp = safeMaxX,
+                                                maxOffsetYDp = safeMaxY,
+                                                onOffsetChange = updateControlOffset,
+                                                onDragGuideChange = { dragGuideState = it }
+                                            )
                                         )
                                         if (showL3R3) {
                                             HoldablePadButton(
@@ -711,6 +1055,15 @@ fun FullScreenVirtualController(
                                                 modifier = Modifier
                                                     .width(64.dp)
                                                     .height(48.dp)
+                                                    .editableControlSlot(
+                                                        controlId = GamepadControlIds.R3,
+                                                        editMode = editLayoutMode,
+                                                        offset = controlOffsets[GamepadControlIds.R3] ?: GamepadControlOffset(),
+                                                        maxOffsetXDp = safeMaxX,
+                                                        maxOffsetYDp = safeMaxY,
+                                                        onOffsetChange = updateControlOffset,
+                                                        onDragGuideChange = { dragGuideState = it }
+                                                    )
                                                     .testTag("fullscreen_gamepad_btn_r3")
                                             )
                                         }
@@ -722,10 +1075,26 @@ fun FullScreenVirtualController(
                                     buttonSize = clusterBtnSize,
                                     hapticsEnabled = hapticsEnabled,
                                     gamepadStyle = gamepadStyle,
-                                    holdLockEnabled = abxyHoldLockEnabled
+                                    holdLockEnabled = abxyHoldLockEnabled,
+                                    modifier = Modifier.editableControlSlot(
+                                        controlId = GamepadControlIds.ABXY,
+                                        editMode = editLayoutMode,
+                                        offset = controlOffsets[GamepadControlIds.ABXY] ?: GamepadControlOffset(),
+                                        maxOffsetXDp = safeMaxX,
+                                        maxOffsetYDp = safeMaxY,
+                                        onOffsetChange = updateControlOffset,
+                                        onDragGuideChange = { dragGuideState = it }
+                                    )
                                 )
                             }
                         }
+                    }
+
+                    if (editLayoutMode) {
+                        GamepadSnapGuidesOverlay(
+                            guideState = dragGuideState,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
                 if (hidProfile == HidControllerProfile.ADVANCED_GAMEPAD) {

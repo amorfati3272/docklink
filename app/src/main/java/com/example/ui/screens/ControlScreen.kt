@@ -77,6 +77,7 @@ import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.SwapHoriz
 import com.example.ui.icons.filled.SwapVert
 import com.example.ui.icons.filled.TouchApp
+import com.example.ui.icons.filled.Touchpad
 import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.Tv
 import com.example.ui.icons.filled.Wifi
@@ -85,6 +86,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -185,7 +187,7 @@ private enum class ControlTransport(val label: String, val shortCode: String) {
 }
 
 private enum class ControlPane(val labelRes: Int, val icon: ImageVector) {
-    TRACKPAD(R.string.control_pane_mouse, Icons.Filled.Mouse),
+    TRACKPAD(R.string.control_pane_mouse, Icons.Filled.Touchpad),
     GAMEPAD(R.string.control_pane_gamepad, Icons.Filled.SportsEsports),
     KEYBOARD(R.string.control_pane_keyboard, Icons.Filled.Keyboard),
     MEDIA(R.string.control_pane_media, Icons.Filled.Tv),
@@ -261,6 +263,8 @@ fun ControlScreen(
     onSetGamepadButtonBoxCount: (Int) -> Unit = {},
     onSetGamepadButtonBoxLabel: (Int, String) -> Unit = { _, _ -> },
     onSetGamepadShowReadouts: (Boolean) -> Unit = {},
+    onSetGamepadControlOffsets: (Map<String, com.example.data.GamepadControlOffset>) -> Unit = {},
+    onApplyGamepadGenrePreset: (com.example.data.GamepadGenrePreset) -> Unit = {},
     onSetGamepadLayoutConfig: (GamepadLayoutMode, GamepadTouchpadVisibility, Boolean) -> Unit = { _, _, _ -> },
     onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean) -> Unit = { _, _, _, _ -> },
     onRenameGamepadMacro: (id: String, newLabel: String) -> Unit = { _, _ -> },
@@ -311,6 +315,7 @@ fun ControlScreen(
     var showPhysicalButtons by remember { mutableStateOf(settings.showTrackpadButtons) }
     var amoledBlack by remember { mutableStateOf(settings.amoledFullScreen) }
     var showGamepadCustomize by remember { mutableStateOf(false) }
+    var editGamepadLayoutMode by remember { mutableStateOf(false) }
     var showMediaMacrosDialog by remember { mutableStateOf(false) }
     var showMediaQuickKeyboard by remember { mutableStateOf(false) }
     var recenteredFeedbackNonce by remember { mutableIntStateOf(0) }
@@ -652,7 +657,14 @@ fun ControlScreen(
 
     val cycleGamepadStyle = {
         val styles = GamepadStyle.entries
-        onSetGamepadStyle(styles[(settings.gamepadStyle.ordinal + 1) % styles.size])
+        val nextStyle = styles[(settings.gamepadStyle.ordinal + 1) % styles.size]
+        onSetGamepadStyle(nextStyle)
+        val mappedSpoof = when (nextStyle) {
+            GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
+            GamepadStyle.DUALSENSE -> MoonlightControllerSpoof.PS5_DUALSENSE
+            GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
+        }
+        onUpdateMoonlightVPlusConfig { it.copy(controllerSpoof = mappedSpoof) }
     }
 
     val activeBtProfile = remember(settings.savedDeviceProfiles, hidState.connectedHostAddress, hidState.connectedHostName) {
@@ -729,6 +741,12 @@ fun ControlScreen(
             onRenameMacro = onRenameGamepadMacro,
             onToggleMacroTurbo = onToggleGamepadMacroTurbo,
             onDeleteMacro = onDeleteGamepadMacro,
+            onApplyGenrePreset = onApplyGamepadGenrePreset,
+            onEnterEditLayoutMode = {
+                activePane = ControlPane.GAMEPAD
+                // Enter drag edit mode directly on active controller stage
+                editGamepadLayoutMode = true
+            },
             onResetAll = onResetGamepadCustomization,
             onDismiss = { showGamepadCustomize = false }
         )
@@ -878,11 +896,18 @@ fun ControlScreen(
                 gyroEnabled = settings.gamepadGyroEnabled,
                 gyroSensitivity = settings.gamepadGyroSensitivity,
                 gyroTarget = settings.gamepadGyroTarget,
-                analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled,
+                analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled &&
+                    transport != ControlTransport.WIRELESS_ADB &&
+                    settings.gamepadStyle != GamepadStyle.NINTENDO &&
+                    !(transport == ControlTransport.GAMESTREAM && moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.SWITCH_PRO),
                 freeSticksEnabled = settings.gamepadFreeSticksEnabled,
                 abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
                 stickClickL3R3Enabled = settings.gamepadStickClickL3R3Enabled,
                 showReadouts = settings.gamepadShowReadouts,
+                controlOffsets = settings.gamepadControlOffsets,
+                editLayoutMode = editGamepadLayoutMode,
+                onEditLayoutModeChange = { editGamepadLayoutMode = it },
+                onControlOffsetsChange = onSetGamepadControlOffsets,
                 hidProfile = settings.gamepadHidProfile,
                 buttonBoxCount = settings.gamepadButtonBoxCount,
                 buttonBoxLabels = settings.gamepadButtonBoxLabels,
@@ -1241,28 +1266,59 @@ fun ControlScreen(
                                             }
                                         }
                                         Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            MoonlightControllerSpoof.entries.forEach { spoof ->
-                                                FilterChip(
-                                                    selected = moonlightVPlusConfig.controllerSpoof == spoof,
-                                                    onClick = {
-                                                        onUpdateMoonlightVPlusConfig { it.copy(controllerSpoof = spoof) }
-                                                    },
-                                                    label = {
-                                                        Text(
-                                                            text = spoof.shortLabel,
-                                                            style = MonoTextStyle,
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
-                                                    },
-                                                    modifier = Modifier.testTag("control_gs_spoof_${spoof.id}")
+                                            FilledTonalButton(
+                                                onClick = cycleGamepadStyle,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("control_gs_spoof_cycle_layout")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.SwapHoriz,
+                                                    contentDescription = stringResource(R.string.gamepad_switch_style_cd),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = "${settings.gamepadStyle.label} → ${moonlightVPlusConfig.controllerSpoof.shortLabel}",
+                                                    style = MonoTextStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
+                                            FilterChip(
+                                                selected = moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.AUTO,
+                                                onClick = {
+                                                    onUpdateMoonlightVPlusConfig {
+                                                        it.copy(
+                                                            controllerSpoof = if (it.controllerSpoof == MoonlightControllerSpoof.AUTO) {
+                                                                when (settings.gamepadStyle) {
+                                                                    GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
+                                                                    GamepadStyle.DUALSENSE -> MoonlightControllerSpoof.PS5_DUALSENSE
+                                                                    GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
+                                                                }
+                                                            } else {
+                                                                MoonlightControllerSpoof.AUTO
+                                                            }
+                                                        )
+                                                    }
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = MoonlightControllerSpoof.AUTO.shortLabel,
+                                                        style = MonoTextStyle,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("control_gs_spoof_auto")
+                                            )
                                         }
                                         if (moonlightSessionState.lastInputPacketsSent > 0L) {
                                             Text(
@@ -1421,12 +1477,12 @@ fun ControlScreen(
                                         if (airMouseMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                     ),
                                     modifier = Modifier
-                                        .weight(1.15f)
+                                        .weight(1.48f)
                                         .heightIn(min = 48.dp)
                                         .testTag("control_mode_toggle_chip")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
                                         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -1465,20 +1521,20 @@ fun ControlScreen(
                                         if (speedPanelExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                     ),
                                     modifier = Modifier
-                                        .weight(0.95f)
+                                        .weight(0.78f)
                                         .heightIn(min = 48.dp)
                                         .testTag("control_speed_toggle_chip")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.Tune,
                                             contentDescription = null,
                                             tint = if (speedPanelExpanded) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                         Text(
                                             text = "${"%.1f".format(activeSensitivity)}x",
@@ -1503,13 +1559,13 @@ fun ControlScreen(
                                             if (showPhysicalButtons) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
                                         ),
                                         modifier = Modifier
-                                            .weight(0.9f)
+                                            .weight(0.84f)
                                             .heightIn(min = 48.dp)
                                             .testTag("control_buttons_toggle")
                                     ) {
                                         Box(
                                             contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
                                         ) {
                                             Text(
                                                 text = stringResource(
@@ -1536,14 +1592,14 @@ fun ControlScreen(
                                         containerColor = MaterialTheme.colorScheme.primary,
                                         contentColor = MaterialTheme.colorScheme.onPrimary
                                     ),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                                     modifier = Modifier
-                                        .weight(1f)
+                                        .weight(0.86f)
                                         .heightIn(min = 48.dp)
                                         .testTag("control_fullscreen_rotate_btn")
                                 ) {
                                     Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
+                                    Spacer(Modifier.width(3.dp))
                                     Text(
                                         text = stringResource(R.string.control_fullscreen_btn),
                                         fontWeight = FontWeight.Bold,
@@ -2072,11 +2128,18 @@ fun ControlScreen(
                                 gyroEnabled = settings.gamepadGyroEnabled,
                                 gyroSensitivity = settings.gamepadGyroSensitivity,
                                 gyroTarget = settings.gamepadGyroTarget,
-                                analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled,
+                                analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled &&
+                                    transport != ControlTransport.WIRELESS_ADB &&
+                                    settings.gamepadStyle != GamepadStyle.NINTENDO &&
+                                    !(transport == ControlTransport.GAMESTREAM && moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.SWITCH_PRO),
                                 freeSticksEnabled = settings.gamepadFreeSticksEnabled,
                                 abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
                                 stickClickL3R3Enabled = settings.gamepadStickClickL3R3Enabled,
                                 showReadouts = settings.gamepadShowReadouts,
+                                controlOffsets = settings.gamepadControlOffsets,
+                                editLayoutMode = editGamepadLayoutMode,
+                                onEditLayoutModeChange = { editGamepadLayoutMode = it },
+                                onControlOffsetsChange = onSetGamepadControlOffsets,
                                 hidProfile = settings.gamepadHidProfile,
                                 buttonBoxCount = settings.gamepadButtonBoxCount,
                                 buttonBoxLabels = settings.gamepadButtonBoxLabels,

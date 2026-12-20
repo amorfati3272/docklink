@@ -36,8 +36,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -54,6 +57,8 @@ import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.HidControllerProfile
 import com.example.core.model.GamepadComboMacro
+import com.example.data.GamepadControlIds
+import com.example.data.GamepadControlOffset
 import com.example.data.GamepadGyroTarget
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
@@ -83,6 +88,10 @@ fun VirtualControllerPanel(
     abxyHoldLockEnabled: Boolean = false,
     stickClickL3R3Enabled: Boolean = false,
     showReadouts: Boolean = true,
+    controlOffsets: Map<String, GamepadControlOffset> = emptyMap(),
+    editLayoutMode: Boolean = false,
+    onEditLayoutModeChange: (Boolean) -> Unit = {},
+    onControlOffsetsChange: (Map<String, GamepadControlOffset>) -> Unit = {},
     hidProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT,
     buttonBoxCount: Int = 32,
     buttonBoxLabels: Map<Int, String> = emptyMap(),
@@ -134,10 +143,21 @@ fun VirtualControllerPanel(
     val palette = rememberGamepadStylePalette(gamepadStyle)
     val useAsymmetricLayout = resolveAsymmetricLayout(gamepadStyle, layoutMode)
     val showTouchpad = resolveShowTouchpad(gamepadStyle, touchpadVisibility)
+    val effectiveAnalogTriggers = analogTriggersEnabled && gamepadStyle != GamepadStyle.NINTENDO
     val stageCenterColor = MaterialTheme.colorScheme.surfaceContainerHigh
     val stageEdgeColor = MaterialTheme.colorScheme.surfaceContainerLow
     val stageAccent = palette.stageBorderTint
     val dotGridColor = MaterialTheme.colorScheme.outlineVariant
+    var dragGuideState by remember(editLayoutMode) { mutableStateOf(GamepadDragGuideState()) }
+    val updateControlOffset: (String, GamepadControlOffset) -> Unit = { id, next ->
+        val mutable = controlOffsets.toMutableMap()
+        if (next.xDp == 0f && next.yDp == 0f) {
+            mutable.remove(id)
+        } else {
+            mutable[id] = next
+        }
+        onControlOffsetsChange(mutable)
+    }
 
     CompositionLocalProvider(
         LocalControllerVibrationIntensity provides vibrationIntensity.coerceIn(0.2f, 1.0f)
@@ -149,8 +169,17 @@ fun VirtualControllerPanel(
                 .testTag("virtual_controller_pinned_panel"),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 1. Pinned Top Toolbar
-            Row(
+            // 1. Pinned Top Toolbar (swaps to Edit Layout bar while repositioning)
+            if (editLayoutMode && !isSpecialistStage) {
+                GamepadEditToolbar(
+                    hasOffsets = controlOffsets.isNotEmpty(),
+                    onResetPositions = { onControlOffsetsChange(emptyMap()) },
+                    onDone = {
+                        dragGuideState = GamepadDragGuideState()
+                        onEditLayoutModeChange(false)
+                    }
+                )
+            } else Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -193,18 +222,14 @@ fun VirtualControllerPanel(
                         }
                     }
                 } else {
-                    val styleLabel = when (hidProfile) {
-                        HidControllerProfile.ANDROID_GAMEPAD -> "${gamepadStyle.label} · And"
-                        HidControllerProfile.ADVANCED_GAMEPAD -> "${gamepadStyle.label} · 16b"
-                        else -> gamepadStyle.label
-                    }
+                    val styleLabel = gamepadStyle.label
                     Surface(
                         onClick = onCycleStyle,
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                         modifier = Modifier
-                            .weight(1.3f)
+                            .weight(1.52f)
                             .heightIn(min = 48.dp)
                             .testTag("gamepad_style_toggle_chip")
                     ) {
@@ -241,7 +266,7 @@ fun VirtualControllerPanel(
                         available = hasGyro,
                         onToggle = onToggleGyro,
                         modifier = Modifier
-                            .weight(0.95f)
+                            .weight(0.88f)
                             .testTag("gamepad_gyro_toggle_chip")
                     )
                 }
@@ -251,20 +276,20 @@ fun VirtualControllerPanel(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
-                        .weight(0.85f)
+                        .weight(0.78f)
                         .heightIn(min = 48.dp)
                         .testTag("gamepad_customize_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Tune,
                             contentDescription = stringResource(R.string.cd_customize_gamepad),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = stringResource(R.string.stream_tune_badge),
@@ -284,9 +309,9 @@ fun VirtualControllerPanel(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     modifier = Modifier
-                        .weight(0.9f)
+                        .weight(0.82f)
                         .heightIn(min = 48.dp)
                         .testTag("gamepad_fullscreen_landscape_button")
                 ) {
@@ -386,36 +411,53 @@ fun VirtualControllerPanel(
                                 modifier = Modifier.fillMaxSize()
                             )
                             else -> {
-                                val compactHeight = maxHeight < 410.dp
+                                val stageMaxWidth = maxWidth
+                                val stageMaxHeight = maxHeight
+                                val compactHeight = maxHeight < 460.dp || (showTouchpad && maxHeight < 520.dp)
                                 val dpadSize = (48.dp * safeScale).coerceAtLeast(48.dp)
                                 val abxySize = ((if (compactHeight) 48.dp else 50.dp) * safeScale).coerceAtLeast(48.dp)
                                 val baseStick = when {
-                                    maxHeight < 360.dp -> 90.dp
-                                    maxHeight < 430.dp -> 104.dp
-                                    else -> 116.dp
+                                    showTouchpad && maxHeight < 460.dp -> 82.dp
+                                    maxHeight < 360.dp -> 86.dp
+                                    maxHeight < 440.dp -> 96.dp
+                                    else -> 112.dp
                                 }
-                                val rawStickSize = (baseStick * safeScale).coerceIn(82.dp, 144.dp)
+                                val rawStickSize = (baseStick * safeScale).coerceIn(78.dp, 144.dp)
                                 val stickSize = if (useAsymmetricLayout && showL3R3) {
-                                    val maxSideBySideStick = (maxWidth - abxySize * 2.55f - 64.dp).coerceAtLeast(80.dp)
+                                    val maxSideBySideStick = (maxWidth - abxySize * 2.55f - 64.dp).coerceAtLeast(78.dp)
                                     rawStickSize.coerceAtMost(maxSideBySideStick)
                                 } else {
                                     rawStickSize
                                 }
+                                val centerL3R3SideBySide = !useAsymmetricLayout && showL3R3 && stageMaxWidth >= stickSize * 2 + 114.dp
                                 val portraitFreeZoneH = if (freeSticksEnabled) {
-                                    val maxFreeH = ((maxHeight - (if (showTouchpad) 118.dp else 64.dp) - (if (showReadouts) 32.dp else 0.dp)) / 2f)
-                                        .coerceAtLeast(stickSize + 24.dp)
-                                    (stickSize + 40.dp).coerceAtMost(maxFreeH)
+                                    val touchpadH = if (showTouchpad) (if (compactHeight) 44.dp else 56.dp) else 0.dp
+                                    val macroH = if (macros.isNotEmpty()) 54.dp else 0.dp
+                                    val readoutH = if (showReadouts) 32.dp else 0.dp
+                                    val chromeH = 48.dp + touchpadH + macroH + readoutH + 28.dp
+                                    val maxFreeH = if (useAsymmetricLayout) {
+                                        ((maxHeight - chromeH) / 2f).coerceAtLeast(stickSize)
+                                    } else {
+                                        val clusterH = maxOf(dpadSize, abxySize) * 2.65f
+                                        (maxHeight - chromeH - clusterH).coerceAtLeast(stickSize)
+                                    }
+                                    (stickSize + 28.dp).coerceAtMost(maxFreeH)
                                 } else {
                                     stickSize
                                 }
                                 val portraitFreeZoneW = if (freeSticksEnabled) {
                                     val maxRowW = if (useAsymmetricLayout) {
-                                        (maxWidth - maxOf(abxySize, dpadSize) * 2.66f - (if (showL3R3) 56.dp else 0.dp) - 6.dp)
+                                        (stageMaxWidth - maxOf(abxySize, dpadSize) * 2.66f - (if (showL3R3) 60.dp else 8.dp) - 12.dp)
                                             .coerceAtLeast(stickSize)
                                     } else {
-                                        ((maxWidth - (if (showL3R3) 64.dp else 8.dp)) / 2f).coerceAtLeast(stickSize)
+                                        val centerReserve = when {
+                                            centerL3R3SideBySide -> 118.dp
+                                            showL3R3 -> 64.dp
+                                            else -> 16.dp
+                                        }
+                                        ((stageMaxWidth - centerReserve) / 2f).coerceAtLeast(stickSize)
                                     }
-                                    (stickSize + 30.dp).coerceAtMost(maxRowW)
+                                    (stickSize + 24.dp).coerceAtMost(maxRowW)
                                 } else {
                                     stickSize
                                 }
@@ -429,7 +471,7 @@ fun VirtualControllerPanel(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (analogTriggersEnabled) {
+                                        if (effectiveAnalogTriggers) {
                                             AnalogTriggerSlider(
                                                 label = gamepadStyle.l2Label,
                                                 value = gamepadState.leftTrigger16 / 65535f,
@@ -478,7 +520,7 @@ fun VirtualControllerPanel(
                                                 .height(48.dp)
                                                 .testTag("gamepad_btn_r1")
                                         )
-                                        if (analogTriggersEnabled) {
+                                        if (effectiveAnalogTriggers) {
                                             AnalogTriggerSlider(
                                                 label = gamepadStyle.r2Label,
                                                 value = gamepadState.rightTrigger16 / 65535f,
@@ -507,6 +549,9 @@ fun VirtualControllerPanel(
                                         }
                                     }
 
+                                    val safeMaxX = (stageMaxWidth.value * 0.24f).coerceIn(28f, 110f)
+                                    val safeMaxY = (stageMaxHeight.value * 0.22f).coerceIn(24f, 96f)
+
                                     if (showTouchpad) {
                                         DualSenseTouchpadSurface(
                                             hapticsEnabled = hapticsEnabled,
@@ -514,8 +559,17 @@ fun VirtualControllerPanel(
                                             onClick = onTouchpadClick,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 24.dp)
-                                                .height(if (compactHeight) 52.dp else 62.dp)
+                                                .padding(horizontal = 16.dp)
+                                                .height(if (compactHeight) 44.dp else 56.dp)
+                                                .editableControlSlot(
+                                                    controlId = GamepadControlIds.TOUCHPAD,
+                                                    editMode = editLayoutMode,
+                                                    offset = controlOffsets[GamepadControlIds.TOUCHPAD] ?: GamepadControlOffset(),
+                                                    maxOffsetXDp = safeMaxX * 0.6f,
+                                                    maxOffsetYDp = safeMaxY,
+                                                    onOffsetChange = updateControlOffset,
+                                                    onDragGuideChange = { dragGuideState = it }
+                                                )
                                                 .testTag("dualsense_touchpad")
                                         )
                                     }
@@ -543,7 +597,17 @@ fun VirtualControllerPanel(
                                                     onStickClickTap = { pulseStickClick(true) },
                                                     onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(true) },
                                                     onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) },
-                                                    modifier = Modifier.testTag("gamepad_left_stick")
+                                                    modifier = Modifier
+                                                        .editableControlSlot(
+                                                            controlId = GamepadControlIds.LEFT_STICK,
+                                                            editMode = editLayoutMode,
+                                                            offset = controlOffsets[GamepadControlIds.LEFT_STICK] ?: GamepadControlOffset(),
+                                                            maxOffsetXDp = safeMaxX,
+                                                            maxOffsetYDp = safeMaxY,
+                                                            onOffsetChange = updateControlOffset,
+                                                            onDragGuideChange = { dragGuideState = it }
+                                                        )
+                                                        .testTag("gamepad_left_stick")
                                                 )
                                                 if (showL3R3) {
                                                     HoldablePadButton(
@@ -555,6 +619,15 @@ fun VirtualControllerPanel(
                                                         modifier = Modifier
                                                             .width(48.dp)
                                                             .height(48.dp)
+                                                            .editableControlSlot(
+                                                                controlId = GamepadControlIds.L3,
+                                                                editMode = editLayoutMode,
+                                                                offset = controlOffsets[GamepadControlIds.L3] ?: GamepadControlOffset(),
+                                                                maxOffsetXDp = safeMaxX,
+                                                                maxOffsetYDp = safeMaxY,
+                                                                onOffsetChange = updateControlOffset,
+                                                                onDragGuideChange = { dragGuideState = it }
+                                                            )
                                                             .testTag("gamepad_btn_l3")
                                                     )
                                                 }
@@ -565,7 +638,16 @@ fun VirtualControllerPanel(
                                                 buttonSize = abxySize,
                                                 hapticsEnabled = hapticsEnabled,
                                                 gamepadStyle = gamepadStyle,
-                                                holdLockEnabled = abxyHoldLockEnabled
+                                                holdLockEnabled = abxyHoldLockEnabled,
+                                                modifier = Modifier.editableControlSlot(
+                                                    controlId = GamepadControlIds.ABXY,
+                                                    editMode = editLayoutMode,
+                                                    offset = controlOffsets[GamepadControlIds.ABXY] ?: GamepadControlOffset(),
+                                                    maxOffsetXDp = safeMaxX,
+                                                    maxOffsetYDp = safeMaxY,
+                                                    onOffsetChange = updateControlOffset,
+                                                    onDragGuideChange = { dragGuideState = it }
+                                                )
                                             )
                                         }
 
@@ -582,7 +664,16 @@ fun VirtualControllerPanel(
                                                 buttonSize = dpadSize,
                                                 hapticsEnabled = hapticsEnabled,
                                                 accent = palette.leftAccent,
-                                                armCornerDp = palette.dpadCornerDp
+                                                armCornerDp = palette.dpadCornerDp,
+                                                modifier = Modifier.editableControlSlot(
+                                                    controlId = GamepadControlIds.DPAD,
+                                                    editMode = editLayoutMode,
+                                                    offset = controlOffsets[GamepadControlIds.DPAD] ?: GamepadControlOffset(),
+                                                    maxOffsetXDp = safeMaxX,
+                                                    maxOffsetYDp = safeMaxY,
+                                                    onOffsetChange = updateControlOffset,
+                                                    onDragGuideChange = { dragGuideState = it }
+                                                )
                                             )
                                             Row(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -598,6 +689,15 @@ fun VirtualControllerPanel(
                                                         modifier = Modifier
                                                             .width(48.dp)
                                                             .height(48.dp)
+                                                            .editableControlSlot(
+                                                                controlId = GamepadControlIds.R3,
+                                                                editMode = editLayoutMode,
+                                                                offset = controlOffsets[GamepadControlIds.R3] ?: GamepadControlOffset(),
+                                                                maxOffsetXDp = safeMaxX,
+                                                                maxOffsetYDp = safeMaxY,
+                                                                onOffsetChange = updateControlOffset,
+                                                                onDragGuideChange = { dragGuideState = it }
+                                                            )
                                                             .testTag("gamepad_btn_r3")
                                                     )
                                                 }
@@ -614,7 +714,17 @@ fun VirtualControllerPanel(
                                                     onStickClickTap = { pulseStickClick(false) },
                                                     onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(false) },
                                                     onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) },
-                                                    modifier = Modifier.testTag("gamepad_right_stick")
+                                                    modifier = Modifier
+                                                        .editableControlSlot(
+                                                            controlId = GamepadControlIds.RIGHT_STICK,
+                                                            editMode = editLayoutMode,
+                                                            offset = controlOffsets[GamepadControlIds.RIGHT_STICK] ?: GamepadControlOffset(),
+                                                            maxOffsetXDp = safeMaxX,
+                                                            maxOffsetYDp = safeMaxY,
+                                                            onOffsetChange = updateControlOffset,
+                                                            onDragGuideChange = { dragGuideState = it }
+                                                        )
+                                                        .testTag("gamepad_right_stick")
                                                 )
                                             }
                                         }
@@ -630,7 +740,16 @@ fun VirtualControllerPanel(
                                                 buttonSize = dpadSize,
                                                 hapticsEnabled = hapticsEnabled,
                                                 accent = palette.leftAccent,
-                                                armCornerDp = palette.dpadCornerDp
+                                                armCornerDp = palette.dpadCornerDp,
+                                                modifier = Modifier.editableControlSlot(
+                                                    controlId = GamepadControlIds.DPAD,
+                                                    editMode = editLayoutMode,
+                                                    offset = controlOffsets[GamepadControlIds.DPAD] ?: GamepadControlOffset(),
+                                                    maxOffsetXDp = safeMaxX,
+                                                    maxOffsetYDp = safeMaxY,
+                                                    onOffsetChange = updateControlOffset,
+                                                    onDragGuideChange = { dragGuideState = it }
+                                                )
                                             )
                                             AbxyCluster(
                                                 buttonsMask = gamepadState.buttonsMask,
@@ -638,7 +757,16 @@ fun VirtualControllerPanel(
                                                 buttonSize = abxySize,
                                                 hapticsEnabled = hapticsEnabled,
                                                 gamepadStyle = gamepadStyle,
-                                                holdLockEnabled = abxyHoldLockEnabled
+                                                holdLockEnabled = abxyHoldLockEnabled,
+                                                modifier = Modifier.editableControlSlot(
+                                                    controlId = GamepadControlIds.ABXY,
+                                                    editMode = editLayoutMode,
+                                                    offset = controlOffsets[GamepadControlIds.ABXY] ?: GamepadControlOffset(),
+                                                    maxOffsetXDp = safeMaxX,
+                                                    maxOffsetYDp = safeMaxY,
+                                                    onOffsetChange = updateControlOffset,
+                                                    onDragGuideChange = { dragGuideState = it }
+                                                )
                                             )
                                         }
 
@@ -660,35 +788,111 @@ fun VirtualControllerPanel(
                                                 onStickClickTap = { pulseStickClick(true) },
                                                 onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(true) },
                                                 onAxisChanged = { nx, ny -> gamepadState.updateLeftStick(nx, ny) },
-                                                modifier = Modifier.testTag("gamepad_left_stick")
+                                                modifier = Modifier
+                                                    .editableControlSlot(
+                                                        controlId = GamepadControlIds.LEFT_STICK,
+                                                        editMode = editLayoutMode,
+                                                        offset = controlOffsets[GamepadControlIds.LEFT_STICK] ?: GamepadControlOffset(),
+                                                        maxOffsetXDp = safeMaxX,
+                                                        maxOffsetYDp = safeMaxY,
+                                                        onOffsetChange = updateControlOffset,
+                                                        onDragGuideChange = { dragGuideState = it }
+                                                    )
+                                                    .testTag("gamepad_left_stick")
                                             )
                                             if (showL3R3) {
-                                                Column(
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    HoldablePadButton(
-                                                        label = "L3",
-                                                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
-                                                        accent = palette.leftAccent,
-                                                        hapticsEnabled = hapticsEnabled,
-                                                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
-                                                        modifier = Modifier
-                                                            .width(56.dp)
-                                                            .height(48.dp)
-                                                            .testTag("gamepad_btn_l3")
-                                                    )
-                                                    HoldablePadButton(
-                                                        label = "R3",
-                                                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
-                                                        accent = palette.rightAccent,
-                                                        hapticsEnabled = hapticsEnabled,
-                                                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
-                                                        modifier = Modifier
-                                                            .width(56.dp)
-                                                            .height(48.dp)
-                                                            .testTag("gamepad_btn_r3")
-                                                    )
+                                                if (stageMaxWidth >= stickSize * 2 + 114.dp) {
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        HoldablePadButton(
+                                                            label = "L3",
+                                                            pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
+                                                            accent = palette.leftAccent,
+                                                            hapticsEnabled = hapticsEnabled,
+                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                                            modifier = Modifier
+                                                                .width(48.dp)
+                                                                .height(48.dp)
+                                                                .editableControlSlot(
+                                                                    controlId = GamepadControlIds.L3,
+                                                                    editMode = editLayoutMode,
+                                                                    offset = controlOffsets[GamepadControlIds.L3] ?: GamepadControlOffset(),
+                                                                    maxOffsetXDp = safeMaxX,
+                                                                    maxOffsetYDp = safeMaxY,
+                                                                    onOffsetChange = updateControlOffset,
+                                                                    onDragGuideChange = { dragGuideState = it }
+                                                                )
+                                                                .testTag("gamepad_btn_l3")
+                                                        )
+                                                        HoldablePadButton(
+                                                            label = "R3",
+                                                            pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
+                                                            accent = palette.rightAccent,
+                                                            hapticsEnabled = hapticsEnabled,
+                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
+                                                            modifier = Modifier
+                                                                .width(48.dp)
+                                                                .height(48.dp)
+                                                                .editableControlSlot(
+                                                                    controlId = GamepadControlIds.R3,
+                                                                    editMode = editLayoutMode,
+                                                                    offset = controlOffsets[GamepadControlIds.R3] ?: GamepadControlOffset(),
+                                                                    maxOffsetXDp = safeMaxX,
+                                                                    maxOffsetYDp = safeMaxY,
+                                                                    onOffsetChange = updateControlOffset,
+                                                                    onDragGuideChange = { dragGuideState = it }
+                                                                )
+                                                                .testTag("gamepad_btn_r3")
+                                                        )
+                                                    }
+                                                } else {
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        HoldablePadButton(
+                                                            label = "L3",
+                                                            pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
+                                                            accent = palette.leftAccent,
+                                                            hapticsEnabled = hapticsEnabled,
+                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                                            modifier = Modifier
+                                                                .width(48.dp)
+                                                                .height(48.dp)
+                                                                .editableControlSlot(
+                                                                    controlId = GamepadControlIds.L3,
+                                                                    editMode = editLayoutMode,
+                                                                    offset = controlOffsets[GamepadControlIds.L3] ?: GamepadControlOffset(),
+                                                                    maxOffsetXDp = safeMaxX,
+                                                                    maxOffsetYDp = safeMaxY,
+                                                                    onOffsetChange = updateControlOffset,
+                                                                    onDragGuideChange = { dragGuideState = it }
+                                                                )
+                                                                .testTag("gamepad_btn_l3")
+                                                        )
+                                                        HoldablePadButton(
+                                                            label = "R3",
+                                                            pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
+                                                            accent = palette.rightAccent,
+                                                            hapticsEnabled = hapticsEnabled,
+                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
+                                                            modifier = Modifier
+                                                                .width(48.dp)
+                                                                .height(48.dp)
+                                                                .editableControlSlot(
+                                                                    controlId = GamepadControlIds.R3,
+                                                                    editMode = editLayoutMode,
+                                                                    offset = controlOffsets[GamepadControlIds.R3] ?: GamepadControlOffset(),
+                                                                    maxOffsetXDp = safeMaxX,
+                                                                    maxOffsetYDp = safeMaxY,
+                                                                    onOffsetChange = updateControlOffset,
+                                                                    onDragGuideChange = { dragGuideState = it }
+                                                                )
+                                                                .testTag("gamepad_btn_r3")
+                                                        )
+                                                    }
                                                 }
                                             }
                                             AnalogStickPad(
@@ -704,7 +908,17 @@ fun VirtualControllerPanel(
                                                 onStickClickTap = { pulseStickClick(false) },
                                                 onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(false) },
                                                 onAxisChanged = { nx, ny -> gamepadState.updateRightStick(nx, ny) },
-                                                modifier = Modifier.testTag("gamepad_right_stick")
+                                                modifier = Modifier
+                                                    .editableControlSlot(
+                                                        controlId = GamepadControlIds.RIGHT_STICK,
+                                                        editMode = editLayoutMode,
+                                                        offset = controlOffsets[GamepadControlIds.RIGHT_STICK] ?: GamepadControlOffset(),
+                                                        maxOffsetXDp = safeMaxX,
+                                                        maxOffsetYDp = safeMaxY,
+                                                        onOffsetChange = updateControlOffset,
+                                                        onDragGuideChange = { dragGuideState = it }
+                                                    )
+                                                    .testTag("gamepad_right_stick")
                                             )
                                         }
                                     }
@@ -755,6 +969,7 @@ fun VirtualControllerPanel(
                                                 style = MonoTextStyle,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                             )
                                         }
@@ -762,6 +977,13 @@ fun VirtualControllerPanel(
                                 }
                             }
                         }
+                    }
+
+                    if (editLayoutMode && !isSpecialistStage) {
+                        GamepadSnapGuidesOverlay(
+                            guideState = dragGuideState,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
             }

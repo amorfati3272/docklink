@@ -1328,6 +1328,15 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         scrcpyClient.sendSwipeNormalized(x1, y1, x2, y2)
 
     fun sendRemoteKey(keyCode: Int) {
+        if (moonlightSessionClient.state.value.isStreaming && uiState.value.streamConfig.mode == RemoteMode.MOONLIGHT) {
+            val spoof = settings.value.moonlightVPlusConfig.controllerSpoof
+            moonlightSessionClient.dispatchGameStreamInput(
+                summary = "keyevent $keyCode",
+                spoofType = spoof
+            )
+            logEvent("MOONLIGHT", "Sent keyevent $keyCode")
+            return
+        }
         scrcpyClient.sendKeyEvent(keyCode)
         logEvent("SCRCPY", "Sent keyevent $keyCode")
     }
@@ -1461,6 +1470,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun setGamepadButtonBoxCount(count: Int) = gamepadHid.setGamepadButtonBoxCount(count)
     fun setGamepadButtonBoxLabel(buttonIndex: Int, label: String) = gamepadHid.setGamepadButtonBoxLabel(buttonIndex, label)
     fun setGamepadShowReadouts(show: Boolean) = gamepadHid.setGamepadShowReadouts(show)
+    fun setGamepadControlOffsets(offsets: Map<String, com.example.data.GamepadControlOffset>) =
+        gamepadHid.setGamepadControlOffsets(offsets)
+    fun applyGamepadGenrePreset(preset: com.example.data.GamepadGenrePreset) =
+        gamepadHid.applyGamepadGenrePreset(preset)
     fun setGamepadLayoutConfig(
         layoutMode: GamepadLayoutMode,
         touchpadVisibility: GamepadTouchpadVisibility,

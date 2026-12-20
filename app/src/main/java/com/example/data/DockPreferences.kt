@@ -382,6 +382,7 @@ data class DockSettings(
     val gamepadButtonBoxCount: Int = 32,
     val gamepadButtonBoxLabels: Map<Int, String> = emptyMap(),
     val gamepadShowReadouts: Boolean = true,
+    val gamepadControlOffsets: Map<String, GamepadControlOffset> = emptyMap(),
     val gamepadMacros: List<GamepadComboMacro> = GamepadComboMacro.DEFAULT_MACROS,
     val mediaMacros: List<MediaRemoteMacro> = MediaRemoteMacro.DEFAULT_MACROS,
     val pinnedRemoteApps: List<PinnedRemoteApp> = emptyList(),
@@ -492,6 +493,7 @@ class DockPreferences(private val context: Context) {
             ),
             gamepadButtonBoxLabels = decodeButtonBoxLabels(prefs[KEY_GAMEPAD_BUTTON_BOX_LABELS] ?: ""),
             gamepadShowReadouts = prefs[KEY_GAMEPAD_SHOW_READOUTS] ?: true,
+            gamepadControlOffsets = GamepadControlOffsetCodec.decode(prefs[KEY_GAMEPAD_CONTROL_OFFSETS] ?: ""),
             gamepadMacros = GamepadComboMacro.deserializeList(prefs[KEY_GAMEPAD_MACROS]),
             mediaMacros = MediaRemoteMacro.deserializeList(prefs[KEY_MEDIA_MACROS]),
             pinnedRemoteApps = PinnedRemoteApp.deserializeList(prefs[KEY_PINNED_REMOTE_APPS] ?: ""),
@@ -1075,6 +1077,28 @@ class DockPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setGamepadControlOffsets(offsets: Map<String, GamepadControlOffset>) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_CONTROL_OFFSETS] = GamepadControlOffsetCodec.encode(offsets)
+        }
+    }
+
+    suspend fun applyGamepadGenrePreset(preset: GamepadGenrePreset) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_SCALE] = preset.scale.coerceIn(0.8f, 1.25f)
+            it[KEY_GAMEPAD_OPACITY] = preset.opacity.coerceIn(0.4f, 1.0f)
+            it[KEY_GAMEPAD_FREE_STICKS] = preset.freeSticks
+            it[KEY_GAMEPAD_ABXY_HOLD_LOCK] = preset.abxyHoldLock
+            it[KEY_GAMEPAD_STICK_CLICK_L3R3] = preset.stickClickL3R3
+            it[KEY_GAMEPAD_ANALOG_TRIGGERS] = preset.analogTriggers
+            it[KEY_GAMEPAD_GYRO_ENABLED] = preset.gyroEnabled
+            it[KEY_GAMEPAD_GYRO_SENSITIVITY] = preset.gyroSensitivity.coerceIn(0.5f, 3.5f)
+            it[KEY_GAMEPAD_GYRO_TARGET] = preset.gyroTarget.id
+            it[KEY_GAMEPAD_SHOW_READOUTS] = preset.showReadouts
+            it[KEY_GAMEPAD_CONTROL_OFFSETS] = GamepadControlOffsetCodec.encode(preset.offsets)
+        }
+    }
+
     suspend fun setNaturalScroll(enabled: Boolean) {
         context.dockDataStore.edit {
             it[KEY_NATURAL_SCROLL] = enabled
@@ -1123,6 +1147,7 @@ class DockPreferences(private val context: Context) {
             it[KEY_GAMEPAD_BUTTON_BOX_COUNT] = 32
             it[KEY_GAMEPAD_BUTTON_BOX_LABELS] = ""
             it[KEY_GAMEPAD_SHOW_READOUTS] = true
+            it[KEY_GAMEPAD_CONTROL_OFFSETS] = ""
             it[KEY_GAMEPAD_MACROS] = GamepadComboMacro.serializeList(GamepadComboMacro.DEFAULT_MACROS)
         }
     }
@@ -1318,6 +1343,7 @@ class DockPreferences(private val context: Context) {
         private val KEY_GAMEPAD_BUTTON_BOX_COUNT = intPreferencesKey("gamepad_button_box_count")
         private val KEY_GAMEPAD_BUTTON_BOX_LABELS = stringPreferencesKey("gamepad_button_box_labels")
         private val KEY_GAMEPAD_SHOW_READOUTS = booleanPreferencesKey("gamepad_show_readouts")
+        private val KEY_GAMEPAD_CONTROL_OFFSETS = stringPreferencesKey("gamepad_control_offsets")
         private val KEY_GAMEPAD_MACROS = stringPreferencesKey("gamepad_macros")
         private val KEY_MEDIA_MACROS = stringPreferencesKey("media_macros")
         private val KEY_PINNED_REMOTE_APPS = stringPreferencesKey("pinned_remote_apps")

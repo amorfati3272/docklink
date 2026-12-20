@@ -57,6 +57,7 @@ import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.SavedDeviceProfile
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.iconVector
 import com.example.ui.theme.MonoTextStyle
 
 @Composable
@@ -357,24 +358,38 @@ fun LinkSettingsCard(
         }
 
         if (transportState.discoveredPeers.isNotEmpty()) {
+            val dedupedPeers = remember(transportState.discoveredPeers, savedDeviceProfiles, transportState.connectedPeer) {
+                val entries = transportState.discoveredPeers.map { peer ->
+                    val profile = DeviceProfileMatcher.findForLinkPeer(
+                        profiles = savedDeviceProfiles,
+                        peerName = peer.name,
+                        address = peer.address,
+                        transportId = peer.transport.id
+                    )
+                    peer to profile
+                }
+                entries
+                    .groupBy { (peer, profile) ->
+                        val identityKey = profile?.profileId
+                            ?: peer.name.trim().lowercase().ifBlank { peer.address.lowercase() }
+                        "$identityKey::${peer.transport.id}"
+                    }
+                    .values
+                    .map { group ->
+                        group.firstOrNull { (peer, _) -> transportState.connectedPeer?.id == peer.id }
+                            ?: group.first()
+                    }
+            }
             Spacer(Modifier.height(10.dp))
             Text(
-                text = stringResource(R.string.link_discovered_peers, transportState.discoveredPeers.size),
+                text = stringResource(R.string.link_discovered_peers, dedupedPeers.size),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                transportState.discoveredPeers.forEach { peer ->
+                dedupedPeers.forEach { (peer, matchedProfile) ->
                     val isSelected = transportState.connectedPeer?.id == peer.id
-                    val matchedProfile = remember(savedDeviceProfiles, peer) {
-                        DeviceProfileMatcher.findForLinkPeer(
-                            profiles = savedDeviceProfiles,
-                            peerName = peer.name,
-                            address = peer.address,
-                            transportId = peer.transport.id
-                        )
-                    }
                     Surface(
                         onClick = { if (!isSelected) onConnectPeer(peer) },
                         shape = RoundedCornerShape(12.dp),
@@ -398,7 +413,7 @@ fun LinkSettingsCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = peer.transport.iconVector(),
+                                imageVector = matchedProfile?.role?.iconVector() ?: peer.transport.iconVector(),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)

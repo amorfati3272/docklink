@@ -103,7 +103,7 @@
     <string name="watch_tile_desc">Phone battery &amp; 6 or 9 customizable toggles</string>
     <string name="widget_docklink_label">DockLink Controls</string>
     <string name="widget_docklink_desc">Quick launch for Touchpad, Air Mouse, Dock, Mirror, and Wake PC</string>
-    <string name="gamepad_customize_title">Customize Controller &amp; Macros</string>
+    <string name="gamepad_customize_title">Customize Gamepad &amp; Macros</string>
     <string name="gamepad_layout_style_title">Button Layout Style</string>
     <string name="gamepad_gyro_title">Gyro Aim (Right Stick)</string>
     <string name="gamepad_gyro_desc">Motion aiming works on Xbox, DualSense &amp; Nintendo</string>
@@ -116,7 +116,11 @@
     <string name="gamepad_stick_fixed">Fixed</string>
     <string name="gamepad_stick_free">Free</string>
     <string name="gamepad_abxy_lock_title">ABXY Hold Lock (Touch Assist)</string>
-    <string name="gamepad_abxy_lock_desc">Long-press a face button to lock it held; tap again to release</string>
+    <string name="gamepad_abxy_lock_desc">Keep pressed face buttons locked while your finger stays down; lift to release</string>
+    <string name="gamepad_genre_presets_title">Genre Presets</string>
+    <string name="gamepad_edit_layout_btn">Drag to Reposition Layout</string>
+    <string name="gamepad_edit_layout_active">Drag controls • Snap guides ON</string>
+    <string name="gamepad_edit_layout_done">Done</string>
     <string name="gamepad_scale_label">Control Scale: %1$d%%</string>
     <string name="gamepad_opacity_label">Opacity: %1$d%%</string>
     <string name="gamepad_haptics_title">Haptic Feedback</string>
@@ -208,7 +212,7 @@
     <string name="mode_game">Game Mode</string>
     <string name="action_set">Set</string>
     <string name="control_pane_mouse">Mouse</string>
-    <string name="control_pane_gamepad">Controller</string>
+    <string name="control_pane_gamepad">Gamepad</string>
     <string name="control_pane_keyboard">Keyboard</string>
     <string name="control_pane_media">Media</string>
     <string name="control_pane_share">Share Input</string>

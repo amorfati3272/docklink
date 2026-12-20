@@ -55,11 +55,13 @@ import androidx.compose.material.icons.filled.Refresh
 import com.example.ui.icons.filled.RestartAlt
 import com.example.ui.icons.filled.RotateRight
 import com.example.ui.icons.filled.ScreenRotation
+import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.StayCurrentLandscape
 import com.example.ui.icons.filled.StayCurrentPortrait
 import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.Terminal
 import com.example.ui.icons.filled.TouchApp
+import com.example.ui.icons.filled.Touchpad
 import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.ViewCarousel
 import androidx.compose.material3.AlertDialog
@@ -134,10 +136,13 @@ import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.ModuleInstallState
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
+import com.example.data.GamepadControlOffset
+import com.example.data.GamepadGenrePreset
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
 import com.example.ui.DockUiState
+import com.example.ui.components.FullScreenVirtualController
 import com.example.ui.components.GameModeAppPickerCard
 import com.example.ui.components.GamepadCustomizeDialog
 import com.example.ui.components.MachinedCard
@@ -156,7 +161,14 @@ internal enum class StreamInputMode(val label: String) {
     TOUCH("Touch"),
     TOUCHPAD("Touchpad"),
     KEYBOARD("Keyboard"),
-    GAMEPAD("Gamepad")
+    GAMEPAD("Gamepad"),
+    MEDIA("Media")
+}
+
+private enum class FullScreenStreamOverlay {
+    TOUCH,
+    TOUCHPAD,
+    GAMEPAD
 }
 
 @Composable
@@ -223,6 +235,7 @@ fun StreamScreen(
     dsuServerStatus: DsuServerStatus = DsuServerStatus(),
     onUpdateDsuGamepadState: (Int, Int, Int, Int, Int, Int, Int, Int) -> Unit = { _, _, _, _, _, _, _, _ -> },
     gamepadShowReadouts: Boolean = true,
+    gamepadControlOffsets: Map<String, GamepadControlOffset> = emptyMap(),
     gamepadMacros: List<GamepadComboMacro> = emptyList(),
     onSetGamepadAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit = { _, _, _ -> },
     onSetGamepadVibrationIntensity: (Float) -> Unit = {},
@@ -242,6 +255,8 @@ fun StreamScreen(
     onSetGamepadButtonBoxCount: (Int) -> Unit = {},
     onSetGamepadButtonBoxLabel: (Int, String) -> Unit = { _, _ -> },
     onSetGamepadShowReadouts: (Boolean) -> Unit = {},
+    onSetGamepadControlOffsets: (Map<String, GamepadControlOffset>) -> Unit = {},
+    onApplyGamepadGenrePreset: (GamepadGenrePreset) -> Unit = {},
     onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean) -> Unit = { _, _, _, _ -> },
     onRenameGamepadMacro: (id: String, newLabel: String) -> Unit = { _, _ -> },
     onToggleGamepadMacroTurbo: (String) -> Unit = {},
@@ -278,14 +293,26 @@ fun StreamScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isMoonlightMode = uiState.streamConfig.mode == RemoteMode.MOONLIGHT
     var activeInput by remember { mutableStateOf(StreamInputMode.TOUCH) }
     val keyboardOpen = activeInput == StreamInputMode.KEYBOARD
-    var fullScreenTouchpad by remember { mutableStateOf(false) }
+    var fullScreenOverlay by remember { mutableStateOf(FullScreenStreamOverlay.TOUCH) }
+    var topBarHidden by remember { mutableStateOf(false) }
     var showGamepadCustomize by remember { mutableStateOf(false) }
+    var gamepadEditLayoutMode by remember { mutableStateOf(false) }
     var virtualCursorX by remember { mutableFloatStateOf(0.5f) }
     var virtualCursorY by remember { mutableFloatStateOf(0.5f) }
     var virtualDragHeld by remember { mutableStateOf(false) }
     var targetScreenOn by remember { mutableStateOf(true) }
+
+    val enterFullScreenOverlay = {
+        fullScreenOverlay = when (activeInput) {
+            StreamInputMode.TOUCHPAD -> FullScreenStreamOverlay.TOUCHPAD
+            StreamInputMode.GAMEPAD -> FullScreenStreamOverlay.GAMEPAD
+            else -> FullScreenStreamOverlay.TOUCH
+        }
+        onFullScreenChanged(true, true)
+    }
 
     val cycleGamepadStyle = {
         val styles = GamepadStyle.entries
@@ -338,6 +365,11 @@ fun StreamScreen(
             onRenameMacro = onRenameGamepadMacro,
             onToggleMacroTurbo = onToggleGamepadMacroTurbo,
             onDeleteMacro = onDeleteGamepadMacro,
+            onApplyGenrePreset = onApplyGamepadGenrePreset,
+            onEnterEditLayoutMode = {
+                activeInput = StreamInputMode.GAMEPAD
+                gamepadEditLayoutMode = true
+            },
             onResetAll = onResetGamepadCustomization,
             onDismiss = { showGamepadCustomize = false }
         )
@@ -401,7 +433,7 @@ fun StreamScreen(
         manualRotationOffsetDeg = (manualRotationOffsetDeg + 90) % 360
     }
 
-    // Edge-to-edge Fullscreen Stream Mode with Touch or Touchpad overlay
+    // Edge-to-edge Fullscreen Stream Mode with Touch, Touchpad, or Gamepad overlay
     if (isFullScreen) {
         BackHandler {
             setVirtualDragHeld(false)
@@ -434,14 +466,14 @@ fun StreamScreen(
                 },
                 onSendTouch = onSendTouch,
                 isFullScreen = true,
-                showVirtualCursor = fullScreenTouchpad,
+                showVirtualCursor = fullScreenOverlay == FullScreenStreamOverlay.TOUCHPAD,
                 cursorX = virtualCursorX,
                 cursorY = virtualCursorY,
                 cursorHeld = virtualDragHeld,
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (fullScreenTouchpad) {
+            if (fullScreenOverlay == FullScreenStreamOverlay.TOUCHPAD) {
                 TrackpadSurface(
                     isBluetoothHid = false,
                     sensitivity = trackpadSensitivity,
@@ -454,56 +486,121 @@ fun StreamScreen(
                     onRelativeLongPressChanged = ::setVirtualDragHeld
                 )
             }
-
-            // Sleek floating top-right pill: Touch / Touchpad + Exit Fullscreen
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp)
-                    .testTag("stream_fullscreen_controls_pill")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            val overlayControlsPill: @Composable () -> Unit = {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("stream_fullscreen_controls_pill")
                 ) {
-                    FilterChip(
-                        selected = !fullScreenTouchpad,
-                        onClick = {
-                            setVirtualDragHeld(false)
-                            fullScreenTouchpad = false
-                        },
-                        label = { Text(stringResource(R.string.stream_input_touch)) },
-                        leadingIcon = {
-                            Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        modifier = Modifier.testTag("stream_fs_touch_chip")
-                    )
-                    FilterChip(
-                        selected = fullScreenTouchpad,
-                        onClick = { fullScreenTouchpad = true },
-                        label = { Text(stringResource(R.string.stream_input_touchpad)) },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Mouse, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        modifier = Modifier.testTag("stream_fs_touchpad_chip")
-                    )
-                    IconButton(
-                        onClick = {
-                            setVirtualDragHeld(false)
-                            onFullScreenChanged(false, false)
-                        },
-                        modifier = Modifier.testTag("stream_fs_exit_btn")
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Exit Fullscreen",
-                            tint = MaterialTheme.colorScheme.onSurface
+                        FilterChip(
+                            selected = fullScreenOverlay == FullScreenStreamOverlay.TOUCH,
+                            onClick = {
+                                setVirtualDragHeld(false)
+                                fullScreenOverlay = FullScreenStreamOverlay.TOUCH
+                            },
+                            label = { Text(stringResource(R.string.stream_input_touch), maxLines = 1, softWrap = false) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.testTag("stream_fs_touch_chip")
                         )
+                        FilterChip(
+                            selected = fullScreenOverlay == FullScreenStreamOverlay.TOUCHPAD,
+                            onClick = { fullScreenOverlay = FullScreenStreamOverlay.TOUCHPAD },
+                            label = { Text(stringResource(R.string.stream_input_touchpad), maxLines = 1, softWrap = false) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Touchpad, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.testTag("stream_fs_touchpad_chip")
+                        )
+                        FilterChip(
+                            selected = fullScreenOverlay == FullScreenStreamOverlay.GAMEPAD,
+                            onClick = {
+                                setVirtualDragHeld(false)
+                                fullScreenOverlay = FullScreenStreamOverlay.GAMEPAD
+                            },
+                            label = { Text(stringResource(R.string.stream_input_gamepad), maxLines = 1, softWrap = false) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.testTag("stream_fs_gamepad_chip")
+                        )
+                        IconButton(
+                            onClick = {
+                                setVirtualDragHeld(false)
+                                onFullScreenChanged(false, false)
+                            },
+                            modifier = Modifier.testTag("stream_fs_exit_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Exit Fullscreen",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
+                }
+            }
+
+            if (fullScreenOverlay == FullScreenStreamOverlay.GAMEPAD) {
+                FullScreenVirtualController(
+                    gamepadState = gamepadState,
+                    isBluetoothHid = false,
+                    amoledBlack = false,
+                    controlScale = gamepadScale,
+                    controlOpacity = gamepadOpacity,
+                    hapticsEnabled = gamepadHapticsEnabled,
+                    vibrationIntensity = gamepadVibrationIntensity,
+                    gamepadStyle = gamepadStyle,
+                    layoutMode = gamepadLayoutMode,
+                    touchpadVisibility = gamepadTouchpadVisibility,
+                    showL3R3 = gamepadShowL3R3,
+                    gyroEnabled = gamepadGyroEnabled,
+                    gyroSensitivity = gamepadGyroSensitivity,
+                    gyroTarget = gamepadGyroTarget,
+                    analogTriggersEnabled = false,
+                    freeSticksEnabled = gamepadFreeSticksEnabled,
+                    abxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                    stickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
+                    showReadouts = gamepadShowReadouts,
+                    controlOffsets = gamepadControlOffsets,
+                    editLayoutMode = gamepadEditLayoutMode,
+                    onEditLayoutModeChange = { gamepadEditLayoutMode = it },
+                    onControlOffsetsChange = onSetGamepadControlOffsets,
+                    hidProfile = gamepadHidProfile,
+                    buttonBoxCount = gamepadButtonBoxCount,
+                    buttonBoxLabels = gamepadButtonBoxLabels,
+                    onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
+                    onCycleStyle = cycleGamepadStyle,
+                    onToggleGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
+                    onTouchpadMove = { dx, dy -> moveVirtualCursor(dx.toFloat(), dy.toFloat()) },
+                    onTouchpadClick = { tapAtVirtualCursor() },
+                    macros = gamepadMacros,
+                    onOpenCustomize = { showGamepadCustomize = true },
+                    onToggleAmoled = {},
+                    onExitFullScreen = {
+                        setVirtualDragHeld(false)
+                        onFullScreenChanged(false, false)
+                    },
+                    overlayMode = true,
+                    overlayHeaderContent = overlayControlsPill
+                )
+            } else {
+                // Sleek floating top-right pill: Touch / Touchpad / Gamepad + Exit Fullscreen
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    overlayControlsPill()
                 }
             }
         }
@@ -554,26 +651,27 @@ fun StreamScreen(
                         cursorX = virtualCursorX,
                         cursorY = virtualCursorY,
                         cursorHeld = virtualDragHeld,
-                        onEnterFullScreen = {
-                            fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
-                            onFullScreenChanged(true, true)
-                        },
+                        topBarHidden = topBarHidden,
+                        onToggleTopBarHidden = { topBarHidden = !topBarHidden },
+                        onEnterFullScreen = enterFullScreenOverlay,
                         sunshineHost = sunshineHost,
                         moonlightVPlusConfig = moonlightVPlusConfig,
                         moonlightSessionState = moonlightSessionState,
                         modifier = Modifier.weight(1f)
                     )
-                    RemoteControlBar(
-                        keyboardActive = keyboardOpen,
-                        onSendKey = onSendKey,
-                        onOpenKeyboard = {
-                            activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
-                        },
-                        onTogglePower = {
-                            targetScreenOn = !targetScreenOn
-                            onTogglePower(targetScreenOn)
-                        }
-                    )
+                    if (!isMoonlightMode) {
+                        RemoteControlBar(
+                            keyboardActive = keyboardOpen,
+                            onSendKey = onSendKey,
+                            onOpenKeyboard = {
+                                activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
+                            },
+                            onTogglePower = {
+                                targetScreenOn = !targetScreenOn
+                                onTogglePower(targetScreenOn)
+                            }
+                        )
+                    }
                     if (isConnectedStreaming) {
                         StreamInputModeStrip(
                             activeInput = activeInput,
@@ -581,67 +679,76 @@ fun StreamScreen(
                                 setVirtualDragHeld(false)
                                 activeInput = mode
                             },
-                            onEnterFullScreen = {
-                                fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
-                                onFullScreenChanged(true, true)
-                            }
+                            onEnterFullScreen = enterFullScreenOverlay
                         )
                     }
                 }
 
-                LazyColumn(
+                if (isConnectedStreaming) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        StreamActiveInputDeck(
+                            activeInput = activeInput,
+                            trackpadSensitivity = trackpadSensitivity,
+                            virtualDragHeld = virtualDragHeld,
+                            showKeyboardModifiers = showKeyboardModifiers,
+                            onToggleShowModifiers = onSetShowKeyboardModifiers,
+                            gamepadState = gamepadState,
+                            gamepadScale = gamepadScale,
+                            gamepadOpacity = gamepadOpacity,
+                            gamepadHapticsEnabled = gamepadHapticsEnabled,
+                            gamepadVibrationIntensity = gamepadVibrationIntensity,
+                            gamepadStyle = gamepadStyle,
+                            gamepadLayoutMode = gamepadLayoutMode,
+                            gamepadTouchpadVisibility = gamepadTouchpadVisibility,
+                            gamepadShowL3R3 = gamepadShowL3R3,
+                            gamepadGyroEnabled = gamepadGyroEnabled,
+                            gamepadGyroSensitivity = gamepadGyroSensitivity,
+                            gamepadGyroTarget = gamepadGyroTarget,
+                            gamepadAnalogTriggersEnabled = gamepadAnalogTriggersEnabled,
+                            gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
+                            gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                            gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
+                            gamepadShowReadouts = gamepadShowReadouts,
+                            gamepadControlOffsets = gamepadControlOffsets,
+                            gamepadEditLayoutMode = gamepadEditLayoutMode,
+                            onSetGamepadEditLayoutMode = { gamepadEditLayoutMode = it },
+                            onUpdateGamepadControlOffsets = onSetGamepadControlOffsets,
+                            gamepadHidProfile = gamepadHidProfile,
+                            gamepadButtonBoxCount = gamepadButtonBoxCount,
+                            gamepadButtonBoxLabels = gamepadButtonBoxLabels,
+                            onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
+                            onCycleGamepadStyle = cycleGamepadStyle,
+                            onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
+                            gamepadMacros = gamepadMacros,
+                            activeRouteLabel = if (isMoonlightMode) {
+                                streamTelemetry.transportLabel
+                            } else {
+                                connectedEndpoint?.let { "ADB • $it" }.orEmpty()
+                            },
+                            isMoonlightMode = isMoonlightMode,
+                            fillAvailableHeight = true,
+                            onRelativeMove = ::moveVirtualCursor,
+                            onRelativeTap = ::tapAtVirtualCursor,
+                            onRelativeLongPressChanged = ::setVirtualDragHeld,
+                            onSendKey = onSendKey,
+                            onSendText = onSendText,
+                            onCloseKeyboard = { activeInput = StreamInputMode.TOUCH },
+                            onOpenGamepadCustomize = { showGamepadCustomize = true },
+                            onEnterFullScreen = enterFullScreenOverlay,
+                            padHeightDp = 300
+                        )
+                    }
+                } else LazyColumn(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    if (isConnectedStreaming) {
-                        item {
-                            StreamActiveInputDeck(
-                                activeInput = activeInput,
-                                trackpadSensitivity = trackpadSensitivity,
-                                virtualDragHeld = virtualDragHeld,
-                                showKeyboardModifiers = showKeyboardModifiers,
-                                onToggleShowModifiers = onSetShowKeyboardModifiers,
-                                gamepadState = gamepadState,
-                                gamepadScale = gamepadScale,
-                                gamepadOpacity = gamepadOpacity,
-                                gamepadHapticsEnabled = gamepadHapticsEnabled,
-                                gamepadVibrationIntensity = gamepadVibrationIntensity,
-                                gamepadStyle = gamepadStyle,
-                                gamepadLayoutMode = gamepadLayoutMode,
-                                gamepadTouchpadVisibility = gamepadTouchpadVisibility,
-                                gamepadShowL3R3 = gamepadShowL3R3,
-                                gamepadGyroEnabled = gamepadGyroEnabled,
-                                gamepadGyroSensitivity = gamepadGyroSensitivity,
-                                gamepadGyroTarget = gamepadGyroTarget,
-                                gamepadAnalogTriggersEnabled = gamepadAnalogTriggersEnabled,
-                                gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
-                                gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
-                                gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
-                                gamepadShowReadouts = gamepadShowReadouts,
-                                gamepadHidProfile = gamepadHidProfile,
-                                gamepadButtonBoxCount = gamepadButtonBoxCount,
-                                gamepadButtonBoxLabels = gamepadButtonBoxLabels,
-                                onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
-                                onCycleGamepadStyle = cycleGamepadStyle,
-                                onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
-                                gamepadMacros = gamepadMacros,
-                                onRelativeMove = ::moveVirtualCursor,
-                                onRelativeTap = ::tapAtVirtualCursor,
-                                onRelativeLongPressChanged = ::setVirtualDragHeld,
-                                onSendKey = onSendKey,
-                                onSendText = onSendText,
-                                onCloseKeyboard = { activeInput = StreamInputMode.TOUCH },
-                                onOpenGamepadCustomize = { showGamepadCustomize = true },
-                                onEnterFullScreen = {
-                                    fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
-                                    onFullScreenChanged(true, true)
-                                },
-                                padHeightDp = 300
-                            )
-                        }
-                    } else if (keyboardOpen) {
+                    if (keyboardOpen) {
                         item {
                             RemoteKeyboardDeck(
                                 isBluetoothHid = false,
@@ -731,7 +838,126 @@ fun StreamScreen(
             }
         } else {
             // Compact Portrait Phone Layout
-            LazyColumn(
+            if (isConnectedStreaming) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = if (topBarHidden) 4.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StreamViewportCard(
+                        uiState = uiState,
+                        telemetry = streamTelemetry,
+                        connectedEndpoint = connectedEndpoint,
+                        resolutionLabelStyle = resolutionLabelStyle,
+                        targetScreenOn = targetScreenOn,
+                        autoRotateCamera = autoRotateCamera,
+                        manualRotationOffsetDeg = manualRotationOffsetDeg,
+                        onRotateCamera90 = ::rotateCamera90,
+                        onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
+                        onAttachSurface = onAttachSurface,
+                        onStartStream = onStartStream,
+                        onStopStream = onStopStream,
+                        onReconnectStream = onReconnectStream,
+                        onApplyLiveConfigChange = onApplyLiveConfigChange,
+                        onTogglePower = {
+                            targetScreenOn = !targetScreenOn
+                            onTogglePower(targetScreenOn)
+                        },
+                        onSendTouch = onSendTouch,
+                        showVirtualCursor = activeInput == StreamInputMode.TOUCHPAD,
+                        cursorX = virtualCursorX,
+                        cursorY = virtualCursorY,
+                        cursorHeld = virtualDragHeld,
+                        topBarHidden = topBarHidden,
+                        onToggleTopBarHidden = { topBarHidden = !topBarHidden },
+                        onEnterFullScreen = enterFullScreenOverlay,
+                        fillViewportHeight = false,
+                        sunshineHost = sunshineHost,
+                        moonlightVPlusConfig = moonlightVPlusConfig,
+                        moonlightSessionState = moonlightSessionState,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!isMoonlightMode) {
+                        RemoteControlBar(
+                            keyboardActive = keyboardOpen,
+                            onSendKey = onSendKey,
+                            onOpenKeyboard = {
+                                activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
+                            },
+                            onTogglePower = {
+                                targetScreenOn = !targetScreenOn
+                                onTogglePower(targetScreenOn)
+                            }
+                        )
+                    }
+                    StreamInputModeStrip(
+                        activeInput = activeInput,
+                        onSelectInput = { mode ->
+                            setVirtualDragHeld(false)
+                            activeInput = mode
+                        },
+                        onEnterFullScreen = enterFullScreenOverlay
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        StreamActiveInputDeck(
+                            activeInput = activeInput,
+                            trackpadSensitivity = trackpadSensitivity,
+                            virtualDragHeld = virtualDragHeld,
+                            showKeyboardModifiers = showKeyboardModifiers,
+                            onToggleShowModifiers = onSetShowKeyboardModifiers,
+                            gamepadState = gamepadState,
+                            gamepadScale = gamepadScale,
+                            gamepadOpacity = gamepadOpacity,
+                            gamepadHapticsEnabled = gamepadHapticsEnabled,
+                            gamepadVibrationIntensity = gamepadVibrationIntensity,
+                            gamepadStyle = gamepadStyle,
+                            gamepadLayoutMode = gamepadLayoutMode,
+                            gamepadTouchpadVisibility = gamepadTouchpadVisibility,
+                            gamepadShowL3R3 = gamepadShowL3R3,
+                            gamepadGyroEnabled = gamepadGyroEnabled,
+                            gamepadGyroSensitivity = gamepadGyroSensitivity,
+                            gamepadGyroTarget = gamepadGyroTarget,
+                            gamepadAnalogTriggersEnabled = gamepadAnalogTriggersEnabled,
+                            gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
+                            gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                            gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
+                            gamepadShowReadouts = gamepadShowReadouts,
+                            gamepadControlOffsets = gamepadControlOffsets,
+                            gamepadEditLayoutMode = gamepadEditLayoutMode,
+                            onSetGamepadEditLayoutMode = { gamepadEditLayoutMode = it },
+                            onUpdateGamepadControlOffsets = onSetGamepadControlOffsets,
+                            gamepadHidProfile = gamepadHidProfile,
+                            gamepadButtonBoxCount = gamepadButtonBoxCount,
+                            gamepadButtonBoxLabels = gamepadButtonBoxLabels,
+                            onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
+                            onCycleGamepadStyle = cycleGamepadStyle,
+                            onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
+                            gamepadMacros = gamepadMacros,
+                            activeRouteLabel = if (isMoonlightMode) {
+                                streamTelemetry.transportLabel
+                            } else {
+                                connectedEndpoint?.let { "ADB • $it" }.orEmpty()
+                            },
+                            isMoonlightMode = isMoonlightMode,
+                            fillAvailableHeight = true,
+                            onRelativeMove = ::moveVirtualCursor,
+                            onRelativeTap = ::tapAtVirtualCursor,
+                            onRelativeLongPressChanged = ::setVirtualDragHeld,
+                            onSendKey = onSendKey,
+                            onSendText = onSendText,
+                            onCloseKeyboard = { activeInput = StreamInputMode.TOUCH },
+                            onOpenGamepadCustomize = { showGamepadCustomize = true },
+                            onEnterFullScreen = enterFullScreenOverlay,
+                            padHeightDp = 240
+                        )
+                    }
+                }
+            } else LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -757,14 +983,13 @@ fun StreamScreen(
                             onTogglePower(targetScreenOn)
                         },
                         onSendTouch = onSendTouch,
-                        showVirtualCursor = isConnectedStreaming && activeInput == StreamInputMode.TOUCHPAD,
+                        showVirtualCursor = false,
                         cursorX = virtualCursorX,
                         cursorY = virtualCursorY,
                         cursorHeld = virtualDragHeld,
-                        onEnterFullScreen = {
-                            fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
-                            onFullScreenChanged(true, true)
-                        },
+                        topBarHidden = topBarHidden,
+                        onToggleTopBarHidden = { topBarHidden = !topBarHidden },
+                        onEnterFullScreen = enterFullScreenOverlay,
                         fillViewportHeight = false,
                         sunshineHost = sunshineHost,
                         moonlightVPlusConfig = moonlightVPlusConfig,
@@ -772,79 +997,22 @@ fun StreamScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                item {
-                    RemoteControlBar(
-                        keyboardActive = keyboardOpen,
-                        onSendKey = onSendKey,
-                        onOpenKeyboard = {
-                            activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
-                        },
-                        onTogglePower = {
-                            targetScreenOn = !targetScreenOn
-                            onTogglePower(targetScreenOn)
-                        }
-                    )
-                }
-                if (isConnectedStreaming) {
+                if (!isMoonlightMode) {
                     item {
-                        StreamInputModeStrip(
-                            activeInput = activeInput,
-                            onSelectInput = { mode ->
-                                setVirtualDragHeld(false)
-                                activeInput = mode
+                        RemoteControlBar(
+                            keyboardActive = keyboardOpen,
+                            onSendKey = onSendKey,
+                            onOpenKeyboard = {
+                                activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
                             },
-                            onEnterFullScreen = {
-                                fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
-                                onFullScreenChanged(true, true)
+                            onTogglePower = {
+                                targetScreenOn = !targetScreenOn
+                                onTogglePower(targetScreenOn)
                             }
                         )
                     }
-                    item {
-                        StreamActiveInputDeck(
-                            activeInput = activeInput,
-                            trackpadSensitivity = trackpadSensitivity,
-                            virtualDragHeld = virtualDragHeld,
-                            showKeyboardModifiers = showKeyboardModifiers,
-                            onToggleShowModifiers = onSetShowKeyboardModifiers,
-                            gamepadState = gamepadState,
-                            gamepadScale = gamepadScale,
-                            gamepadOpacity = gamepadOpacity,
-                            gamepadHapticsEnabled = gamepadHapticsEnabled,
-                            gamepadVibrationIntensity = gamepadVibrationIntensity,
-                            gamepadStyle = gamepadStyle,
-                            gamepadLayoutMode = gamepadLayoutMode,
-                            gamepadTouchpadVisibility = gamepadTouchpadVisibility,
-                            gamepadShowL3R3 = gamepadShowL3R3,
-                            gamepadGyroEnabled = gamepadGyroEnabled,
-                            gamepadGyroSensitivity = gamepadGyroSensitivity,
-                            gamepadGyroTarget = gamepadGyroTarget,
-                            gamepadAnalogTriggersEnabled = gamepadAnalogTriggersEnabled,
-                            gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
-                            gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
-                            gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
-                            gamepadShowReadouts = gamepadShowReadouts,
-                            gamepadHidProfile = gamepadHidProfile,
-                            gamepadButtonBoxCount = gamepadButtonBoxCount,
-                            gamepadButtonBoxLabels = gamepadButtonBoxLabels,
-                            onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
-                            onCycleGamepadStyle = cycleGamepadStyle,
-                            onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
-                            gamepadMacros = gamepadMacros,
-                            onRelativeMove = ::moveVirtualCursor,
-                            onRelativeTap = ::tapAtVirtualCursor,
-                            onRelativeLongPressChanged = ::setVirtualDragHeld,
-                            onSendKey = onSendKey,
-                            onSendText = onSendText,
-                            onCloseKeyboard = { activeInput = StreamInputMode.TOUCH },
-                            onOpenGamepadCustomize = { showGamepadCustomize = true },
-                            onEnterFullScreen = {
-                                fullScreenTouchpad = (activeInput == StreamInputMode.TOUCHPAD)
-                                onFullScreenChanged(true, true)
-                            },
-                            padHeightDp = 240
-                        )
-                    }
-                } else if (keyboardOpen) {
+                }
+                if (keyboardOpen) {
                     item {
                         RemoteKeyboardDeck(
                             isBluetoothHid = false,

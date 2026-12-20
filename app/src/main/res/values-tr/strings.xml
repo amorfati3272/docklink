@@ -113,7 +113,11 @@
     <string name="gamepad_stick_fixed">Sabit</string>
     <string name="gamepad_stick_free">Serbest</string>
     <string name="gamepad_abxy_lock_title">ABXY Basılı Tutma Kilidi</string>
-    <string name="gamepad_abxy_lock_desc">Tuşu kilitlemek için uzun bas; bırakmak için tekrar dokun</string>
+    <string name="gamepad_abxy_lock_desc">Parmağın basılıyken dokunduğun tuşları kilitli tutar; bırakınca hepsini çözer</string>
+    <string name="gamepad_genre_presets_title">Oyun Türü Ön Ayarları</string>
+    <string name="gamepad_edit_layout_btn">Sürükleyerek Düzeni Taşı</string>
+    <string name="gamepad_edit_layout_active">Tuşları sürükle • Hizalama açık</string>
+    <string name="gamepad_edit_layout_done">Bitti</string>
     <string name="gamepad_scale_label">Kontrol Ölçeği: %1$d%%</string>
     <string name="gamepad_opacity_label">Saydamlık: %1$d%%</string>
     <string name="gamepad_haptics_title">Dokunsal Geri Bildirim</string>

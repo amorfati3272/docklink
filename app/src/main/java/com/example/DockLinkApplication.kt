@@ -1,8 +1,6 @@
 package com.example
 
 import android.app.Application
-import android.content.Context
-import com.google.android.play.core.splitcompat.SplitCompat
 import com.example.core.adb.AdbKeyManager
 import com.example.core.adb.AdbPairingClient
 import com.example.core.adb.AdbTcpClient
@@ -25,11 +23,6 @@ import com.example.data.local.DockDatabase
  * ADB sessions, Bluetooth HID peripherals, scrcpy decoders, and Web Hub servers survive recreation.
  */
 class DockLinkApplication : Application() {
-
-    override fun attachBaseContext(base: Context) {
-        super.attachBaseContext(base)
-        runCatching { SplitCompat.install(this) }
-    }
 
     lateinit var database: DockDatabase
         private set

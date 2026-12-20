@@ -1432,14 +1432,31 @@ internal fun StreamTuningCard(
             }
         }
 
-        if (!config.mode.isPcRemote) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        val displayCmd = remember(cmd, config.mode, sunshineHost, moonlightVPlusConfig) {
+            when (config.mode) {
+                RemoteMode.RDP -> {
+                    val activeRdpHost = when (moonlightVPlusConfig.hostRoute) {
+                        com.example.core.moonlight.MoonlightHostRoute.TAILNET ->
+                            moonlightVPlusConfig.tailnetHost.ifBlank { sunshineHost }
+                        com.example.core.moonlight.MoonlightHostRoute.LAN ->
+                            sunshineHost.ifBlank { moonlightVPlusConfig.tailnetHost }
+                        com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL ->
+                            moonlightVPlusConfig.tailnetHost.ifBlank { sunshineHost }
+                    }.trim().ifBlank { "host:3389" }
+                    "rdp://full%20address=s:$activeRdpHost"
+                }
+                else -> cmd
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (!config.mode.isPcRemote) {
                 FilterChip(
                     selected = !config.turnScreenOff,
                     onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = false) } },
@@ -1452,61 +1469,61 @@ internal fun StreamTuningCard(
                     label = { Text(stringResource(R.string.stream_turn_screen_off)) },
                     modifier = Modifier.testTag("turn_target_screen_off_chip")
                 )
-                FilterChip(
-                    selected = showScrcpyCommand,
-                    onClick = { showScrcpyCommand = !showScrcpyCommand },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Terminal,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = {
-                        Text(
-                            stringResource(
-                                if (showScrcpyCommand) R.string.stream_hide_command else R.string.stream_show_command
-                            )
-                        )
-                    },
-                    modifier = Modifier.testTag("toggle_scrcpy_cmd_chip")
-                )
             }
-
-            AnimatedVisibility(
-                visible = showScrcpyCommand,
-                enter = DockMotion.rowEnter,
-                exit = DockMotion.rowExit
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = MaterialTheme.shapes.small,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.padding(top = 4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = cmd,
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f)
+            FilterChip(
+                selected = showScrcpyCommand,
+                onClick = { showScrcpyCommand = !showScrcpyCommand },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Terminal,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        stringResource(
+                            if (showScrcpyCommand) R.string.stream_hide_command else R.string.stream_show_command
                         )
-                        IconButton(
-                            onClick = { clipboard.setText(AnnotatedString(cmd)) },
-                            modifier = Modifier.testTag("copy_scrcpy_cmd_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ContentCopy,
-                                contentDescription = "Copy scrcpy profile command",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    )
+                },
+                modifier = Modifier.testTag("toggle_scrcpy_cmd_chip")
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showScrcpyCommand,
+            enter = DockMotion.rowEnter,
+            exit = DockMotion.rowExit
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.padding(top = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = displayCmd,
+                        style = MonoTextStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { clipboard.setText(AnnotatedString(displayCmd)) },
+                        modifier = Modifier.testTag("copy_scrcpy_cmd_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = "Copy stream command",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }

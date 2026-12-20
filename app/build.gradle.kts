@@ -13,8 +13,8 @@ android {
     applicationId = "com.aistudio.docklink.v7k2mx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 22
-    versionName = "22.0"
+    versionCode = 23
+    versionName = "23.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -68,16 +68,15 @@ android {
   }
   bundle {
     abi {
-      enableSplit = false
+      enableSplit = true
     }
     density {
-      enableSplit = false
+      enableSplit = true
     }
     language {
-      enableSplit = false
+      enableSplit = true
     }
   }
-  dynamicFeatures += setOf(":feature_moonlight", ":feature_tailnet")
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
@@ -130,6 +129,8 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+  // Required for Conscrypt.exportKeyingMaterial() in Android 11+ Wireless Debugging pairing.
+  // Play Bundle ABI splits above ensure Play Store users only download one native ABI.
   implementation(libs.conscrypt.android)
   // Replaced by lightweight built-in SelfSignedX509Generator:
   // implementation(libs.bouncycastle.bcpkix)
@@ -150,7 +151,8 @@ dependencies {
   implementation(libs.androidx.concurrent.futures.ktx)
   implementation(libs.guava.listenablefuture)
   implementation(libs.androidx.webkit)
-  implementation(libs.play.feature.delivery)
+  // Embedded directly inside :app (dynamic feature splits removed for faster builds):
+  // implementation(libs.play.feature.delivery)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
