@@ -317,6 +317,7 @@ private fun DockLinkApp(
     val syncthingState by viewModel.syncthingState.collectAsStateWithLifecycle()
     val remoteToolsState by viewModel.remoteToolsState.collectAsStateWithLifecycle()
     val extraRemoteState by viewModel.extraRemoteState.collectAsStateWithLifecycle()
+    val steamLinkState by viewModel.steamLinkState.collectAsStateWithLifecycle()
     val embeddedStreamWebSession by viewModel.embeddedStreamWebSession.collectAsStateWithLifecycle()
     val builtInBrowserSession by viewModel.builtInBrowserSession.collectAsStateWithLifecycle()
     val powerBudgetState by viewModel.powerBudgetState.collectAsStateWithLifecycle()
@@ -328,6 +329,7 @@ private fun DockLinkApp(
         vncSessionState,
         freeRdpSessionState,
         extraRemoteState,
+        steamLinkState,
         embeddedStreamWebSession,
         settings.sunshineHost,
         settings.moonlightVPlusConfig,
@@ -402,6 +404,37 @@ private fun DockLinkApp(
                         "Chrome Remote Desktop is disabled"
                     } else {
                         "Launch Chrome Remote Desktop app or open in browser"
+                    }
+                )
+            }
+            RemoteMode.STEAM_REMOTE -> {
+                val isDisabled = settings.extraRemoteConfig.isProtocolDisabled(ExtraRemoteProtocol.STEAM_REMOTE)
+                val live = !isDisabled && (steamLinkState.isStreaming || steamLinkState.isConnected)
+                val wgIp = settings.wireguardConfig.peerIp.ifBlank { settings.selfHostedAltIps.wireguardIp }
+                val endpoint = settings.extraRemoteConfig.buildEndpointSummary(
+                    protocolOverride = ExtraRemoteProtocol.STEAM_REMOTE,
+                    fallbackLan = settings.sunshineHost,
+                    fallbackTailnet = settings.moonlightVPlusConfig.tailnetHost,
+                    fallbackWg = wgIp
+                )
+                streamTelemetry.copy(
+                    isStreaming = live,
+                    activeMode = RemoteMode.STEAM_REMOTE,
+                    transportLabel = when {
+                        isDisabled -> "Steam Link · Off"
+                        live -> "Steam Link • ${steamLinkState.activeHostName.ifBlank { steamLinkState.activeHost }}"
+                        steamLinkState.activePairPin != null -> "Steam Link • PIN ${steamLinkState.activePairPin}"
+                        else -> "Steam Link"
+                    },
+                    fps = if (live) steamLinkState.fps else streamTelemetry.fps,
+                    decodeLatencyMs = if (live) steamLinkState.rttMs.toFloat() else streamTelemetry.decodeLatencyMs,
+                    bitrateMbps = if (live) steamLinkState.estimatedBitrateMbps else streamTelemetry.bitrateMbps,
+                    statusDetail = when {
+                        isDisabled -> "Steam Link is disabled"
+                        !steamLinkState.error.isNullOrBlank() -> steamLinkState.error.orEmpty()
+                        live -> steamLinkState.statusMessage.ifBlank { endpoint }
+                        steamLinkState.statusMessage.isNotBlank() -> steamLinkState.statusMessage
+                        else -> endpoint
                     }
                 )
             }
@@ -1453,6 +1486,14 @@ private fun DockLinkApp(
                                 onOpenExtraExternalApp = viewModel::openExtraRemoteExternalApp,
                                 onEmbedSteamBigPicture = viewModel::launchSteamBigPictureEmbedded,
                                 onToggleRemoteAppDisabled = viewModel::toggleRemoteAppDisabled,
+                                steamLinkState = steamLinkState,
+                                onDiscoverSteamHosts = viewModel::discoverSteamLinkHosts,
+                                onPairSteamHost = viewModel::pairSteamLinkHost,
+                                onConnectSteamClient = viewModel::connectSteamLinkClient,
+                                onDisconnectSteamClient = viewModel::disconnectSteamLinkClient,
+                                onLaunchMoonlightSteam = { appId -> viewModel.launchMoonlightSteam(steamAppId = appId) },
+                                onSaveSteamGame = viewModel::saveSteamGameShortcut,
+                                onDeleteSteamGame = viewModel::deleteSteamGameShortcut,
                                 fallbackWireGuardIp = settings.wireguardConfig.peerIp.ifBlank { settings.selfHostedAltIps.wireguardIp },
                                 adbState = adbState,
                                 streamTerminalLines = uiState.terminalOutputByContext[DockTerminalContext.STREAM].orEmpty(),
@@ -1591,6 +1632,21 @@ private fun DockLinkApp(
                                     viewModel.launchSteamBigPictureEmbedded()
                                     navigateTo(DockDestination.STREAM.route)
                                 },
+                                steamLinkState = steamLinkState,
+                                onDiscoverSteamHosts = viewModel::discoverSteamLinkHosts,
+                                onPairSteamHost = viewModel::pairSteamLinkHost,
+                                onConnectSteamClient = { host, appId ->
+                                    viewModel.selectRemoteMode(RemoteMode.STEAM_REMOTE)
+                                    viewModel.connectSteamLinkClient(host, appId)
+                                    navigateTo(DockDestination.STREAM.route)
+                                },
+                                onDisconnectSteamClient = viewModel::disconnectSteamLinkClient,
+                                onLaunchMoonlightSteam = { appId ->
+                                    viewModel.launchMoonlightSteam(steamAppId = appId)
+                                    navigateTo(DockDestination.STREAM.route)
+                                },
+                                onSaveSteamGame = viewModel::saveSteamGameShortcut,
+                                onDeleteSteamGame = viewModel::deleteSteamGameShortcut,
                                 onOpenChromeRemoteAppOrBrowser = viewModel::launchChromeRemoteAppOrBrowser,
                                 onOpenChromeRemoteInBrowser = viewModel::openChromeRemoteInBrowser,
                                 onOpenChromeRemoteStore = viewModel::openChromeRemoteStore,

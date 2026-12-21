@@ -1,7 +1,6 @@
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
-  alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
 }
 
@@ -13,8 +12,8 @@ android {
     applicationId = "com.aistudio.docklink.v7k2mx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 25
-    versionName = "25.0"
+    versionCode = 26
+    versionName = "26.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -90,6 +89,10 @@ secrets {
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  implementation(project(":ui-icons"))
+  implementation(project(":core-foundation"))
+  implementation(project(":core-remote"))
+  implementation(project(":data"))
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
@@ -170,6 +173,6 @@ dependencies {
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   // debugImplementation(libs.androidx.compose.ui.tooling)
-  "ksp"(libs.androidx.room.compiler)
+  // KSP and Room compiler now live inside :data so UI edits skip KSP in :app.
   // "ksp"(libs.moshi.kotlin.codegen)
 }

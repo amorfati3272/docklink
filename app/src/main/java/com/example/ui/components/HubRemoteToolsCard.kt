@@ -234,8 +234,8 @@ fun HubRemoteToolsCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (state.error != null) {
-                        Text(state.error, style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize), color = MaterialTheme.colorScheme.error)
+                    state.error?.let { err ->
+                        Text(err, style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize), color = MaterialTheme.colorScheme.error)
                     }
                     if (state.banner.isNotBlank()) {
                         Text(

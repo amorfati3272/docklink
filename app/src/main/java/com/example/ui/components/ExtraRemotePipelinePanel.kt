@@ -499,7 +499,7 @@ fun ExtraRemoteSetupSection(
                 else -> endpointSummary
             }
             Text(
-                text = statusLine,
+                text = statusLine ?: endpointSummary,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (stateMatches && !state.error.isNullOrBlank()) {
                     MaterialTheme.colorScheme.error

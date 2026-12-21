@@ -74,6 +74,7 @@ import com.example.core.remotedesktop.ExtraRemoteState
 import com.example.core.remotetools.RemoteToolProtocol
 import com.example.core.remotetools.RemoteToolsConfig
 import com.example.core.remotetools.RemoteToolsState
+import com.example.core.steam.SteamLinkSessionState
 import com.example.core.syncthing.SyncthingConfig
 import com.example.core.syncthing.SyncthingState
 import com.example.core.tailnet.EmbeddedTailnetConfig
@@ -235,6 +236,14 @@ fun HubScreen(
     onRemoveExtraRemoteProtocol: (ExtraRemoteProtocol) -> Unit = {},
     onRestoreHiddenExtraRemoteProtocols: () -> Unit = {},
     onEmbedSteamBigPicture: () -> Unit = onOpenMoonlightInStream,
+    steamLinkState: SteamLinkSessionState = SteamLinkSessionState(),
+    onDiscoverSteamHosts: () -> Unit = {},
+    onPairSteamHost: (String) -> Unit = {},
+    onConnectSteamClient: (String, String) -> Unit = { _, _ -> },
+    onDisconnectSteamClient: () -> Unit = {},
+    onLaunchMoonlightSteam: (String) -> Unit = {},
+    onSaveSteamGame: (String, String) -> Unit = { _, _ -> },
+    onDeleteSteamGame: (String) -> Unit = {},
     onOpenChromeRemoteAppOrBrowser: () -> Unit = {
         onOpenBuiltInBrowser("https://remotedesktop.google.com/access", "Chrome Remote Desktop")
     },
@@ -552,6 +561,14 @@ fun HubScreen(
                         onOpenExtraRemoteExternalApp = onOpenExtraRemoteExternalApp,
                         onOpenExtraRemoteInStream = onOpenExtraRemoteInStream,
                         onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                        steamLinkState = steamLinkState,
+                        onDiscoverSteamHosts = onDiscoverSteamHosts,
+                        onPairSteamHost = onPairSteamHost,
+                        onConnectSteamClient = onConnectSteamClient,
+                        onDisconnectSteamClient = onDisconnectSteamClient,
+                        onLaunchMoonlightSteam = onLaunchMoonlightSteam,
+                        onSaveSteamGame = onSaveSteamGame,
+                        onDeleteSteamGame = onDeleteSteamGame,
                         onOpenChromeRemoteAppOrBrowser = onOpenChromeRemoteAppOrBrowser,
                         onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
                         onOpenChromeRemoteStore = onOpenChromeRemoteStore,

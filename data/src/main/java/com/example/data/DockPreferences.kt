@@ -1715,6 +1715,9 @@ class DockPreferences(private val context: Context) {
             put("hostMacAddress", cfg.hostMacAddress)
             put("videoStretchMode", cfg.videoStretchMode.id)
             put("backButtonAction", cfg.backButtonAction.id)
+            put("steamAppId", cfg.steamAppId)
+            put("steamAutoLaunchAppId", cfg.steamAutoLaunchAppId)
+            put("savedSteamGames", com.example.core.steam.SteamGameShortcut.encodeList(cfg.savedSteamGames))
             put(
                 "savedHosts",
                 org.json.JSONArray().apply {
@@ -1808,7 +1811,10 @@ class DockPreferences(private val context: Context) {
                     ),
                     backButtonAction = com.example.core.moonlight.MoonlightBackButtonAction.fromId(
                         o.optString("backButtonAction")
-                    )
+                    ),
+                    steamAppId = o.optString("steamAppId", "").filter { it.isDigit() },
+                    steamAutoLaunchAppId = o.optBoolean("steamAutoLaunchAppId", false),
+                    savedSteamGames = com.example.core.steam.SteamGameShortcut.decodeList(o.optJSONArray("savedSteamGames"))
                 )
             }.getOrDefault(MoonlightVPlusConfig())
         }

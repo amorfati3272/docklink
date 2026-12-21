@@ -456,11 +456,29 @@ class MoonlightSessionClient(
             if (cleanHost.startsWith("100.") || cleanHost.endsWith(".ts.net", ignoreCase = true)) "TAILNET" else "LAN"
         }
 
+        val isSteamRequested = vPlusConfig.isSteamSelected()
+        val cleanSteamAppId = vPlusConfig.steamAppId.filter { it.isDigit() }
+        val steamUri = if (isSteamRequested) {
+            if (cleanSteamAppId.isNotBlank() && (vPlusConfig.steamAutoLaunchAppId || vPlusConfig.selectedAppTitle.startsWith("Steam #"))) {
+                "steam://rungameid/$cleanSteamAppId"
+            } else {
+                "steam://open/main"
+            }
+        } else {
+            ""
+        }
+        val effectiveAppTitle = when {
+            isSteamRequested && steamUri.startsWith("steam://rungameid/") -> "Steam #$cleanSteamAppId"
+            isSteamRequested -> vPlusConfig.selectedAppTitle.ifBlank { "Steam" }
+            else -> vPlusConfig.selectedAppTitle.ifBlank { "Desktop" }
+        }
+
         _state.update {
             it.copy(
                 isStreaming = true,
                 isBackgroundPlayActive = vPlusConfig.backgroundPlay,
-                activeAppTitle = vPlusConfig.selectedAppTitle.ifBlank { "Desktop" },
+                activeAppTitle = effectiveAppTitle,
+                activeSteamLaunchUri = steamUri,
                 effectiveBitrateMbps = initialBitrate,
                 activeCodec = codecLabel,
                 activeHostRouteLabel = effectiveRouteLabel,
@@ -473,7 +491,11 @@ class MoonlightSessionClient(
                     vPlusConfig.syncedBrightnessPct
                 } else null,
                 error = null,
-                statusMessage = "Connecting Moonlight to $cleanHost ($effectiveRouteLabel)…"
+                statusMessage = if (steamUri.isNotBlank()) {
+                    "Connecting Moonlight to $cleanHost ($steamUri)…"
+                } else {
+                    "Connecting Moonlight to $cleanHost ($effectiveRouteLabel)…"
+                }
             )
         }
 
@@ -512,9 +534,16 @@ class MoonlightSessionClient(
             }
 
             val httpsPort = hostInfo?.httpsPort ?: 47984
-            val appId = vPlusConfig.selectedAppId.takeIf { it > 0 }
-                ?: _state.value.apps.firstOrNull()?.id
-                ?: 0
+            val hostSteamAppId = if (isSteamRequested) {
+                _state.value.apps.firstOrNull { it.title.contains("steam", ignoreCase = true) }?.id
+            } else {
+                null
+            }
+            val appId = when {
+                vPlusConfig.selectedAppId > 0 -> vPlusConfig.selectedAppId
+                hostSteamAppId != null -> hostSteamAppId
+                else -> _state.value.apps.firstOrNull()?.id ?: 0
+            }
 
             // Attempt Sunshine/Apollo /launch or /resume over HTTPS when paired
             val launchNote = if (hostInfo?.isPaired == true && appId > 0) {
@@ -543,7 +572,8 @@ class MoonlightSessionClient(
                     "$hdrArg$chromaArg$virtualDisplayArg$spoofArg"
                 val launchRes = runCatching { executeGet(sunshineHttpsClient, url) }
                 if (launchRes.isSuccess) {
-                    "Sunshine $action OK [$activeRoute] ($modeStr • $codecLabel)"
+                    if (steamUri.isNotBlank()) "Sunshine $action Steam OK [$activeRoute] ($steamUri • $codecLabel)"
+                    else "Sunshine $action OK [$activeRoute] ($modeStr • $codecLabel)"
                 } else {
                     "Sunshine control unreachable [$activeRoute] (${launchRes.exceptionOrNull()?.message ?: "pair first"})"
                 }
@@ -553,7 +583,11 @@ class MoonlightSessionClient(
                 } else {
                     "Embedded Moonlight"
                 }
-                "$nativeTag ready [$activeRoute] ($activeHost • ${streamConfig.width}×${streamConfig.height}@${targetFps}fps • $codecLabel)"
+                if (steamUri.isNotBlank()) {
+                    "$nativeTag ready [$activeRoute] ($steamUri • $activeHost • $codecLabel)"
+                } else {
+                    "$nativeTag ready [$activeRoute] ($activeHost • ${streamConfig.width}×${streamConfig.height}@${targetFps}fps • $codecLabel)"
+                }
             }
 
             onLog("MOONLIGHT: $launchNote")
@@ -726,6 +760,7 @@ class MoonlightSessionClient(
             it.copy(
                 isStreaming = false,
                 isBackgroundPlayActive = false,
+                activeSteamLaunchUri = "",
                 statusMessage = if (quitRemoteApp) {
                     "Quit remote app on host"
                 } else {

@@ -182,10 +182,11 @@ fun EmbeddedTailnetCard(
             )
         }
 
-        if (!tailnetState.error.isNullOrBlank()) {
+        val tailnetError = tailnetState.error
+        if (!tailnetError.isNullOrBlank()) {
             Spacer(Modifier.height(6.dp))
             Text(
-                text = tailnetState.error,
+                text = tailnetError,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error
             )

@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -29,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,6 +59,7 @@ import com.example.core.remotedesktop.ExtraRemoteRoute
 import com.example.core.remotedesktop.ExtraRemoteState
 import com.example.core.remotedesktop.SteamAudioChannels
 import com.example.core.remotedesktop.SteamStreamQuality
+import com.example.core.steam.SteamLinkSessionState
 import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.DesktopWindows
@@ -398,12 +402,17 @@ fun HubChromeRemoteSettingsCard(
 fun HubSteamLinkSettingsCard(
     config: ExtraRemoteConfig,
     state: ExtraRemoteState,
+    steamLinkState: SteamLinkSessionState = SteamLinkSessionState(),
     steamLinkInstalled: Boolean,
     fallbackLanIp: String,
     fallbackTailnetIp: String,
     fallbackWireGuardIp: String,
     onUpdateConfig: ((ExtraRemoteConfig) -> ExtraRemoteConfig) -> Unit,
     onProbe: () -> Unit,
+    onDiscoverSteamHosts: () -> Unit = onProbe,
+    onPairSteamHost: (String) -> Unit = {},
+    onConnectSteamClient: (String, String) -> Unit = { _, _ -> },
+    onDisconnectSteamClient: () -> Unit = {},
     onOpenExternalApp: () -> Unit,
     onEmbedInStream: () -> Unit,
     onDisable: () -> Unit,
@@ -413,36 +422,98 @@ fun HubSteamLinkSettingsCard(
     var activeTabName by rememberSaveable { mutableStateOf(SolutionCardTab.VIDEO.name) }
     val activeTab = SolutionCardTab.entries.firstOrNull { it.name == activeTabName } ?: SolutionCardTab.VIDEO
     val summary = config.buildEndpointSummary(ExtraRemoteProtocol.STEAM_REMOTE, fallbackLanIp, fallbackTailnetIp, fallbackWireGuardIp)
+    val resolvedHost = config.resolveHost(fallbackLanIp, fallbackTailnetIp, fallbackWireGuardIp)
+        .ifBlank { steamLinkState.discoveredHosts.firstOrNull()?.host.orEmpty() }
+    val isLive = steamLinkState.isStreaming || steamLinkState.isConnected
 
     MachinedCard(
-        borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f),
+        borderColor = if (isLive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f),
         modifier = modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
         HubRemoteDesktopSolutionHeader(
             icon = Icons.Filled.SportsEsports,
-            title = "Steam Link",
-            subtitle = "${config.steamQuality.label} · $summary",
+            title = "Steam Link Client",
+            subtitle = if (isLive) {
+                "${steamLinkState.activeHostName} · ${steamLinkState.rttMs.toInt()}ms · ${steamLinkState.activeCodec}"
+            } else {
+                "${config.steamQuality.label} · $summary"
+            },
             trailingPill = {
                 val label = when {
+                    isLive -> "LIVE ${steamLinkState.rttMs.toInt()}ms"
+                    steamLinkState.discoveredHosts.isNotEmpty() -> "${steamLinkState.discoveredHosts.size} HOST"
                     state.activeProtocol == ExtraRemoteProtocol.STEAM_REMOTE && state.isReachable -> "${state.latencyMs ?: 0}ms"
-                    steamLinkInstalled -> "APP"
+                    steamLinkInstalled -> "CLIENT"
                     else -> "ON"
                 }
                 TelemetryPill(label = label, dotColor = MaterialTheme.colorScheme.secondary)
             }
         )
+
+        if (steamLinkState.activePairPin != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "PIN ${steamLinkState.activePairPin} — Enter in Steam -> Settings -> Remote Play",
+                    style = MonoTextStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(
+            if (isLive) {
+                OutlinedButton(
+                    onClick = onDisconnectSteamClient,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("steam_client_disconnect_btn")
+                ) {
+                    Icon(Icons.Filled.Close, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Disconnect", fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            } else {
+                Button(
+                    onClick = { onConnectSteamClient(resolvedHost, config.steamAppId) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("steam_client_connect_btn")
+                ) {
+                    Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (config.steamAppId.isNotBlank()) "Play #${config.steamAppId}" else "Connect",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+            FilledTonalButton(
+                onClick = onDiscoverSteamHosts,
+                enabled = !steamLinkState.isDiscovering,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("steam_client_discover_btn")
+            ) {
+                if (steamLinkState.isDiscovering) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
+                }
+                Spacer(Modifier.width(4.dp))
+                Text("Scan", maxLines = 1)
+            }
+            FilledTonalButton(
                 onClick = onEmbedInStream,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("steam_embed_stream_btn")
             ) {
-                Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Filled.SportsEsports, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Big Picture", fontWeight = FontWeight.Bold, maxLines = 1)
+                Text("Moonlight", maxLines = 1)
             }
             FilledTonalButton(
                 onClick = onOpenExternalApp,
@@ -457,6 +528,32 @@ fun HubSteamLinkSettingsCard(
                 onClick = { expanded = !expanded },
                 testTag = "hub_steam_link_toggle_btn"
             )
+        }
+
+        if (steamLinkState.discoveredHosts.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                steamLinkState.discoveredHosts.forEach { discovered ->
+                    FilterChip(
+                        selected = discovered.host.equals(resolvedHost, ignoreCase = true),
+                        onClick = {
+                            onUpdateConfig { it.copy(lanHost = discovered.host) }
+                            onConnectSteamClient(discovered.host, config.steamAppId)
+                        },
+                        label = {
+                            Text(
+                                text = "${discovered.displayName()} (${discovered.rttMs}ms)",
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("steam_discovered_host_${discovered.host}")
+                    )
+                }
+            }
         }
 
         AnimatedVisibility(visible = expanded, enter = DockMotion.panelEnter, exit = DockMotion.panelExit) {
@@ -527,26 +624,44 @@ fun HubSteamLinkSettingsCard(
                             OutlinedTextField(
                                 value = config.steamAppId,
                                 onValueChange = { v -> onUpdateConfig { it.copy(steamAppId = v.filter { c -> c.isDigit() }) } },
-                                label = { Text("App ID (optional)") },
+                                label = { Text("Steam AppID") },
+                                placeholder = { Text("730") },
                                 singleLine = true,
                                 textStyle = MonoTextStyle,
                                 modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (steamLinkState.statusMessage.isNotBlank()) {
+                            Text(
+                                text = steamLinkState.statusMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (steamLinkState.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onPairSteamHost(resolvedHost) },
+                        enabled = !steamLinkState.isPairing && resolvedHost.isNotBlank(),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("steam_client_pair_btn")
+                    ) {
+                        if (steamLinkState.isPairing) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Filled.Check, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Pair PIN", maxLines = 1)
+                    }
                     OutlinedButton(onClick = onProbe, enabled = !state.isBusy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                         if (state.isBusy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                         else Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Probe Host", maxLines = 1)
+                        Text("Probe", maxLines = 1)
                     }
                     OutlinedButton(onClick = onDisable, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Filled.Close, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Disable", maxLines = 1)
+                        Text("Off", maxLines = 1)
                     }
                 }
             }

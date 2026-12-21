@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -73,12 +74,13 @@ private enum class HubMoonlightTab(val label: String) {
     VIDEO("Bitrate & Video"),
     INPUT("Controller & Input"),
     AUDIO_BRIGHT("Brightness & Audio"),
+    STEAM("Steam & ID"),
     HOSTS_WOL("Hosts & WoL")
 }
 
 /**
  * Hub-exclusive Moonlight settings panel hosting sliders, multi-choice spoof/protocol profiles,
- * verbose feature switches, and full multi-host/Wake-on-LAN management that do not fit compact Stream chips.
+ * verbose feature switches, Steam AppID launching, and full multi-host/Wake-on-LAN management.
  */
 @Composable
 fun HubMoonlightSettingsContent(
@@ -91,6 +93,9 @@ fun HubMoonlightSettingsContent(
     onSetSyncedBrightness: (Int) -> Unit,
     onProbeHost: (String) -> Unit,
     onWakeHost: (String) -> Unit,
+    onLaunchMoonlightSteam: (String) -> Unit = {},
+    onSaveSteamGame: (String, String) -> Unit = { _, _ -> },
+    onDeleteSteamGame: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeTab by rememberSaveable { mutableStateOf(HubMoonlightTab.VIDEO) }
@@ -127,6 +132,14 @@ fun HubMoonlightSettingsContent(
                 onUpdateVPlusConfig = onUpdateVPlusConfig,
                 onSetSyncedBrightness = onSetSyncedBrightness
             )
+            HubMoonlightTab.STEAM -> SteamInMoonlightTab(
+                vPlusConfig = vPlusConfig,
+                sessionState = sessionState,
+                onUpdateVPlusConfig = onUpdateVPlusConfig,
+                onLaunchSteamId = onLaunchMoonlightSteam,
+                onSaveSteamGame = onSaveSteamGame,
+                onDeleteSteamGame = onDeleteSteamGame
+            )
             HubMoonlightTab.HOSTS_WOL -> HostsAndWolTab(
                 sunshineHost = sunshineHost,
                 fallbackWireGuardIp = fallbackWireGuardIp,
@@ -142,6 +155,194 @@ fun HubMoonlightSettingsContent(
 }
 
 @Composable
+private fun SteamInMoonlightTab(
+    vPlusConfig: MoonlightVPlusConfig,
+    sessionState: MoonlightSessionState,
+    onUpdateVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit,
+    onLaunchSteamId: (String) -> Unit,
+    onSaveSteamGame: (String, String) -> Unit,
+    onDeleteSteamGame: (String) -> Unit
+) {
+    var steamIdDraft by remember(vPlusConfig.steamAppId) { mutableStateOf(vPlusConfig.steamAppId) }
+    var gameTitleDraft by remember { mutableStateOf("") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Launch regular Steam or jump straight into any Steam game inside Moonlight via steam://rungameid/<SteamID>.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (sessionState.activeSteamLaunchUri.isNotBlank()) {
+            Text(
+                text = "Active URI: ${sessionState.activeSteamLaunchUri}",
+                style = MonoTextStyle,
+                color = MaterialTheme.colorScheme.secondary
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = steamIdDraft,
+                onValueChange = { raw ->
+                    val digits = raw.filter { it.isDigit() }
+                    steamIdDraft = digits
+                    onUpdateVPlusConfig { it.copy(steamAppId = digits) }
+                },
+                label = { Text("Steam AppID") },
+                placeholder = { Text("e.g. 730, 1091500") },
+                singleLine = true,
+                textStyle = MonoTextStyle,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("hub_ml_steam_appid_input")
+            )
+            OutlinedTextField(
+                value = gameTitleDraft,
+                onValueChange = { gameTitleDraft = it },
+                label = { Text("Title (optional)") },
+                placeholder = { Text("CS2, Elden Ring") },
+                singleLine = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("hub_ml_steam_title_input")
+            )
+        }
+        SettingToggleChipFlow(
+            items = listOf(
+                ToggleChipSpec(
+                    label = "Auto-open SteamID on Steam launch",
+                    selected = vPlusConfig.steamAutoLaunchAppId,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(steamAutoLaunchAppId = v) } },
+                    testTag = "hub_ml_steam_auto_launch_toggle"
+                )
+            )
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = { onLaunchSteamId(steamIdDraft) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("hub_ml_launch_steam_id_btn")
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (steamIdDraft.isNotBlank()) "Open #$steamIdDraft" else "Launch Steam",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            FilledTonalButton(
+                onClick = { onLaunchSteamId("") },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("hub_ml_launch_steam_bp_btn")
+            ) {
+                Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Open Steam", maxLines = 1, softWrap = false)
+            }
+            OutlinedButton(
+                onClick = {
+                    if (steamIdDraft.isNotBlank()) {
+                        onSaveSteamGame(steamIdDraft, gameTitleDraft)
+                        gameTitleDraft = ""
+                    }
+                },
+                enabled = steamIdDraft.isNotBlank(),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("hub_ml_save_steam_id_btn")
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Save ID", maxLines = 1, softWrap = false)
+            }
+        }
+
+        if (vPlusConfig.savedSteamGames.isNotEmpty()) {
+            Text(
+                text = "Saved Steam AppIDs",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                vPlusConfig.savedSteamGames.forEach { game ->
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            if (vPlusConfig.steamAppId == game.appId) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = game.displayLabel(),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = game.steamRunUri(),
+                                    style = MonoTextStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    steamIdDraft = game.appId
+                                    onLaunchSteamId(game.appId)
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("hub_ml_run_saved_steam_${game.appId}")
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Run", maxLines = 1, softWrap = false)
+                            }
+                            IconButton(
+                                onClick = { onDeleteSteamGame(game.appId) },
+                                modifier = Modifier.testTag("hub_ml_del_saved_steam_${game.appId}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = "Delete saved Steam game",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun HubMoonlightSettingsCard(
     sunshineHost: String,
     fallbackWireGuardIp: String = "",
@@ -152,6 +353,9 @@ fun HubMoonlightSettingsCard(
     onSetSyncedBrightness: (Int) -> Unit,
     onProbeHost: (String) -> Unit,
     onWakeHost: (String) -> Unit,
+    onLaunchMoonlightSteam: (String) -> Unit = {},
+    onSaveSteamGame: (String, String) -> Unit = { _, _ -> },
+    onDeleteSteamGame: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -213,7 +417,10 @@ fun HubMoonlightSettingsCard(
                     onUpdateVPlusConfig = onUpdateVPlusConfig,
                     onSetSyncedBrightness = onSetSyncedBrightness,
                     onProbeHost = onProbeHost,
-                    onWakeHost = onWakeHost
+                    onWakeHost = onWakeHost,
+                    onLaunchMoonlightSteam = onLaunchMoonlightSteam,
+                    onSaveSteamGame = onSaveSteamGame,
+                    onDeleteSteamGame = onDeleteSteamGame
                 )
             }
         }

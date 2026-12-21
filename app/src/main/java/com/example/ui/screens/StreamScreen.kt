@@ -143,6 +143,7 @@ import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.remotedesktop.ExtraRemoteConfig
 import com.example.core.remotedesktop.ExtraRemoteProtocol
 import com.example.core.remotedesktop.ExtraRemoteState
+import com.example.core.steam.SteamLinkSessionState
 import com.example.core.tailnet.EmbeddedTailnetState
 import com.example.core.terminal.DockTerminalContext
 import com.example.core.wireguard.EmbeddedWireGuardState
@@ -341,6 +342,14 @@ fun StreamScreen(
     onOpenExtraExternalApp: (ExtraRemoteProtocol) -> Unit = {},
     onEmbedSteamBigPicture: () -> Unit = {},
     onToggleRemoteAppDisabled: (RemoteMode) -> Unit = {},
+    steamLinkState: SteamLinkSessionState = SteamLinkSessionState(),
+    onDiscoverSteamHosts: () -> Unit = {},
+    onPairSteamHost: (String) -> Unit = {},
+    onConnectSteamClient: (String, String) -> Unit = { _, _ -> },
+    onDisconnectSteamClient: () -> Unit = {},
+    onLaunchMoonlightSteam: (String) -> Unit = {},
+    onSaveSteamGame: (String, String) -> Unit = { _, _ -> },
+    onDeleteSteamGame: (String) -> Unit = {},
     fallbackWireGuardIp: String = "",
     adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
     streamTerminalLines: List<String> = emptyList(),
@@ -548,6 +557,11 @@ fun StreamScreen(
                 onEmbedSteamBigPicture = onEmbedSteamBigPicture,
                 onProbeExtraRemote = onProbeOrConnectExtraRemote,
                 onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                steamLinkState = steamLinkState,
+                onDiscoverSteamHosts = onDiscoverSteamHosts,
+                onPairSteamHost = onPairSteamHost,
+                onConnectSteamClient = onConnectSteamClient,
+                onDisconnectSteamClient = onDisconnectSteamClient,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -691,6 +705,11 @@ fun StreamScreen(
                             onEmbedSteamBigPicture = onEmbedSteamBigPicture,
                             onProbeExtraRemote = onProbeOrConnectExtraRemote,
                             onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                            steamLinkState = steamLinkState,
+                            onDiscoverSteamHosts = onDiscoverSteamHosts,
+                            onPairSteamHost = onPairSteamHost,
+                            onConnectSteamClient = onConnectSteamClient,
+                            onDisconnectSteamClient = onDisconnectSteamClient,
                             modifier = Modifier.weight(1f)
                         )
                         if (isConnectedStreaming) {
@@ -954,6 +973,14 @@ fun StreamScreen(
                                     onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
                                     extraRemoteConfig = extraRemoteConfig,
                                     onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                                    steamLinkState = steamLinkState,
+                                    onDiscoverSteamHosts = onDiscoverSteamHosts,
+                                    onPairSteamHost = onPairSteamHost,
+                                    onConnectSteamClient = onConnectSteamClient,
+                                    onDisconnectSteamClient = onDisconnectSteamClient,
+                                    onLaunchMoonlightSteam = onLaunchMoonlightSteam,
+                                    onSaveSteamGame = onSaveSteamGame,
+                                    onDeleteSteamGame = onDeleteSteamGame,
                                     termuxInstalled = uiState.installedStatus.termuxInstalled,
                                     onOpenTerminalInDock = { cmd ->
                                         pendingTerminalPrefill = cmd
@@ -1042,6 +1069,11 @@ fun StreamScreen(
                             onEmbedSteamBigPicture = onEmbedSteamBigPicture,
                             onProbeExtraRemote = onProbeOrConnectExtraRemote,
                             onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                            steamLinkState = steamLinkState,
+                            onDiscoverSteamHosts = onDiscoverSteamHosts,
+                            onPairSteamHost = onPairSteamHost,
+                            onConnectSteamClient = onConnectSteamClient,
+                            onDisconnectSteamClient = onDisconnectSteamClient,
                             modifier = Modifier.fillMaxWidth()
                         )
                         AnimatedVisibility(
@@ -1195,6 +1227,11 @@ fun StreamScreen(
                             onEmbedSteamBigPicture = onEmbedSteamBigPicture,
                             onProbeExtraRemote = onProbeOrConnectExtraRemote,
                             onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                            steamLinkState = steamLinkState,
+                            onDiscoverSteamHosts = onDiscoverSteamHosts,
+                            onPairSteamHost = onPairSteamHost,
+                            onConnectSteamClient = onConnectSteamClient,
+                            onDisconnectSteamClient = onDisconnectSteamClient,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(12.dp))
@@ -1356,6 +1393,14 @@ fun StreamScreen(
                                 onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
                                 extraRemoteConfig = extraRemoteConfig,
                                 onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                                steamLinkState = steamLinkState,
+                                onDiscoverSteamHosts = onDiscoverSteamHosts,
+                                onPairSteamHost = onPairSteamHost,
+                                onConnectSteamClient = onConnectSteamClient,
+                                onDisconnectSteamClient = onDisconnectSteamClient,
+                                onLaunchMoonlightSteam = onLaunchMoonlightSteam,
+                                onSaveSteamGame = onSaveSteamGame,
+                                onDeleteSteamGame = onDeleteSteamGame,
                                 termuxInstalled = uiState.installedStatus.termuxInstalled,
                                 onOpenTerminalInDock = { cmd ->
                                     pendingTerminalPrefill = cmd

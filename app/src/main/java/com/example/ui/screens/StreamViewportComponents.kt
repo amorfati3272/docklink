@@ -177,6 +177,7 @@ import android.webkit.WebView
 import com.example.core.remotedesktop.ExtraRemoteConfig
 import com.example.core.remotedesktop.ExtraRemoteProtocol
 import com.example.core.remotedesktop.ExtraRemoteState
+import com.example.core.steam.SteamLinkSessionState
 import com.example.core.tailnet.EmbeddedTailnetState
 import com.example.core.wireguard.EmbeddedWireGuardState
 import com.example.ui.icons.automirrored.filled.OpenInNew
@@ -238,6 +239,11 @@ internal fun StreamViewportCard(
     onEmbedSteamBigPicture: () -> Unit = {},
     onProbeExtraRemote: (ExtraRemoteProtocol) -> Unit = {},
     onToggleRemoteAppDisabled: (RemoteMode) -> Unit = {},
+    steamLinkState: SteamLinkSessionState = SteamLinkSessionState(),
+    onDiscoverSteamHosts: () -> Unit = {},
+    onPairSteamHost: (String) -> Unit = {},
+    onConnectSteamClient: (String, String) -> Unit = { _, _ -> },
+    onDisconnectSteamClient: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var quickOverlayOpen by remember { mutableStateOf(false) }
@@ -251,6 +257,8 @@ internal fun StreamViewportCard(
     val extraProto = uiState.streamConfig.mode.toExtraRemoteProtocolOrNull()
     val isInlineWebStreaming = isVideoMode && telemetry.isStreaming && extraProto != null && !embeddedStreamWebUrl.isNullOrBlank()
     val isDeskflowKvmStreaming = uiState.streamConfig.mode == RemoteMode.DESKFLOW && telemetry.isStreaming
+    val isSteamLinkClientStreaming = uiState.streamConfig.mode == RemoteMode.STEAM_REMOTE &&
+        (steamLinkState.isStreaming || steamLinkState.isConnected)
 
     // Effective rotation applied to the incoming remote stream viewport
     val effectiveRemoteRotationDeg = remember(
@@ -395,8 +403,13 @@ internal fun StreamViewportCard(
                                     dotColor = MaterialTheme.colorScheme.primary
                                 )
                             } else if (!telemetry.isStreaming && isMoonlightMode) {
+                                val moonlightPill = if (moonlightVPlusConfig.isSteamSelected() && moonlightVPlusConfig.steamAppId.isNotBlank()) {
+                                    "Steam #${moonlightVPlusConfig.steamAppId}"
+                                } else {
+                                    moonlightVPlusConfig.selectedAppTitle.ifBlank { "Desktop" }
+                                }
                                 TelemetryPill(
-                                    label = moonlightVPlusConfig.selectedAppTitle.ifBlank { "Desktop" },
+                                    label = moonlightPill,
                                     dotColor = MaterialTheme.colorScheme.primary
                                 )
                             } else if (!telemetry.isStreaming && !uiState.streamConfig.mode.isPcRemote && isVideoMode) {
@@ -491,7 +504,10 @@ internal fun StreamViewportCard(
             }
 
             // Pure unobstructed video viewport
-            val showStandby = !telemetry.isStreaming || uiState.streamConfig.mode == RemoteMode.MIC_AUDIO || isDeskflowKvmStreaming
+            val showStandby = !telemetry.isStreaming ||
+                uiState.streamConfig.mode == RemoteMode.MIC_AUDIO ||
+                isDeskflowKvmStreaming ||
+                isSteamLinkClientStreaming
             val viewportBoxModifier = when {
                 fillViewportHeight -> Modifier
                     .fillMaxWidth()
@@ -520,7 +536,7 @@ internal fun StreamViewportCard(
                             .fillMaxSize()
                             .testTag("stream_inline_webview")
                     )
-                } else if (isVideoMode && telemetry.isStreaming && !isDeskflowKvmStreaming) {
+                } else if (isVideoMode && telemetry.isStreaming && !isDeskflowKvmStreaming && !isSteamLinkClientStreaming) {
                     AndroidView(
                         factory = { ctx ->
                             TextureView(ctx).apply {
@@ -935,6 +951,11 @@ internal fun StreamViewportCard(
                                 TelemetryPill(
                                     label = when {
                                         isDisabled -> "DISABLED"
+                                        isSteamLinkClientStreaming -> "LIVE · ${steamLinkState.rttMs}ms"
+                                        extraProto == ExtraRemoteProtocol.STEAM_REMOTE && steamLinkState.activePairPin != null ->
+                                            "PIN ${steamLinkState.activePairPin}"
+                                        extraProto == ExtraRemoteProtocol.STEAM_REMOTE && steamLinkState.discoveredHosts.isNotEmpty() ->
+                                            "${steamLinkState.discoveredHosts.size} LAN"
                                         isDeskflowKvmStreaming -> "KVM LIVE"
                                         matchesState && extraRemoteState.latencyMs != null -> "${extraRemoteState.latencyMs}ms"
                                         matchesState && extraRemoteState.isReachable -> "ONLINE"
@@ -942,14 +963,30 @@ internal fun StreamViewportCard(
                                     },
                                     dotColor = when {
                                         isDisabled -> MaterialTheme.colorScheme.error
-                                        isDeskflowKvmStreaming || (matchesState && extraRemoteState.isReachable) -> MaterialTheme.colorScheme.secondary
+                                        isSteamLinkClientStreaming || isDeskflowKvmStreaming || (matchesState && extraRemoteState.isReachable) ->
+                                            MaterialTheme.colorScheme.secondary
+                                        extraProto == ExtraRemoteProtocol.STEAM_REMOTE && steamLinkState.activePairPin != null ->
+                                            MaterialTheme.colorScheme.tertiary
                                         else -> MaterialTheme.colorScheme.outline
                                     }
                                 )
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = summary,
+                                text = if (isSteamLinkClientStreaming) {
+                                    buildString {
+                                        append(steamLinkState.activeHostName.ifBlank { steamLinkState.activeHost })
+                                        append(" · ")
+                                        append(steamLinkState.activeCodec)
+                                        append(" · ")
+                                        append("${"%.1f".format(steamLinkState.estimatedBitrateMbps)} Mbps")
+                                        if (steamLinkState.activeLaunchUri.isNotBlank()) {
+                                            append(" · ${steamLinkState.activeLaunchUri}")
+                                        }
+                                    }
+                                } else {
+                                    summary
+                                },
                                 style = MonoTextStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -959,13 +996,22 @@ internal fun StreamViewportCard(
                             Spacer(Modifier.height(4.dp))
                             val detailMsg = when {
                                 isDisabled -> "${extraProto.label} is disabled"
+                                extraProto == ExtraRemoteProtocol.STEAM_REMOTE && !steamLinkState.error.isNullOrBlank() ->
+                                    steamLinkState.error
+                                extraProto == ExtraRemoteProtocol.STEAM_REMOTE && steamLinkState.activePairPin != null ->
+                                    "Enter PIN ${steamLinkState.activePairPin} on Steam host to pair"
+                                isSteamLinkClientStreaming ->
+                                    steamLinkState.statusMessage.ifBlank { "Steam Link client active" }
                                 matchesState && !extraRemoteState.error.isNullOrBlank() -> extraRemoteState.error
                                 else -> telemetry.statusDetail.ifBlank { extraProto.transportSummary }
                             }
                             Text(
                                 text = detailMsg.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (isDisabled || (matchesState && !extraRemoteState.error.isNullOrBlank())) {
+                                color = if (isDisabled ||
+                                    (extraProto == ExtraRemoteProtocol.STEAM_REMOTE && !steamLinkState.error.isNullOrBlank()) ||
+                                    (matchesState && !extraRemoteState.error.isNullOrBlank())
+                                ) {
                                     MaterialTheme.colorScheme.error
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -1156,46 +1202,78 @@ internal fun StreamViewportCard(
                                             }
                                         }
                                         ExtraRemoteProtocol.STEAM_REMOTE -> {
-                                            val embedFirst = extraRemoteConfig.routingPreference == ClientRoutingPreference.EMBEDDED
-                                            Button(
-                                                onClick = {
-                                                    if (embedFirst) onEmbedSteamBigPicture()
-                                                    else onOpenExtraExternalApp(ExtraRemoteProtocol.STEAM_REMOTE)
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("stream_toggle_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (embedFirst) Icons.Filled.SportsEsports else Icons.AutoMirrored.Filled.OpenInNew,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    text = if (embedFirst) "Embed Big Picture" else "Steam Link",
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                            FilledTonalButton(
-                                                onClick = {
-                                                    if (embedFirst) onOpenExtraExternalApp(ExtraRemoteProtocol.STEAM_REMOTE)
-                                                    else onEmbedSteamBigPicture()
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("stream_extra_secondary_btn")
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (embedFirst) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.SportsEsports,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(if (embedFirst) "App" else "Embed", maxLines = 1)
+                                            val preferExternalSteam = extraRemoteConfig.routingPreference == ClientRoutingPreference.EXTERNAL_APP
+                                            if (isSteamLinkClientStreaming) {
+                                                Button(
+                                                    onClick = onDisconnectSteamClient,
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MaterialTheme.colorScheme.error,
+                                                        contentColor = MaterialTheme.colorScheme.onError
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("stream_toggle_button")
+                                                ) {
+                                                    Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Disconnect", fontWeight = FontWeight.Bold, maxLines = 1)
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = onEmbedSteamBigPicture,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("stream_extra_secondary_btn")
+                                                ) {
+                                                    Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Moonlight", maxLines = 1)
+                                                }
+                                            } else {
+                                                Button(
+                                                    onClick = {
+                                                        if (preferExternalSteam) {
+                                                            onOpenExtraExternalApp(ExtraRemoteProtocol.STEAM_REMOTE)
+                                                        } else {
+                                                            onConnectSteamClient("", moonlightVPlusConfig.steamAppId.trim())
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("stream_toggle_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (preferExternalSteam) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.PlayArrow,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        text = if (preferExternalSteam) "Steam Link App" else "Connect Steam Link",
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        if (preferExternalSteam) onConnectSteamClient("", moonlightVPlusConfig.steamAppId.trim())
+                                                        else onEmbedSteamBigPicture()
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("stream_extra_secondary_btn")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.SportsEsports,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(if (preferExternalSteam) "Client" else "Moonlight", maxLines = 1)
+                                                }
                                             }
                                         }
                                     }
@@ -1239,7 +1317,11 @@ internal fun StreamViewportCard(
                                 (activeSavedHost?.isPaired == true && !(probeMatchesHost && info?.isPaired == false))
                             val showEmbedded = moonlightModuleReady ||
                                 moonlightRoutingPreference == ClientRoutingPreference.EMBEDDED
-                            val appLabel = moonlightVPlusConfig.selectedAppTitle.ifBlank { "Stream" }
+                            val appLabel = if (moonlightVPlusConfig.isSteamSelected() && moonlightVPlusConfig.steamAppId.isNotBlank()) {
+                                "Steam #${moonlightVPlusConfig.steamAppId}"
+                            } else {
+                                moonlightVPlusConfig.selectedAppTitle.ifBlank { "Stream" }
+                            }
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                 verticalAlignment = Alignment.CenterVertically
@@ -1313,7 +1395,7 @@ internal fun StreamViewportCard(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = if (moonlightSessionState.apps.isNotEmpty()) {
+                                        text = if (moonlightSessionState.apps.isNotEmpty() || moonlightVPlusConfig.isSteamSelected()) {
                                             "Launch $appLabel"
                                         } else {
                                             stringResource(R.string.action_start_stream)

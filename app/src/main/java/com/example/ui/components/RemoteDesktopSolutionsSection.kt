@@ -18,6 +18,7 @@ import com.example.core.rdp.FreeRdpConfig
 import com.example.core.remotedesktop.ExtraRemoteConfig
 import com.example.core.remotedesktop.ExtraRemoteProtocol
 import com.example.core.remotedesktop.ExtraRemoteState
+import com.example.core.steam.SteamLinkSessionState
 import com.example.core.vnc.VncConfig
 
 /**
@@ -69,6 +70,14 @@ fun RemoteDesktopSolutionsSection(
     onOpenChromeRemoteAppOrBrowser: () -> Unit,
     onOpenChromeRemoteInBrowser: () -> Unit,
     onOpenChromeRemoteStore: () -> Unit,
+    steamLinkState: SteamLinkSessionState = SteamLinkSessionState(),
+    onDiscoverSteamHosts: () -> Unit = {},
+    onPairSteamHost: (String) -> Unit = {},
+    onConnectSteamClient: (String, String) -> Unit = { _, _ -> },
+    onDisconnectSteamClient: () -> Unit = {},
+    onLaunchMoonlightSteam: (String) -> Unit = {},
+    onSaveSteamGame: (String, String) -> Unit = { _, _ -> },
+    onDeleteSteamGame: (String) -> Unit = {},
     onNotify: (String) -> Unit = {},
     moonlightHeaderSlot: (@Composable (inlineSettings: @Composable () -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -124,7 +133,10 @@ fun RemoteDesktopSolutionsSection(
                         onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
                         onSetSyncedBrightness = onSetMoonlightSyncedBrightness,
                         onProbeHost = onProbeMoonlightHost,
-                        onWakeHost = onWakeMoonlightHost
+                        onWakeHost = onWakeMoonlightHost,
+                        onLaunchMoonlightSteam = onLaunchMoonlightSteam,
+                        onSaveSteamGame = onSaveSteamGame,
+                        onDeleteSteamGame = onDeleteSteamGame
                     )
                 }
             } else {
@@ -137,7 +149,10 @@ fun RemoteDesktopSolutionsSection(
                     onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
                     onSetSyncedBrightness = onSetMoonlightSyncedBrightness,
                     onProbeHost = onProbeMoonlightHost,
-                    onWakeHost = onWakeMoonlightHost
+                    onWakeHost = onWakeMoonlightHost,
+                    onLaunchMoonlightSteam = onLaunchMoonlightSteam,
+                    onSaveSteamGame = onSaveSteamGame,
+                    onDeleteSteamGame = onDeleteSteamGame
                 )
             }
         }
@@ -172,12 +187,17 @@ fun RemoteDesktopSolutionsSection(
             HubSteamLinkSettingsCard(
                 config = extraRemoteConfig,
                 state = extraRemoteState,
+                steamLinkState = steamLinkState,
                 steamLinkInstalled = steamLinkInstalled,
                 fallbackLanIp = fallbackLanIp,
                 fallbackTailnetIp = fallbackTailnetIp,
                 fallbackWireGuardIp = fallbackWireGuardIp,
                 onUpdateConfig = onUpdateExtraRemoteConfig,
                 onProbe = { onProbeOrConnectExtraRemote(ExtraRemoteProtocol.STEAM_REMOTE) },
+                onDiscoverSteamHosts = onDiscoverSteamHosts,
+                onPairSteamHost = onPairSteamHost,
+                onConnectSteamClient = onConnectSteamClient,
+                onDisconnectSteamClient = onDisconnectSteamClient,
                 onOpenExternalApp = { onOpenExtraRemoteExternalApp(ExtraRemoteProtocol.STEAM_REMOTE) },
                 onEmbedInStream = onEmbedSteamBigPicture,
                 onDisable = { onToggleSolution(RemoteMode.STEAM_REMOTE) }

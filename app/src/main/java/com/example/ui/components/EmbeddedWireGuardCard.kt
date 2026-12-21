@@ -195,8 +195,8 @@ fun EmbeddedWireGuardCard(
             )
         }
 
-        if (state.error != null) {
-            Text(state.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        state.error?.let { err ->
+            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
 
         AnimatedVisibility(visible = expanded) {

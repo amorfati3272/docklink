@@ -16,6 +16,7 @@ import com.example.core.rdp.FreeRdpSessionClient
 import com.example.core.remotedesktop.ExtraRemoteClient
 import com.example.core.remotetools.RemoteToolsClient
 import com.example.core.scrcpy.ScrcpySessionClient
+import com.example.core.steam.SteamLinkClient
 import com.example.core.syncthing.SyncthingClient
 import com.example.core.tailnet.EmbeddedTailnetManager
 import com.example.core.vnc.VncSessionClient
@@ -74,6 +75,8 @@ class DockLinkApplication : Application() {
         private set
     lateinit var extraRemoteClient: ExtraRemoteClient
         private set
+    lateinit var steamLinkClient: SteamLinkClient
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -109,5 +112,6 @@ class DockLinkApplication : Application() {
         syncthingClient = SyncthingClient()
         remoteToolsClient = RemoteToolsClient()
         extraRemoteClient = ExtraRemoteClient()
+        steamLinkClient = SteamLinkClient()
     }
 }

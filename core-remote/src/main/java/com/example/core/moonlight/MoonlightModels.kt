@@ -1,5 +1,9 @@
 package com.example.core.moonlight
 
+import com.example.core.steam.SteamGameShortcut
+
+const val MOONLIGHT_STEAM_VIRTUAL_APP_ID = -100
+
 enum class MoonlightFramePacingMode(val id: String, val label: String) {
     ULTRA_LOW_LATENCY("low_latency", "Ultra-Low Latency"),
     BALANCED("balanced", "Balanced"),
@@ -260,10 +264,23 @@ data class MoonlightVPlusConfig(
     val volumeKeysRemote: Boolean = false,
     val hostMacAddress: String = "",
     val videoStretchMode: MoonlightVideoStretchMode = MoonlightVideoStretchMode.FIT,
-    val backButtonAction: MoonlightBackButtonAction = MoonlightBackButtonAction.EXIT_FULLSCREEN
+    val backButtonAction: MoonlightBackButtonAction = MoonlightBackButtonAction.EXIT_FULLSCREEN,
+    val steamAppId: String = "",
+    val steamAutoLaunchAppId: Boolean = false,
+    val savedSteamGames: List<SteamGameShortcut> = emptyList()
 ) {
     fun activeSavedHost(): SunshineHostProfile? =
         savedHosts.firstOrNull { it.id == activeHostId } ?: savedHosts.firstOrNull()
+
+    fun isSteamSelected(): Boolean =
+        selectedAppId == MOONLIGHT_STEAM_VIRTUAL_APP_ID ||
+            selectedAppTitle.equals("Steam", ignoreCase = true) ||
+            selectedAppTitle.startsWith("Steam #", ignoreCase = true)
+
+    fun steamLaunchUri(appIdOverride: String = steamAppId): String {
+        val cleanId = appIdOverride.filter { it.isDigit() }
+        return if (cleanId.isNotBlank()) "steam://rungameid/$cleanId" else "steam://open/main"
+    }
 }
 
 data class MoonlightSessionState(
@@ -291,6 +308,7 @@ data class MoonlightSessionState(
     val controllerSpoofActive: MoonlightControllerSpoof = MoonlightControllerSpoof.AUTO,
     val activeCodec: String = "H.264",
     val activeHostRouteLabel: String = "",
+    val activeSteamLaunchUri: String = "",
     val statusMessage: String = "Ready to connect to Sunshine / Apollo",
     val error: String? = null
 )

@@ -198,6 +198,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val syncthingClient = app.syncthingClient
     private val remoteToolsClient = app.remoteToolsClient
     private val extraRemoteClient = app.extraRemoteClient
+    private val steamLinkClient = app.steamLinkClient
     private val powerBudgetManager = app.powerBudgetManager
     val powerBudgetState: StateFlow<PowerBudgetState> = powerBudgetManager.state
 
@@ -410,6 +411,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val syncthingState: StateFlow<com.example.core.syncthing.SyncthingState> = syncthingClient.state
     val remoteToolsState: StateFlow<com.example.core.remotetools.RemoteToolsState> = remoteToolsClient.state
     val extraRemoteState: StateFlow<com.example.core.remotedesktop.ExtraRemoteState> = extraRemoteClient.state
+    val steamLinkState: StateFlow<com.example.core.steam.SteamLinkSessionState> = steamLinkClient.state
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -3474,6 +3476,129 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun discoverSteamLinkHosts() {
+        val s = settings.value
+        val extra = s.extraRemoteConfig
+        val knownHosts = listOf(
+            extra.lanHost,
+            extra.tailnetHost,
+            extra.wireguardHost,
+            s.sunshineHost,
+            s.moonlightVPlusConfig.tailnetHost,
+            s.moonlightVPlusConfig.wireguardHost,
+            s.wireguardConfig.peerIp,
+            s.selfHostedAltIps.wireguardIp
+        ).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        steamLinkClient.discoverHosts(
+            knownHosts = knownHosts,
+            port = extra.steamPort.coerceIn(1, 65535),
+            onLog = { logEvent("STEAM_LINK", it) }
+        )
+    }
+
+    fun pairSteamLinkHost(hostOverride: String = "") {
+        val s = settings.value
+        val extra = s.extraRemoteConfig
+        val host = hostOverride.trim().ifBlank {
+            extra.resolveHost(
+                fallbackLan = s.sunshineHost,
+                fallbackTailnet = s.moonlightVPlusConfig.tailnetHost,
+                fallbackWg = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
+            )
+        }
+        if (host.isBlank()) {
+            showBanner("Scan LAN or enter a Steam PC host IP first")
+            return
+        }
+        steamLinkClient.requestPairing(
+            rawHost = host,
+            port = extra.steamPort.coerceIn(1, 65535),
+            onLog = { logEvent("STEAM_LINK", it) }
+        )
+    }
+
+    fun connectSteamLinkClient(hostOverride: String = "", steamAppIdOverride: String = "") {
+        val s = settings.value
+        val extra = s.extraRemoteConfig
+        val host = hostOverride.trim().ifBlank {
+            extra.resolveHost(
+                fallbackLan = s.sunshineHost,
+                fallbackTailnet = s.moonlightVPlusConfig.tailnetHost,
+                fallbackWg = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
+            )
+        }
+        if (host.isBlank()) {
+            showBanner("Scan LAN or enter a Steam PC host IP first")
+            return
+        }
+        if (hostOverride.isNotBlank() && extra.lanHost != host) {
+            updateExtraRemoteConfig { it.copy(lanHost = host) }
+        }
+        val cleanAppId = steamAppIdOverride.filter { it.isDigit() }
+        if (cleanAppId != extra.steamAppId && steamAppIdOverride.isNotBlank()) {
+            updateExtraRemoteConfig { it.copy(steamAppId = cleanAppId) }
+        }
+        steamLinkClient.startSession(
+            rawHost = host,
+            config = extra,
+            steamAppIdOverride = cleanAppId,
+            onLog = { logEvent("STEAM_LINK", it) }
+        )
+    }
+
+    fun disconnectSteamLinkClient() {
+        steamLinkClient.stopSession { logEvent("STEAM_LINK", it) }
+    }
+
+    fun launchMoonlightSteam(steamAppId: String = "") {
+        val cleanId = steamAppId.filter { it.isDigit() }
+        val hostSteamApp = moonlightSessionState.value.apps.firstOrNull {
+            it.title.contains("steam", ignoreCase = true)
+        }
+        selectRemoteMode(RemoteMode.MOONLIGHT)
+        updateMoonlightVPlusConfig { cfg ->
+            val effectiveId = cleanId.ifBlank { if (cfg.steamAutoLaunchAppId) cfg.steamAppId.filter { it.isDigit() } else "" }
+            val nextTitle = when {
+                effectiveId.isNotBlank() -> "Steam #$effectiveId"
+                hostSteamApp != null -> hostSteamApp.title.ifBlank { "Steam" }
+                else -> "Steam"
+            }
+            cfg.copy(
+                selectedAppId = hostSteamApp?.id ?: com.example.core.moonlight.MOONLIGHT_STEAM_VIRTUAL_APP_ID,
+                selectedAppTitle = nextTitle,
+                steamAppId = if (cleanId.isNotBlank()) cleanId else cfg.steamAppId
+            )
+        }
+        if (featureModuleManager.state.value.moonlight.isReady) {
+            startMoonlightEmbeddedStream()
+        } else {
+            installFeatureModule(DynamicModuleIds.FEATURE_MOONLIGHT)
+        }
+    }
+
+    fun saveSteamGameShortcut(appId: String, title: String) {
+        val cleanId = appId.filter { it.isDigit() }
+        if (cleanId.isBlank()) return
+        val cleanTitle = title.trim()
+        updateMoonlightVPlusConfig { cfg ->
+            val next = cfg.savedSteamGames
+                .filterNot { it.appId == cleanId } +
+                com.example.core.steam.SteamGameShortcut(appId = cleanId, title = cleanTitle)
+            cfg.copy(
+                steamAppId = cleanId,
+                savedSteamGames = next.sortedBy { it.displayLabel().lowercase() }
+            )
+        }
+        showBanner("Saved Steam #$cleanId")
+    }
+
+    fun deleteSteamGameShortcut(appId: String) {
+        val cleanId = appId.filter { it.isDigit() }
+        updateMoonlightVPlusConfig { cfg ->
+            cfg.copy(savedSteamGames = cfg.savedSteamGames.filterNot { it.appId == cleanId })
+        }
+    }
+
     fun toggleRemoteAppDisabled(mode: RemoteMode) {
         when (mode) {
             RemoteMode.MOONLIGHT -> setFeatureModuleEnabled(
@@ -3924,6 +4049,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         syncthingClient.release()
         remoteToolsClient.release()
         extraRemoteClient.release()
+        steamLinkClient.stopSession()
         webHubBridge.shutdown()
         DockHubForegroundService.stop(app)
     }

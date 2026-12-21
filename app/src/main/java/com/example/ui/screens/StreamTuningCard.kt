@@ -68,6 +68,11 @@ import com.example.core.model.StreamConfig
 import com.example.core.model.VideoCodecType
 import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.ModuleInstallState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.core.moonlight.MOONLIGHT_STEAM_VIRTUAL_APP_ID
 import com.example.core.moonlight.MoonlightHostRoute
 import com.example.core.moonlight.MoonlightPreferredCodec
 import com.example.core.moonlight.MoonlightSessionState
@@ -76,6 +81,7 @@ import com.example.core.rdp.FreeRdpConfig
 import com.example.core.rdp.FreeRdpSessionState
 import com.example.core.remotedesktop.ExtraRemoteConfig
 import com.example.core.remotedesktop.ExtraRemoteProtocol
+import com.example.core.steam.SteamLinkSessionState
 import com.example.core.terminal.DockCommandBuilder
 import com.example.core.vnc.VncConfig
 import com.example.core.vnc.VncSessionState
@@ -92,12 +98,15 @@ import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Bookmark
 import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.HdrOn
+import com.example.ui.icons.filled.Key
 import com.example.ui.icons.filled.RestartAlt
 import com.example.ui.icons.filled.RotateRight
 import com.example.ui.icons.filled.ScreenRotation
 import com.example.ui.icons.filled.Speed
+import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.StayCurrentLandscape
 import com.example.ui.icons.filled.StayCurrentPortrait
+import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.Terminal
 import com.example.ui.icons.filled.Tune
 import com.example.ui.theme.MonoTextStyle
@@ -158,6 +167,14 @@ internal fun StreamTuningCard(
     onUpdateFreeRdpConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit = {},
     extraRemoteConfig: ExtraRemoteConfig = ExtraRemoteConfig(),
     onUpdateExtraRemoteConfig: ((ExtraRemoteConfig) -> ExtraRemoteConfig) -> Unit = {},
+    steamLinkState: SteamLinkSessionState = SteamLinkSessionState(),
+    onDiscoverSteamHosts: () -> Unit = {},
+    onPairSteamHost: (String) -> Unit = {},
+    onConnectSteamClient: (String, String) -> Unit = { _, _ -> },
+    onDisconnectSteamClient: () -> Unit = {},
+    onLaunchMoonlightSteam: (String) -> Unit = {},
+    onSaveSteamGame: (String, String) -> Unit = { _, _ -> },
+    onDeleteSteamGame: (String) -> Unit = {},
     termuxInstalled: Boolean = false,
     onOpenTerminalInDock: (String) -> Unit = {},
     onOpenTermux: () -> Unit = {}
@@ -796,7 +813,7 @@ internal fun StreamTuningCard(
             }
         }
 
-        // Row 3 (directly under Moonlight): Sunshine / Apollo host apps row
+        // Row 3 (directly under Moonlight): Sunshine / Apollo host apps + built-in Steam & SteamID launcher
         AnimatedVisibility(
             visible = config.mode == RemoteMode.MOONLIGHT,
             enter = DockMotion.rowEnter,
@@ -808,67 +825,407 @@ internal fun StreamTuningCard(
                 tailnetHost = moonlightVPlusConfig.tailnetHost.ifBlank { activeSaved?.tailnetHost.orEmpty() },
                 wireguardHost = moonlightVPlusConfig.wireguardHost.ifBlank { activeSaved?.wireguardHost.orEmpty() }.ifBlank { fallbackWireGuardIp }
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(animationSpec = DockMotion.sizeSpring)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            val steamAppFromHost = remember(moonlightSessionState.apps) {
+                moonlightSessionState.apps.firstOrNull {
+                    it.title.contains("steam", ignoreCase = true)
+                }
+            }
+            val isSteamSelected = moonlightVPlusConfig.isSteamSelected()
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (moonlightSessionState.apps.isNotEmpty()) {
-                    moonlightSessionState.apps.forEach { app ->
-                        val selected = moonlightVPlusConfig.selectedAppId == app.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(animationSpec = DockMotion.sizeSpring)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (moonlightSessionState.apps.isNotEmpty()) {
+                        moonlightSessionState.apps.forEach { app ->
+                            val selected = moonlightVPlusConfig.selectedAppId == app.id
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    onUpdateMoonlightVPlusConfig {
+                                        it.copy(selectedAppId = app.id, selectedAppTitle = app.title)
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = app.title,
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag("stream_sunshine_app_${app.id}")
+                            )
+                        }
+                    } else {
                         FilterChip(
-                            selected = selected,
+                            selected = !isSteamSelected,
                             onClick = {
                                 onUpdateMoonlightVPlusConfig {
-                                    it.copy(selectedAppId = app.id, selectedAppTitle = app.title)
+                                    it.copy(selectedAppId = 0, selectedAppTitle = "Desktop")
                                 }
                             },
                             label = {
                                 Text(
-                                    text = app.title,
+                                    text = if (!isSteamSelected) moonlightVPlusConfig.selectedAppTitle.ifBlank { "Desktop" } else "Desktop",
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             },
-                            modifier = Modifier.testTag("stream_sunshine_app_${app.id}")
+                            modifier = Modifier.testTag("stream_sunshine_app_default")
                         )
                     }
-                } else {
+                    if (steamAppFromHost == null) {
+                        FilterChip(
+                            selected = isSteamSelected,
+                            onClick = {
+                                onUpdateMoonlightVPlusConfig {
+                                    it.copy(
+                                        selectedAppId = MOONLIGHT_STEAM_VIRTUAL_APP_ID,
+                                        selectedAppTitle = "Steam"
+                                    )
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.SportsEsports,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (moonlightVPlusConfig.steamAppId.isNotBlank()) {
+                                        "Steam #${moonlightVPlusConfig.steamAppId}"
+                                    } else {
+                                        "Steam"
+                                    },
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("stream_moonlight_steam_chip")
+                        )
+                    }
+                    ChipGroupSeparator()
                     FilterChip(
-                        selected = true,
-                        onClick = {},
+                        selected = false,
+                        enabled = !moonlightSessionState.isQueryingHost && activeProbeHost.isNotBlank(),
+                        onClick = { onProbeMoonlightHost(activeProbeHost) },
                         label = {
                             Text(
-                                text = moonlightVPlusConfig.selectedAppTitle.ifBlank { "Desktop" },
+                                text = if (moonlightSessionState.isQueryingHost) "Loading…"
+                                else if (moonlightSessionState.apps.isEmpty()) "Load Apps"
+                                else "Refresh Apps",
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
                             )
                         },
-                        modifier = Modifier.testTag("stream_sunshine_app_default")
+                        modifier = Modifier.testTag("stream_sunshine_load_apps_btn")
                     )
                 }
-                ChipGroupSeparator()
-                FilterChip(
-                    selected = false,
-                    enabled = !moonlightSessionState.isQueryingHost && activeProbeHost.isNotBlank(),
-                    onClick = { onProbeMoonlightHost(activeProbeHost) },
-                    label = {
-                        Text(
-                            text = if (moonlightSessionState.isQueryingHost) "Loading…"
-                            else if (moonlightSessionState.apps.isEmpty()) "Load Apps"
-                            else "Refresh Apps",
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
+
+                AnimatedVisibility(
+                    visible = isSteamSelected,
+                    enter = DockMotion.panelEnter,
+                    exit = DockMotion.panelExit
+                ) {
+                    var steamIdDraft by remember(moonlightVPlusConfig.steamAppId) {
+                        mutableStateOf(moonlightVPlusConfig.steamAppId)
+                    }
+                    val cleanId = steamIdDraft.filter { it.isDigit() }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .testTag("stream_moonlight_steamid_panel")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = steamIdDraft,
+                                    onValueChange = { raw ->
+                                        val digits = raw.filter { it.isDigit() }.take(12)
+                                        steamIdDraft = digits
+                                        onUpdateMoonlightVPlusConfig { it.copy(steamAppId = digits) }
+                                    },
+                                    label = { Text("Steam AppID", maxLines = 1) },
+                                    placeholder = { Text("e.g. 730, 1091500", maxLines = 1) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("stream_moonlight_steamid_input")
+                                )
+                                Button(
+                                    onClick = { onLaunchMoonlightSteam(cleanId) },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_moonlight_open_steamid_btn")
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (cleanId.isNotBlank()) "Open #$cleanId" else "Steam",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                if (cleanId.isNotBlank()) {
+                                    IconButton(
+                                        onClick = { onSaveSteamGame(cleanId, "") },
+                                        modifier = Modifier.testTag("stream_moonlight_save_steamid_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Bookmark,
+                                            contentDescription = "Save Steam AppID",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                            if (cleanId.isNotBlank()) {
+                                Text(
+                                    text = "URI: steam://rungameid/$cleanId",
+                                    style = MonoTextStyle,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (moonlightVPlusConfig.savedSteamGames.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    moonlightVPlusConfig.savedSteamGames.forEach { game ->
+                                        FilterChip(
+                                            selected = cleanId == game.appId,
+                                            onClick = {
+                                                steamIdDraft = game.appId
+                                                onLaunchMoonlightSteam(game.appId)
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = game.displayLabel(),
+                                                    style = MonoTextStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            trailingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Close,
+                                                    contentDescription = "Remove ${game.displayLabel()}",
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .clickable { onDeleteSteamGame(game.appId) }
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("stream_moonlight_saved_steam_${game.appId}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Inline built-in Steam Link Client controls (LAN discovery, PIN pairing, Steam AppID launch)
+        AnimatedVisibility(
+            visible = isSteamLinkMode,
+            enter = DockMotion.rowEnter,
+            exit = DockMotion.rowExit
+        ) {
+            var steamClientIdDraft by remember(moonlightVPlusConfig.steamAppId) {
+                mutableStateOf(moonlightVPlusConfig.steamAppId)
+            }
+            val cleanClientId = steamClientIdDraft.filter { it.isDigit() }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(
+                    1.dp,
+                    if (steamLinkState.isStreaming) MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .testTag("stream_steam_link_client_panel")
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = steamLinkState.isDiscovering,
+                            onClick = onDiscoverSteamHosts,
+                            leadingIcon = {
+                                if (steamLinkState.isDiscovering) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = if (steamLinkState.isDiscovering) "Scanning…" else "Scan LAN",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("stream_steamlink_scan_btn")
                         )
-                    },
-                    modifier = Modifier.testTag("stream_sunshine_load_apps_btn")
-                )
+                        FilterChip(
+                            selected = steamLinkState.isPairing || steamLinkState.activePairPin != null,
+                            onClick = { onPairSteamHost("") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = steamLinkState.activePairPin?.let { "PIN $it" } ?: "Pair PIN",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("stream_steamlink_pair_btn")
+                        )
+                        if (steamLinkState.isStreaming || steamLinkState.isConnected) {
+                            FilterChip(
+                                selected = true,
+                                onClick = onDisconnectSteamClient,
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
+                                },
+                                label = { Text("Disconnect", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("stream_steamlink_disconnect_chip")
+                            )
+                        }
+                    }
+
+                    steamLinkState.activePairPin?.let { pin ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("stream_steamlink_pin_banner")
+                        ) {
+                            Text(
+                                text = "Steam Link PIN: $pin  •  Enter on host PC in Steam → Remote Play",
+                                style = MonoTextStyle,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
+                    if (steamLinkState.discoveredHosts.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            steamLinkState.discoveredHosts.forEach { host ->
+                                val selected = extraRemoteConfig.lanHost.equals(host.host, ignoreCase = true)
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        onUpdateExtraRemoteConfig { it.copy(lanHost = host.host, steamPort = host.port) }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "${host.hostname} (${host.host} · ${host.rttMs}ms)",
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("stream_steamlink_host_${host.host}")
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = steamClientIdDraft,
+                            onValueChange = { raw ->
+                                val digits = raw.filter { it.isDigit() }.take(12)
+                                steamClientIdDraft = digits
+                                onUpdateMoonlightVPlusConfig { it.copy(steamAppId = digits) }
+                            },
+                            label = { Text("Steam AppID (optional)", maxLines = 1) },
+                            placeholder = { Text("Big Picture or AppID", maxLines = 1) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("stream_steamlink_appid_input")
+                        )
+                        Button(
+                            onClick = { onConnectSteamClient("", cleanClientId) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("stream_steamlink_play_id_btn")
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (cleanClientId.isNotBlank()) "Play #$cleanClientId" else "Connect",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
             }
         }
 
