@@ -480,6 +480,27 @@ val Icons.Filled.Pin: ImageVector
         }.also { _FilledIcons_3_Pin = it }
     }
 
+private var _FilledIcons_3_PlayCircle: ImageVector? = null
+val Icons.Filled.PlayCircle: ImageVector
+    get() {
+        _FilledIcons_3_PlayCircle?.let { return it }
+        return buildAppIcon("Filled.PlayCircle") {
+            iconPath(fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd) {
+                moveTo(12.0f, 2.0f)
+                curveTo(6.48f, 2.0f, 2.0f, 6.48f, 2.0f, 12.0f)
+                curveToRelative(0.0f, 5.52f, 4.48f, 10.0f, 10.0f, 10.0f)
+                reflectiveCurveToRelative(10.0f, -4.48f, 10.0f, -10.0f)
+                curveTo(22.0f, 6.48f, 17.52f, 2.0f, 12.0f, 2.0f)
+                close()
+                moveTo(10.0f, 16.5f)
+                verticalLineToRelative(-9.0f)
+                lineToRelative(6.0f, 4.5f)
+                lineToRelative(-6.0f, 4.5f)
+                close()
+            }
+        }.also { _FilledIcons_3_PlayCircle = it }
+    }
+
 private var _FilledIcons_3_PowerSettingsNew: ImageVector? = null
 val Icons.Filled.PowerSettingsNew: ImageVector
     get() {

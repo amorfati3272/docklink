@@ -27,11 +27,9 @@ import com.example.ui.icons.filled.GridView
 import com.example.ui.icons.filled.Hub
 import com.example.ui.icons.filled.Link
 import com.example.ui.icons.filled.LinkOff
-import com.example.ui.icons.filled.Mouse
 import com.example.ui.icons.filled.Palette
 import com.example.ui.icons.filled.Radar
 import com.example.ui.icons.filled.ScreenLockPortrait
-import com.example.ui.icons.filled.Sensors
 import com.example.ui.icons.filled.Speed
 import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.SwapHoriz

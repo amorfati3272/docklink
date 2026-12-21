@@ -60,7 +60,6 @@ import com.example.ui.icons.filled.DarkMode
 import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.Fullscreen
-import com.example.ui.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Home
 import com.example.ui.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -79,6 +78,7 @@ import com.example.ui.icons.filled.SwapVert
 import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.Tv
+import com.example.ui.icons.filled.Usb
 import com.example.ui.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -591,7 +591,7 @@ internal fun InputDeviceShareCard(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Gamepad,
+                        imageVector = Icons.Filled.Usb,
                         contentDescription = null,
                         tint = stageAccent.copy(alpha = 0.8f),
                         modifier = Modifier.size(34.dp)

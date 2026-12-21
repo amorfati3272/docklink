@@ -351,11 +351,15 @@
     <string name="control_gs_ready">GS HAZIR</string>
     <string name="control_gs_spoof_title">Kontrolcü Kimliği (Sunshine / ViGEm)</string>
     <string name="control_gs_spoof_note">Sunshine / Apollo / ViGEmBus destekliyorsa seçilen kontrolcü tipi sunucuda eşlenir.</string>
-    <string name="stream_mode_short_rdp">Microsoft RD</string>
+    <string name="stream_mode_short_rdp">Windows RD</string>
+    <string name="stream_mode_short_vnc">VNC</string>
     <string name="stream_mode_short_chrome_rd">Chrome RD</string>
     <string name="rdp_open_app_btn">Windows App Aç</string>
     <string name="rdp_open_rd_store_btn">Windows App İndir</string>
     <string name="rdp_copy_uri_btn">rdp:// Kopyala</string>
+    <string name="vnc_open_app_btn">VNC Uygulaması Aç</string>
+    <string name="vnc_connect_embedded_btn">VNC Bağlan</string>
+    <string name="vnc_disconnect_btn">Ayır</string>
     <string name="chrome_rd_open_app_btn">Chrome Remote Aç</string>
     <string name="chrome_rd_open_browser_btn">Tarayıcıda Aç</string>
     <string name="moonlight_tailnet_host_short">Tailnet IP</string>

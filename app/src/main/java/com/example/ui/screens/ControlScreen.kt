@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.view.InputDevice
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import com.example.ui.components.DockMotion
 import com.example.ui.components.TrackpadSurface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -60,7 +61,6 @@ import com.example.ui.icons.filled.DarkMode
 import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.Fullscreen
-import com.example.ui.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Home
 import com.example.ui.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -68,6 +68,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import com.example.ui.icons.filled.LinkOff
 import com.example.ui.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PlayArrow
+import com.example.ui.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import com.example.ui.icons.filled.ScreenRotation
 import com.example.ui.icons.filled.SkipNext
@@ -76,10 +77,9 @@ import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.SwapHoriz
 import com.example.ui.icons.filled.SwapVert
-import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Touchpad
 import com.example.ui.icons.filled.Tune
-import com.example.ui.icons.filled.Tv
+import com.example.ui.icons.filled.Usb
 import com.example.ui.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -187,11 +187,11 @@ private enum class ControlTransport(val label: String, val shortCode: String) {
 }
 
 private enum class ControlPane(val labelRes: Int, val icon: ImageVector) {
-    TRACKPAD(R.string.control_pane_mouse, Icons.Filled.Touchpad),
+    TRACKPAD(R.string.control_pane_mouse, Icons.Filled.Mouse),
     GAMEPAD(R.string.control_pane_gamepad, Icons.Filled.SportsEsports),
     KEYBOARD(R.string.control_pane_keyboard, Icons.Filled.Keyboard),
-    MEDIA(R.string.control_pane_media, Icons.Filled.Tv),
-    PASSTHROUGH(R.string.control_pane_share, Icons.Filled.Gamepad)
+    MEDIA(R.string.control_pane_media, Icons.Filled.PlayCircle),
+    PASSTHROUGH(R.string.control_pane_share, Icons.Filled.Usb)
 }
 
 /**
@@ -1190,7 +1190,11 @@ fun ControlScreen(
                 }
 
                 // Expandable Connection & Input Transport Panel
-                AnimatedVisibility(visible = connectionExpanded) {
+                AnimatedVisibility(
+                    visible = connectionExpanded,
+                    enter = DockMotion.panelEnter,
+                    exit = DockMotion.panelExit
+                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         // Direct 3-way Input Transport Selector Chips (GS / BT / ADB)
                         Row(
@@ -1386,59 +1390,112 @@ fun ControlScreen(
                     }
                 }
 
-                // 2. PINNED SUB-MODE SWITCHER BAR (no horizontal sliding; Share Input shown only in ADB mode)
-                val visiblePanes = remember(transport) {
-                    if (transport != ControlTransport.WIRELESS_ADB) {
-                        ControlPane.entries.filter { it != ControlPane.PASSTHROUGH }
-                    } else {
-                        ControlPane.entries
-                    }
+                // 2. PINNED SUB-MODE SWITCHER BAR (no horizontal sliding; Share Input animates in/out cleanly for ADB mode)
+                val corePanes = remember {
+                    ControlPane.entries.filter { it != ControlPane.PASSTHROUGH }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    visiblePanes.forEach { pane ->
-                        val selected = activePane == pane
-                        Surface(
-                            onClick = {
-                                activePane = pane
-                                connectionExpanded = false
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("control_pane_${pane.name.lowercase()}")
-                        ) {
-                            Column(
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val passthroughButtonWidth = ((maxWidth - 24.dp) / 5f).coerceAtLeast(62.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        corePanes.forEachIndexed { index, pane ->
+                            val selected = activePane == pane
+                            if (index > 0) {
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Surface(
+                                onClick = {
+                                    activePane = pane
+                                    connectionExpanded = false
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("control_pane_${pane.name.lowercase()}")
                             ) {
-                                Icon(
-                                    imageVector = pane.icon,
-                                    contentDescription = null,
-                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = stringResource(pane.labelRes),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = pane.icon,
+                                        contentDescription = null,
+                                        tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(pane.labelRes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = transport == ControlTransport.WIRELESS_ADB,
+                            enter = DockMotion.chipEnter,
+                            exit = DockMotion.chipExit
+                        ) {
+                            val selected = activePane == ControlPane.PASSTHROUGH
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    onClick = {
+                                        activePane = ControlPane.PASSTHROUGH
+                                        connectionExpanded = false
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .width(passthroughButtonWidth)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("control_pane_${ControlPane.PASSTHROUGH.name.lowercase()}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = ControlPane.PASSTHROUGH.icon,
+                                            contentDescription = null,
+                                            tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(ControlPane.PASSTHROUGH.labelRes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1487,7 +1544,7 @@ fun ControlScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
-                                            imageVector = if (airMouseMode) Icons.Filled.Mouse else Icons.Filled.TouchApp,
+                                            imageVector = if (airMouseMode) Icons.Filled.Mouse else Icons.Filled.Touchpad,
                                             contentDescription = null,
                                             tint = if (airMouseMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(16.dp)

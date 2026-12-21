@@ -27,18 +27,33 @@ data class ModuleInstallState(
     val statusDetail: String = "Built-in · Ready",
     val error: String? = null
 ) {
-    val isReady: Boolean get() = isSplitInstalled || isEmbeddedEnabled
+    val isReady: Boolean get() = isSplitInstalled && isEmbeddedEnabled
 }
 
 data class FeatureModulesState(
     val moonlight: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_MOONLIGHT),
-    val tailnet: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_TAILNET)
-)
+    val vnc: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_VNC),
+    val freerdp: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_FREERDP),
+    val tailnet: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_TAILNET),
+    val wireguard: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_WIREGUARD),
+    val syncthing: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_SYNCTHING),
+    val remoteTools: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_REMOTE_TOOLS)
+) {
+    fun readyCount(): Int = all().count { it.isReady }
+    fun totalCount(): Int = all().size
+    fun all(): List<ModuleInstallState> = listOf(moonlight, vnc, freerdp, tailnet, wireguard, syncthing, remoteTools)
+    fun byId(moduleId: String): ModuleInstallState = when (moduleId) {
+        DynamicModuleIds.FEATURE_MOONLIGHT -> moonlight
+        DynamicModuleIds.FEATURE_VNC -> vnc
+        DynamicModuleIds.FEATURE_FREERDP -> freerdp
+        DynamicModuleIds.FEATURE_TAILNET -> tailnet
+        DynamicModuleIds.FEATURE_WIREGUARD -> wireguard
+        DynamicModuleIds.FEATURE_SYNCTHING -> syncthing
+        DynamicModuleIds.FEATURE_REMOTE_TOOLS -> remoteTools
+        else -> ModuleInstallState(moduleId, isSplitInstalled = false, isEmbeddedEnabled = false)
+    }
+}
 
-/**
- * Embedded provider contract for the built-in Moonlight client.
- * Previously lived in the `:feature_moonlight` dynamic feature module.
- */
 private class EmbeddedMoonlightProvider : MoonlightModuleContract {
     override val moduleVersion: String = "1.0.0-vplus"
 
@@ -59,10 +74,6 @@ private class EmbeddedMoonlightProvider : MoonlightModuleContract {
     )
 }
 
-/**
- * Embedded provider contract for the built-in Tailnet engine.
- * Previously lived in the `:feature_tailnet` dynamic feature module.
- */
 private class EmbeddedTailnetProvider : TailnetModuleContract {
     override val moduleVersion: String = "1.0.0-tsnet"
 
@@ -75,8 +86,9 @@ private class EmbeddedTailnetProvider : TailnetModuleContract {
 }
 
 /**
- * Manages the built-in Moonlight and Embedded Tailnet engines directly inside `:app`
- * (no Play Feature Delivery / dynamic split installation required).
+ * Manages all bundled embedded engines inside `:app` so every embedded option
+ * (Moonlight, VNC, FreeRDP, Tailnet, WireGuard, Syncthing, SSH/SFTP/FTP/WebDAV)
+ * can be independently enabled or disabled by the user.
  */
 class FeatureModuleManager(private val context: Context) {
 
@@ -95,7 +107,12 @@ class FeatureModuleManager(private val context: Context) {
     fun refreshInstalledStates() {
         _state.value = FeatureModulesState(
             moonlight = probeModule(DynamicModuleIds.FEATURE_MOONLIGHT),
-            tailnet = probeModule(DynamicModuleIds.FEATURE_TAILNET)
+            vnc = probeModule(DynamicModuleIds.FEATURE_VNC),
+            freerdp = probeModule(DynamicModuleIds.FEATURE_FREERDP),
+            tailnet = probeModule(DynamicModuleIds.FEATURE_TAILNET),
+            wireguard = probeModule(DynamicModuleIds.FEATURE_WIREGUARD),
+            syncthing = probeModule(DynamicModuleIds.FEATURE_SYNCTHING),
+            remoteTools = probeModule(DynamicModuleIds.FEATURE_REMOTE_TOOLS)
         )
     }
 
@@ -105,16 +122,30 @@ class FeatureModuleManager(private val context: Context) {
     ) {
         setEmbeddedEnabledFlag(moduleId, true)
         refreshInstalledStates()
-        onResult(true, "${friendlyName(moduleId)} built-in engine ready")
+        onResult(true, "${friendlyName(moduleId)} built-in engine enabled")
     }
 
-    fun uninstallModule(
+    fun setModuleEnabled(
         moduleId: String,
+        enabled: Boolean,
+        onResult: (enabled: Boolean, message: String) -> Unit = { _, _ -> }
+    ) {
+        setEmbeddedEnabledFlag(moduleId, enabled)
+        refreshInstalledStates()
+        val label = friendlyName(moduleId)
+        val msg = if (enabled) "$label enabled" else "$label disabled (re-enable anytime in Hub → Add-ons)"
+        onResult(enabled, msg)
+    }
+
+    fun setAllModulesEnabled(
+        enabled: Boolean,
         onResult: (String) -> Unit = {}
     ) {
-        setEmbeddedEnabledFlag(moduleId, false)
+        val editor = prefs.edit()
+        DynamicModuleIds.ALL.forEach { editor.putBoolean("embedded_enabled_$it", enabled) }
+        editor.apply()
         refreshInstalledStates()
-        onResult("${friendlyName(moduleId)} embedded engine disabled")
+        onResult(if (enabled) "All embedded engines enabled" else "All embedded engines disabled")
     }
 
     fun resolveMoonlightContract(): MoonlightModuleContract = moonlightContract
@@ -131,7 +162,7 @@ class FeatureModuleManager(private val context: Context) {
         val status = when {
             enabled && hasNative -> "Built-in + native core"
             enabled -> "Built-in · Ready"
-            else -> "Disabled (tap to enable)"
+            else -> "Disabled (tap Enable)"
         }
         return ModuleInstallState(
             moduleId = moduleId,
@@ -157,15 +188,25 @@ class FeatureModuleManager(private val context: Context) {
         _state.update { state ->
             when (moduleId) {
                 DynamicModuleIds.FEATURE_MOONLIGHT -> state.copy(moonlight = transform(state.moonlight))
+                DynamicModuleIds.FEATURE_VNC -> state.copy(vnc = transform(state.vnc))
+                DynamicModuleIds.FEATURE_FREERDP -> state.copy(freerdp = transform(state.freerdp))
                 DynamicModuleIds.FEATURE_TAILNET -> state.copy(tailnet = transform(state.tailnet))
+                DynamicModuleIds.FEATURE_WIREGUARD -> state.copy(wireguard = transform(state.wireguard))
+                DynamicModuleIds.FEATURE_SYNCTHING -> state.copy(syncthing = transform(state.syncthing))
+                DynamicModuleIds.FEATURE_REMOTE_TOOLS -> state.copy(remoteTools = transform(state.remoteTools))
                 else -> state
             }
         }
     }
 
     private fun friendlyName(moduleId: String): String = when (moduleId) {
-        DynamicModuleIds.FEATURE_MOONLIGHT -> "Moonlight"
+        DynamicModuleIds.FEATURE_MOONLIGHT -> "Embedded Moonlight"
+        DynamicModuleIds.FEATURE_VNC -> "Embedded VNC"
+        DynamicModuleIds.FEATURE_FREERDP -> "Embedded FreeRDP"
         DynamicModuleIds.FEATURE_TAILNET -> "Embedded Tailnet"
+        DynamicModuleIds.FEATURE_WIREGUARD -> "Embedded WireGuard"
+        DynamicModuleIds.FEATURE_SYNCTHING -> "Embedded Syncthing"
+        DynamicModuleIds.FEATURE_REMOTE_TOOLS -> "Remote Tools (SSH/SFTP/FTP/WebDAV)"
         else -> moduleId
     }
 

@@ -6,9 +6,11 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.IntSize
@@ -53,5 +55,21 @@ object DockMotion {
             shrinkTowards = Alignment.Top
         ) + fadeOut(
             animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)
+        )
+
+    val chipEnter: EnterTransition =
+        expandHorizontally(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.End
+        ) + fadeIn(
+            animationSpec = tween(durationMillis = 180, delayMillis = 30, easing = FastOutSlowInEasing)
+        )
+
+    val chipExit: ExitTransition =
+        shrinkHorizontally(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.End
+        ) + fadeOut(
+            animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
         )
 }

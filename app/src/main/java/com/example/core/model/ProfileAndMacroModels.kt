@@ -333,7 +333,7 @@ object StreamModeDefaults {
                 turnScreenOff = false,
                 stayAwake = true
             )
-        RemoteMode.MOONLIGHT, RemoteMode.RDP, RemoteMode.CHROME_REMOTE -> base
+        RemoteMode.MOONLIGHT, RemoteMode.RDP, RemoteMode.VNC, RemoteMode.CHROME_REMOTE -> base
             .withDisplayGeometry(
                 tier = ResolutionTier.P1080,
                 ratioOption = AspectRatioOption.DEFAULT_16_9,

@@ -1,72 +1,34 @@
 package com.example.ui.screens
 
-import android.graphics.SurfaceTexture
-import android.view.MotionEvent
-import android.view.Surface
-import android.view.TextureView
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import com.example.ui.components.DockMotion
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import com.example.ui.icons.automirrored.filled.VolumeDown
-import com.example.ui.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
-import com.example.ui.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import com.example.ui.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import com.example.ui.icons.filled.Fullscreen
-import com.example.ui.icons.filled.Gamepad
-import androidx.compose.material.icons.filled.Home
-import com.example.ui.icons.filled.Keyboard
-import com.example.ui.icons.filled.Mic
-import com.example.ui.icons.filled.Mouse
-import androidx.compose.material.icons.filled.PlayArrow
-import com.example.ui.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
-import com.example.ui.icons.filled.RestartAlt
-import com.example.ui.icons.filled.RotateRight
-import com.example.ui.icons.filled.ScreenRotation
-import com.example.ui.icons.filled.StayCurrentLandscape
-import com.example.ui.icons.filled.StayCurrentPortrait
-import com.example.ui.icons.filled.Stop
-import com.example.ui.icons.filled.Terminal
-import com.example.ui.icons.filled.TouchApp
-import com.example.ui.icons.filled.Tune
-import com.example.ui.icons.filled.ViewCarousel
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -80,46 +42,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
-import com.example.core.camera.CameraRotationHelper
-import com.example.core.hid.DsuServerStatus
-import com.example.core.hid.HidControllerProfile
 import com.example.core.model.AspectRatioOption
 import com.example.core.model.AudioSourceType
 import com.example.core.model.CameraFacing
@@ -129,28 +66,39 @@ import com.example.core.model.RemoteMode
 import com.example.core.model.ResolutionLabelStyle
 import com.example.core.model.ResolutionTier
 import com.example.core.model.StreamConfig
-import com.example.core.model.StreamTelemetry
-import com.example.core.model.TargetAppEntry
-import com.example.core.model.GamepadComboMacro
+import com.example.core.model.VideoCodecType
 import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.ModuleInstallState
+import com.example.core.moonlight.MoonlightPreferredCodec
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
-import com.example.data.GamepadLayoutMode
-import com.example.data.GamepadStyle
-import com.example.data.GamepadTouchpadVisibility
-import com.example.ui.DockUiState
-import com.example.ui.components.GameModeAppPickerCard
-import com.example.ui.components.GamepadCustomizeDialog
+import com.example.core.rdp.FreeRdpConfig
+import com.example.core.rdp.FreeRdpSessionState
+import com.example.core.rdp.RdpAudioMode
+import com.example.core.rdp.RdpSecurityMode
+import com.example.core.vnc.VncConfig
+import com.example.core.vnc.VncEncoding
+import com.example.core.vnc.VncScaleMode
+import com.example.core.vnc.VncSessionState
+import com.example.ui.components.DockMotion
 import com.example.ui.components.MachinedCard
-import com.example.ui.components.MoonlightPipelinePanel
-import com.example.ui.components.RemoteKeyboardDeck
+import com.example.ui.components.MoonlightDisplaySettingsSection
+import com.example.ui.components.QuickFreeRdpFeaturesPanel
+import com.example.ui.components.QuickMoonlightForkPanel
+import com.example.ui.components.QuickVncFeaturesPanel
 import com.example.ui.components.SectionHeader
-import com.example.ui.components.TelemetryPill
-import com.example.ui.components.TrackpadSurface
-import com.example.ui.components.VirtualControllerPanel
-import com.example.ui.components.rememberVirtualGamepadState
 import com.example.ui.components.resolveCustomModeIcon
+import com.example.ui.icons.filled.Bookmark
+import com.example.ui.icons.filled.ContentCopy
+import com.example.ui.icons.filled.HdrOn
+import com.example.ui.icons.filled.RestartAlt
+import com.example.ui.icons.filled.RotateRight
+import com.example.ui.icons.filled.ScreenRotation
+import com.example.ui.icons.filled.Speed
+import com.example.ui.icons.filled.StayCurrentLandscape
+import com.example.ui.icons.filled.StayCurrentPortrait
+import com.example.ui.icons.filled.Terminal
+import com.example.ui.icons.filled.Tune
 import com.example.ui.theme.MonoTextStyle
 import kotlin.math.roundToInt
 
@@ -182,36 +130,37 @@ internal fun StreamTuningCard(
     onRestoreHiddenModes: () -> Unit,
     onUpdateConfig: ((StreamConfig) -> StreamConfig) -> Unit,
     onResetDeviceProfile: () -> Unit,
+    onApplyTargetResolution: (width: Int?, height: Int?, dpi: Int?) -> Unit = { _, _, _ -> },
     sunshineHost: String = "",
-    sunshinePort: Int = 47990,
     moonlightAppInstalled: Boolean = false,
-    moonlightAppName: String = "Moonlight",
     moonlightRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
     moonlightModuleState: ModuleInstallState = ModuleInstallState("feature_moonlight"),
     moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
     moonlightSessionState: MoonlightSessionState = MoonlightSessionState(),
-    onSetMoonlightRoutingPreference: (ClientRoutingPreference) -> Unit = {},
-    onInstallMoonlightModule: () -> Unit = {},
-    onUninstallMoonlightModule: () -> Unit = {},
-    onLaunchInstalledMoonlightApp: () -> Unit = {},
-    onUpdateSunshineHost: (String) -> Unit = {},
     onProbeMoonlightHost: (String) -> Unit = {},
-    onPairMoonlightHost: (String) -> Unit = {},
-    onOpenSunshineWebUi: () -> Unit = {},
     onUpdateMoonlightVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit = {},
-    onStartMoonlightEmbeddedStream: () -> Unit = {},
-    onStopMoonlightEmbeddedStream: (Boolean) -> Unit = {},
-    onEnterPipMode: () -> Unit = {},
     onSetSyncedBrightness: (Int) -> Unit = {},
-    onLaunchRdpClient: (String) -> Unit = {},
-    onOpenRdpStore: () -> Unit = {},
-    onLaunchChromeRemote: () -> Unit = {},
-    onOpenChromeRemoteInBrowser: () -> Unit = {},
-    onOpenChromeRemoteStore: () -> Unit = {}
+    onWakeMoonlightHost: (String) -> Unit = {},
+    vncInstalled: Boolean = false,
+    vncRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    vncModuleState: ModuleInstallState = ModuleInstallState("feature_vnc"),
+    vncConfig: VncConfig = VncConfig(),
+    vncSessionState: VncSessionState = VncSessionState(),
+    onUpdateVncConfig: ((VncConfig) -> VncConfig) -> Unit = {},
+    onVncSpecialAction: (String) -> Unit = {},
+    rdpInstalled: Boolean = false,
+    freeRdpRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    freeRdpModuleState: ModuleInstallState = ModuleInstallState("feature_freerdp"),
+    freeRdpConfig: FreeRdpConfig = FreeRdpConfig(),
+    freeRdpSessionState: FreeRdpSessionState = FreeRdpSessionState(),
+    onUpdateFreeRdpConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     val cmd = remember(config, serial) { config.buildScrcpyCommand(serial) }
     var showCustomDisplayPanel by remember { mutableStateOf(false) }
+    var showMoonlightForkPanel by remember { mutableStateOf(false) }
+    var showVncFeaturePanel by remember { mutableStateOf(false) }
+    var showFreeRdpFeaturePanel by remember { mutableStateOf(false) }
     var showScrcpyCommand by remember { mutableStateOf(true) }
     var pendingRemoveMode by remember { mutableStateOf<PendingModeRemoval?>(null) }
 
@@ -274,42 +223,298 @@ internal fun StreamTuningCard(
         isCreatingCustomMode = false
     }
 
-    MachinedCard {
-        val isExternalPcMode = config.mode == RemoteMode.RDP || config.mode == RemoteMode.CHROME_REMOTE
+    MachinedCard(
+        modifier = Modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
+    ) {
+        val isExternalPcMode = config.mode == RemoteMode.RDP || config.mode == RemoteMode.VNC || config.mode == RemoteMode.CHROME_REMOTE
         val isMoonlightMode = config.mode == RemoteMode.MOONLIGHT
+        val isVncMode = config.mode == RemoteMode.VNC
+        val isRdpMode = config.mode == RemoteMode.RDP
+        val isAudioMode = config.mode == RemoteMode.MIC_AUDIO
+        val tuneBadgeLabel = when {
+            isAudioMode -> "${config.audioCodec.label} • ${stringResource(R.string.stream_tune_badge)}"
+            else -> "${config.width}×${config.height}"
+        }
+        val preferInstalledMoonlightApp = moonlightAppInstalled &&
+            moonlightRoutingPreference != ClientRoutingPreference.EMBEDDED
+        val forkBadgeStatusLabel = when {
+            moonlightSessionState.isStreaming -> "LIVE · Forks"
+            preferInstalledMoonlightApp -> "APP · Forks"
+            moonlightModuleState.isReady -> "READY · Forks"
+            else -> "SETUP · Forks"
+        }
+        val forkBadgeDotColor = when {
+            moonlightSessionState.isStreaming -> MaterialTheme.colorScheme.secondary
+            moonlightModuleState.isReady || preferInstalledMoonlightApp -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.outline
+        }
+        val preferInstalledVncApp = vncInstalled &&
+            vncRoutingPreference != ClientRoutingPreference.EMBEDDED
+        val vncBadgeStatusLabel = when {
+            vncSessionState.isConnected -> "LIVE · VNC"
+            preferInstalledVncApp -> "APP · VNC"
+            vncModuleState.isReady -> "READY · VNC"
+            else -> "SETUP · VNC"
+        }
+        val vncBadgeDotColor = when {
+            vncSessionState.isConnected -> MaterialTheme.colorScheme.secondary
+            vncModuleState.isReady || preferInstalledVncApp -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.outline
+        }
+        val preferInstalledRdpApp = rdpInstalled &&
+            freeRdpRoutingPreference != ClientRoutingPreference.EMBEDDED
+        val rdpBadgeStatusLabel = when {
+            freeRdpSessionState.isConnected -> "LIVE · FreeRDP"
+            preferInstalledRdpApp -> "APP · FreeRDP"
+            freeRdpModuleState.isReady -> "READY · FreeRDP"
+            else -> "SETUP · FreeRDP"
+        }
+        val rdpBadgeDotColor = when {
+            freeRdpSessionState.isConnected -> MaterialTheme.colorScheme.secondary
+            freeRdpModuleState.isReady || preferInstalledRdpApp -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.outline
+        }
         SectionHeader(
             title = stringResource(R.string.section_hardware_pipeline),
             icon = Icons.Filled.Tune,
             trailing = {
-                if (!config.mode.isPcRemote && (hasSavedDeviceProfile || !activeDeviceName.isNullOrBlank())) {
-                    TextButton(
-                        onClick = onResetDeviceProfile,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier.testTag("reset_active_device_profile_button")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AnimatedVisibility(
+                        visible = !config.mode.isPcRemote && (hasSavedDeviceProfile || !activeDeviceName.isNullOrBlank()),
+                        enter = DockMotion.chipEnter,
+                        exit = DockMotion.chipExit
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.RestartAlt,
-                            contentDescription = stringResource(R.string.action_reset_device_profile),
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Reset",
-                            color = MaterialTheme.colorScheme.tertiary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        TextButton(
+                            onClick = onResetDeviceProfile,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.testTag("reset_active_device_profile_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.RestartAlt,
+                                contentDescription = stringResource(R.string.action_reset_device_profile),
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Reset",
+                                color = MaterialTheme.colorScheme.tertiary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = isMoonlightMode,
+                        enter = DockMotion.chipEnter,
+                        exit = DockMotion.chipExit
+                    ) {
+                        Surface(
+                            color = if (showMoonlightForkPanel) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            } else {
+                                Color.Transparent
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(
+                                1.dp,
+                                if (showMoonlightForkPanel) MaterialTheme.colorScheme.primary else forkBadgeDotColor.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    showMoonlightForkPanel = !showMoonlightForkPanel
+                                    if (showMoonlightForkPanel) showCustomDisplayPanel = false
+                                }
+                                .testTag("moonlight_forks_config_tile")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .background(forkBadgeDotColor, CircleShape)
+                                )
+                                Text(
+                                    text = forkBadgeStatusLabel,
+                                    style = MonoTextStyle,
+                                    color = if (showMoonlightForkPanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = "Configure Moonlight fork options",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = isVncMode,
+                        enter = DockMotion.chipEnter,
+                        exit = DockMotion.chipExit
+                    ) {
+                        Surface(
+                            color = if (showVncFeaturePanel) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            } else {
+                                Color.Transparent
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(
+                                1.dp,
+                                if (showVncFeaturePanel) MaterialTheme.colorScheme.primary else vncBadgeDotColor.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    showVncFeaturePanel = !showVncFeaturePanel
+                                    if (showVncFeaturePanel) showCustomDisplayPanel = false
+                                }
+                                .testTag("vnc_features_config_tile")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .background(vncBadgeDotColor, CircleShape)
+                                )
+                                Text(
+                                    text = vncBadgeStatusLabel,
+                                    style = MonoTextStyle,
+                                    color = if (showVncFeaturePanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = "Configure VNC options",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = isRdpMode,
+                        enter = DockMotion.chipEnter,
+                        exit = DockMotion.chipExit
+                    ) {
+                        Surface(
+                            color = if (showFreeRdpFeaturePanel) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            } else {
+                                Color.Transparent
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(
+                                1.dp,
+                                if (showFreeRdpFeaturePanel) MaterialTheme.colorScheme.primary else rdpBadgeDotColor.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    showFreeRdpFeaturePanel = !showFreeRdpFeaturePanel
+                                    if (showFreeRdpFeaturePanel) showCustomDisplayPanel = false
+                                }
+                                .testTag("rdp_features_config_tile")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .background(rdpBadgeDotColor, CircleShape)
+                                )
+                                Text(
+                                    text = rdpBadgeStatusLabel,
+                                    style = MonoTextStyle,
+                                    color = if (showFreeRdpFeaturePanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = "Configure FreeRDP options",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = !isExternalPcMode,
+                        enter = DockMotion.chipEnter,
+                        exit = DockMotion.chipExit
+                    ) {
+                        Surface(
+                            color = if (showCustomDisplayPanel || config.isCustomResolution || config.aspectRatioOption.isCustom) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            } else {
+                                Color.Transparent
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(
+                                1.dp,
+                                if (showCustomDisplayPanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    showCustomDisplayPanel = !showCustomDisplayPanel
+                                    if (showCustomDisplayPanel) showMoonlightForkPanel = false
+                                }
+                                .testTag("resolution_readout_quick_edit")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = tuneBadgeLabel,
+                                    style = MonoTextStyle,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = stringResource(R.string.custom_panel_title_tune),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
         )
-        if (!config.mode.isPcRemote && !activeDeviceName.isNullOrBlank()) {
+        AnimatedVisibility(
+            visible = !config.mode.isPcRemote && !activeDeviceName.isNullOrBlank(),
+            enter = DockMotion.rowEnter,
+            exit = DockMotion.rowExit
+        ) {
             Text(
                 text = if (hasSavedDeviceProfile) {
-                    stringResource(R.string.stream_saved_profile_active, activeDeviceName)
+                    stringResource(R.string.stream_saved_profile_active, activeDeviceName.orEmpty())
                 } else {
-                    stringResource(R.string.stream_changes_autosave, activeDeviceName)
+                    stringResource(R.string.stream_changes_autosave, activeDeviceName.orEmpty())
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -317,6 +522,108 @@ internal fun StreamTuningCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 2.dp)
             )
+        }
+        AnimatedVisibility(
+            visible = showMoonlightForkPanel && isMoonlightMode,
+            enter = DockMotion.panelEnter,
+            exit = DockMotion.panelExit
+        ) {
+            Column {
+                Spacer(Modifier.height(6.dp))
+                QuickMoonlightForkPanel(
+                    vPlusConfig = moonlightVPlusConfig,
+                    sessionState = moonlightSessionState,
+                    onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
+                    onWakeHost = onWakeMoonlightHost,
+                    onClose = { showMoonlightForkPanel = false }
+                )
+                Spacer(Modifier.height(4.dp))
+            }
+        }
+        AnimatedVisibility(
+            visible = showVncFeaturePanel && isVncMode,
+            enter = DockMotion.panelEnter,
+            exit = DockMotion.panelExit
+        ) {
+            Column {
+                Spacer(Modifier.height(6.dp))
+                QuickVncFeaturesPanel(
+                    vncConfig = vncConfig,
+                    onUpdateConfig = onUpdateVncConfig,
+                    onSpecialAction = onVncSpecialAction,
+                    onClose = { showVncFeaturePanel = false }
+                )
+                Spacer(Modifier.height(4.dp))
+            }
+        }
+        AnimatedVisibility(
+            visible = showFreeRdpFeaturePanel && isRdpMode,
+            enter = DockMotion.panelEnter,
+            exit = DockMotion.panelExit
+        ) {
+            Column {
+                Spacer(Modifier.height(6.dp))
+                QuickFreeRdpFeaturesPanel(
+                    rdpConfig = freeRdpConfig,
+                    onUpdateConfig = onUpdateFreeRdpConfig,
+                    onClose = { showFreeRdpFeaturePanel = false }
+                )
+                Spacer(Modifier.height(4.dp))
+            }
+        }
+        AnimatedVisibility(
+            visible = showCustomDisplayPanel && !isExternalPcMode,
+            enter = DockMotion.panelEnter,
+            exit = DockMotion.panelExit
+        ) {
+            Column {
+                Spacer(Modifier.height(6.dp))
+                QuickCustomDisplayPanel(
+                    config = config,
+                    onApplyCustomResolution = { w, h, alignStep ->
+                        onUpdateConfig { it.withCustomResolution(w, h, alignStep) }
+                    },
+                    onApplyCustomRatio = { wPart, hPart, alignStep ->
+                        onUpdateConfig { it.withCustomAspectRatio(wPart, hPart, alignStep) }
+                    },
+                    onSetDpi = { dpi ->
+                        onUpdateConfig { it.copy(dpi = dpi) }
+                    },
+                    onSetMaxFps = { fps ->
+                        onUpdateConfig { it.copy(maxFps = fps) }
+                    },
+                    onSetBitrate = { mbps ->
+                        onUpdateConfig { it.copy(bitrateMbps = mbps) }
+                    },
+                    onSetVideoCodec = { codec ->
+                        onUpdateConfig { it.copy(videoCodec = codec) }
+                    },
+                    onSetAudioCodec = { codec ->
+                        onUpdateConfig { it.copy(audioCodec = codec) }
+                    },
+                    onSetCursorMode = { cursor ->
+                        onUpdateConfig { it.copy(cursorMode = cursor) }
+                    },
+                    onSetScrcpyPort = { port ->
+                        onUpdateConfig { it.copy(scrcpyPort = port) }
+                    },
+                    onApplyTargetDeviceResolution = { w, h, dpi ->
+                        onApplyTargetResolution(w, h, dpi)
+                    },
+                    onResetTargetDeviceResolution = {
+                        onApplyTargetResolution(null, null, null)
+                    },
+                    onResetToStandard = {
+                        onUpdateConfig {
+                            it.withDisplayGeometry(
+                                ratioOption = AspectRatioOption.DEFAULT_16_9
+                            ).copy(maxFps = 60, dpi = 0, bitrateMbps = 0f, scrcpyPort = 27183)
+                        }
+                    },
+                    onClose = { showCustomDisplayPanel = false }
+                )
+                Spacer(Modifier.height(4.dp))
+            }
         }
         Spacer(Modifier.height(4.dp))
 
@@ -428,6 +735,7 @@ internal fun StreamTuningCard(
                     RemoteMode.GAME_MODE -> R.string.stream_mode_short_game
                     RemoteMode.MOONLIGHT -> R.string.stream_mode_short_moonlight
                     RemoteMode.RDP -> R.string.stream_mode_short_rdp
+                    RemoteMode.VNC -> R.string.stream_mode_short_vnc
                     RemoteMode.CHROME_REMOTE -> R.string.stream_mode_short_chrome_rd
                 }
                 val modeLabel = stringResource(modeTitleRes)
@@ -608,7 +916,7 @@ internal fun StreamTuningCard(
             }
         }
 
-        // Row 2 (directly under Modes): PC / Remote options (Moonlight, Microsoft RD, Chrome RD)
+        // Row 2 (directly under Modes): PC / Remote options (Moonlight, Windows RD, VNC, Chrome RD)
         if (visiblePcRemoteModes.isNotEmpty()) {
             Row(
                 modifier = Modifier
@@ -621,6 +929,7 @@ internal fun StreamTuningCard(
                     val modeTitleRes = when (mode) {
                         RemoteMode.MOONLIGHT -> R.string.stream_mode_short_moonlight
                         RemoteMode.RDP -> R.string.stream_mode_short_rdp
+                        RemoteMode.VNC -> R.string.stream_mode_short_vnc
                         RemoteMode.CHROME_REMOTE -> R.string.stream_mode_short_chrome_rd
                         else -> R.string.stream_mode_short_moonlight
                     }
@@ -717,6 +1026,144 @@ internal fun StreamTuningCard(
                         )
                     },
                     modifier = Modifier.testTag("stream_sunshine_load_apps_btn")
+                )
+            }
+        }
+
+        // Row 3 (directly under VNC): quick encoding/scale/view-only & remote hotkey chips
+        AnimatedVisibility(
+            visible = config.mode == RemoteMode.VNC,
+            enter = DockMotion.rowEnter,
+            exit = DockMotion.rowExit
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(animationSpec = DockMotion.sizeSpring)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = true,
+                    onClick = {
+                        val vals = VncEncoding.entries
+                        val next = vals[(vals.indexOf(vncConfig.encoding) + 1) % vals.size]
+                        onUpdateVncConfig { it.copy(encoding = next) }
+                    },
+                    label = {
+                        Text(
+                            text = "Enc · ${vncConfig.encoding.label}",
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("stream_vnc_quick_enc")
+                )
+                FilterChip(
+                    selected = true,
+                    onClick = {
+                        val vals = VncScaleMode.entries
+                        val next = vals[(vals.indexOf(vncConfig.scaleMode) + 1) % vals.size]
+                        onUpdateVncConfig { it.copy(scaleMode = next) }
+                    },
+                    label = {
+                        Text(
+                            text = "Scale · ${vncConfig.scaleMode.label}",
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("stream_vnc_quick_scale")
+                )
+                FilterChip(
+                    selected = vncConfig.viewOnly,
+                    onClick = { onUpdateVncConfig { it.copy(viewOnly = !it.viewOnly) } },
+                    label = { Text("View Only", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("stream_vnc_quick_viewonly")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { onVncSpecialAction("Ctrl+Alt+Del") },
+                    label = { Text("Ctrl+Alt+Del", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("stream_vnc_quick_cad")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { onVncSpecialAction("Refresh Frame") },
+                    label = { Text("Refresh", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("stream_vnc_quick_refresh")
+                )
+            }
+        }
+
+        // Row 3 (directly under Windows RD): quick FreeRDP security, audio, GFX, resize & clipboard chips
+        AnimatedVisibility(
+            visible = config.mode == RemoteMode.RDP,
+            enter = DockMotion.rowEnter,
+            exit = DockMotion.rowExit
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(animationSpec = DockMotion.sizeSpring)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = true,
+                    onClick = {
+                        val vals = RdpSecurityMode.entries
+                        val next = vals[(vals.indexOf(freeRdpConfig.securityMode) + 1) % vals.size]
+                        onUpdateFreeRdpConfig { it.copy(securityMode = next) }
+                    },
+                    label = {
+                        Text(
+                            text = "Sec · ${freeRdpConfig.securityMode.label}",
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("stream_rdp_quick_sec")
+                )
+                FilterChip(
+                    selected = true,
+                    onClick = {
+                        val vals = RdpAudioMode.entries
+                        val next = vals[(vals.indexOf(freeRdpConfig.audioMode) + 1) % vals.size]
+                        onUpdateFreeRdpConfig { it.copy(audioMode = next) }
+                    },
+                    label = {
+                        Text(
+                            text = "Audio · ${freeRdpConfig.audioMode.label}",
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("stream_rdp_quick_audio")
+                )
+                FilterChip(
+                    selected = freeRdpConfig.gfxRemoteFx,
+                    onClick = { onUpdateFreeRdpConfig { it.copy(gfxRemoteFx = !it.gfxRemoteFx) } },
+                    label = { Text("GFX/AVC444", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("stream_rdp_quick_gfx")
+                )
+                FilterChip(
+                    selected = freeRdpConfig.dynamicResize,
+                    onClick = { onUpdateFreeRdpConfig { it.copy(dynamicResize = !it.dynamicResize) } },
+                    label = { Text("Resize", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("stream_rdp_quick_resize")
+                )
+                FilterChip(
+                    selected = freeRdpConfig.clipboardSync,
+                    onClick = { onUpdateFreeRdpConfig { it.copy(clipboardSync = !it.clipboardSync) } },
+                    label = { Text("Clipboard", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("stream_rdp_quick_clipboard")
                 )
             }
         }
@@ -837,71 +1284,13 @@ internal fun StreamTuningCard(
                 }
             }
         }
-        // Unified Display / Audio Header & Tuning Rows (hidden for external Microsoft RD & Chrome RD launchers)
-        val isMirrorMode = config.mode == RemoteMode.MIRROR
-        val isAudioMode = config.mode == RemoteMode.MIC_AUDIO
-        val tuneBadgeLabel = when {
-            isAudioMode -> "${config.audioCodec.label} • ${stringResource(R.string.stream_tune_badge)}"
-            isMirrorMode -> "Native • ${stringResource(R.string.stream_tune_badge)}"
-            else -> "${config.width}×${config.height}"
-        }
-        if (!isExternalPcMode) {
-        Spacer(Modifier.height(4.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 40.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        // Tuning Rows (hidden for external Microsoft RD & Chrome RD launchers)
+        AnimatedVisibility(
+            visible = !isExternalPcMode,
+            enter = DockMotion.panelEnter,
+            exit = DockMotion.panelExit
         ) {
-            Text(
-                text = stringResource(if (isAudioMode) R.string.stream_audio_source_label else R.string.stream_display_label),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                color = if (showCustomDisplayPanel || config.isCustomResolution || config.aspectRatioOption.isCustom) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                } else {
-                    Color.Transparent
-                },
-                shape = MaterialTheme.shapes.small,
-                border = BorderStroke(
-                    1.dp,
-                    if (showCustomDisplayPanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                ),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clickable {
-                        showCustomDisplayPanel = !showCustomDisplayPanel
-                    }
-                    .testTag("resolution_readout_quick_edit")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = tuneBadgeLabel,
-                        style = MonoTextStyle,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = stringResource(R.string.custom_panel_title_tune),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-        }
+            Column(modifier = Modifier.fillMaxWidth()) {
 
         if (isAudioMode) {
             Spacer(Modifier.height(4.dp))
@@ -949,29 +1338,20 @@ internal fun StreamTuningCard(
                 }
             }
 
-            // Aspect Ratio (or single "Target ratio" chip in Mirror mode) & Orientation
+            // Aspect Ratio & Orientation
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (isMirrorMode) {
+                aspectRatioOptions.forEach { ratioOpt ->
                     FilterChip(
-                        selected = true,
-                        onClick = {},
-                        label = { Text(stringResource(R.string.stream_target_ratio_chip), style = MonoTextStyle) },
-                        modifier = Modifier.testTag("aspect_ratio_chip_target")
+                        selected = config.aspectRatioOption.id == ratioOpt.id,
+                        onClick = { onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) } },
+                        label = { Text(ratioOpt.label, style = MonoTextStyle) },
+                        modifier = Modifier.testTag("aspect_ratio_chip_${ratioOpt.id}")
                     )
-                } else {
-                    aspectRatioOptions.forEach { ratioOpt ->
-                        FilterChip(
-                            selected = config.aspectRatioOption.id == ratioOpt.id,
-                            onClick = { onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) } },
-                            label = { Text(ratioOpt.label, style = MonoTextStyle) },
-                            modifier = Modifier.testTag("aspect_ratio_chip_${ratioOpt.id}")
-                        )
-                    }
                 }
                 DisplayOrientation.entries.forEach { orient ->
                     FilterChip(
@@ -1004,391 +1384,190 @@ internal fun StreamTuningCard(
         }
 
         AnimatedVisibility(
-            visible = showCustomDisplayPanel,
+            visible = !isAudioMode,
             enter = DockMotion.panelEnter,
             exit = DockMotion.panelExit
         ) {
-            Column {
-                Spacer(Modifier.height(6.dp))
-                QuickCustomDisplayPanel(
-                    config = config,
-                    onApplyCustomResolution = { w, h, alignStep ->
-                        onUpdateConfig { it.withCustomResolution(w, h, alignStep) }
-                    },
-                    onApplyCustomRatio = { wPart, hPart, alignStep ->
-                        onUpdateConfig { it.withCustomAspectRatio(wPart, hPart, alignStep) }
-                    },
-                    onSetDpi = { dpi ->
-                        onUpdateConfig { it.copy(dpi = dpi) }
-                    },
-                    onSetMaxFps = { fps ->
-                        onUpdateConfig { it.copy(maxFps = fps) }
-                    },
-                    onSetBitrate = { mbps ->
-                        onUpdateConfig { it.copy(bitrateMbps = mbps) }
-                    },
-                    onSetVideoCodec = { codec ->
-                        onUpdateConfig { it.copy(videoCodec = codec) }
-                    },
-                    onSetAudioCodec = { codec ->
-                        onUpdateConfig { it.copy(audioCodec = codec) }
-                    },
-                    onSetCursorMode = { cursor ->
-                        onUpdateConfig { it.copy(cursorMode = cursor) }
-                    },
-                    onSetScrcpyPort = { port ->
-                        onUpdateConfig { it.copy(scrcpyPort = port) }
-                    },
-                    onResetToStandard = {
-                        onUpdateConfig {
-                            it.withDisplayGeometry(
-                                ratioOption = AspectRatioOption.DEFAULT_16_9
-                            ).copy(maxFps = 60, dpi = 0, bitrateMbps = 0f, scrcpyPort = 27183)
-                        }
-                    },
-                    onClose = { showCustomDisplayPanel = false }
-                )
-                Spacer(Modifier.height(6.dp))
+            Column(modifier = Modifier.fillMaxWidth()) {
+            val showMoonlightEmbeddedOptions = isMoonlightMode &&
+                (moonlightModuleState.isReady || moonlightRoutingPreference == ClientRoutingPreference.EMBEDDED)
+            val activeVideoCodec = if (isMoonlightMode && moonlightVPlusConfig.preferredCodec != MoonlightPreferredCodec.AUTO) {
+                when (moonlightVPlusConfig.preferredCodec) {
+                    MoonlightPreferredCodec.H264 -> VideoCodecType.H264
+                    MoonlightPreferredCodec.HEVC -> VideoCodecType.HEVC
+                    MoonlightPreferredCodec.AV1 -> VideoCodecType.AV1
+                    MoonlightPreferredCodec.AUTO -> config.videoCodec
+                }
+            } else {
+                config.videoCodec
             }
-        }
 
-        if (!isAudioMode) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy((-8).dp)
             ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                StreamConfig.FPS_PRESETS.forEach { fps ->
-                    val fpsLabel = if (fps == 0) {
-                        stringResource(R.string.custom_fps_auto)
-                    } else {
-                        StreamConfig.formatFpsLabel(fps)
-                    }
-                    FilterChip(
-                        selected = config.maxFps == fps,
-                        onClick = { onUpdateConfig { it.copy(maxFps = fps) } },
-                        label = { Text(fpsLabel, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("fps_preset_$fps")
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val bitrateStops = if (isMoonlightMode) {
-                    listOf(0f, 8f, 12f, 20f, 40f, 64f, 100f)
-                } else {
-                    listOf(0f, 4f, 8f, 12f, 20f, 32f)
-                }
-                bitrateStops.forEach { mbps ->
-                    val selected = if (mbps == 0f) {
-                        config.bitrateMbps <= 0f
-                    } else {
-                        kotlin.math.abs(config.bitrateMbps - mbps) < 0.25f
-                    }
-                    val label = if (mbps == 0f) {
-                        stringResource(R.string.custom_bitrate_auto)
-                    } else {
-                        "${mbps.roundToInt()}M"
-                    }
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onUpdateConfig { it.copy(bitrateMbps = mbps) } },
-                        label = { Text(label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("bitrate_preset_${mbps.roundToInt()}")
-                    )
-                }
-            }
-            }
-        }
-        } // end !isExternalPcMode
-
-        AnimatedVisibility(
-            visible = config.mode == RemoteMode.MOONLIGHT,
-            enter = DockMotion.panelEnter,
-            exit = DockMotion.panelExit
-        ) {
-            MoonlightPipelinePanel(
-                sunshineHost = sunshineHost,
-                sunshinePort = sunshinePort,
-                moonlightAppInstalled = moonlightAppInstalled,
-                moonlightAppName = moonlightAppName,
-                routingPreference = moonlightRoutingPreference,
-                moduleState = moonlightModuleState,
-                vPlusConfig = moonlightVPlusConfig,
-                sessionState = moonlightSessionState,
-                onSetRoutingPreference = onSetMoonlightRoutingPreference,
-                onInstallModule = onInstallMoonlightModule,
-                onUninstallModule = onUninstallMoonlightModule,
-                onLaunchInstalledApp = onLaunchInstalledMoonlightApp,
-                onUpdateHost = onUpdateSunshineHost,
-                onProbeHost = onProbeMoonlightHost,
-                onPairHost = onPairMoonlightHost,
-                onOpenSunshineWebUi = onOpenSunshineWebUi,
-                onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
-                onStartEmbeddedStream = onStartMoonlightEmbeddedStream,
-                onStopEmbeddedStream = onStopMoonlightEmbeddedStream,
-                onEnterPipMode = onEnterPipMode,
-                onSetSyncedBrightness = onSetSyncedBrightness
-            )
-        }
-
-        AnimatedVisibility(
-            visible = config.mode == RemoteMode.RDP,
-            enter = DockMotion.panelEnter,
-            exit = DockMotion.panelExit
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-            var rdpHostDraft by remember(sunshineHost) { mutableStateOf(sunshineHost) }
-            var rdpTailnetDraft by remember(moonlightVPlusConfig.tailnetHost) {
-                mutableStateOf(moonlightVPlusConfig.tailnetHost)
-            }
-            var editingRdpHost by remember { mutableStateOf(false) }
-            var editingRdpTailnet by remember { mutableStateOf(false) }
-            val activeRdpHost = when (moonlightVPlusConfig.hostRoute) {
-                com.example.core.moonlight.MoonlightHostRoute.TAILNET -> rdpTailnetDraft.ifBlank { rdpHostDraft }
-                com.example.core.moonlight.MoonlightHostRoute.LAN -> rdpHostDraft.ifBlank { rdpTailnetDraft }
-                com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL -> rdpTailnetDraft.ifBlank { rdpHostDraft }
-            }
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = true,
-                    onClick = { onLaunchRdpClient(activeRdpHost) },
-                    label = {
-                        Text(
-                            text = stringResource(R.string.rdp_open_app_btn),
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("rdp_open_windows_app_btn")
-                )
-                com.example.core.moonlight.MoonlightHostRoute.entries.forEach { route ->
-                    FilterChip(
-                        selected = moonlightVPlusConfig.hostRoute == route,
-                        onClick = { onUpdateMoonlightVPlusConfig { it.copy(hostRoute = route) } },
-                        label = {
-                            Text(
-                                text = route.label,
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("rdp_route_${route.id}")
-                    )
-                }
-                FilterChip(
-                    selected = editingRdpHost,
-                    onClick = {
-                        editingRdpHost = !editingRdpHost
-                        if (editingRdpHost) editingRdpTailnet = false
-                    },
-                    label = {
-                        Text(
-                            text = rdpHostDraft.ifBlank { "LAN Host" },
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("rdp_host_chip")
-                )
-                FilterChip(
-                    selected = editingRdpTailnet,
-                    onClick = {
-                        editingRdpTailnet = !editingRdpTailnet
-                        if (editingRdpTailnet) editingRdpHost = false
-                    },
-                    label = {
-                        Text(
-                            text = rdpTailnetDraft.ifBlank { stringResource(R.string.moonlight_tailnet_host_short) },
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("rdp_tailnet_chip")
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = {
-                        val h = activeRdpHost.ifBlank { "192.168.1.100" }
-                        clipboard.setText(AnnotatedString("rdp://full%20address=s:$h"))
-                    },
-                    label = {
-                        Text(
-                            text = stringResource(R.string.rdp_copy_uri_btn),
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("rdp_copy_uri_btn")
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = onOpenRdpStore,
-                    label = {
-                        Text(
-                            text = stringResource(R.string.rdp_open_rd_store_btn),
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("rdp_get_app_btn")
-                )
-            }
-            AnimatedVisibility(
-                visible = editingRdpHost,
-                enter = DockMotion.rowEnter,
-                exit = DockMotion.rowExit
-            ) {
+                // FPS Presets
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OutlinedTextField(
-                        value = rdpHostDraft,
-                        onValueChange = {
-                            rdpHostDraft = it
-                            onUpdateSunshineHost(it)
-                        },
-                        label = { Text("LAN Host", maxLines = 1) },
-                        placeholder = { Text("192.168.1.100:3389") },
-                        singleLine = true,
-                        textStyle = MonoTextStyle,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("rdp_host_input")
-                    )
-                    IconButton(onClick = { editingRdpHost = false }) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = stringResource(R.string.action_done),
-                            tint = MaterialTheme.colorScheme.primary
+                    StreamConfig.FPS_PRESETS.forEach { fps ->
+                        val fpsLabel = if (fps == 0) {
+                            stringResource(R.string.custom_fps_auto)
+                        } else {
+                            StreamConfig.formatFpsLabel(fps)
+                        }
+                        FilterChip(
+                            selected = config.maxFps == fps,
+                            onClick = { onUpdateConfig { it.copy(maxFps = fps) } },
+                            label = { Text(fpsLabel, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("fps_preset_$fps")
                         )
                     }
                 }
-            }
-            AnimatedVisibility(
-                visible = editingRdpTailnet,
-                enter = DockMotion.rowEnter,
-                exit = DockMotion.rowExit
-            ) {
+
+                // Bitrate Presets (+ Adaptive Bitrate merged here for Moonlight)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OutlinedTextField(
-                        value = rdpTailnetDraft,
-                        onValueChange = {
-                            rdpTailnetDraft = it
-                            onUpdateMoonlightVPlusConfig { cfg -> cfg.copy(tailnetHost = it.trim()) }
-                        },
-                        label = { Text(stringResource(R.string.moonlight_tailnet_host_short), maxLines = 1) },
-                        placeholder = { Text("100.x.y.z or pc.tailnet.ts.net:3389") },
-                        singleLine = true,
-                        textStyle = MonoTextStyle,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("rdp_tailnet_input")
-                    )
-                    IconButton(onClick = { editingRdpTailnet = false }) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = stringResource(R.string.action_done),
-                            tint = MaterialTheme.colorScheme.primary
+                    val bitrateStops = if (isMoonlightMode) {
+                        listOf(0f, 8f, 12f, 20f, 40f, 64f, 100f)
+                    } else {
+                        listOf(0f, 4f, 8f, 12f, 20f, 32f)
+                    }
+                    bitrateStops.forEach { mbps ->
+                        val selected = if (mbps == 0f) {
+                            config.bitrateMbps <= 0f
+                        } else {
+                            kotlin.math.abs(config.bitrateMbps - mbps) < 0.25f
+                        }
+                        val label = if (mbps == 0f) {
+                            stringResource(R.string.custom_bitrate_auto)
+                        } else {
+                            "${mbps.roundToInt()}M"
+                        }
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onUpdateConfig { it.copy(bitrateMbps = mbps) } },
+                            label = { Text(label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("bitrate_preset_${mbps.roundToInt()}")
+                        )
+                    }
+                    if (showMoonlightEmbeddedOptions) {
+                        FilterChip(
+                            selected = moonlightVPlusConfig.adaptiveBitrate,
+                            onClick = { onUpdateMoonlightVPlusConfig { it.copy(adaptiveBitrate = !it.adaptiveBitrate) } },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Speed,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.moonlight_feat_adaptive_bitrate),
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("moonlight_vplus_abr")
+                        )
+                    }
+                }
+
+                // Unified Video Codec (+ YUV 4:4:4 + HDR 10-bit merged here for Moonlight)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    VideoCodecType.entries.forEach { codec ->
+                        val shortName = when (codec) {
+                            VideoCodecType.AUTO -> stringResource(R.string.custom_bitrate_auto)
+                            VideoCodecType.H264 -> "H.264"
+                            VideoCodecType.HEVC -> if (isMoonlightMode) "HEVC" else "H.265"
+                            VideoCodecType.AV1 -> "AV1"
+                        }
+                        FilterChip(
+                            selected = activeVideoCodec == codec,
+                            onClick = {
+                                onUpdateConfig { it.copy(videoCodec = codec) }
+                                if (isMoonlightMode) {
+                                    val mapped = when (codec) {
+                                        VideoCodecType.AUTO -> MoonlightPreferredCodec.AUTO
+                                        VideoCodecType.H264 -> MoonlightPreferredCodec.H264
+                                        VideoCodecType.HEVC -> MoonlightPreferredCodec.HEVC
+                                        VideoCodecType.AV1 -> MoonlightPreferredCodec.AV1
+                                    }
+                                    onUpdateMoonlightVPlusConfig { it.copy(preferredCodec = mapped) }
+                                }
+                            },
+                            label = { Text(shortName, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("video_codec_chip_${codec.id}")
+                        )
+                    }
+                    if (showMoonlightEmbeddedOptions) {
+                        FilterChip(
+                            selected = moonlightVPlusConfig.chroma444,
+                            onClick = { onUpdateMoonlightVPlusConfig { it.copy(chroma444 = !it.chroma444) } },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.moonlight_feat_chroma444),
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("moonlight_chroma_444")
+                        )
+                        FilterChip(
+                            selected = moonlightVPlusConfig.hdrEnabled,
+                            onClick = { onUpdateMoonlightVPlusConfig { it.copy(hdrEnabled = !it.hdrEnabled) } },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.HdrOn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.moonlight_feat_hdr),
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("moonlight_vplus_hdr")
                         )
                     }
                 }
             }
+
+            AnimatedVisibility(
+                visible = isMoonlightMode,
+                enter = DockMotion.panelEnter,
+                exit = DockMotion.panelExit
+            ) {
+                MoonlightDisplaySettingsSection(
+                    routingPreference = moonlightRoutingPreference,
+                    moduleState = moonlightModuleState,
+                    vPlusConfig = moonlightVPlusConfig,
+                    sessionState = moonlightSessionState,
+                    onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
+                    onSetSyncedBrightness = onSetSyncedBrightness
+                )
+            }
             }
         }
-
-        AnimatedVisibility(
-            visible = config.mode == RemoteMode.CHROME_REMOTE,
-            enter = DockMotion.panelEnter,
-            exit = DockMotion.panelExit
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = true,
-                    onClick = onLaunchChromeRemote,
-                    label = {
-                        Text(
-                            text = stringResource(R.string.chrome_rd_open_app_btn),
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("chrome_rd_open_app_btn")
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = onOpenChromeRemoteInBrowser,
-                    label = {
-                        Text(
-                            text = stringResource(R.string.chrome_rd_open_browser_btn),
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("chrome_rd_open_browser_btn")
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = onOpenChromeRemoteStore,
-                    label = {
-                        Text(
-                            text = stringResource(R.string.chrome_rd_get_app_btn),
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("chrome_rd_get_app_btn")
-                )
-            }
             }
         }
 
@@ -1432,70 +1611,72 @@ internal fun StreamTuningCard(
             }
         }
 
-        val displayCmd = remember(cmd, config.mode, sunshineHost, moonlightVPlusConfig) {
-            when (config.mode) {
-                RemoteMode.RDP -> {
-                    val activeRdpHost = when (moonlightVPlusConfig.hostRoute) {
-                        com.example.core.moonlight.MoonlightHostRoute.TAILNET ->
-                            moonlightVPlusConfig.tailnetHost.ifBlank { sunshineHost }
-                        com.example.core.moonlight.MoonlightHostRoute.LAN ->
-                            sunshineHost.ifBlank { moonlightVPlusConfig.tailnetHost }
-                        com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL ->
-                            moonlightVPlusConfig.tailnetHost.ifBlank { sunshineHost }
-                    }.trim().ifBlank { "host:3389" }
-                    "rdp://full%20address=s:$activeRdpHost"
-                }
-                else -> cmd
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (!config.mode.isPcRemote) {
-                FilterChip(
-                    selected = !config.turnScreenOff,
-                    onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = false) } },
-                    label = { Text(stringResource(R.string.stream_keep_screen_on)) },
-                    modifier = Modifier.testTag("target_screen_keep_on_chip")
-                )
-                FilterChip(
-                    selected = config.turnScreenOff,
-                    onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = true) } },
-                    label = { Text(stringResource(R.string.stream_turn_screen_off)) },
-                    modifier = Modifier.testTag("turn_target_screen_off_chip")
-                )
-            }
-            FilterChip(
-                selected = showScrcpyCommand,
-                onClick = { showScrcpyCommand = !showScrcpyCommand },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Terminal,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        stringResource(
-                            if (showScrcpyCommand) R.string.stream_hide_command else R.string.stream_show_command
-                        )
-                    )
-                },
-                modifier = Modifier.testTag("toggle_scrcpy_cmd_chip")
-            )
-        }
+        val hasCliPreview = !config.mode.isPcRemote
+        val displayCmd = cmd
 
         AnimatedVisibility(
-            visible = showScrcpyCommand,
-            enter = DockMotion.rowEnter,
-            exit = DockMotion.rowExit
+            visible = hasCliPreview,
+            enter = DockMotion.panelEnter,
+            exit = DockMotion.panelExit
         ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AnimatedVisibility(
+                    visible = !config.mode.isPcRemote,
+                    enter = DockMotion.chipEnter,
+                    exit = DockMotion.chipExit
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        FilterChip(
+                            selected = !config.turnScreenOff,
+                            onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = false) } },
+                            label = { Text(stringResource(R.string.stream_keep_screen_on)) },
+                            modifier = Modifier.testTag("target_screen_keep_on_chip")
+                        )
+                        FilterChip(
+                            selected = config.turnScreenOff,
+                            onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = true) } },
+                            label = { Text(stringResource(R.string.stream_turn_screen_off)) },
+                            modifier = Modifier.testTag("turn_target_screen_off_chip")
+                        )
+                    }
+                }
+                FilterChip(
+                    selected = showScrcpyCommand,
+                    onClick = { showScrcpyCommand = !showScrcpyCommand },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Terminal,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            stringResource(
+                                if (showScrcpyCommand) R.string.stream_hide_command else R.string.stream_show_command
+                            )
+                        )
+                    },
+                    modifier = Modifier.testTag("toggle_scrcpy_cmd_chip")
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showScrcpyCommand,
+                enter = DockMotion.rowEnter,
+                exit = DockMotion.rowExit
+            ) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = MaterialTheme.shapes.small,
@@ -1526,6 +1707,8 @@ internal fun StreamTuningCard(
                         )
                     }
                 }
+            }
+        }
             }
         }
     }

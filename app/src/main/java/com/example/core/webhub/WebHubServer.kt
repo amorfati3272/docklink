@@ -44,6 +44,50 @@ class WebHubServer(
     private val actionHandler: HubActionHandler,
     private val allowRemoteAdbShellProvider: () -> Boolean = { false }
 ) {
+    data class HomeAppSummary(
+        val title: String,
+        val headline: String,
+        val detail: String,
+        val isOk: Boolean
+    )
+
+    data class HomePeerSummary(
+        val name: String,
+        val os: String,
+        val ip: String,
+        val online: Boolean?,
+        val path: String
+    )
+
+    data class HomePcSnapshot(
+        val configuredUrl: String = "",
+        val resolvedHost: String = "",
+        val macConfigured: Boolean = false,
+        val isRefreshing: Boolean = false,
+        val deviceName: String = "",
+        val tailscaleState: String = "",
+        val tailscaleIp: String = "",
+        val uptimeSeconds: Long? = null,
+        val lastUpdatedMs: Long = 0L,
+        val error: String? = null,
+        val cpuPercent: Double? = null,
+        val gpuPercent: Double? = null,
+        val gpuTempC: Double? = null,
+        val ramPercent: Double? = null,
+        val ramUsedGiB: Double? = null,
+        val ramTotalGiB: Double? = null,
+        val vramUsedMiB: Double? = null,
+        val vramTotalMiB: Double? = null,
+        val rxMbps: Double? = null,
+        val txMbps: Double? = null,
+        val readMBps: Double? = null,
+        val writeMBps: Double? = null,
+        val qbitPort: Int? = null,
+        val ports: Map<Int, String> = emptyMap(),
+        val apps: List<HomeAppSummary> = emptyList(),
+        val peers: List<HomePeerSummary> = emptyList()
+    )
+
     data class HubStatusSnapshot(
         val network: NetworkSnapshot,
         val adbState: AdbConnectionState,
@@ -55,7 +99,8 @@ class WebHubServer(
         val themeModeId: String = "dark",
         val accentPresetId: String = "duckling",
         val homePcMacConfigured: Boolean = false,
-        val customShortcuts: List<ShortcutSummary> = emptyList()
+        val customShortcuts: List<ShortcutSummary> = emptyList(),
+        val homePc: HomePcSnapshot = HomePcSnapshot()
     )
 
     data class ShortcutSummary(
@@ -80,6 +125,9 @@ class WebHubServer(
         fun getClipboardText(): String = ""
         fun onSetClipboardText(text: String) {}
         fun onPingDevice() {}
+        fun onRefreshHomePc() {}
+        fun onWakeHomePc() {}
+        fun onPingHomePeer(peerIp: String, peerName: String) {}
     }
 
     private class HttpRequestException(
@@ -538,6 +586,28 @@ class WebHubServer(
                     }
                 }
 
+                method == "POST" && path == "/api/home/refresh" -> {
+                    actionHandler.onRefreshHomePc()
+                    writeJson(socket, "200 OK", JSONObject().put("ok", true))
+                }
+
+                method == "POST" && path == "/api/home/wake" -> {
+                    actionHandler.onWakeHomePc()
+                    writeJson(socket, "200 OK", JSONObject().put("ok", true))
+                }
+
+                method == "POST" && path == "/api/home/ping" -> {
+                    val json = parseJsonBody(body)
+                    val peerIp = json.optString("ip", "").trim().take(64)
+                    val peerName = json.optString("name", peerIp).trim().take(64)
+                    if (peerIp.isBlank() || !peerIp.all { it.isLetterOrDigit() || it == '.' || it == ':' || it == '-' }) {
+                        writeJson(socket, "400 Bad Request", JSONObject().put("error", "Invalid peer IP"))
+                    } else {
+                        actionHandler.onPingHomePeer(peerIp, peerName)
+                        writeJson(socket, "200 OK", JSONObject().put("ok", true))
+                    }
+                }
+
                 else -> {
                     writeJson(socket, "404 Not Found", JSONObject().put("error", "Route not found"))
                 }
@@ -635,6 +705,7 @@ class WebHubServer(
 
     private fun buildStatusJson(): JSONObject {
         val snap = statusProvider()
+        val pc = snap.homePc
         return JSONObject().apply {
             put("dock", JSONObject().apply {
                 put("lanIp", snap.network.lanIp ?: "Unavailable")
@@ -665,6 +736,67 @@ class WebHubServer(
                 put("codec", snap.streamTelemetry.codecName)
                 put("status", snap.streamTelemetry.statusDetail)
             })
+            put("homePc", JSONObject().apply {
+                put("configuredUrl", pc.configuredUrl)
+                put("resolvedHost", pc.resolvedHost)
+                put("macConfigured", pc.macConfigured || snap.homePcMacConfigured)
+                put("isRefreshing", pc.isRefreshing)
+                put("deviceName", pc.deviceName)
+                put("tailscaleState", pc.tailscaleState)
+                put("tailscaleIp", pc.tailscaleIp)
+                put("uptimeSeconds", pc.uptimeSeconds ?: JSONObject.NULL)
+                put("lastUpdatedMs", pc.lastUpdatedMs)
+                put("error", pc.error ?: "")
+                put("cpuPercent", pc.cpuPercent ?: JSONObject.NULL)
+                put("gpuPercent", pc.gpuPercent ?: JSONObject.NULL)
+                put("gpuTempC", pc.gpuTempC ?: JSONObject.NULL)
+                put("ramPercent", pc.ramPercent ?: JSONObject.NULL)
+                put("ramUsedGiB", pc.ramUsedGiB ?: JSONObject.NULL)
+                put("ramTotalGiB", pc.ramTotalGiB ?: JSONObject.NULL)
+                put("vramUsedMiB", pc.vramUsedMiB ?: JSONObject.NULL)
+                put("vramTotalMiB", pc.vramTotalMiB ?: JSONObject.NULL)
+                put("rxMbps", pc.rxMbps ?: JSONObject.NULL)
+                put("txMbps", pc.txMbps ?: JSONObject.NULL)
+                put("readMBps", pc.readMBps ?: JSONObject.NULL)
+                put("writeMBps", pc.writeMBps ?: JSONObject.NULL)
+                put("qbitPort", pc.qbitPort ?: JSONObject.NULL)
+                val portsJson = JSONObject()
+                pc.ports.forEach { (port, state) -> portsJson.put(port.toString(), state) }
+                put("ports", portsJson)
+                val appsArr = JSONArray()
+                pc.apps.forEach { a ->
+                    appsArr.put(
+                        JSONObject()
+                            .put("title", a.title)
+                            .put("headline", a.headline)
+                            .put("detail", a.detail)
+                            .put("ok", a.isOk)
+                    )
+                }
+                put("apps", appsArr)
+                val peersArr = JSONArray()
+                pc.peers.forEach { p ->
+                    peersArr.put(
+                        JSONObject()
+                            .put("name", p.name)
+                            .put("os", p.os)
+                            .put("ip", p.ip)
+                            .put("online", p.online ?: JSONObject.NULL)
+                            .put("path", p.path)
+                    )
+                }
+                put("peers", peersArr)
+            })
+            val shortcutsArr = JSONArray()
+            snap.customShortcuts.forEach { s ->
+                shortcutsArr.put(
+                    JSONObject()
+                        .put("slug", s.slug)
+                        .put("title", s.title)
+                        .put("category", s.category)
+                )
+            }
+            put("shortcuts", shortcutsArr)
             put("logs", JSONArray(snap.recentLogs.takeLast(12)))
         }
     }
@@ -793,71 +925,149 @@ class WebHubServer(
             "/api/stream/toggle" to setOf("POST"),
             "/api/display/reset" to setOf("POST"),
             "/api/adb/shell" to setOf("POST"),
-            "/api/shortcut/launch" to setOf("POST")
+            "/api/shortcut/launch" to setOf("POST"),
+            "/api/home/refresh" to setOf("POST"),
+            "/api/home/wake" to setOf("POST"),
+            "/api/home/ping" to setOf("POST")
         )
 
-        // Self-contained responsive dark Web Hub UI using strictly textContent (zero innerHTML) and in-memory token auth
+        // Remade responsive dark Web Hub Cockpit merged with Home PC monitor & controls
+        // Strictly uses textContent / safe DOM creation (zero innerHTML) and in-memory PIN token auth
         private val WEB_HUB_HTML = """
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>DockLink Web Hub</title>
+<title>DockLink // Web Hub &amp; Home PC</title>
 <style>
-  :root{--bg:#0B0E14;--card:#121722;--border:#263248;--cyan:#22D3EE;--emerald:#10B981;--amber:#F59E0B;--rose:#F43F5E;--text:#F1F5F9;--muted:#94A3B8;}
+  :root{
+    --bg:#070B12;--surface:#0E1522;--surface2:#151F31;--border:#24324B;
+    --cyan:#22D3EE;--emerald:#10B981;--amber:#F59E0B;--rose:#F43F5E;
+    --text:#F1F5F9;--muted:#94A3B8;
+  }
   *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-  body{margin:0;background:var(--bg);color:var(--text);padding:16px;max-width:1040px;margin-inline:auto}
-  header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:16px;gap:10px;flex-wrap:wrap}
-  .brand{font-weight:700;font-size:1.2rem;letter-spacing:.04em;color:var(--cyan)}
-  .badge{font-size:.75rem;padding:4px 10px;border-radius:99px;background:#1A2232;border:1px solid var(--border);color:var(--emerald)}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
-  .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px}
-  h2{margin:0 0 10px;font-size:.86rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
-  .stat-row{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #1E293B;font-size:.88rem;gap:8px}
-  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--cyan);text-align:right}
+  body{margin:0;background:radial-gradient(circle at top,#101B2E 0%,var(--bg) 52%);color:var(--text);padding:16px;max-width:1180px;margin-inline:auto}
+  header{position:sticky;top:8px;z-index:10;background:rgba(14,21,34,.92);backdrop-filter:blur(10px);border:1px solid var(--border);border-radius:16px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .brand-wrap{display:flex;flex-direction:column;gap:2px}
+  .brand{font-weight:800;font-size:1.05rem;letter-spacing:.08em;color:var(--cyan)}
+  .sub{font-size:.76rem;color:var(--muted)}
+  .pills{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .pill{font-size:.74rem;padding:5px 10px;border-radius:99px;background:var(--surface2);border:1px solid var(--border);color:var(--muted);font-weight:600}
+  .pill.ok{color:var(--emerald);border-color:rgba(16,185,129,.45)}
+  .pill.warn{color:var(--amber);border-color:rgba(245,158,11,.45)}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  .tab{background:var(--surface);border:1px solid var(--border);color:var(--muted);border-radius:99px;padding:8px 14px;font-size:.82rem;font-weight:600;cursor:pointer}
+  .tab.active{background:#123144;border-color:var(--cyan);color:var(--cyan)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+  .card.wide{grid-column:1 / -1}
+  h2{margin:0 0 10px;font-size:.78rem;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .stat-row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #1B273C;font-size:.86rem;gap:8px}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--cyan);text-align:right;overflow-wrap:anywhere}
+  .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:8px}
+  .kpi{background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:9px 10px}
+  .kpi .k{font-size:.7rem;text-transform:uppercase;color:var(--muted);letter-spacing:.06em}
+  .kpi .v{font-family:ui-monospace,monospace;font-size:.95rem;font-weight:700;margin-top:2px;color:var(--text)}
+  .svc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:8px;margin-top:10px}
+  .svc{background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:10px;cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:4px;min-height:auto}
+  .svc:hover{border-color:var(--cyan)}
+  .svc-top{display:flex;justify-content:space-between;align-items:center;gap:6px;width:100%}
+  .svc-name{font-size:.85rem;font-weight:700;color:var(--text)}
+  .svc-sub{font-size:.74rem;color:var(--muted)}
+  .dot{width:8px;height:8px;border-radius:50%;background:#475569;flex-shrink:0}
+  .dot.live{background:var(--emerald)}
+  .dot.local{background:var(--amber)}
+  .peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;margin-top:6px}
   .btn-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-  button{background:#1A2232;color:var(--text);border:1px solid var(--border);border-radius:10px;padding:9px 13px;font-weight:600;cursor:pointer;min-height:42px}
+  button{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:11px;padding:9px 13px;font-weight:600;cursor:pointer;min-height:42px;font-size:.84rem}
   button:hover{border-color:var(--cyan);color:var(--cyan)}
+  button:disabled{opacity:.45;cursor:not-allowed}
   button.primary{background:var(--cyan);color:#06121A;border-color:var(--cyan)}
   button.good{background:var(--emerald);color:#06121A;border-color:var(--emerald)}
   button.warn{border-color:var(--amber);color:var(--amber)}
   button.active{border-color:var(--cyan);background:#123044;color:var(--cyan)}
-  input{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:#0D121B;color:var(--text);font-size:.92rem}
-  #pad{width:100%;height:200px;border-radius:12px;background:radial-gradient(circle at center,#172033,#0D121B);border:1px dashed var(--cyan);display:flex;align-items:center;justify-content:center;color:var(--muted);touch-action:none;user-select:none;cursor:crosshair;text-align:center;padding:12px}
-  #logs,#shellOut{font-family:ui-monospace,monospace;font-size:.78rem;background:#090C11;border:1px solid var(--border);border-radius:10px;padding:10px;height:130px;overflow:auto;white-space:pre-wrap;color:#CBD5E1;margin-top:8px}
-  .hidden{display:none}
-  a.watch-link{color:var(--amber);font-size:.82rem;text-decoration:none;border:1px solid rgba(245,158,11,.4);padding:4px 10px;border-radius:99px}
+  input{width:100%;padding:10px 12px;border-radius:11px;border:1px solid var(--border);background:#090E17;color:var(--text);font-size:.9rem}
+  .bar{width:100%;height:7px;border-radius:99px;background:#090E17;border:1px solid var(--border);overflow:hidden;margin-top:6px}
+  .bar-fill{height:100%;background:linear-gradient(90deg,var(--cyan),var(--emerald));width:0%;transition:width .3s}
+  #pad{width:100%;height:190px;border-radius:12px;background:radial-gradient(circle at center,#182438,#0A101B);border:1px dashed var(--cyan);display:flex;align-items:center;justify-content:center;color:var(--muted);touch-action:none;user-select:none;cursor:crosshair;text-align:center;padding:12px;font-size:.84rem}
+  #logs,#shellOut{font-family:ui-monospace,monospace;font-size:.76rem;background:#080B10;border:1px solid var(--border);border-radius:10px;padding:10px;height:140px;overflow:auto;white-space:pre-wrap;color:#CBD5E1;margin-top:8px}
+  .hidden{display:none!important}
+  a.watch-link{color:var(--amber);font-size:.78rem;text-decoration:none;border:1px solid rgba(245,158,11,.45);padding:5px 11px;border-radius:99px;font-weight:600}
 </style>
 </head>
 <body>
 <header>
-  <div class="brand">DOCKLINK // WEB HUB</div>
-  <div style="display:flex;gap:8px;align-items:center">
-    <a class="watch-link" href="/watch">Watch Remote UI</a>
-    <div id="connBadge" class="badge">Locked</div>
+  <div class="brand-wrap">
+    <div class="brand">DOCKLINK // WEB HUB</div>
+    <div id="heroSub" class="sub">Unified Home PC, Remote Control &amp; Dock Telemetry</div>
+  </div>
+  <div class="pills">
+    <span id="pcPill" class="pill">Home PC: —</span>
+    <span id="adbPill" class="pill">ADB: —</span>
+    <a class="watch-link" href="/watch">Watch UI</a>
+    <span id="connBadge" class="pill warn">Locked</span>
   </div>
 </header>
 
-<section id="authCard" class="card" style="max-width:420px;margin:36px auto">
-  <h2>Enter Dock Access PIN</h2>
-  <p style="color:var(--muted);font-size:.86rem;margin-top:0">Check the Web Hub screen on your DockLink device for the 6-digit Access PIN.</p>
+<section id="authCard" class="card" style="max-width:420px;margin:40px auto">
+  <h2>Unlock Web Hub</h2>
+  <p style="color:var(--muted);font-size:.86rem;margin-top:0">Enter the 6-digit Access PIN shown in DockLink &rarr; Hub (Home PC &amp; Web).</p>
   <input id="pinInput" type="password" inputmode="numeric" placeholder="6-digit Access PIN"/>
   <div class="btn-row">
-    <button class="primary" id="unlockBtn" style="width:100%">Unlock Remote Hub</button>
+    <button class="primary" id="unlockBtn" style="width:100%">Unlock Hub</button>
   </div>
   <p id="authErr" style="color:var(--rose);font-size:.85rem;margin-bottom:0"></p>
 </section>
 
 <main id="hubMain" class="hidden">
+  <div class="tabs">
+    <button class="tab active" data-view="all">All Command</button>
+    <button class="tab" data-view="home">Home PC</button>
+    <button class="tab" data-view="remote">Remote &amp; Stream</button>
+    <button class="tab" data-view="shell">Monitor &amp; Shell</button>
+  </div>
+
   <div class="grid">
-    <section class="card">
-      <h2>Live Trackpad &amp; Mouse</h2>
+    <section id="cardHomePc" class="card wide">
+      <h2>
+        <span id="pcTitle">Home PC Command</span>
+        <span id="pcHostText" class="mono">Not configured</span>
+      </h2>
+      <div class="btn-row" style="margin-top:0">
+        <button id="pcRefreshBtn" class="primary">Refresh Home PC</button>
+        <button id="pcWakeBtn" class="good">Wake PC (WoL)</button>
+        <button id="pcOpenWebBtn">Open Home PC Web</button>
+        <button id="pcCopyHostBtn">Copy PC Host</button>
+      </div>
+      <p id="pcStatusMsg" class="sub" style="margin:8px 0 0"></p>
+      <div class="kpi-grid">
+        <div class="kpi"><div class="k">Tailscale</div><div id="pcTsState" class="v">—</div></div>
+        <div class="kpi"><div class="k">Uptime</div><div id="pcUptime" class="v">—</div></div>
+        <div class="kpi"><div class="k">CPU</div><div id="pcCpu" class="v">—</div></div>
+        <div class="kpi"><div class="k">GPU</div><div id="pcGpu" class="v">—</div></div>
+        <div class="kpi"><div class="k">RAM</div><div id="pcRam" class="v">—</div></div>
+        <div class="kpi"><div class="k">Net ↓ / ↑</div><div id="pcNet" class="v">—</div></div>
+      </div>
+      <div id="vramWrap" class="hidden" style="margin-top:10px">
+        <div style="display:flex;justify-content:space-between;font-size:.76rem;color:var(--muted)">
+          <span>GPU VRAM</span>
+          <span id="pcVramText" class="mono"></span>
+        </div>
+        <div class="bar"><div id="pcVramFill" class="bar-fill"></div></div>
+      </div>
+      <div id="pcAppsRow" class="kpi-grid"></div>
+      <div id="pcServicesGrid" class="svc-grid"></div>
+      <div id="pcPeersBox" style="margin-top:10px"></div>
+    </section>
+
+    <section id="cardPad" class="card">
+      <h2>Live Trackpad &amp; Media</h2>
       <div class="btn-row" style="margin-top:0;margin-bottom:10px">
         <button id="modeHidBtn" class="active" style="flex:1">BT HID Mouse</button>
         <button id="modeAdbBtn" style="flex:1">ADB Touch</button>
       </div>
-      <div id="pad">Drag to move cursor • Tap Left-Click • Scroll Wheel supported</div>
+      <div id="pad">Drag = Move • Tap = Left-Click • Scroll Wheel</div>
       <div class="btn-row">
         <button id="leftClickBtn" style="flex:1">Left Click</button>
         <button id="rightClickBtn" style="flex:1">Right Click</button>
@@ -872,18 +1082,20 @@ class WebHubServer(
       </div>
     </section>
 
-    <section class="card">
-      <h2>Stream, Modes &amp; Nav</h2>
+    <section id="cardStream" class="card">
+      <h2>Stream, Modes &amp; Shortcuts</h2>
       <div class="btn-row" style="margin-top:0">
         <button id="toggleStreamBtn" class="good" style="flex:1">Start / Stop Stream</button>
         <button id="resetDisplayBtn" class="warn">Reset Display</button>
       </div>
-      <div class="btn-row">
+      <div class="btn-row" id="modeBtnsRow">
         <button data-mode="virtual_display">Dock</button>
         <button data-mode="mirror">Mirror</button>
         <button data-mode="game_mode">Game</button>
         <button data-mode="mic_audio">Audio</button>
         <button data-mode="remote_cam">Camera</button>
+        <button data-mode="moonlight">Moonlight</button>
+        <button data-mode="rdp">RDP</button>
       </div>
       <div class="btn-row">
         <button data-key="4">Back</button>
@@ -891,18 +1103,18 @@ class WebHubServer(
         <button data-key="187">Recents</button>
         <button data-key="26">Power</button>
       </div>
-      <h2 style="margin-top:14px">Clipboard Sync &amp; Text</h2>
+      <h2 style="margin-top:14px">Clipboard &amp; Text</h2>
       <div style="display:flex;gap:8px">
-        <input id="textInput" type="text" placeholder="Type or paste text to inject or sync..."/>
+        <input id="textInput" type="text" placeholder="Type text or sync clipboard..."/>
         <button class="primary" id="sendTextBtn">Type</button>
       </div>
       <div class="btn-row">
         <button id="pullClipBtn" style="flex:1">Pull Phone Clipboard</button>
-        <button id="pushClipBtn" style="flex:1">Send to Phone Clipboard</button>
+        <button id="pushClipBtn" style="flex:1">Push to Phone</button>
       </div>
-      <p id="clipStatus" style="color:var(--muted);font-size:.78rem;margin:6px 0 0"></p>
-      <h2 style="margin-top:14px">Shortcuts</h2>
-      <div class="btn-row">
+      <p id="clipStatus" class="sub" style="margin:6px 0 0"></p>
+      <h2 style="margin-top:14px">Launcher Shortcuts</h2>
+      <div id="shortcutsRow" class="btn-row">
         <button data-shortcut="moonlight">Moonlight</button>
         <button data-shortcut="sunshine">Sunshine</button>
         <button data-shortcut="tailscale">Tailscale</button>
@@ -910,7 +1122,7 @@ class WebHubServer(
       </div>
     </section>
 
-    <section class="card">
+    <section id="cardMonitor" class="card">
       <h2>Live Dock &amp; Stream Monitor</h2>
       <div class="stat-row"><span>ADB Target</span><span id="mTarget" class="mono">-</span></div>
       <div class="stat-row"><span>Target Device</span><span id="mModel" class="mono">-</span></div>
@@ -918,11 +1130,11 @@ class WebHubServer(
       <div class="stat-row"><span>Transport</span><span id="mTransport" class="mono">-</span></div>
       <div class="stat-row"><span>FPS / Decode</span><span id="mPerf" class="mono">-</span></div>
       <div class="stat-row"><span>Dock Battery</span><span id="mDockBatt" class="mono">-</span></div>
-      <div class="stat-row"><span>Tailscale Mesh</span><span id="mTailscale" class="mono">-</span></div>
+      <div class="stat-row"><span>Dock Tailscale</span><span id="mTailscale" class="mono">-</span></div>
       <div id="logs">Waiting for events...</div>
     </section>
 
-    <section class="card">
+    <section id="cardShell" class="card">
       <h2>Remote ADB Shell</h2>
       <div style="display:flex;gap:8px">
         <input id="shellInput" type="text" placeholder="e.g. dumpsys battery or wm size"/>
@@ -944,10 +1156,25 @@ class WebHubServer(
   let authToken = '';
   let sse = null;
   let padMode = 'hid';
+  let currentPcUrl = '';
+  let currentPcHost = '';
   const authCard = document.getElementById('authCard');
   const hubMain = document.getElementById('hubMain');
   const badge = document.getElementById('connBadge');
   const authErr = document.getElementById('authErr');
+
+  const SERVICES = [
+    { key: '8096', name: 'Jellyfin', sub: 'Media library', scheme: 'http', port: 8096 },
+    { key: 'qbit', name: 'qBittorrent', sub: 'Downloads', scheme: 'http', port: 8080 },
+    { key: '47990', name: 'Vibepollo', sub: 'Streaming host', scheme: 'https', port: 47990 },
+    { key: '3000', name: 'Open WebUI', sub: 'Local AI', scheme: 'http', port: 3000 },
+    { key: '9696', name: 'Prowlarr', sub: 'Indexers', scheme: 'http', port: 9696 },
+    { key: '11434', name: 'Ollama API', sub: 'Models', scheme: 'http', port: 11434 },
+    { key: '5252', name: 'Tailscale WebUI', sub: 'Device settings', scheme: 'http', port: 5252 },
+    { key: 'torbox', name: 'TorBox', sub: 'Cloud downloads', fixed: 'https://torbox.app/dashboard' },
+    { key: 'ts_admin', name: 'Tailscale Admin', sub: 'Machines', fixed: 'https://login.tailscale.com/admin/machines' },
+    { key: 'stremio', name: 'Stremio Web', sub: 'Web player', fixed: 'https://web.stremio.com/' }
+  ];
 
   async function api(path, body) {
     const res = await fetch(path, {
@@ -962,6 +1189,149 @@ class WebHubServer(
     return res.json();
   }
 
+  function safeOpenUrl(u) {
+    if (u && (u.startsWith('http://') || u.startsWith('https://'))) {
+      window.open(u, '_blank', 'noopener');
+    }
+  }
+
+  function fmtUptime(s) {
+    if (s == null || !isFinite(s)) return '—';
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    if (d > 0) return d + 'd ' + h + 'h';
+    if (h > 0) return h + 'h ' + m + 'm';
+    return m + 'm';
+  }
+
+  function renderHomePc(pc) {
+    pc = pc || {};
+    currentPcUrl = pc.configuredUrl || '';
+    currentPcHost = pc.resolvedHost || pc.tailscaleIp || '';
+    const hostLabel = pc.deviceName || currentPcHost || 'Not configured';
+    document.getElementById('pcTitle').textContent = pc.deviceName ? ('Home PC · ' + pc.deviceName) : 'Home PC Command';
+    document.getElementById('pcHostText').textContent = currentPcHost || currentPcUrl || 'Set URL in DockLink Hub';
+    document.getElementById('pcWakeBtn').disabled = !pc.macConfigured;
+    document.getElementById('pcOpenWebBtn').disabled = !currentPcUrl;
+    document.getElementById('pcCopyHostBtn').disabled = !(currentPcHost || currentPcUrl);
+    document.getElementById('pcStatusMsg').textContent = pc.error || (pc.isRefreshing ? 'Refreshing Home PC telemetry...' : (currentPcUrl ? ('Linked: ' + currentPcUrl) : 'Configure Home PC URL in DockLink to mirror live PC stats & services here.'));
+
+    const pcPill = document.getElementById('pcPill');
+    if (!currentPcUrl && !currentPcHost) {
+      pcPill.textContent = 'Home PC: Setup';
+      pcPill.className = 'pill';
+    } else if (pc.error) {
+      pcPill.textContent = 'Home PC: Offline';
+      pcPill.className = 'pill warn';
+    } else {
+      pcPill.textContent = 'Home PC: ' + (pc.deviceName || currentPcHost);
+      pcPill.className = 'pill ok';
+    }
+
+    document.getElementById('pcTsState').textContent = pc.tailscaleState || '—';
+    document.getElementById('pcUptime').textContent = fmtUptime(pc.uptimeSeconds);
+    document.getElementById('pcCpu').textContent = pc.cpuPercent != null ? (Math.round(pc.cpuPercent) + '%') : '—';
+    document.getElementById('pcGpu').textContent = pc.gpuPercent != null
+      ? (Math.round(pc.gpuPercent) + '%' + (pc.gpuTempC != null ? (' · ' + Math.round(pc.gpuTempC) + '°C') : ''))
+      : '—';
+    document.getElementById('pcRam').textContent = pc.ramPercent != null
+      ? (Math.round(pc.ramPercent) + '%' + (pc.ramUsedGiB != null ? (' (' + Number(pc.ramUsedGiB).toFixed(1) + 'G)') : ''))
+      : '—';
+    document.getElementById('pcNet').textContent = pc.rxMbps != null
+      ? (Number(pc.rxMbps).toFixed(1) + ' / ' + Number(pc.txMbps || 0).toFixed(1) + 'M')
+      : '—';
+
+    const vramWrap = document.getElementById('vramWrap');
+    if (pc.vramUsedMiB != null && pc.vramTotalMiB > 0) {
+      vramWrap.classList.remove('hidden');
+      const pct = Math.max(0, Math.min(100, (pc.vramUsedMiB / pc.vramTotalMiB) * 100));
+      document.getElementById('pcVramText').textContent = (pc.vramUsedMiB / 1024).toFixed(1) + ' / ' + (pc.vramTotalMiB / 1024).toFixed(1) + ' GiB';
+      document.getElementById('pcVramFill').style.width = pct.toFixed(0) + '%';
+    } else {
+      vramWrap.classList.add('hidden');
+    }
+
+    const appsRow = document.getElementById('pcAppsRow');
+    appsRow.textContent = '';
+    (pc.apps || []).forEach(a => {
+      const box = document.createElement('div');
+      box.className = 'kpi';
+      const k = document.createElement('div');
+      k.className = 'k';
+      k.textContent = a.title;
+      const v = document.createElement('div');
+      v.className = 'v';
+      v.textContent = a.headline;
+      const sub = document.createElement('div');
+      sub.className = 'sub';
+      sub.textContent = a.detail;
+      box.appendChild(k); box.appendChild(v); box.appendChild(sub);
+      appsRow.appendChild(box);
+    });
+
+    const svcGrid = document.getElementById('pcServicesGrid');
+    svcGrid.textContent = '';
+    const ports = pc.ports || {};
+    SERVICES.forEach(s => {
+      const portNum = s.key === 'qbit' ? (pc.qbitPort || s.port) : s.port;
+      const url = s.fixed || (currentPcHost && portNum ? (s.scheme + '://' + currentPcHost + ':' + portNum) : '');
+      const st = portNum ? ports[String(portNum)] : null;
+      const card = document.createElement('button');
+      card.className = 'svc';
+      card.disabled = !url;
+      card.addEventListener('click', () => safeOpenUrl(url));
+      const top = document.createElement('div');
+      top.className = 'svc-top';
+      const nm = document.createElement('span');
+      nm.className = 'svc-name';
+      nm.textContent = s.name;
+      const dot = document.createElement('span');
+      dot.className = 'dot' + (st === 'listening' ? ' live' : (st === 'loopback' ? ' local' : ''));
+      top.appendChild(nm); top.appendChild(dot);
+      const sb = document.createElement('div');
+      sb.className = 'svc-sub';
+      sb.textContent = st || (portNum ? (':' + portNum + ' · ' + s.sub) : s.sub);
+      card.appendChild(top); card.appendChild(sb);
+      svcGrid.appendChild(card);
+    });
+
+    const peersBox = document.getElementById('pcPeersBox');
+    peersBox.textContent = '';
+    (pc.peers || []).slice(0, 8).forEach(peer => {
+      const row = document.createElement('div');
+      row.className = 'peer-row';
+      const left = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'svc-name';
+      title.textContent = peer.name + (peer.online === true ? ' · Online' : (peer.online === false ? ' · Offline' : ''));
+      const meta = document.createElement('div');
+      meta.className = 'svc-sub';
+      meta.textContent = [peer.os, peer.ip, peer.path].filter(Boolean).join(' · ');
+      left.appendChild(title); left.appendChild(meta);
+      const pingBtn = document.createElement('button');
+      pingBtn.textContent = 'Ping';
+      pingBtn.disabled = !peer.ip;
+      pingBtn.addEventListener('click', async () => {
+        pingBtn.textContent = '...';
+        try { await api('/api/home/ping', { ip: peer.ip, name: peer.name }); } catch (_) {}
+        pingBtn.textContent = 'Ping';
+      });
+      row.appendChild(left); row.appendChild(pingBtn);
+      peersBox.appendChild(row);
+    });
+  }
+
+  function renderShortcuts(customShortcuts) {
+    const row = document.getElementById('shortcutsRow');
+    row.querySelectorAll('[data-custom-shortcut]').forEach(el => el.remove());
+    (customShortcuts || []).forEach(sc => {
+      const btn = document.createElement('button');
+      btn.setAttribute('data-custom-shortcut', sc.slug);
+      btn.textContent = sc.title;
+      btn.addEventListener('click', () => api('/api/shortcut/launch', { id: sc.slug }));
+      row.appendChild(btn);
+    });
+  }
+
   function renderStatus(d) {
     document.getElementById('mTarget').textContent = d.adb.state + ' (' + d.adb.endpoint + ')';
     document.getElementById('mModel').textContent = d.adb.model + ' • ' + d.adb.batteryPct + '%';
@@ -972,6 +1342,16 @@ class WebHubServer(
     document.getElementById('mTailscale').textContent = d.dock.tailscaleActive ? d.dock.tailscaleIp : 'Inactive';
     document.getElementById('toggleStreamBtn').textContent = d.stream.active ? 'Stop Stream' : 'Start Stream';
     document.getElementById('logs').textContent = (d.logs || []).join('\n');
+
+    const adbPill = document.getElementById('adbPill');
+    adbPill.textContent = 'ADB: ' + d.adb.state;
+    adbPill.className = 'pill ' + (d.adb.state === 'CONNECTED' ? 'ok' : '');
+
+    document.querySelectorAll('[data-mode]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.mode === d.stream.mode);
+    });
+    renderHomePc(d.homePc);
+    if (d.shortcuts) renderShortcuts(d.shortcuts);
   }
 
   async function unlockWithPin(pin) {
@@ -984,17 +1364,30 @@ class WebHubServer(
       renderStatus(status);
       authCard.classList.add('hidden');
       hubMain.classList.remove('hidden');
-      badge.textContent = 'Connected';
+      badge.textContent = 'Live';
+      badge.className = 'pill ok';
       if (sse) sse.close();
       sse = new EventSource('/api/events');
       sse.onmessage = (e) => { try { renderStatus(JSON.parse(e.data)); } catch(_) {} };
-      sse.onerror = () => { badge.textContent = 'Reconnecting...'; };
+      sse.onerror = () => { badge.textContent = 'Reconnecting...'; badge.className = 'pill warn'; };
     } catch (e) {
       authErr.textContent = (e && String(e.message).includes('429'))
         ? 'Too many failed PIN attempts. Wait 60 seconds and try again.'
         : 'Invalid Access PIN. Check DockLink on your phone.';
     }
   }
+
+  document.querySelectorAll('.tab[data-view]').forEach(tab => {
+    tab.addEventListener('click', () => {
+      const view = tab.dataset.view;
+      document.querySelectorAll('.tab[data-view]').forEach(t => t.classList.toggle('active', t === tab));
+      document.getElementById('cardHomePc').classList.toggle('hidden', view !== 'all' && view !== 'home');
+      document.getElementById('cardPad').classList.toggle('hidden', view !== 'all' && view !== 'remote');
+      document.getElementById('cardStream').classList.toggle('hidden', view !== 'all' && view !== 'remote');
+      document.getElementById('cardMonitor').classList.toggle('hidden', view !== 'all' && view !== 'shell');
+      document.getElementById('cardShell').classList.toggle('hidden', view !== 'all' && view !== 'shell');
+    });
+  });
 
   document.getElementById('unlockBtn').addEventListener('click', () => {
     unlockWithPin(document.getElementById('pinInput').value);
@@ -1006,6 +1399,29 @@ class WebHubServer(
     try { window.history.replaceState(null, '', window.location.pathname); } catch (_) {}
     unlockWithPin(urlPin);
   }
+
+  document.getElementById('pcRefreshBtn').addEventListener('click', async () => {
+    document.getElementById('pcStatusMsg').textContent = 'Refreshing Home PC...';
+    try { await api('/api/home/refresh', {}); } catch (_) {}
+  });
+  document.getElementById('pcWakeBtn').addEventListener('click', async () => {
+    try {
+      await api('/api/home/wake', {});
+      document.getElementById('pcStatusMsg').textContent = 'Wake-on-LAN magic packet dispatched.';
+    } catch (e) {
+      document.getElementById('pcStatusMsg').textContent = 'WoL failed: ' + e.message;
+    }
+  });
+  document.getElementById('pcOpenWebBtn').addEventListener('click', () => safeOpenUrl(currentPcUrl));
+  document.getElementById('pcCopyHostBtn').addEventListener('click', async () => {
+    const val = currentPcHost || currentPcUrl;
+    if (val && navigator.clipboard) {
+      try {
+        await navigator.clipboard.writeText(val);
+        document.getElementById('pcStatusMsg').textContent = 'Copied ' + val;
+      } catch (_) {}
+    }
+  });
 
   document.getElementById('modeHidBtn').addEventListener('click', () => {
     padMode = 'hid';

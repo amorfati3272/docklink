@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,23 +17,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import com.example.ui.icons.automirrored.filled.OpenInNew
-import com.example.ui.icons.filled.Download
-import com.example.ui.icons.filled.Language
-import com.example.ui.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Settings
-import com.example.ui.icons.filled.VpnLock
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,12 +40,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -52,15 +56,20 @@ import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.ModuleInstallState
 import com.example.core.tailnet.EmbeddedTailnetConfig
 import com.example.core.tailnet.EmbeddedTailnetState
+import com.example.ui.icons.automirrored.filled.OpenInNew
+import com.example.ui.icons.filled.Download
+import com.example.ui.icons.filled.ExpandLess
+import com.example.ui.icons.filled.ExpandMore
+import com.example.ui.icons.filled.Language
+import com.example.ui.icons.filled.PowerSettingsNew
+import com.example.ui.icons.filled.VpnLock
 import com.example.ui.theme.MonoTextStyle
+import kotlin.math.roundToInt
 
 /**
- * Hub card for Tailscale / Embedded Tailnet module management and 1-tap Built-in Browser access.
- *
- * - Prefers the installed Tailscale app (`com.tailscale.ipn`) by default when installed.
- * - Offers on-demand `:feature_tailnet` Dynamic Feature Module installation & userspace embedded
- *   Tailnet connection (no `VpnService` conflict).
- * - Built-in Browser is always accessible regardless of whether the Tailnet module is installed.
+ * Hub card for Tailscale / Embedded Tailnet module management, inline full Tailnet settings
+ * (Control URL / Headscale, Auth Key, SOCKS5 Proxy, Exit Node, Subnet Routes, MagicDNS, MTU,
+ * Local LAN bypass), and 1-tap Built-in Browser access.
  */
 @Composable
 fun EmbeddedTailnetCard(
@@ -72,29 +81,18 @@ fun EmbeddedTailnetCard(
     tailnetState: EmbeddedTailnetState,
     onSetRoutingPreference: (ClientRoutingPreference) -> Unit,
     onInstallModule: () -> Unit,
-    onUninstallModule: () -> Unit,
+    onSetModuleEnabled: (Boolean) -> Unit = {},
     onToggleEmbeddedConnect: () -> Unit,
     onOpenTailscaleApp: () -> Unit,
-    onUpdateConfig: (EmbeddedTailnetConfig) -> Unit,
+    onUpdateConfig: (EmbeddedTailnetConfig, reconnectIfConnected: Boolean) -> Unit,
     onOpenBuiltInBrowser: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showConfigDialog by remember { mutableStateOf(false) }
+    var showSettingsPanel by rememberSaveable { mutableStateOf(false) }
 
     val preferInstalledApp = tailscaleAppInstalled &&
         routingPreference != ClientRoutingPreference.EMBEDDED &&
         !tailnetState.isConnected
-
-    if (showConfigDialog) {
-        ConfigureEmbeddedTailnetDialog(
-            initial = tailnetConfig,
-            onSave = {
-                onUpdateConfig(it)
-                showConfigDialog = false
-            },
-            onDismiss = { showConfigDialog = false }
-        )
-    }
 
     MachinedCard(
         borderColor = when {
@@ -102,7 +100,7 @@ fun EmbeddedTailnetCard(
             systemTailscaleIp != null -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
             else -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
         },
-        modifier = modifier
+        modifier = modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -147,7 +145,7 @@ fun EmbeddedTailnetCard(
                         systemTailscaleIp != null -> "APP LIVE"
                         preferInstalledApp -> "APP"
                         moduleState.isReady -> "READY"
-                        else -> "MODULE"
+                        else -> "DISABLED"
                     },
                     dotColor = when {
                         tailnetState.isConnected || systemTailscaleIp != null -> MaterialTheme.colorScheme.secondary
@@ -156,13 +154,13 @@ fun EmbeddedTailnetCard(
                     }
                 )
                 IconButton(
-                    onClick = { showConfigDialog = true },
+                    onClick = { showSettingsPanel = !showSettingsPanel },
                     modifier = Modifier.testTag("tailnet_config_btn")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Settings,
+                        imageVector = if (showSettingsPanel) Icons.Filled.ExpandLess else Icons.Filled.Settings,
                         contentDescription = stringResource(R.string.tailnet_configure_cd),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (showSettingsPanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -170,7 +168,7 @@ fun EmbeddedTailnetCard(
 
         Spacer(Modifier.height(8.dp))
 
-        // Routing preference row: Auto (Prefer App) / Embedded / App Only
+        // Routing preference row: Auto (Prefer App) / Embedded / External
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -194,7 +192,7 @@ fun EmbeddedTailnetCard(
                             softWrap = false
                         )
                     },
-                    modifier = Modifier.testTag("tailnet_routing_${pref.id}")
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("tailnet_routing_${pref.id}")
                 )
             }
         }
@@ -223,7 +221,7 @@ fun EmbeddedTailnetCard(
 
         Spacer(Modifier.height(10.dp))
 
-        // Primary actions: Use Installed App or Install/Toggle Embedded Tailnet + Built-in Browser
+        // Primary actions: Use Installed App or Install/Toggle Embedded Tailnet + Remove toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -317,128 +315,350 @@ fun EmbeddedTailnetCard(
                         maxLines = 1
                     )
                 }
+            }
+
+            if (moduleState.isReady) {
                 OutlinedButton(
-                    onClick = onUninstallModule,
+                    onClick = { onSetModuleEnabled(false) },
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("tailnet_remove_module_btn")
                 ) {
-                    Text(stringResource(R.string.action_remove), maxLines = 1)
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Remove", maxLines = 1)
                 }
             }
         }
 
         Spacer(Modifier.height(8.dp))
 
-        // Always-available Built-in Browser button (works for ALL links even without Tailnet module)
-        FilledTonalButton(
-            onClick = onOpenBuiltInBrowser,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("tailnet_open_builtin_browser_btn")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.action_open_builtin_browser),
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
+            // Always-available Built-in Browser button
+            FilledTonalButton(
+                onClick = onOpenBuiltInBrowser,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("tailnet_open_builtin_browser_btn")
+            ) {
+                Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.action_open_builtin_browser),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            OutlinedButton(
+                onClick = { showSettingsPanel = !showSettingsPanel },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("tailnet_expand_settings_btn")
+            ) {
+                Icon(
+                    imageVector = if (showSettingsPanel) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("Settings", maxLines = 1)
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showSettingsPanel,
+            enter = DockMotion.panelEnter,
+            exit = DockMotion.panelExit
+        ) {
+            InlineTailnetSettingsPanel(
+                tailnetConfig = tailnetConfig,
+                tailnetState = tailnetState,
+                onSave = onUpdateConfig
             )
         }
     }
 }
 
 @Composable
-private fun ConfigureEmbeddedTailnetDialog(
-    initial: EmbeddedTailnetConfig,
-    onSave: (EmbeddedTailnetConfig) -> Unit,
-    onDismiss: () -> Unit
+private fun InlineTailnetSettingsPanel(
+    tailnetConfig: EmbeddedTailnetConfig,
+    tailnetState: EmbeddedTailnetState,
+    onSave: (EmbeddedTailnetConfig, reconnectIfConnected: Boolean) -> Unit
 ) {
-    var controlUrl by remember { mutableStateOf(initial.controlUrl) }
-    var hostname by remember { mutableStateOf(initial.hostname) }
-    var authKey by remember { mutableStateOf(initial.authKey) }
-    var upstreamProxy by remember { mutableStateOf(initial.upstreamProxyAddress) }
-    var useBuiltInBrowser by remember { mutableStateOf(initial.useBuiltInBrowserForTailnet) }
+    var controlUrl by remember(tailnetConfig.controlUrl) { mutableStateOf(tailnetConfig.controlUrl) }
+    var hostname by remember(tailnetConfig.hostname) { mutableStateOf(tailnetConfig.hostname) }
+    var authKey by remember(tailnetConfig.authKey) { mutableStateOf(tailnetConfig.authKey) }
+    var revealAuthKey by remember { mutableStateOf(false) }
+    var upstreamProxy by remember(tailnetConfig.upstreamProxyAddress) { mutableStateOf(tailnetConfig.upstreamProxyAddress) }
+    var exitNode by remember(tailnetConfig.exitNode) { mutableStateOf(tailnetConfig.exitNode) }
+    var advertiseRoutes by remember(tailnetConfig.advertiseRoutes) { mutableStateOf(tailnetConfig.advertiseRoutes) }
+    var acceptDns by remember(tailnetConfig.acceptDns) { mutableStateOf(tailnetConfig.acceptDns) }
+    var acceptRoutes by remember(tailnetConfig.acceptRoutes) { mutableStateOf(tailnetConfig.acceptRoutes) }
+    var bypassLocalLan by remember(tailnetConfig.bypassLocalLan) { mutableStateOf(tailnetConfig.bypassLocalLan) }
+    var useBuiltInBrowser by remember(tailnetConfig.useBuiltInBrowserForTailnet) {
+        mutableStateOf(tailnetConfig.useBuiltInBrowserForTailnet)
+    }
+    var mtu by remember(tailnetConfig.mtu) { mutableStateOf(tailnetConfig.mtu.coerceIn(1100, 1500)) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.tailnet_config_dialog_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = controlUrl,
-                    onValueChange = { controlUrl = it },
-                    label = { Text("Control URL (Tailscale / Headscale)") },
-                    singleLine = true,
-                    textStyle = MonoTextStyle,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = hostname,
-                    onValueChange = { hostname = it },
-                    label = { Text("Node Hostname") },
-                    singleLine = true,
-                    textStyle = MonoTextStyle,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = authKey,
-                    onValueChange = { authKey = it },
-                    label = { Text("Auth Key (optional tskey-auth-...)") },
-                    singleLine = true,
-                    textStyle = MonoTextStyle,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = upstreamProxy,
-                    onValueChange = { upstreamProxy = it },
-                    label = { Text("Userspace SOCKS5 Proxy (optional)") },
-                    placeholder = { Text("127.0.0.1:1055") },
-                    singleLine = true,
-                    textStyle = MonoTextStyle,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.tailnet_default_builtin_browser),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(
-                        checked = useBuiltInBrowser,
-                        onCheckedChange = { useBuiltInBrowser = it }
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
+    fun buildConfig(): EmbeddedTailnetConfig = EmbeddedTailnetConfig(
+        controlUrl = controlUrl.trim().ifBlank { EmbeddedTailnetConfig.DEFAULT_CONTROL_URL },
+        hostname = hostname.trim().ifBlank { "docklink-android" },
+        authKey = authKey.trim(),
+        upstreamProxyAddress = upstreamProxy.trim(),
+        useBuiltInBrowserForTailnet = useBuiltInBrowser,
+        acceptDns = acceptDns,
+        acceptRoutes = acceptRoutes,
+        exitNode = exitNode.trim(),
+        advertiseRoutes = advertiseRoutes.trim(),
+        bypassLocalLan = bypassLocalLan,
+        mtu = mtu.coerceIn(1100, 1500)
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        Text(
+            text = "TAILNET NODE & PROXY SETTINGS",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
+
+        // Control Plane quick presets (Tailscale Cloud vs Headscale)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val isOfficial = controlUrl.trim().equals(EmbeddedTailnetConfig.DEFAULT_CONTROL_URL, ignoreCase = true)
+            FilterChip(
+                selected = isOfficial,
+                onClick = { controlUrl = EmbeddedTailnetConfig.DEFAULT_CONTROL_URL },
+                label = { Text("Tailscale Cloud", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("tailnet_preset_cloud")
+            )
+            FilterChip(
+                selected = !isOfficial,
                 onClick = {
-                    onSave(
-                        EmbeddedTailnetConfig(
-                            controlUrl = controlUrl.trim().ifBlank { EmbeddedTailnetConfig.DEFAULT_CONTROL_URL },
-                            hostname = hostname.trim().ifBlank { "docklink-android" },
-                            authKey = authKey.trim(),
-                            upstreamProxyAddress = upstreamProxy.trim(),
-                            useBuiltInBrowserForTailnet = useBuiltInBrowser
-                        )
-                    )
+                    if (isOfficial) controlUrl = EmbeddedTailnetConfig.DEFAULT_HEADSCALE_HINT
                 },
-                modifier = Modifier.testTag("tailnet_config_save_btn")
+                label = { Text("Headscale (Self-Hosted)", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("tailnet_preset_headscale")
+            )
+        }
+
+        OutlinedTextField(
+            value = controlUrl,
+            onValueChange = { controlUrl = it },
+            label = { Text("Control URL (Tailscale / Headscale)") },
+            singleLine = true,
+            textStyle = MonoTextStyle,
+            modifier = Modifier.fillMaxWidth().testTag("tailnet_control_url_input")
+        )
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = hostname,
+                onValueChange = { hostname = it },
+                label = { Text("Node Hostname") },
+                singleLine = true,
+                textStyle = MonoTextStyle,
+                modifier = Modifier.weight(1f).testTag("tailnet_hostname_input")
+            )
+            OutlinedTextField(
+                value = upstreamProxy,
+                onValueChange = { upstreamProxy = it },
+                label = { Text("SOCKS5 Proxy") },
+                placeholder = { Text("127.0.0.1:1055") },
+                singleLine = true,
+                textStyle = MonoTextStyle,
+                modifier = Modifier.weight(1f).testTag("tailnet_proxy_input")
+            )
+        }
+
+        OutlinedTextField(
+            value = authKey,
+            onValueChange = { authKey = it },
+            label = { Text("Pre-Auth Key (optional tskey-auth-...)") },
+            singleLine = true,
+            visualTransformation = if (revealAuthKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                TextButton(onClick = { revealAuthKey = !revealAuthKey }) {
+                    Text(if (revealAuthKey) "Hide" else "Show")
+                }
+            },
+            textStyle = MonoTextStyle,
+            modifier = Modifier.fillMaxWidth().testTag("tailnet_authkey_input")
+        )
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = exitNode,
+                onValueChange = { exitNode = it },
+                label = { Text("Exit Node (optional)") },
+                placeholder = { Text("100.x.y.z or node.ts.net") },
+                singleLine = true,
+                textStyle = MonoTextStyle,
+                modifier = Modifier.weight(1f).testTag("tailnet_exit_node_input")
+            )
+            OutlinedTextField(
+                value = advertiseRoutes,
+                onValueChange = { advertiseRoutes = it },
+                label = { Text("Subnet Routes") },
+                placeholder = { Text("192.168.1.0/24") },
+                singleLine = true,
+                textStyle = MonoTextStyle,
+                modifier = Modifier.weight(1f).testTag("tailnet_subnet_routes_input")
+            )
+        }
+
+        // WireGuard MTU slider
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(stringResource(R.string.action_save))
+                Text("WireGuard MTU", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Text("$mtu B", style = MonoTextStyle, color = MaterialTheme.colorScheme.primary)
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+            Slider(
+                value = mtu.toFloat(),
+                onValueChange = { mtu = it.roundToInt().coerceIn(1100, 1500) },
+                valueRange = 1100f..1500f,
+                steps = 39,
+                modifier = Modifier.fillMaxWidth().testTag("tailnet_mtu_slider")
+            )
+        }
+
+        TailnetSwitchRow(
+            title = "Accept MagicDNS (*.ts.net)",
+            subtitle = "Resolve Tailnet node names remotely via the userspace SOCKS5 bridge.",
+            checked = acceptDns,
+            onCheckedChange = { acceptDns = it },
+            testTag = "tailnet_accept_dns_switch"
+        )
+        TailnetSwitchRow(
+            title = "Accept Subnet Routes",
+            subtitle = "Allow reaching advertised LAN subnets on remote Tailnet routers.",
+            checked = acceptRoutes,
+            onCheckedChange = { acceptRoutes = it },
+            testTag = "tailnet_accept_routes_switch"
+        )
+        TailnetSwitchRow(
+            title = "Bypass Proxy for Local LAN",
+            subtitle = "Connect directly to 192.168.x.x / 10.x.x.x / localhost targets without SOCKS5 overhead.",
+            checked = bypassLocalLan,
+            onCheckedChange = { bypassLocalLan = it },
+            testTag = "tailnet_bypass_lan_switch"
+        )
+        TailnetSwitchRow(
+            title = stringResource(R.string.tailnet_default_builtin_browser),
+            subtitle = "Route Home PC dashboards and *.ts.net portals through DockLink's proxied WebView.",
+            checked = useBuiltInBrowser,
+            onCheckedChange = { useBuiltInBrowser = it },
+            testTag = "tailnet_builtin_browser_switch"
+        )
+
+        // Diagnostics summary box
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = MaterialTheme.shapes.small,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "BRIDGE DIAGNOSTICS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = buildString {
+                        append(if (tailnetState.isConnected) "Bridge :${tailnetState.localBridgePort}" else "Bridge Idle")
+                        tailnetState.controlLatencyMs?.let { append(" · Control ${it}ms") }
+                        append(if (tailnetState.upstreamProxyActive) " · SOCKS5 UP" else " · Direct")
+                        append(" · MTU ${if (tailnetState.isConnected) tailnetState.effectiveMtu else mtu}")
+                    },
+                    style = MonoTextStyle,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
-    )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = { onSave(buildConfig(), true) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tailnet_config_save_btn")
+            ) {
+                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (tailnetState.isConnected) "Save & Reconnect" else "Save Settings", maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = {
+                    controlUrl = EmbeddedTailnetConfig.DEFAULT_CONTROL_URL
+                    hostname = "docklink-android"
+                    authKey = ""
+                    upstreamProxy = "127.0.0.1:1055"
+                    exitNode = ""
+                    advertiseRoutes = ""
+                    acceptDns = true
+                    acceptRoutes = true
+                    bypassLocalLan = true
+                    useBuiltInBrowser = true
+                    mtu = 1280
+                    onSave(EmbeddedTailnetConfig(), false)
+                },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("tailnet_config_reset_btn")
+            ) {
+                Text("Reset", maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TailnetSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
 }

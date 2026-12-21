@@ -1,10 +1,7 @@
 package com.example.ui.wear
 
-import android.annotation.SuppressLint
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
-import android.view.MotionEvent
-import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -14,7 +11,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +33,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import com.example.ui.icons.automirrored.filled.NavigateBefore
@@ -46,22 +41,13 @@ import com.example.ui.icons.automirrored.filled.VolumeDown
 import com.example.ui.icons.automirrored.filled.VolumeOff
 import com.example.ui.icons.automirrored.filled.VolumeUp
 import com.example.ui.icons.filled.Bluetooth
-import com.example.ui.icons.filled.BluetoothConnected
-import com.example.ui.icons.filled.Bolt
-import com.example.ui.icons.filled.Cast
 import androidx.compose.material.icons.filled.Close
-import com.example.ui.icons.filled.DesktopWindows
-import com.example.ui.icons.filled.Fullscreen
-import com.example.ui.icons.filled.Gamepad
-import androidx.compose.material.icons.filled.Home
 import com.example.ui.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import com.example.ui.icons.filled.Language
 import com.example.ui.icons.filled.Link
-import com.example.ui.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
-import com.example.ui.icons.filled.Mic
 import com.example.ui.icons.filled.Mouse
 import com.example.ui.icons.filled.MyLocation
 import com.example.ui.icons.filled.PanToolAlt
@@ -77,23 +63,16 @@ import com.example.ui.icons.filled.Slideshow
 import com.example.ui.icons.filled.Speed
 import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.Stop
-import com.example.ui.icons.filled.SwapHoriz
-import com.example.ui.icons.filled.Sync
 import com.example.ui.icons.filled.Dashboard
 import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Tune
-import com.example.ui.icons.filled.Videocam
 import com.example.ui.icons.filled.ViewCarousel
 import com.example.ui.icons.filled.VpnLock
 import com.example.ui.icons.filled.Watch
 import com.example.ui.icons.filled.WbSunny
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -127,12 +106,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -173,8 +150,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 private enum class WearTab(val label: String, val icon: ImageVector) {
     DOCK("Dock", Icons.Filled.Dashboard),

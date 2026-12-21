@@ -68,23 +68,23 @@ class ShortcutsAndMediaDelegate(
 
     fun updateSunshineEndpoint(host: String, port: Int) {
         val cleanHost = host.trim()
-        if (cleanHost.isBlank()) return
         val safePort = port.coerceIn(1, 65535)
         scope.launch(Dispatchers.IO) {
             preferences.setSunshineEndpoint(cleanHost, safePort)
-            val existing = shortcutsProvider().firstOrNull { it.slug == "sunshine" }
-            if (existing != null) {
-                repository.updateShortcut(
-                    existing.copy(
-                        launchUrl = "https://$cleanHost:$safePort",
-                        probeHost = cleanHost,
-                        probePort = safePort,
-                        subtitle = "Host $cleanHost:$safePort"
+            if (cleanHost.isNotBlank()) {
+                val existing = shortcutsProvider().firstOrNull { it.slug == "sunshine" }
+                if (existing != null) {
+                    repository.updateShortcut(
+                        existing.copy(
+                            launchUrl = "https://$cleanHost:$safePort",
+                            probeHost = cleanHost,
+                            probePort = safePort,
+                            subtitle = "Host $cleanHost:$safePort"
+                        )
                     )
-                )
+                }
+                logEvent("SHORTCUT", "Updated Sunshine host -> $cleanHost:$safePort")
             }
-            logEvent("SHORTCUT", "Updated Sunshine host -> $cleanHost:$safePort")
-            showBanner("Sunshine endpoint saved")
         }
     }
 

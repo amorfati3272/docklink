@@ -38,10 +38,17 @@ data class EmbeddedTailnetConfig(
     val hostname: String = "docklink-android",
     val authKey: String = "",
     val upstreamProxyAddress: String = "127.0.0.1:1055",
-    val useBuiltInBrowserForTailnet: Boolean = true
+    val useBuiltInBrowserForTailnet: Boolean = true,
+    val acceptDns: Boolean = true,
+    val acceptRoutes: Boolean = true,
+    val exitNode: String = "",
+    val advertiseRoutes: String = "",
+    val bypassLocalLan: Boolean = true,
+    val mtu: Int = 1280
 ) {
     companion object {
         const val DEFAULT_CONTROL_URL = "https://controlplane.tailscale.com"
+        const val DEFAULT_HEADSCALE_HINT = "https://hs.example.com"
     }
 }
 
@@ -53,6 +60,12 @@ data class EmbeddedTailnetState(
     val controlPlaneReachable: Boolean = false,
     val controlLatencyMs: Long? = null,
     val assignedLabel: String = "",
+    val acceptDnsActive: Boolean = true,
+    val acceptRoutesActive: Boolean = true,
+    val bypassLocalLanActive: Boolean = true,
+    val activeExitNode: String = "",
+    val activeAdvertiseRoutes: String = "",
+    val effectiveMtu: Int = 1280,
     val statusDetail: String = "Disconnected",
     val error: String? = null
 ) {
@@ -159,11 +172,21 @@ class EmbeddedTailnetManager(
             // Route DockHttpClients Tailnet requests through the local bridge
             DockHttpClients.setTailnetProxy("127.0.0.1", localPort, Proxy.Type.HTTP)
 
+            val cleanExit = config.exitNode.trim()
+            val cleanRoutes = config.advertiseRoutes.trim()
+            val clampedMtu = config.mtu.coerceIn(1100, 1500)
+            val suffixParts = buildList {
+                if (config.acceptDns) add("MagicDNS")
+                if (cleanExit.isNotBlank()) add("Exit:${cleanExit.substringBefore('.')}")
+                if (config.bypassLocalLan) add("LAN direct")
+            }
+            val suffix = if (suffixParts.isNotEmpty()) " • ${suffixParts.joinToString(" · ")}" else ""
+
             val modeSummary = when {
-                hasNativeTsnet -> "Embedded tsnet node online (:$localPort)"
-                upstreamReachable -> "Userspace Tailnet proxy active via $upstreamHost:$upstreamPort (bridge :$localPort)"
-                controlOk -> "Embedded Tailnet bridge online (:$localPort • direct/MagicDNS)"
-                else -> "Local Tailnet bridge active (:$localPort)"
+                hasNativeTsnet -> "Embedded tsnet node online (:$localPort)$suffix"
+                upstreamReachable -> "Userspace Tailnet proxy via $upstreamHost:$upstreamPort (:$localPort)$suffix"
+                controlOk -> "Embedded Tailnet bridge online (:$localPort)$suffix"
+                else -> "Local Tailnet bridge active (:$localPort)$suffix"
             }
 
             _state.value = EmbeddedTailnetState(
@@ -174,10 +197,16 @@ class EmbeddedTailnetManager(
                 controlPlaneReachable = controlOk,
                 controlLatencyMs = latencyMs,
                 assignedLabel = config.hostname.ifBlank { "docklink-android" },
+                acceptDnsActive = config.acceptDns,
+                acceptRoutesActive = config.acceptRoutes,
+                bypassLocalLanActive = config.bypassLocalLan,
+                activeExitNode = cleanExit,
+                activeAdvertiseRoutes = cleanRoutes,
+                effectiveMtu = clampedMtu,
                 statusDetail = modeSummary,
                 error = null
             )
-            onLog("Embedded Tailnet connected: $modeSummary")
+            onLog("Embedded Tailnet connected: $modeSummary (MTU $clampedMtu)")
 
             acceptJob = scope.launch {
                 while (isActive && !boundSocket.isClosed) {
@@ -186,7 +215,8 @@ class EmbeddedTailnetManager(
                         handleProxyClient(
                             client = client,
                             upstreamHost = if (upstreamReachable) upstreamHost else null,
-                            upstreamPort = upstreamPort
+                            upstreamPort = upstreamPort,
+                            bypassLocalLan = config.bypassLocalLan
                         )
                     }
                 }
@@ -213,7 +243,8 @@ class EmbeddedTailnetManager(
     private fun handleProxyClient(
         client: Socket,
         upstreamHost: String?,
-        upstreamPort: Int
+        upstreamPort: Int,
+        bypassLocalLan: Boolean
     ) {
         client.use { sock ->
             sock.soTimeout = 15_000
@@ -232,7 +263,7 @@ class EmbeddedTailnetManager(
                 val hostPort = target.split(":")
                 val targetHost = hostPort.getOrNull(0).orEmpty()
                 val targetPort = hostPort.getOrNull(1)?.toIntOrNull() ?: 443
-                val remote = openTargetSocket(targetHost, targetPort, upstreamHost, upstreamPort)
+                val remote = openTargetSocket(targetHost, targetPort, upstreamHost, upstreamPort, bypassLocalLan)
                 if (remote == null) {
                     output.write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n".toByteArray())
                     output.flush()
@@ -254,7 +285,7 @@ class EmbeddedTailnetManager(
                         append('?').append(uri.rawQuery)
                     }
                 }
-                val remote = openTargetSocket(targetHost, targetPort, upstreamHost, upstreamPort)
+                val remote = openTargetSocket(targetHost, targetPort, upstreamHost, upstreamPort, bypassLocalLan)
                 if (remote == null) {
                     output.write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n".toByteArray())
                     output.flush()
@@ -285,10 +316,12 @@ class EmbeddedTailnetManager(
         targetHost: String,
         targetPort: Int,
         upstreamHost: String?,
-        upstreamPort: Int
+        upstreamPort: Int,
+        bypassLocalLan: Boolean
     ): Socket? {
         if (targetHost.isBlank() || targetPort !in 1..65535) return null
-        if (!upstreamHost.isNullOrBlank() && upstreamPort in 1..65535) {
+        val shouldBypassProxy = bypassLocalLan && isLocalLanTarget(targetHost)
+        if (!shouldBypassProxy && !upstreamHost.isNullOrBlank() && upstreamPort in 1..65535) {
             val socks = openViaSocks5(upstreamHost, upstreamPort, targetHost, targetPort)
             if (socks != null) return socks
         }
@@ -298,6 +331,24 @@ class EmbeddedTailnetManager(
                 soTimeout = 15_000
             }
         }.getOrNull()
+    }
+
+    private fun isLocalLanTarget(host: String): Boolean {
+        val h = host.trim().lowercase().removeSurrounding("[", "]")
+        if (h == "localhost" || h == "127.0.0.1" || h == "::1" || h.endsWith(".local")) return true
+        val parts = h.split('.')
+        if (parts.size == 4) {
+            val a = parts[0].toIntOrNull() ?: return false
+            val b = parts[1].toIntOrNull() ?: return false
+            val c = parts[2].toIntOrNull() ?: return false
+            val d = parts[3].toIntOrNull() ?: return false
+            if (a !in 0..255 || b !in 0..255 || c !in 0..255 || d !in 0..255) return false
+            if (a == 10 || a == 127) return true
+            if (a == 192 && b == 168) return true
+            if (a == 172 && b in 16..31) return true
+            // Note: 100.64.0.0/10 is CGNAT/Tailnet — MUST NOT bypass proxy!
+        }
+        return false
     }
 
     /**

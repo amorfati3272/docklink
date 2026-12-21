@@ -12,8 +12,13 @@ import com.example.core.modules.FeatureModuleManager
 import com.example.core.moonlight.MoonlightSessionClient
 import com.example.core.network.NetworkInspector
 import com.example.core.power.PowerBudgetManager
+import com.example.core.rdp.FreeRdpSessionClient
+import com.example.core.remotetools.RemoteToolsClient
 import com.example.core.scrcpy.ScrcpySessionClient
+import com.example.core.syncthing.SyncthingClient
 import com.example.core.tailnet.EmbeddedTailnetManager
+import com.example.core.vnc.VncSessionClient
+import com.example.core.wireguard.EmbeddedWireGuardManager
 import com.example.data.DockPreferences
 import com.example.data.DockRepository
 import com.example.data.local.DockDatabase
@@ -54,7 +59,17 @@ class DockLinkApplication : Application() {
         private set
     lateinit var embeddedTailnetManager: EmbeddedTailnetManager
         private set
+    lateinit var embeddedWireGuardManager: EmbeddedWireGuardManager
+        private set
     lateinit var moonlightSessionClient: MoonlightSessionClient
+        private set
+    lateinit var vncSessionClient: VncSessionClient
+        private set
+    lateinit var freeRdpSessionClient: FreeRdpSessionClient
+        private set
+    lateinit var syncthingClient: SyncthingClient
+        private set
+    lateinit var remoteToolsClient: RemoteToolsClient
         private set
 
     override fun onCreate() {
@@ -82,8 +97,13 @@ class DockLinkApplication : Application() {
         }
         featureModuleManager = FeatureModuleManager(this)
         embeddedTailnetManager = EmbeddedTailnetManager(featureModuleManager)
+        embeddedWireGuardManager = EmbeddedWireGuardManager(featureModuleManager)
         moonlightSessionClient = MoonlightSessionClient(this, featureModuleManager).apply {
             setPowerBudgetManager(powerBudgetManager)
         }
+        vncSessionClient = VncSessionClient()
+        freeRdpSessionClient = FreeRdpSessionClient()
+        syncthingClient = SyncthingClient()
+        remoteToolsClient = RemoteToolsClient()
     }
 }

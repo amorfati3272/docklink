@@ -408,6 +408,16 @@ data class DockSettings(
     val moonlightRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
     val embeddedTailnetConfig: EmbeddedTailnetConfig = EmbeddedTailnetConfig(),
     val moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
+    val vncRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    val vncConfig: com.example.core.vnc.VncConfig = com.example.core.vnc.VncConfig(),
+    val freeRdpRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    val freeRdpConfig: com.example.core.rdp.FreeRdpConfig = com.example.core.rdp.FreeRdpConfig(),
+    val wireguardRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    val wireguardConfig: com.example.core.wireguard.EmbeddedWireGuardConfig = com.example.core.wireguard.EmbeddedWireGuardConfig(),
+    val syncthingRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    val syncthingConfig: com.example.core.syncthing.SyncthingConfig = com.example.core.syncthing.SyncthingConfig(),
+    val selfHostedAltIps: com.example.core.integrations.SelfHostedAltIpsConfig = com.example.core.integrations.SelfHostedAltIpsConfig(),
+    val remoteToolsConfig: com.example.core.remotetools.RemoteToolsConfig = com.example.core.remotetools.RemoteToolsConfig(),
     val batteryPowerMode: BatteryPowerMode = BatteryPowerMode.BALANCED,
     val pausePollingInBackground: Boolean = true
 )
@@ -531,6 +541,16 @@ class DockPreferences(private val context: Context) {
             moonlightRoutingPreference = ClientRoutingPreference.fromId(prefs[KEY_MOONLIGHT_ROUTING_PREF]),
             embeddedTailnetConfig = decodeTailnetConfig(prefs[KEY_EMBEDDED_TAILNET_CONFIG] ?: ""),
             moonlightVPlusConfig = decodeMoonlightVPlusConfig(prefs[KEY_MOONLIGHT_VPLUS_CONFIG] ?: ""),
+            vncRoutingPreference = ClientRoutingPreference.fromId(prefs[KEY_VNC_ROUTING_PREF]),
+            vncConfig = decodeVncConfig(prefs[KEY_VNC_CONFIG] ?: ""),
+            freeRdpRoutingPreference = ClientRoutingPreference.fromId(prefs[KEY_FREERDP_ROUTING_PREF]),
+            freeRdpConfig = decodeFreeRdpConfig(prefs[KEY_FREERDP_CONFIG] ?: ""),
+            wireguardRoutingPreference = ClientRoutingPreference.fromId(prefs[KEY_WIREGUARD_ROUTING_PREF]),
+            wireguardConfig = decodeWireGuardConfig(prefs[KEY_WIREGUARD_CONFIG] ?: ""),
+            syncthingRoutingPreference = ClientRoutingPreference.fromId(prefs[KEY_SYNCTHING_ROUTING_PREF]),
+            syncthingConfig = decodeSyncthingConfig(prefs[KEY_SYNCTHING_CONFIG] ?: ""),
+            selfHostedAltIps = decodeSelfHostedAltIps(prefs[KEY_SELF_HOSTED_ALT_IPS] ?: ""),
+            remoteToolsConfig = decodeRemoteToolsConfig(prefs[KEY_REMOTE_TOOLS_CONFIG] ?: ""),
             batteryPowerMode = BatteryPowerMode.fromId(prefs[KEY_BATTERY_POWER_MODE]),
             pausePollingInBackground = prefs[KEY_PAUSE_POLLING_IN_BG] ?: true
         )
@@ -1262,6 +1282,46 @@ class DockPreferences(private val context: Context) {
         context.dockDataStore.edit { it[KEY_MOONLIGHT_VPLUS_CONFIG] = encodeMoonlightVPlusConfig(config) }
     }
 
+    suspend fun setVncRoutingPreference(pref: ClientRoutingPreference) {
+        context.dockDataStore.edit { it[KEY_VNC_ROUTING_PREF] = pref.id }
+    }
+
+    suspend fun setVncConfig(config: com.example.core.vnc.VncConfig) {
+        context.dockDataStore.edit { it[KEY_VNC_CONFIG] = encodeVncConfig(config) }
+    }
+
+    suspend fun setFreeRdpRoutingPreference(pref: ClientRoutingPreference) {
+        context.dockDataStore.edit { it[KEY_FREERDP_ROUTING_PREF] = pref.id }
+    }
+
+    suspend fun setFreeRdpConfig(config: com.example.core.rdp.FreeRdpConfig) {
+        context.dockDataStore.edit { it[KEY_FREERDP_CONFIG] = encodeFreeRdpConfig(config) }
+    }
+
+    suspend fun setWireGuardRoutingPreference(pref: ClientRoutingPreference) {
+        context.dockDataStore.edit { it[KEY_WIREGUARD_ROUTING_PREF] = pref.id }
+    }
+
+    suspend fun setWireGuardConfig(config: com.example.core.wireguard.EmbeddedWireGuardConfig) {
+        context.dockDataStore.edit { it[KEY_WIREGUARD_CONFIG] = encodeWireGuardConfig(config) }
+    }
+
+    suspend fun setSyncthingRoutingPreference(pref: ClientRoutingPreference) {
+        context.dockDataStore.edit { it[KEY_SYNCTHING_ROUTING_PREF] = pref.id }
+    }
+
+    suspend fun setSyncthingConfig(config: com.example.core.syncthing.SyncthingConfig) {
+        context.dockDataStore.edit { it[KEY_SYNCTHING_CONFIG] = encodeSyncthingConfig(config) }
+    }
+
+    suspend fun setSelfHostedAltIps(config: com.example.core.integrations.SelfHostedAltIpsConfig) {
+        context.dockDataStore.edit { it[KEY_SELF_HOSTED_ALT_IPS] = encodeSelfHostedAltIps(config) }
+    }
+
+    suspend fun setRemoteToolsConfig(config: com.example.core.remotetools.RemoteToolsConfig) {
+        context.dockDataStore.edit { it[KEY_REMOTE_TOOLS_CONFIG] = encodeRemoteToolsConfig(config) }
+    }
+
     suspend fun setBatteryPowerMode(mode: BatteryPowerMode) {
         context.dockDataStore.edit { it[KEY_BATTERY_POWER_MODE] = mode.id }
     }
@@ -1368,6 +1428,16 @@ class DockPreferences(private val context: Context) {
         private val KEY_MOONLIGHT_ROUTING_PREF = stringPreferencesKey("moonlight_routing_pref")
         private val KEY_EMBEDDED_TAILNET_CONFIG = stringPreferencesKey("embedded_tailnet_config")
         private val KEY_MOONLIGHT_VPLUS_CONFIG = stringPreferencesKey("moonlight_vplus_config")
+        private val KEY_VNC_ROUTING_PREF = stringPreferencesKey("vnc_routing_pref")
+        private val KEY_VNC_CONFIG = stringPreferencesKey("vnc_config")
+        private val KEY_FREERDP_ROUTING_PREF = stringPreferencesKey("freerdp_routing_pref")
+        private val KEY_FREERDP_CONFIG = stringPreferencesKey("freerdp_config")
+        private val KEY_WIREGUARD_ROUTING_PREF = stringPreferencesKey("wireguard_routing_pref")
+        private val KEY_WIREGUARD_CONFIG = stringPreferencesKey("wireguard_config")
+        private val KEY_SYNCTHING_ROUTING_PREF = stringPreferencesKey("syncthing_routing_pref")
+        private val KEY_SYNCTHING_CONFIG = stringPreferencesKey("syncthing_config")
+        private val KEY_SELF_HOSTED_ALT_IPS = stringPreferencesKey("self_hosted_alt_ips")
+        private val KEY_REMOTE_TOOLS_CONFIG = stringPreferencesKey("remote_tools_config")
         private val KEY_BATTERY_POWER_MODE = stringPreferencesKey("battery_power_mode")
         private val KEY_PAUSE_POLLING_IN_BG = booleanPreferencesKey("pause_polling_in_background")
 
@@ -1377,6 +1447,12 @@ class DockPreferences(private val context: Context) {
             put("authKey", cfg.authKey)
             put("upstreamProxyAddress", cfg.upstreamProxyAddress)
             put("useBuiltInBrowserForTailnet", cfg.useBuiltInBrowserForTailnet)
+            put("acceptDns", cfg.acceptDns)
+            put("acceptRoutes", cfg.acceptRoutes)
+            put("exitNode", cfg.exitNode)
+            put("advertiseRoutes", cfg.advertiseRoutes)
+            put("bypassLocalLan", cfg.bypassLocalLan)
+            put("mtu", cfg.mtu)
         }.toString()
 
         private fun decodeTailnetConfig(raw: String): EmbeddedTailnetConfig {
@@ -1389,7 +1465,13 @@ class DockPreferences(private val context: Context) {
                     hostname = o.optString("hostname", "docklink-android").ifBlank { "docklink-android" },
                     authKey = o.optString("authKey", ""),
                     upstreamProxyAddress = o.optString("upstreamProxyAddress", "127.0.0.1:1055"),
-                    useBuiltInBrowserForTailnet = o.optBoolean("useBuiltInBrowserForTailnet", true)
+                    useBuiltInBrowserForTailnet = o.optBoolean("useBuiltInBrowserForTailnet", true),
+                    acceptDns = o.optBoolean("acceptDns", true),
+                    acceptRoutes = o.optBoolean("acceptRoutes", true),
+                    exitNode = o.optString("exitNode", ""),
+                    advertiseRoutes = o.optString("advertiseRoutes", ""),
+                    bypassLocalLan = o.optBoolean("bypassLocalLan", true),
+                    mtu = o.optInt("mtu", 1280).coerceIn(1100, 1500)
                 )
             }.getOrDefault(EmbeddedTailnetConfig())
         }
@@ -1422,12 +1504,64 @@ class DockPreferences(private val context: Context) {
             put("gyroAimEnabled", cfg.gyroAimEnabled)
             put("selectedAppId", cfg.selectedAppId)
             put("selectedAppTitle", cfg.selectedAppTitle)
+            put("activeHostId", cfg.activeHostId)
+            put("lowLatencyDecode", cfg.lowLatencyDecode)
+            put("unlockFps", cfg.unlockFps)
+            put("fullColorRange", cfg.fullColorRange)
+            put("sopsEnabled", cfg.sopsEnabled)
+            put("clipboardSync", cfg.clipboardSync)
+            put("quitOnDisconnect", cfg.quitOnDisconnect)
+            put("swapFaceButtons", cfg.swapFaceButtons)
+            put("invertScroll", cfg.invertScroll)
+            put("stickDeadzonePct", cfg.stickDeadzonePct)
+            put("volumeKeysRemote", cfg.volumeKeysRemote)
+            put("hostMacAddress", cfg.hostMacAddress)
+            put("videoStretchMode", cfg.videoStretchMode.id)
+            put("backButtonAction", cfg.backButtonAction.id)
+            put(
+                "savedHosts",
+                org.json.JSONArray().apply {
+                    cfg.savedHosts.forEach { host ->
+                        put(
+                            JSONObject().apply {
+                                put("id", host.id)
+                                put("name", host.name)
+                                put("lanHost", host.lanHost)
+                                put("tailnetHost", host.tailnetHost)
+                                put("isPaired", host.isPaired)
+                                put("macAddress", host.macAddress)
+                            }
+                        )
+                    }
+                }
+            )
         }.toString()
 
         private fun decodeMoonlightVPlusConfig(raw: String): MoonlightVPlusConfig {
             if (raw.isBlank()) return MoonlightVPlusConfig()
             return runCatching {
                 val o = JSONObject(raw)
+                val hostsArr = o.optJSONArray("savedHosts")
+                val parsedHosts = buildList {
+                    if (hostsArr != null) {
+                        for (i in 0 until hostsArr.length()) {
+                            val h = hostsArr.optJSONObject(i) ?: continue
+                            val id = h.optString("id", "").trim()
+                            if (id.isNotBlank()) {
+                                add(
+                                    com.example.core.moonlight.SunshineHostProfile(
+                                        id = id,
+                                        name = h.optString("name", ""),
+                                        lanHost = h.optString("lanHost", ""),
+                                        tailnetHost = h.optString("tailnetHost", ""),
+                                        isPaired = h.optBoolean("isPaired", false),
+                                        macAddress = h.optString("macAddress", "")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
                 MoonlightVPlusConfig(
                     backgroundPlay = o.optBoolean("backgroundPlay", true),
                     adaptiveBitrate = o.optBoolean("adaptiveBitrate", true),
@@ -1455,9 +1589,258 @@ class DockPreferences(private val context: Context) {
                     rumbleEnabled = o.optBoolean("rumbleEnabled", true),
                     gyroAimEnabled = o.optBoolean("gyroAimEnabled", false),
                     selectedAppId = o.optInt("selectedAppId", 0),
-                    selectedAppTitle = o.optString("selectedAppTitle", "Desktop").ifBlank { "Desktop" }
+                    selectedAppTitle = o.optString("selectedAppTitle", "Desktop").ifBlank { "Desktop" },
+                    savedHosts = parsedHosts,
+                    activeHostId = o.optString("activeHostId", ""),
+                    lowLatencyDecode = o.optBoolean("lowLatencyDecode", true),
+                    unlockFps = o.optBoolean("unlockFps", false),
+                    fullColorRange = o.optBoolean("fullColorRange", false),
+                    sopsEnabled = o.optBoolean("sopsEnabled", true),
+                    clipboardSync = o.optBoolean("clipboardSync", true),
+                    quitOnDisconnect = o.optBoolean("quitOnDisconnect", false),
+                    swapFaceButtons = o.optBoolean("swapFaceButtons", false),
+                    invertScroll = o.optBoolean("invertScroll", false),
+                    stickDeadzonePct = o.optInt("stickDeadzonePct", 5).coerceIn(0, 30),
+                    volumeKeysRemote = o.optBoolean("volumeKeysRemote", false),
+                    hostMacAddress = o.optString("hostMacAddress", ""),
+                    videoStretchMode = com.example.core.moonlight.MoonlightVideoStretchMode.fromId(
+                        o.optString("videoStretchMode")
+                    ),
+                    backButtonAction = com.example.core.moonlight.MoonlightBackButtonAction.fromId(
+                        o.optString("backButtonAction")
+                    )
                 )
             }.getOrDefault(MoonlightVPlusConfig())
+        }
+
+        private fun encodeVncConfig(cfg: com.example.core.vnc.VncConfig): String = JSONObject().apply {
+            put("hostRoute", cfg.hostRoute.id)
+            put("lanHost", cfg.lanHost)
+            put("tailnetHost", cfg.tailnetHost)
+            put("wireguardHost", cfg.wireguardHost)
+            put("port", cfg.port)
+            put("username", cfg.username)
+            put("password", cfg.password)
+            put("preferredAppPackage", cfg.preferredAppPackage)
+            put("encoding", cfg.encoding.id)
+            put("colorDepth", cfg.colorDepth.id)
+            put("scaleMode", cfg.scaleMode.id)
+            put("inputMode", cfg.inputMode.id)
+            put("compressionLevel", cfg.compressionLevel)
+            put("jpegQuality", cfg.jpegQuality)
+            put("viewOnly", cfg.viewOnly)
+            put("sharedSession", cfg.sharedSession)
+            put("clipboardSync", cfg.clipboardSync)
+            put("useTls", cfg.useTls)
+            put("showRemoteCursor", cfg.showRemoteCursor)
+            put("ignoreBell", cfg.ignoreBell)
+            put("keepScreenAwake", cfg.keepScreenAwake)
+            put("autoReconnect", cfg.autoReconnect)
+            put("lowLatencyNoDelay", cfg.lowLatencyNoDelay)
+        }.toString()
+
+        private fun decodeVncConfig(raw: String): com.example.core.vnc.VncConfig {
+            if (raw.isBlank()) return com.example.core.vnc.VncConfig()
+            return runCatching {
+                val o = JSONObject(raw)
+                com.example.core.vnc.VncConfig(
+                    hostRoute = com.example.core.vnc.VncHostRoute.fromId(o.optString("hostRoute")),
+                    lanHost = o.optString("lanHost", ""),
+                    tailnetHost = o.optString("tailnetHost", ""),
+                    wireguardHost = o.optString("wireguardHost", ""),
+                    port = o.optInt("port", 5900).coerceIn(1, 65535),
+                    username = o.optString("username", ""),
+                    password = o.optString("password", ""),
+                    preferredAppPackage = o.optString("preferredAppPackage", ""),
+                    encoding = com.example.core.vnc.VncEncoding.fromId(o.optString("encoding")),
+                    colorDepth = com.example.core.vnc.VncColorDepth.fromId(o.optString("colorDepth")),
+                    scaleMode = com.example.core.vnc.VncScaleMode.fromId(o.optString("scaleMode")),
+                    inputMode = com.example.core.vnc.VncInputMode.fromId(o.optString("inputMode")),
+                    compressionLevel = o.optInt("compressionLevel", 6).coerceIn(0, 9),
+                    jpegQuality = o.optInt("jpegQuality", 6).coerceIn(0, 9),
+                    viewOnly = o.optBoolean("viewOnly", false),
+                    sharedSession = o.optBoolean("sharedSession", true),
+                    clipboardSync = o.optBoolean("clipboardSync", true),
+                    useTls = o.optBoolean("useTls", false),
+                    showRemoteCursor = o.optBoolean("showRemoteCursor", true),
+                    ignoreBell = o.optBoolean("ignoreBell", false),
+                    keepScreenAwake = o.optBoolean("keepScreenAwake", true),
+                    autoReconnect = o.optBoolean("autoReconnect", true),
+                    lowLatencyNoDelay = o.optBoolean("lowLatencyNoDelay", true)
+                )
+            }.getOrDefault(com.example.core.vnc.VncConfig())
+        }
+
+        private fun encodeFreeRdpConfig(cfg: com.example.core.rdp.FreeRdpConfig): String = JSONObject().apply {
+            put("hostRoute", cfg.hostRoute.id)
+            put("lanHost", cfg.lanHost)
+            put("tailnetHost", cfg.tailnetHost)
+            put("wireguardHost", cfg.wireguardHost)
+            put("port", cfg.port)
+            put("username", cfg.username)
+            put("domain", cfg.domain)
+            put("password", cfg.password)
+            put("securityMode", cfg.securityMode.id)
+            put("colorDepth", cfg.colorDepth.id)
+            put("audioMode", cfg.audioMode.id)
+            put("gfxRemoteFx", cfg.gfxRemoteFx)
+            put("dynamicResize", cfg.dynamicResize)
+            put("clipboardSync", cfg.clipboardSync)
+            put("driveRedirect", cfg.driveRedirect)
+            put("micRedirect", cfg.micRedirect)
+            put("multiMonitor", cfg.multiMonitor)
+            put("ignoreCertErrors", cfg.ignoreCertErrors)
+            put("fontSmoothing", cfg.fontSmoothing)
+            put("compression", cfg.compression)
+            put("keepAliveSec", cfg.keepAliveSec)
+        }.toString()
+
+        private fun decodeFreeRdpConfig(raw: String): com.example.core.rdp.FreeRdpConfig {
+            if (raw.isBlank()) return com.example.core.rdp.FreeRdpConfig()
+            return runCatching {
+                val o = JSONObject(raw)
+                com.example.core.rdp.FreeRdpConfig(
+                    hostRoute = com.example.core.rdp.RdpHostRoute.fromId(o.optString("hostRoute")),
+                    lanHost = o.optString("lanHost", ""),
+                    tailnetHost = o.optString("tailnetHost", ""),
+                    wireguardHost = o.optString("wireguardHost", ""),
+                    port = o.optInt("port", 3389).coerceIn(1, 65535),
+                    username = o.optString("username", ""),
+                    domain = o.optString("domain", ""),
+                    password = o.optString("password", ""),
+                    securityMode = com.example.core.rdp.RdpSecurityMode.fromId(o.optString("securityMode")),
+                    colorDepth = com.example.core.rdp.RdpColorDepth.fromId(o.optString("colorDepth")),
+                    audioMode = com.example.core.rdp.RdpAudioMode.fromId(o.optString("audioMode")),
+                    gfxRemoteFx = o.optBoolean("gfxRemoteFx", true),
+                    dynamicResize = o.optBoolean("dynamicResize", true),
+                    clipboardSync = o.optBoolean("clipboardSync", true),
+                    driveRedirect = o.optBoolean("driveRedirect", false),
+                    micRedirect = o.optBoolean("micRedirect", false),
+                    multiMonitor = o.optBoolean("multiMonitor", false),
+                    ignoreCertErrors = o.optBoolean("ignoreCertErrors", true),
+                    fontSmoothing = o.optBoolean("fontSmoothing", true),
+                    compression = o.optBoolean("compression", true),
+                    keepAliveSec = o.optInt("keepAliveSec", 30).coerceIn(0, 120)
+                )
+            }.getOrDefault(com.example.core.rdp.FreeRdpConfig())
+        }
+
+        private fun encodeWireGuardConfig(cfg: com.example.core.wireguard.EmbeddedWireGuardConfig): String = JSONObject().apply {
+            put("endpoint", cfg.endpoint)
+            put("peerPublicKey", cfg.peerPublicKey)
+            put("privateKey", cfg.privateKey)
+            put("presharedKey", cfg.presharedKey)
+            put("tunnelIp", cfg.tunnelIp)
+            put("peerIp", cfg.peerIp)
+            put("allowedIps", cfg.allowedIps)
+            put("dnsServers", cfg.dnsServers)
+            put("persistentKeepaliveSec", cfg.persistentKeepaliveSec)
+            put("mtu", cfg.mtu)
+            put("upstreamProxyAddress", cfg.upstreamProxyAddress)
+            put("bypassLocalLan", cfg.bypassLocalLan)
+            put("useBuiltInBrowserForWg", cfg.useBuiltInBrowserForWg)
+        }.toString()
+
+        private fun decodeWireGuardConfig(raw: String): com.example.core.wireguard.EmbeddedWireGuardConfig {
+            if (raw.isBlank()) return com.example.core.wireguard.EmbeddedWireGuardConfig()
+            return runCatching {
+                val o = JSONObject(raw)
+                com.example.core.wireguard.EmbeddedWireGuardConfig(
+                    endpoint = o.optString("endpoint", ""),
+                    peerPublicKey = o.optString("peerPublicKey", ""),
+                    privateKey = o.optString("privateKey", ""),
+                    presharedKey = o.optString("presharedKey", ""),
+                    tunnelIp = o.optString("tunnelIp", "10.8.0.2").ifBlank { "10.8.0.2" },
+                    peerIp = o.optString("peerIp", ""),
+                    allowedIps = o.optString("allowedIps", "10.8.0.0/24").ifBlank { "10.8.0.0/24" },
+                    dnsServers = o.optString("dnsServers", "1.1.1.1"),
+                    persistentKeepaliveSec = o.optInt("persistentKeepaliveSec", 25).coerceIn(0, 120),
+                    mtu = o.optInt("mtu", 1420).coerceIn(1100, 1500),
+                    upstreamProxyAddress = o.optString("upstreamProxyAddress", "127.0.0.1:1080"),
+                    bypassLocalLan = o.optBoolean("bypassLocalLan", true),
+                    useBuiltInBrowserForWg = o.optBoolean("useBuiltInBrowserForWg", true)
+                )
+            }.getOrDefault(com.example.core.wireguard.EmbeddedWireGuardConfig())
+        }
+
+        private fun encodeSyncthingConfig(cfg: com.example.core.syncthing.SyncthingConfig): String = JSONObject().apply {
+            put("route", cfg.route.id)
+            put("lanHost", cfg.lanHost)
+            put("tailnetHost", cfg.tailnetHost)
+            put("wireguardHost", cfg.wireguardHost)
+            put("port", cfg.port)
+            put("useHttps", cfg.useHttps)
+            put("apiKey", cfg.apiKey)
+            put("preferredAppPackage", cfg.preferredAppPackage)
+        }.toString()
+
+        private fun decodeSyncthingConfig(raw: String): com.example.core.syncthing.SyncthingConfig {
+            if (raw.isBlank()) return com.example.core.syncthing.SyncthingConfig()
+            return runCatching {
+                val o = JSONObject(raw)
+                com.example.core.syncthing.SyncthingConfig(
+                    route = com.example.core.syncthing.SyncthingRoute.fromId(o.optString("route")),
+                    lanHost = o.optString("lanHost", ""),
+                    tailnetHost = o.optString("tailnetHost", ""),
+                    wireguardHost = o.optString("wireguardHost", ""),
+                    port = o.optInt("port", 8384).coerceIn(1, 65535),
+                    useHttps = o.optBoolean("useHttps", false),
+                    apiKey = o.optString("apiKey", ""),
+                    preferredAppPackage = o.optString("preferredAppPackage", "")
+                )
+            }.getOrDefault(com.example.core.syncthing.SyncthingConfig())
+        }
+
+        private fun encodeSelfHostedAltIps(cfg: com.example.core.integrations.SelfHostedAltIpsConfig): String = JSONObject().apply {
+            put("lanIp", cfg.lanIp)
+            put("tailnetIp", cfg.tailnetIp)
+            put("wireguardIp", cfg.wireguardIp)
+            put("route", cfg.route.id)
+        }.toString()
+
+        private fun decodeSelfHostedAltIps(raw: String): com.example.core.integrations.SelfHostedAltIpsConfig {
+            if (raw.isBlank()) return com.example.core.integrations.SelfHostedAltIpsConfig()
+            return runCatching {
+                val o = JSONObject(raw)
+                com.example.core.integrations.SelfHostedAltIpsConfig(
+                    lanIp = o.optString("lanIp", ""),
+                    tailnetIp = o.optString("tailnetIp", ""),
+                    wireguardIp = o.optString("wireguardIp", ""),
+                    route = com.example.core.integrations.SelfHostedRoute.fromId(o.optString("route"))
+                )
+            }.getOrDefault(com.example.core.integrations.SelfHostedAltIpsConfig())
+        }
+
+        private fun encodeRemoteToolsConfig(cfg: com.example.core.remotetools.RemoteToolsConfig): String = JSONObject().apply {
+            put("protocol", cfg.protocol.id)
+            put("route", cfg.route.id)
+            put("lanHost", cfg.lanHost)
+            put("tailnetHost", cfg.tailnetHost)
+            put("wireguardHost", cfg.wireguardHost)
+            put("port", cfg.port)
+            put("username", cfg.username)
+            put("password", cfg.password)
+            put("remotePath", cfg.remotePath)
+            put("useHttpsForWebDav", cfg.useHttpsForWebDav)
+        }.toString()
+
+        private fun decodeRemoteToolsConfig(raw: String): com.example.core.remotetools.RemoteToolsConfig {
+            if (raw.isBlank()) return com.example.core.remotetools.RemoteToolsConfig()
+            return runCatching {
+                val o = JSONObject(raw)
+                com.example.core.remotetools.RemoteToolsConfig(
+                    protocol = com.example.core.remotetools.RemoteToolProtocol.fromId(o.optString("protocol")),
+                    route = com.example.core.remotetools.RemoteToolRoute.fromId(o.optString("route")),
+                    lanHost = o.optString("lanHost", ""),
+                    tailnetHost = o.optString("tailnetHost", ""),
+                    wireguardHost = o.optString("wireguardHost", ""),
+                    port = o.optInt("port", 22).coerceIn(1, 65535),
+                    username = o.optString("username", ""),
+                    password = o.optString("password", ""),
+                    remotePath = o.optString("remotePath", "/").ifBlank { "/" },
+                    useHttpsForWebDav = o.optBoolean("useHttpsForWebDav", false)
+                )
+            }.getOrDefault(com.example.core.remotetools.RemoteToolsConfig())
         }
 
         private fun encodeButtonBoxLabels(map: Map<Int, String>): String {

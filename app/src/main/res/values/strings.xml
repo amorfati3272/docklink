@@ -597,11 +597,15 @@
     <string name="control_gs_ready">GS READY</string>
     <string name="control_gs_spoof_title">Controller Spoof (Sunshine / ViGEm)</string>
     <string name="control_gs_spoof_note">Host maps the requested controller type if supported by Sunshine / Apollo / ViGEmBus.</string>
-    <string name="stream_mode_short_rdp">Microsoft RD</string>
+    <string name="stream_mode_short_rdp">Windows RD</string>
+    <string name="stream_mode_short_vnc">VNC</string>
     <string name="stream_mode_short_chrome_rd">Chrome RD</string>
     <string name="rdp_open_app_btn">Open Windows App</string>
     <string name="rdp_open_rd_store_btn">Get Windows App</string>
     <string name="rdp_copy_uri_btn">Copy rdp://</string>
+    <string name="vnc_open_app_btn">Open VNC App</string>
+    <string name="vnc_connect_embedded_btn">Connect VNC</string>
+    <string name="vnc_disconnect_btn">Disconnect</string>
     <string name="chrome_rd_open_app_btn">Open Chrome Remote</string>
     <string name="chrome_rd_open_browser_btn">Open in Browser</string>
     <string name="moonlight_tailnet_host_short">Tailnet IP</string>

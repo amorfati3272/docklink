@@ -111,9 +111,49 @@ enum class MoonlightHostRoute(val id: String, val label: String) {
     LAN("lan", "LAN"),
     TAILNET("tailnet", "Tailnet");
 
+    fun resolveEndpoint(
+        lanHost: String,
+        tailnetHost: String,
+        preferTailnetOnAuto: Boolean = false
+    ): String {
+        val cleanLan = lanHost.trim()
+        val cleanTailnet = tailnetHost.trim()
+        return when (this) {
+            TAILNET -> cleanTailnet.ifBlank { cleanLan }
+            LAN -> cleanLan.ifBlank { cleanTailnet }
+            AUTO_DUAL -> if (preferTailnetOnAuto) {
+                cleanTailnet.ifBlank { cleanLan }
+            } else {
+                cleanLan.ifBlank { cleanTailnet }
+            }
+        }
+    }
+
     companion object {
         fun fromId(id: String?): MoonlightHostRoute =
             entries.firstOrNull { it.id == id } ?: AUTO_DUAL
+    }
+}
+
+enum class MoonlightVideoStretchMode(val id: String, val label: String) {
+    FIT("fit", "Fit"),
+    FILL("fill", "Fill Crop"),
+    STRETCH("stretch", "Stretch");
+
+    companion object {
+        fun fromId(id: String?): MoonlightVideoStretchMode =
+            entries.firstOrNull { it.id == id } ?: FIT
+    }
+}
+
+enum class MoonlightBackButtonAction(val id: String, val label: String) {
+    EXIT_FULLSCREEN("exit", "Exit Fullscreen"),
+    SEND_ESC("esc", "Send Esc"),
+    GAMEPAD_GUIDE("guide", "Home / Guide");
+
+    companion object {
+        fun fromId(id: String?): MoonlightBackButtonAction =
+            entries.firstOrNull { it.id == id } ?: EXIT_FULLSCREEN
     }
 }
 
@@ -138,6 +178,25 @@ data class MoonlightHostInfo(
     val httpPort: Int = 47989,
     val httpsPort: Int = 47984
 )
+
+data class SunshineHostProfile(
+    val id: String,
+    val name: String = "",
+    val lanHost: String = "",
+    val tailnetHost: String = "",
+    val isPaired: Boolean = false,
+    val macAddress: String = ""
+) {
+    fun matchesEndpoint(endpoint: String): Boolean {
+        val clean = endpoint.trim()
+        if (clean.isBlank()) return false
+        return lanHost.trim().equals(clean, ignoreCase = true) ||
+            tailnetHost.trim().equals(clean, ignoreCase = true)
+    }
+
+    fun displayLabel(): String =
+        name.trim().ifBlank { lanHost.trim().ifBlank { tailnetHost.trim().ifBlank { "PC Host" } } }
+}
 
 /**
  * Embedded Moonlight enhanced feature set integrated into DockLink's Stream pipeline.
@@ -169,8 +228,27 @@ data class MoonlightVPlusConfig(
     val rumbleEnabled: Boolean = true,
     val gyroAimEnabled: Boolean = false,
     val selectedAppId: Int = 0,
-    val selectedAppTitle: String = "Desktop"
-)
+    val selectedAppTitle: String = "Desktop",
+    val savedHosts: List<SunshineHostProfile> = emptyList(),
+    val activeHostId: String = "",
+    // Fork feature parity (Artemis / Noir / Apollo / Moonlight-Android)
+    val lowLatencyDecode: Boolean = true,
+    val unlockFps: Boolean = false,
+    val fullColorRange: Boolean = false,
+    val sopsEnabled: Boolean = true,
+    val clipboardSync: Boolean = true,
+    val quitOnDisconnect: Boolean = false,
+    val swapFaceButtons: Boolean = false,
+    val invertScroll: Boolean = false,
+    val stickDeadzonePct: Int = 5,
+    val volumeKeysRemote: Boolean = false,
+    val hostMacAddress: String = "",
+    val videoStretchMode: MoonlightVideoStretchMode = MoonlightVideoStretchMode.FIT,
+    val backButtonAction: MoonlightBackButtonAction = MoonlightBackButtonAction.EXIT_FULLSCREEN
+) {
+    fun activeSavedHost(): SunshineHostProfile? =
+        savedHosts.firstOrNull { it.id == activeHostId } ?: savedHosts.firstOrNull()
+}
 
 data class MoonlightSessionState(
     val hostInfo: MoonlightHostInfo? = null,

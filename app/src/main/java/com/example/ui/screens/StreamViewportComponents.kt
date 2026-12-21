@@ -63,6 +63,7 @@ import com.example.ui.icons.filled.Mic
 import com.example.ui.icons.filled.Mouse
 import com.example.ui.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import com.example.ui.icons.filled.PlayCircle
 import com.example.ui.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import com.example.ui.icons.filled.RestartAlt
@@ -78,11 +79,11 @@ import com.example.ui.icons.filled.Terminal
 import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Touchpad
 import com.example.ui.icons.filled.Tune
-import com.example.ui.icons.filled.Tv
 import com.example.ui.icons.filled.ViewCarousel
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -96,6 +97,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.icons.filled.Key
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -111,6 +113,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -151,8 +154,11 @@ import com.example.core.model.TargetAppEntry
 import com.example.core.model.GamepadComboMacro
 import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.ModuleInstallState
+import com.example.core.moonlight.MoonlightAppEntry
+import com.example.core.moonlight.MoonlightHostRoute
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
+import com.example.core.moonlight.MoonlightVideoStretchMode
 import com.example.data.GamepadControlOffset
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
@@ -161,7 +167,6 @@ import com.example.ui.DockUiState
 import com.example.ui.components.GameModeAppPickerCard
 import com.example.ui.components.GamepadCustomizeDialog
 import com.example.ui.components.MachinedCard
-import com.example.ui.components.MoonlightPipelinePanel
 import com.example.ui.components.RemoteKeyboardDeck
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
@@ -192,7 +197,7 @@ internal fun StreamInputModeStrip(
                 StreamInputMode.TOUCHPAD -> Icons.Filled.Touchpad
                 StreamInputMode.KEYBOARD -> Icons.Filled.Keyboard
                 StreamInputMode.GAMEPAD -> Icons.Filled.SportsEsports
-                StreamInputMode.MEDIA -> Icons.Filled.Tv
+                StreamInputMode.MEDIA -> Icons.Filled.PlayCircle
             }
             val labelRes = when (mode) {
                 StreamInputMode.TOUCH -> R.string.stream_input_touch
@@ -337,7 +342,7 @@ internal fun StreamActiveInputDeck(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     Button(
                         onClick = onRelativeTap,
@@ -348,15 +353,22 @@ internal fun StreamActiveInputDeck(
                     ) {
                         Text(stringResource(R.string.stream_touchpad_click_btn), fontWeight = FontWeight.SemiBold)
                     }
-                    if (!isMoonlightMode) {
-                        OutlinedButton(
-                            onClick = { onSendKey(4) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 50.dp)
-                                .testTag("stream_touchpad_back_btn")
-                        ) {
-                            Text(stringResource(R.string.stream_touchpad_back_btn))
+                    AnimatedVisibility(
+                        visible = !isMoonlightMode,
+                        enter = DockMotion.chipEnter,
+                        exit = DockMotion.chipExit
+                    ) {
+                        Row {
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = { onSendKey(4) },
+                                modifier = Modifier
+                                    .width(128.dp)
+                                    .heightIn(min = 50.dp)
+                                    .testTag("stream_touchpad_back_btn")
+                            ) {
+                                Text(stringResource(R.string.stream_touchpad_back_btn))
+                            }
                         }
                     }
                 }
@@ -766,6 +778,12 @@ internal fun StreamViewportCard(
     sunshineHost: String = "",
     moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
     moonlightSessionState: MoonlightSessionState = MoonlightSessionState(),
+    moonlightModuleReady: Boolean = false,
+    moonlightAppInstalled: Boolean = false,
+    moonlightRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    onProbeMoonlightHost: (String) -> Unit = {},
+    onPairMoonlightHost: (String) -> Unit = {},
+    onSelectMoonlightApp: (MoonlightAppEntry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var quickOverlayOpen by remember { mutableStateOf(false) }
@@ -801,19 +819,54 @@ internal fun StreamViewportCard(
     val latestRotationDeg by rememberUpdatedState(effectiveRemoteRotationDeg)
     val latestOnSendTouch by rememberUpdatedState(onSendTouch)
 
+    val activeStretchMode = if (isMoonlightMode) {
+        moonlightVPlusConfig.videoStretchMode
+    } else {
+        MoonlightVideoStretchMode.FIT
+    }
     val (streamScaleX, streamScaleY) = remember(
         viewportSize,
         latestVideoW,
         latestVideoH,
-        effectiveRemoteRotationDeg
+        effectiveRemoteRotationDeg,
+        activeStretchMode
     ) {
-        CameraRotationHelper.computeRotatedFitScale(
-            viewWidth = viewportSize.width.toFloat(),
-            viewHeight = viewportSize.height.toFloat(),
-            contentWidth = latestVideoW,
-            contentHeight = latestVideoH,
-            rotationDeg = effectiveRemoteRotationDeg
-        )
+        val vw = viewportSize.width.toFloat()
+        val vh = viewportSize.height.toFloat()
+        if (vw <= 0f || vh <= 0f || latestVideoW <= 0f || latestVideoH <= 0f) {
+            1f to 1f
+        } else {
+            when (activeStretchMode) {
+                MoonlightVideoStretchMode.STRETCH -> 1f to 1f
+                MoonlightVideoStretchMode.FILL -> {
+                    val norm = CameraRotationHelper.normalizeDegrees(effectiveRemoteRotationDeg)
+                    val isQuarter = norm == 90 || norm == 270
+                    val srcAspect = latestVideoW / latestVideoH
+                    val viewAspect = vw / vh
+                    if (isQuarter) {
+                        val rotAspect = 1f / srcAspect
+                        if (viewAspect > rotAspect) {
+                            ((vw / rotAspect) / vw) to 1f
+                        } else {
+                            1f to ((vh * rotAspect) / vh)
+                        }
+                    } else {
+                        if (viewAspect > srcAspect) {
+                            1f to ((vw / srcAspect) / vh)
+                        } else {
+                            ((vh * srcAspect) / vw) to 1f
+                        }
+                    }
+                }
+                MoonlightVideoStretchMode.FIT -> CameraRotationHelper.computeRotatedFitScale(
+                    viewWidth = vw,
+                    viewHeight = vh,
+                    contentWidth = latestVideoW,
+                    contentHeight = latestVideoH,
+                    rotationDeg = effectiveRemoteRotationDeg
+                )
+            }
+        }
     }
 
     Surface(
@@ -961,10 +1014,12 @@ internal fun StreamViewportCard(
                     .aspectRatio(if (topBarHidden) 16f / 9.2f else 16f / 10f)
                 else -> Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 180.dp)
+                    .heightIn(min = 240.dp)
             }
             Box(
-                modifier = viewportBoxModifier.onSizeChanged { viewportSize = it }
+                modifier = viewportBoxModifier
+                    .clipToBounds()
+                    .onSizeChanged { viewportSize = it }
             ) {
                 if (isVideoMode && telemetry.isStreaming) {
                     AndroidView(
@@ -1057,9 +1112,9 @@ internal fun StreamViewportCard(
                 // Standby or Audio VU Meter view
                 if (showStandby) {
                     Column(
-                        modifier = (if (fillViewportHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(min = 196.dp))
+                        modifier = (if (fillViewportHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(min = 240.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (telemetry.isStreaming) 0.92f else 0.96f))
-                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -1071,9 +1126,9 @@ internal fun StreamViewportCard(
                                 imageVector = if (isMic) Icons.Filled.Mic else Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = null,
                                 tint = audioAccent,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(32.dp)
                             )
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 text = "AUDIO MODE • ${audioSrc.label.uppercase()}",
                                 style = MaterialTheme.typography.labelLarge,
@@ -1085,9 +1140,11 @@ internal fun StreamViewportCard(
                                 text = audioSrc.description,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(8.dp))
                             AudioLevelMeter(db = telemetry.audioLevelDb)
                             Spacer(Modifier.height(6.dp))
                             Text(
@@ -1097,40 +1154,169 @@ internal fun StreamViewportCard(
                                 textAlign = TextAlign.Center
                             )
                         } else if (uiState.streamConfig.mode == RemoteMode.MOONLIGHT) {
-                            val activeHost = when (moonlightVPlusConfig.hostRoute) {
-                                com.example.core.moonlight.MoonlightHostRoute.TAILNET ->
-                                    moonlightVPlusConfig.tailnetHost.ifBlank { sunshineHost }
-                                com.example.core.moonlight.MoonlightHostRoute.LAN ->
-                                    sunshineHost.ifBlank { moonlightVPlusConfig.tailnetHost }
-                                com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL ->
-                                    sunshineHost.ifBlank { moonlightVPlusConfig.tailnetHost }
-                            }.trim()
-                            Text(
-                                text = "MOONLIGHT",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                textAlign = TextAlign.Center
+                            val activeSavedHost = moonlightVPlusConfig.activeSavedHost()
+                            val resolvedLan = sunshineHost.ifBlank { activeSavedHost?.lanHost.orEmpty() }
+                            val resolvedTailnet = moonlightVPlusConfig.tailnetHost.ifBlank {
+                                activeSavedHost?.tailnetHost.orEmpty()
+                            }
+                            val activeHost = moonlightVPlusConfig.hostRoute.resolveEndpoint(
+                                lanHost = resolvedLan,
+                                tailnetHost = resolvedTailnet
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = telemetry.statusDetail.ifBlank { "Ready to stream from Sunshine / Apollo" },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (activeHost.isNotBlank()) {
-                                Spacer(Modifier.height(8.dp))
+                            val routeLabel = when (moonlightVPlusConfig.hostRoute) {
+                                MoonlightHostRoute.TAILNET -> "Tailnet"
+                                MoonlightHostRoute.LAN -> "LAN"
+                                MoonlightHostRoute.AUTO_DUAL -> "Auto"
+                            }
+                            val info = moonlightSessionState.hostInfo
+                            val probeMatchesHost = info != null && (
+                                info.host.equals(resolvedLan.trim(), ignoreCase = true) ||
+                                    info.host.equals(resolvedTailnet.trim(), ignoreCase = true)
+                                )
+                            val isHostPaired = (info?.isPaired == true && probeMatchesHost) ||
+                                (activeSavedHost?.isPaired == true && !(probeMatchesHost && info?.isPaired == false))
+                            val hostTitle = info?.hostName?.takeIf { probeMatchesHost && it.isNotBlank() }
+                                ?: activeSavedHost?.displayLabel()?.takeIf { it.isNotBlank() }
+                                ?: activeHost.ifBlank { "MOONLIGHT" }
+                            val preferExternalApp = moonlightAppInstalled &&
+                                moonlightRoutingPreference != ClientRoutingPreference.EMBEDDED
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SportsEsports,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = hostTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(Modifier.width(8.dp))
                                 TelemetryPill(
-                                    label = activeHost,
-                                    dotColor = if (moonlightSessionState.hostInfo?.isPaired == true) {
-                                        MaterialTheme.colorScheme.secondary
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
+                                    label = when {
+                                        moonlightSessionState.activePairPin != null ->
+                                            "PIN ${moonlightSessionState.activePairPin}"
+                                        preferExternalApp -> "APP"
+                                        isHostPaired -> "PAIRED"
+                                        probeMatchesHost && info?.isPaired == false -> "UNPAIRED"
+                                        else -> "STANDBY"
+                                    },
+                                    dotColor = when {
+                                        moonlightSessionState.activePairPin != null -> MaterialTheme.colorScheme.tertiary
+                                        isHostPaired || preferExternalApp -> MaterialTheme.colorScheme.secondary
+                                        probeMatchesHost -> MaterialTheme.colorScheme.tertiary
+                                        else -> MaterialTheme.colorScheme.outline
                                     }
                                 )
+                            }
+
+                            Spacer(Modifier.height(4.dp))
+                            val specSummary = buildString {
+                                if (activeHost.isNotBlank()) append("$routeLabel · $activeHost  •  ")
+                                append("${uiState.streamConfig.width}×${uiState.streamConfig.height}")
+                                append(" · ${StreamConfig.formatFpsLabel(uiState.streamConfig.maxFps)}")
+                                append(" · ${moonlightVPlusConfig.preferredCodec.label}")
+                            }
+                            Text(
+                                text = specSummary,
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            if (moonlightSessionState.activePairPin != null) {
+                                Spacer(Modifier.height(8.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                    modifier = Modifier.testTag("preview_moonlight_pin_banner")
+                                ) {
+                                    Text(
+                                        text = "Enter PIN ${moonlightSessionState.activePairPin} in Sunshine Web UI",
+                                        style = MonoTextStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            } else if (moonlightSessionState.apps.isNotEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    moonlightSessionState.apps.forEach { app ->
+                                        FilterChip(
+                                            selected = moonlightVPlusConfig.selectedAppId == app.id,
+                                            onClick = { onSelectMoonlightApp(app) },
+                                            label = {
+                                                Text(
+                                                    text = app.title,
+                                                    style = MonoTextStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("preview_sunshine_app_${app.id}")
+                                        )
+                                    }
+                                }
+                            } else {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = moonlightSessionState.error ?: telemetry.statusDetail.ifBlank {
+                                        "Ready to stream from Sunshine / Apollo"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (moonlightSessionState.error != null) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (info != null && probeMatchesHost) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (info.supportsHevc) {
+                                            TelemetryPill(label = "HEVC", dotColor = MaterialTheme.colorScheme.primary)
+                                        }
+                                        if (info.supportsAv1) {
+                                            TelemetryPill(label = "AV1", dotColor = MaterialTheme.colorScheme.primary)
+                                        }
+                                        if (info.supportsHdr) {
+                                            TelemetryPill(label = "HDR", dotColor = MaterialTheme.colorScheme.tertiary)
+                                        }
+                                        if (moonlightVPlusConfig.virtualDisplayOnHost) {
+                                            TelemetryPill(label = "V-Display", dotColor = MaterialTheme.colorScheme.secondary)
+                                        }
+                                    }
+                                }
                             }
                         } else if (uiState.streamConfig.mode == RemoteMode.RDP) {
                             val activeRdpHost = when (moonlightVPlusConfig.hostRoute) {
@@ -1142,7 +1328,7 @@ internal fun StreamViewportCard(
                                     moonlightVPlusConfig.tailnetHost.ifBlank { sunshineHost }
                             }.trim()
                             Text(
-                                text = "MICROSOFT RD",
+                                text = "WINDOWS RD",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -1150,7 +1336,7 @@ internal fun StreamViewportCard(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = telemetry.statusDetail.ifBlank { "Microsoft Remote Desktop / Windows App" },
+                                text = telemetry.statusDetail.ifBlank { "Embedded FreeRDP or Windows App" },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Center,
@@ -1164,6 +1350,28 @@ internal fun StreamViewportCard(
                                     dotColor = MaterialTheme.colorScheme.primary
                                 )
                             }
+                        } else if (uiState.streamConfig.mode == RemoteMode.VNC) {
+                            Text(
+                                text = "VNC (RFB)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = telemetry.statusDetail.ifBlank { "Embedded RFB or external VNC app" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            TelemetryPill(
+                                label = telemetry.transportLabel.ifBlank { "VNC" },
+                                dotColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                            )
                         } else if (uiState.streamConfig.mode == RemoteMode.CHROME_REMOTE) {
                             Text(
                                 text = "CHROME RD",
@@ -1221,32 +1429,138 @@ internal fun StreamViewportCard(
                             }
                         }
 
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
 
-                        Button(
-                            onClick = if (telemetry.isStreaming) onStopStream else onStartStream,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                contentColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("stream_toggle_button")
-                        ) {
-                            Icon(
-                                imageVector = if (telemetry.isStreaming) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                        if (uiState.streamConfig.mode == RemoteMode.MOONLIGHT && !telemetry.isStreaming) {
+                            val activeSavedHost = moonlightVPlusConfig.activeSavedHost()
+                            val resolvedLan = sunshineHost.ifBlank { activeSavedHost?.lanHost.orEmpty() }
+                            val resolvedTailnet = moonlightVPlusConfig.tailnetHost.ifBlank {
+                                activeSavedHost?.tailnetHost.orEmpty()
+                            }
+                            val activeHost = moonlightVPlusConfig.hostRoute.resolveEndpoint(
+                                lanHost = resolvedLan,
+                                tailnetHost = resolvedTailnet
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (telemetry.isStreaming) stringResource(R.string.action_stop_stream)
-                                else stringResource(R.string.action_start_stream),
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            val info = moonlightSessionState.hostInfo
+                            val probeMatchesHost = info != null && (
+                                info.host.equals(resolvedLan.trim(), ignoreCase = true) ||
+                                    info.host.equals(resolvedTailnet.trim(), ignoreCase = true)
+                                )
+                            val isHostPaired = (info?.isPaired == true && probeMatchesHost) ||
+                                (activeSavedHost?.isPaired == true && !(probeMatchesHost && info?.isPaired == false))
+                            val showEmbedded = moonlightModuleReady ||
+                                moonlightRoutingPreference == ClientRoutingPreference.EMBEDDED
+                            val appLabel = moonlightVPlusConfig.selectedAppTitle.ifBlank { "Stream" }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (showEmbedded && activeHost.isNotBlank() && !isHostPaired) {
+                                    OutlinedButton(
+                                        onClick = { onPairMoonlightHost(activeHost) },
+                                        enabled = !moonlightSessionState.isPairing,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("preview_moonlight_pair_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Key,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = moonlightSessionState.activePairPin?.let { "PIN $it" }
+                                                ?: stringResource(R.string.moonlight_pair_pin),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                } else if (showEmbedded && activeHost.isNotBlank() && moonlightSessionState.apps.isEmpty()) {
+                                    OutlinedButton(
+                                        onClick = { onProbeMoonlightHost(activeHost) },
+                                        enabled = !moonlightSessionState.isQueryingHost,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("preview_moonlight_ping_btn")
+                                    ) {
+                                        if (moonlightSessionState.isQueryingHost) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(15.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Ping",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = onStartStream,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_toggle_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (moonlightSessionState.apps.isNotEmpty()) {
+                                            "Launch $appLabel"
+                                        } else {
+                                            stringResource(R.string.action_start_stream)
+                                        },
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = if (telemetry.isStreaming) onStopStream else onStartStream,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    contentColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("stream_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (telemetry.isStreaming) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (telemetry.isStreaming) stringResource(R.string.action_stop_stream)
+                                    else stringResource(R.string.action_start_stream),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -1437,7 +1751,9 @@ internal fun RemoteControlBar(
     onOpenKeyboard: () -> Unit,
     onTogglePower: () -> Unit
 ) {
-    MachinedCard {
+    MachinedCard(
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,

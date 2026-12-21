@@ -21,17 +21,24 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import com.example.core.crypto.SelfSignedX509Generator
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Date
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
@@ -68,8 +75,27 @@ class MoonlightSessionClient(
         }.also { prefs.edit().putString("unique_id", it).apply() }
     }
 
-    private val certMaterial: Pair<X509Certificate, KeyManagerFactory>? by lazy {
+    private data class ClientIdentity(
+        val cert: X509Certificate,
+        val privateKey: PrivateKey,
+        val keyManagerFactory: KeyManagerFactory
+    )
+
+    private val clientIdentity: ClientIdentity? by lazy {
         runCatching { loadOrCreateClientIdentity() }.getOrNull()
+    }
+
+    /**
+     * Long-timeout HTTP client for Step 1 (`phrase=getservercert`) of Sunshine/Apollo pairing,
+     * which blocks on the host until the user submits the 4-digit PIN in the host Web UI.
+     */
+    private val pairingHttpClient: OkHttpClient by lazy {
+        DockHttpClients.shared.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
     }
 
     /**
@@ -77,7 +103,7 @@ class MoonlightSessionClient(
      * to Sunshine / Apollo / Vibepollo hosts (scoped to local/Tailnet GameStream ports).
      */
     private val sunshineHttpsClient: OkHttpClient by lazy {
-        val kmf = certMaterial?.second
+        val kmf = clientIdentity?.keyManagerFactory
         val trustManager = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
             override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
@@ -89,9 +115,22 @@ class MoonlightSessionClient(
         DockHttpClients.shared.newBuilder()
             .sslSocketFactory(sslContext.socketFactory, trustManager)
             .hostnameVerifier { _, _ -> true }
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
             .build()
+    }
+
+    fun clearHostSessionForSwitch() {
+        _state.update {
+            if (it.isStreaming) it
+            else it.copy(
+                hostInfo = null,
+                apps = emptyList(),
+                activePairPin = null,
+                error = null,
+                statusMessage = "Ready to connect to Sunshine / Apollo"
+            )
+        }
     }
 
     suspend fun probeHost(
@@ -162,28 +201,147 @@ class MoonlightSessionClient(
         if (cleanHost.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Enter a Sunshine host first"))
         }
-        val pin = "%04d".format(SecureRandom().nextInt(10_000))
-        val saltHex = ByteArray(16).also { SecureRandom().nextBytes(it) }.toHexString()
-        val certPemHex = certMaterial?.first?.let { certToPem(it).toByteArray(Charsets.UTF_8).toHexString() }
+        val identity = clientIdentity
             ?: return@withContext Result.failure(IllegalStateException("Client certificate unavailable"))
+
+        // Pre-flight /serverinfo to resolve fresh PairStatus, appversion (SHA-256 vs SHA-1), and HTTPS port
+        val preInfo = probeHost(cleanHost, httpPort).getOrNull()
+        if (preInfo?.isPaired == true) {
+            _state.update {
+                it.copy(
+                    isPairing = false,
+                    activePairPin = null,
+                    error = null,
+                    statusMessage = "Already paired with ${preInfo.hostName}"
+                )
+            }
+            return@withContext Result.success("")
+        }
+        val serverMajorVersion = preInfo?.appVersion?.substringBefore('.')?.toIntOrNull() ?: 7
+        val httpsPort = preInfo?.httpsPort?.takeIf { it in 1..65535 } ?: 47984
+        val useSha256 = serverMajorVersion >= 7
+        val hashAlgo = if (useSha256) "SHA-256" else "SHA-1"
+        val sigAlgo = if (useSha256) "SHA256withRSA" else "SHA1withRSA"
+        val hashLength = if (useSha256) 32 else 20
+
+        val pin = "%04d".format(SecureRandom().nextInt(10_000))
+        val saltBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val aesKey = hashBytes(hashAlgo, saltBytes, pin.toByteArray(Charsets.UTF_8)).copyOf(16)
+        val certPemHex = certToPem(identity.cert).toByteArray(Charsets.UTF_8).toHexString()
 
         _state.update {
             it.copy(
                 isPairing = true,
                 activePairPin = pin,
                 error = null,
-                statusMessage = "Enter PIN $pin in Sunshine / Vibepollo Web UI…"
+                statusMessage = "Enter PIN $pin in Sunshine / Apollo Web UI…"
             )
         }
 
         val res = runCatching {
-            val pairUrl =
+            // Step 1: getservercert (blocks on host until user enters PIN)
+            val getCertUrl =
                 "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
-                    "&devicename=roth&updateState=1&phrase=getservercert&salt=$saltHex&clientcert=$certPemHex"
-            val xml = executeGet(DockHttpClients.shared, pairUrl)
-            val paired = extractXmlTag(xml, "paired") == "1"
-            if (!paired) {
+                    "&devicename=roth&updateState=1&phrase=getservercert&salt=${saltBytes.toHexString()}&clientcert=$certPemHex"
+            val step1Xml = executeGet(pairingHttpClient, getCertUrl)
+            if (extractXmlTag(step1Xml, "paired") != "1") {
                 throw IllegalStateException("Host rejected or timed out pairing request")
+            }
+            val plainCertHex = extractXmlTag(step1Xml, "plaincert").orEmpty()
+            if (plainCertHex.isBlank()) {
+                throw IllegalStateException("Host did not return server certificate (another device may be pairing)")
+            }
+            val serverCertPem = hexToBytes(plainCertHex).let { raw ->
+                val end = raw.indexOfFirst { it == 0.toByte() }.takeIf { it >= 0 } ?: raw.size
+                raw.copyOf(end)
+            }
+            val serverCert = CertificateFactory.getInstance("X.509")
+                .generateCertificate(ByteArrayInputStream(serverCertPem)) as X509Certificate
+
+            // Step 2: clientchallenge
+            _state.update { it.copy(statusMessage = "Verifying PIN challenge (2/5)…") }
+            val randomChallenge = ByteArray(16).also { SecureRandom().nextBytes(it) }
+            val encChallenge = aes128EcbNoPadding(Cipher.ENCRYPT_MODE, aesKey, randomChallenge)
+            val challengeUrl =
+                "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
+                    "&devicename=roth&updateState=1&clientchallenge=${encChallenge.toHexString()}"
+            val step2Xml = executeGet(pairingHttpClient, challengeUrl)
+            if (extractXmlTag(step2Xml, "paired") != "1") {
+                throw IllegalStateException("Host rejected challenge — check PIN $pin")
+            }
+            val challengeRespHex = extractXmlTag(step2Xml, "challengeresponse").orEmpty()
+            if (challengeRespHex.isBlank()) {
+                throw IllegalStateException("Host returned empty challenge response")
+            }
+            val decServerChallengeResp = aes128EcbNoPadding(
+                Cipher.DECRYPT_MODE,
+                aesKey,
+                hexToBytes(challengeRespHex)
+            )
+            if (decServerChallengeResp.size < hashLength + 16) {
+                throw IllegalStateException("Invalid challenge response length from host")
+            }
+            val serverResponse = decServerChallengeResp.copyOfRange(0, hashLength)
+            val serverChallenge = decServerChallengeResp.copyOfRange(hashLength, hashLength + 16)
+
+            // Step 3: serverchallengeresp
+            _state.update { it.copy(statusMessage = "Exchanging pairing secret (3/5)…") }
+            val clientSecret = ByteArray(16).also { SecureRandom().nextBytes(it) }
+            val challengeRespHash = padToBlock16(
+                hashBytes(hashAlgo, serverChallenge, identity.cert.signature, clientSecret)
+            )
+            val challengeRespEnc = aes128EcbNoPadding(Cipher.ENCRYPT_MODE, aesKey, challengeRespHash)
+            val serverRespUrl =
+                "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
+                    "&devicename=roth&updateState=1&serverchallengeresp=${challengeRespEnc.toHexString()}"
+            val step3Xml = executeGet(pairingHttpClient, serverRespUrl)
+            if (extractXmlTag(step3Xml, "paired") != "1") {
+                throw IllegalStateException("Host rejected challenge hash — verify PIN $pin")
+            }
+            val serverSecretHex = extractXmlTag(step3Xml, "pairingsecret").orEmpty()
+            val serverSecretResp = hexToBytes(serverSecretHex)
+            if (serverSecretResp.size <= 16) {
+                throw IllegalStateException("Host returned invalid pairing secret")
+            }
+            val serverSecret = serverSecretResp.copyOfRange(0, 16)
+            val serverSignature = serverSecretResp.copyOfRange(16, serverSecretResp.size)
+
+            // Step 4: Verify server response & signature, then send clientpairingsecret
+            _state.update { it.copy(statusMessage = "Confirming host identity (4/5)…") }
+            val expectedServerResp = hashBytes(hashAlgo, randomChallenge, serverCert.signature, serverSecret)
+            if (!MessageDigest.isEqual(expectedServerResp, serverResponse)) {
+                throw IllegalStateException("PIN mismatch — check you entered $pin in Sunshine / Apollo")
+            }
+            val sigValid = Signature.getInstance(sigAlgo).run {
+                initVerify(serverCert.publicKey)
+                update(serverSecret)
+                verify(serverSignature)
+            }
+            if (!sigValid) {
+                throw IllegalStateException("Host signature verification failed")
+            }
+            val clientSignature = Signature.getInstance(sigAlgo).run {
+                initSign(identity.privateKey)
+                update(clientSecret)
+                sign()
+            }
+            val clientPairingSecret = clientSecret + clientSignature
+            val clientSecretUrl =
+                "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
+                    "&devicename=roth&updateState=1&clientpairingsecret=${clientPairingSecret.toHexString()}"
+            val step4Xml = executeGet(pairingHttpClient, clientSecretUrl)
+            if (extractXmlTag(step4Xml, "paired") != "1") {
+                throw IllegalStateException("Host rejected client pairing secret")
+            }
+
+            // Step 5: HTTPS mutual-TLS pairchallenge
+            _state.update { it.copy(statusMessage = "Finalizing encrypted pairing (5/5)…") }
+            val pairChallengeUrl =
+                "https://$cleanHost:$httpsPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
+                    "&devicename=roth&updateState=1&phrase=pairchallenge"
+            val step5Xml = executeGet(sunshineHttpsClient, pairChallengeUrl)
+            if (extractXmlTag(step5Xml, "paired") != "1") {
+                throw IllegalStateException("Host rejected final HTTPS pair challenge")
             }
             pin
         }
@@ -193,11 +351,17 @@ class MoonlightSessionClient(
                 it.copy(
                     isPairing = false,
                     activePairPin = null,
-                    statusMessage = "Pairing certificate exchanged — enter PIN $pin on host if prompted"
+                    error = null,
+                    statusMessage = "Paired with $cleanHost"
                 )
             }
             probeHost(cleanHost, httpPort)
         }.onFailure { err ->
+            // Clear any half-open pairing session on the host so retrying works immediately
+            runCatching {
+                val unpairUrl = "http://$cleanHost:$httpPort/unpair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}"
+                executeGet(DockHttpClients.shared, unpairUrl)
+            }
             _state.update {
                 it.copy(
                     isPairing = false,
@@ -325,6 +489,10 @@ class MoonlightSessionClient(
                 val rikeyId = SecureRandom().nextInt(Int.MAX_VALUE)
                 val modeStr = "${streamConfig.width}x${streamConfig.height}x$targetFps"
                 val virtualDisplayArg = if (vPlusConfig.virtualDisplayOnHost) "&virtualDisplay=1" else ""
+                val sopsArg = if (vPlusConfig.sopsEnabled) "1" else "0"
+                val lowLatencyArg = if (vPlusConfig.lowLatencyDecode) "1" else "0"
+                val colorRangeArg = if (vPlusConfig.fullColorRange) "full" else "limited"
+                val clipboardArg = if (vPlusConfig.clipboardSync) "1" else "0"
                 val hdrArg = if (vPlusConfig.hdrEnabled) "&hdrMode=1" else "&hdrMode=0"
                 val chromaArg = if (vPlusConfig.chroma444) "&chromaSubsampling=444" else ""
                 val localAudioArg = if (vPlusConfig.playAudioOnHost) "1" else "0"
@@ -333,10 +501,11 @@ class MoonlightSessionClient(
                 } else ""
                 val url = "https://$activeHost:$httpsPort/$action?uniqueid=$clientUniqueId" +
                     "&uuid=${UUID.randomUUID()}&appid=$appId&mode=$modeStr" +
-                    "&additionalStates=1&sops=1&rikey=$rikey&rikeyid=$rikeyId" +
+                    "&additionalStates=1&sops=$sopsArg&rikey=$rikey&rikeyid=$rikeyId" +
                     "&localAudioPlayMode=$localAudioArg" +
                     "&surroundAudioInfo=${vPlusConfig.audioChannels.surroundInfo}" +
                     "&audioBitrate=${vPlusConfig.audioBitrate.kbps}" +
+                    "&lowLatency=$lowLatencyArg&colorRange=$colorRangeArg&clipboardSync=$clipboardArg" +
                     "$hdrArg$chromaArg$virtualDisplayArg$spoofArg"
                 val launchRes = runCatching { executeGet(sunshineHttpsClient, url) }
                 if (launchRes.isSuccess) {
@@ -579,18 +748,23 @@ class MoonlightSessionClient(
             .trim()
     }
 
-    private fun loadOrCreateClientIdentity(): Pair<X509Certificate, KeyManagerFactory> {
+    private fun loadOrCreateClientIdentity(): ClientIdentity {
         val dir = File(context.filesDir, "moonlight").apply { mkdirs() }
         val ksFile = File(dir, "client_identity.p12")
         val pass = "docklink_moonlight_local".toCharArray()
         val ks = KeyStore.getInstance("PKCS12")
 
         if (ksFile.exists()) {
-            ksFile.inputStream().use { ks.load(it, pass) }
-            val cert = ks.getCertificate("moonlight") as X509Certificate
-            val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
-            kmf.init(ks, pass)
-            return cert to kmf
+            val loaded = runCatching {
+                ksFile.inputStream().use { ks.load(it, pass) }
+                val cert = ks.getCertificate("moonlight") as X509Certificate
+                val key = ks.getKey("moonlight", pass) as PrivateKey
+                val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+                kmf.init(ks, pass)
+                ClientIdentity(cert = cert, privateKey = key, keyManagerFactory = kmf)
+            }.getOrNull()
+            if (loaded != null) return loaded
+            ksFile.delete()
         }
 
         val kpg = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
@@ -610,7 +784,32 @@ class MoonlightSessionClient(
 
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
         kmf.init(ks, pass)
-        return cert to kmf
+        return ClientIdentity(cert = cert, privateKey = kp.private, keyManagerFactory = kmf)
+    }
+
+    private fun hashBytes(algo: String, vararg chunks: ByteArray): ByteArray {
+        val md = MessageDigest.getInstance(algo)
+        chunks.forEach { md.update(it) }
+        return md.digest()
+    }
+
+    private fun padToBlock16(data: ByteArray): ByteArray {
+        val rem = data.size % 16
+        return if (rem == 0) data else data.copyOf(data.size + (16 - rem))
+    }
+
+    private fun aes128EcbNoPadding(mode: Int, key16: ByteArray, data: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/ECB/NoPadding")
+        cipher.init(mode, SecretKeySpec(key16, "AES"))
+        return cipher.doFinal(data)
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val clean = hex.filter { !it.isWhitespace() }
+        require(clean.length % 2 == 0) { "Odd-length hex string from host" }
+        return ByteArray(clean.length / 2) { i ->
+            clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
     }
 
     private fun certToPem(cert: X509Certificate): String {

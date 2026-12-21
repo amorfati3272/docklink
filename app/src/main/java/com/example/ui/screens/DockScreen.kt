@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
+import com.example.ui.components.DockMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -357,7 +359,9 @@ fun DockScreen(
 
         // 3. Wireless Debugging Pairing & ADB Target Manager
         item {
-            MachinedCard {
+            MachinedCard(
+                modifier = Modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
+            ) {
                 val (adbLabel, adbDot) = when (adbState) {
                     AdbConnectionState.CONNECTED -> "ADB ONLINE" to MaterialTheme.colorScheme.secondary
                     AdbConnectionState.CONNECTING -> "TLS / HANDSHAKE" to MaterialTheme.colorScheme.tertiary
@@ -466,11 +470,15 @@ fun DockScreen(
                     )
                 }
 
-                if (adbState == AdbConnectionState.AWAITING_AUTHORIZATION) {
-                    Spacer(Modifier.height(8.dp))
+                AnimatedVisibility(
+                    visible = adbState == AdbConnectionState.AWAITING_AUTHORIZATION,
+                    enter = DockMotion.rowEnter,
+                    exit = DockMotion.rowExit
+                ) {
                     Surface(
                         color = MaterialTheme.colorScheme.tertiaryContainer,
-                        shape = MaterialTheme.shapes.small
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.padding(top = 8.dp)
                     ) {
                         Text(
                             text = "Check target Android device screen and tap 'Allow' on the Debugging RSA authorization prompt.",
@@ -481,17 +489,25 @@ fun DockScreen(
                     }
                 }
 
-                if (!adbLastError.isNullOrBlank() && adbState == AdbConnectionState.ERROR) {
-                    Spacer(Modifier.height(8.dp))
+                AnimatedVisibility(
+                    visible = !adbLastError.isNullOrBlank() && adbState == AdbConnectionState.ERROR,
+                    enter = DockMotion.rowEnter,
+                    exit = DockMotion.rowExit
+                ) {
                     Text(
-                        text = adbLastError,
+                        text = adbLastError.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp)
                     )
                 }
 
                 // Ephemeral Live Target Telemetry while connected (never stored/collected)
-                AnimatedVisibility(visible = adbState == AdbConnectionState.CONNECTED) {
+                AnimatedVisibility(
+                    visible = adbState == AdbConnectionState.CONNECTED,
+                    enter = DockMotion.panelEnter,
+                    exit = DockMotion.panelExit
+                ) {
                     Column(
                         modifier = Modifier.padding(top = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -530,7 +546,11 @@ fun DockScreen(
                 }
 
                 // Live mDNS Wireless Debugging Discoveries
-                AnimatedVisibility(visible = isMdnsScanning || discoveredServices.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = isMdnsScanning || discoveredServices.isNotEmpty(),
+                    enter = DockMotion.panelEnter,
+                    exit = DockMotion.panelExit
+                ) {
                     Column(
                         modifier = Modifier.padding(top = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)

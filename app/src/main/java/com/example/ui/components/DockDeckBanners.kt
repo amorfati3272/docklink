@@ -19,16 +19,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import com.example.ui.icons.filled.Cast
 import com.example.ui.icons.filled.DesktopWindows
-import com.example.ui.icons.filled.Gamepad
 import com.example.ui.icons.filled.Keyboard
 import com.example.ui.icons.filled.Mic
 import com.example.ui.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PlayArrow
+import com.example.ui.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Settings
 import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.SwapHoriz
 import com.example.ui.icons.filled.TouchApp
-import com.example.ui.icons.filled.Tv
+import com.example.ui.icons.filled.Usb
 import com.example.ui.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -201,6 +201,7 @@ fun DockHeroBanner(
                                 activeCustomMode != null -> resolveCustomModeIcon(activeCustomMode.iconKey)
                                 uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY ||
                                     uiState.streamConfig.mode == RemoteMode.RDP ||
+                                    uiState.streamConfig.mode == RemoteMode.VNC ||
                                     uiState.streamConfig.mode == RemoteMode.CHROME_REMOTE -> Icons.Filled.DesktopWindows
                                 uiState.streamConfig.mode == RemoteMode.MIRROR -> Icons.Filled.Cast
                                 uiState.streamConfig.mode == RemoteMode.GAME_MODE ||
@@ -345,8 +346,8 @@ private enum class ControlLaunchOption(
     MOUSE("mouse", "Mouse", "Trackpad & Air Mouse pointer", Icons.Filled.Mouse),
     GAMEPAD("gamepad", "Controller", "Virtual gamepad & macros", Icons.Filled.SportsEsports),
     KEYBOARD("keyboard", "Keyboard", "Live typing & OS modifiers", Icons.Filled.Keyboard),
-    MEDIA("media", "Media", "Playback, volume & D-pad", Icons.Filled.Tv),
-    PASSTHROUGH("passthrough", "Share Input", "Forward USB/BT peripherals", Icons.Filled.Gamepad);
+    MEDIA("media", "Media", "Playback, volume & D-pad", Icons.Filled.PlayCircle),
+    PASSTHROUGH("passthrough", "Share Input", "Forward USB/BT peripherals", Icons.Filled.Usb);
 
     companion object {
         fun fromId(id: String?): ControlLaunchOption = when (id) {

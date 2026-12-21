@@ -40,12 +40,17 @@ class WebHubBridgeDelegate(
     private val settingsProvider: () -> DockSettings,
     private val shortcutsProvider: () -> List<AppShortcutEntity>,
     private val logsProvider: () -> List<SessionLogEntity>,
+    private val homeServerStateProvider: () -> HomeServerUiState = { HomeServerUiState() },
+    private val resolvedHomeHostProvider: () -> String = { "" },
     private val onSelectMode: (RemoteMode) -> Unit,
     private val onStartStream: () -> Unit,
     private val onStopStream: () -> Unit,
     private val onResetDisplay: () -> Unit,
     private val onLaunchShortcutBySlug: (String) -> Unit,
     private val onOpenExternalUrl: (String, String) -> Unit,
+    private val onRefreshHomePc: () -> Unit = {},
+    private val onWakeHomePc: () -> Unit = {},
+    private val onPingHomePeer: (peerIp: String, peerName: String) -> Unit = { _, _ -> },
     private val logEvent: (category: String, message: String) -> Unit,
     private val showBanner: (String) -> Unit
 ) {
@@ -53,6 +58,10 @@ class WebHubBridgeDelegate(
         statusProvider = {
             val ui = uiStateProvider()
             val curSettings = settingsProvider()
+            val hs = homeServerStateProvider()
+            val homeSnap = hs.homeSnapshot
+            val homeTele = hs.telemetry
+            val resolvedHost = resolvedHomeHostProvider()
             WebHubServer.HubStatusSnapshot(
                 network = ui.networkSnapshot,
                 adbState = adbClient.connectionState.value,
@@ -72,7 +81,50 @@ class WebHubBridgeDelegate(
                             title = it.title,
                             category = it.category
                         )
-                    }
+                    },
+                homePc = WebHubServer.HomePcSnapshot(
+                    configuredUrl = curSettings.homeServerUrl,
+                    resolvedHost = resolvedHost,
+                    macConfigured = curSettings.homePcMacAddress.isNotBlank(),
+                    isRefreshing = hs.isRefreshingHome,
+                    deviceName = homeSnap?.deviceName.orEmpty().ifBlank { homeTele?.computer.orEmpty() },
+                    tailscaleState = homeSnap?.tailscaleState.orEmpty(),
+                    tailscaleIp = homeSnap?.tailscaleIp.orEmpty(),
+                    uptimeSeconds = homeTele?.uptimeSeconds ?: homeSnap?.uptimeSeconds,
+                    lastUpdatedMs = hs.lastHomeUpdatedMs,
+                    error = hs.homeError ?: hs.telemetryError,
+                    cpuPercent = homeTele?.cpuPercent,
+                    gpuPercent = homeTele?.gpuPercent,
+                    gpuTempC = homeTele?.gpuTempC,
+                    ramPercent = homeTele?.ramPercent,
+                    ramUsedGiB = homeTele?.ramUsedGiB,
+                    ramTotalGiB = homeTele?.ramTotalGiB,
+                    vramUsedMiB = homeTele?.vramUsedMiB,
+                    vramTotalMiB = homeTele?.vramTotalMiB,
+                    rxMbps = homeTele?.rxMbps,
+                    txMbps = homeTele?.txMbps,
+                    readMBps = homeTele?.readMBps,
+                    writeMBps = homeTele?.writeMBps,
+                    qbitPort = homeSnap?.qbitPort,
+                    ports = homeSnap?.ports.orEmpty(),
+                    apps = homeSnap?.apps?.map {
+                        WebHubServer.HomeAppSummary(
+                            title = it.title,
+                            headline = it.headline,
+                            detail = it.detail,
+                            isOk = it.isOk
+                        )
+                    }.orEmpty(),
+                    peers = homeSnap?.peers?.map {
+                        WebHubServer.HomePeerSummary(
+                            name = it.name,
+                            os = it.os,
+                            ip = it.ip,
+                            online = it.online,
+                            path = it.path
+                        )
+                    }.orEmpty()
+                )
             )
         },
         actionHandler = object : WebHubServer.HubActionHandler {
@@ -224,6 +276,21 @@ class WebHubBridgeDelegate(
                 }
                 logEvent("WATCH", "Find Phone ping received from Watch/Hub")
                 showBanner("Ping received from Watch Remote!")
+            }
+
+            override fun onRefreshHomePc() {
+                onRefreshHomePc.invoke()
+                logEvent("HUB", "Home PC refresh triggered via Web Hub")
+            }
+
+            override fun onWakeHomePc() {
+                onWakeHomePc.invoke()
+                logEvent("HUB", "Wake-on-LAN triggered via Web Hub")
+            }
+
+            override fun onPingHomePeer(peerIp: String, peerName: String) {
+                onPingHomePeer.invoke(peerIp, peerName)
+                logEvent("HUB", "Pinged peer $peerName ($peerIp) via Web Hub")
             }
         },
         allowRemoteAdbShellProvider = { settingsProvider().allowRemoteAdbShell }

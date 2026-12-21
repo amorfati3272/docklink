@@ -59,7 +59,18 @@
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.microsoft.rdc.androidx" />
         <package android:name="com.microsoft.windowsapp" />
+        <package android:name="com.freerdp.afreerdp" />
         <package android:name="com.google.chromeremotedesktop" />
+        <package android:name="com.gaurav.avnc" />
+        <package android:name="com.iiordanov.bVNC" />
+        <package android:name="com.iiordanov.freebVNC" />
+        <package android:name="com.realvnc.viewer.android" />
+        <package android:name="com.coboltforge.dontmind.multivnc" />
+        <package android:name="com.wireguard.android" />
+        <package android:name="com.github.catfriend1.syncthingandroid" />
+        <package android:name="com.nutomic.syncthingandroid" />
+        <package android:name="org.connectbot" />
+        <package android:name="com.sonelli.juicessh" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

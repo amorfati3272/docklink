@@ -126,6 +126,9 @@ class HomeServerDelegate(
                             pingStatusText = snap.ping?.let { p -> "${p.ip} · ${p.result}" } ?: it.pingStatusText
                         )
                     }
+                    homeServerClient.fetchTelemetry(baseUrl).onSuccess { tele ->
+                        _homeServerState.update { it.copy(telemetry = tele, telemetryError = null) }
+                    }
                 },
                 onFailure = { err ->
                     _homeServerState.update {
@@ -215,6 +218,18 @@ class HomeServerDelegate(
                 }
             )
         }
+    }
+
+    fun pingHomeServerPeerByIp(peerIp: String, peerName: String = peerIp) {
+        pingHomeServerPeer(
+            HomeServerClient.PeerStatus(
+                name = peerName.ifBlank { peerIp },
+                os = "",
+                ip = peerIp,
+                online = null,
+                path = ""
+            )
+        )
     }
 
     fun pingHomeServerPeer(peer: HomeServerClient.PeerStatus) {

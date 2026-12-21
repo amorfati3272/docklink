@@ -88,14 +88,24 @@ fun QuickCustomDisplayPanel(
     onSetAudioCodec: (AudioCodecType) -> Unit = {},
     onSetCursorMode: (CursorMode) -> Unit = {},
     onSetScrcpyPort: (Int) -> Unit = {},
+    onApplyTargetDeviceResolution: ((width: Int, height: Int, dpi: Int?) -> Unit)? = null,
+    onResetTargetDeviceResolution: (() -> Unit)? = null,
     onResetToStandard: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val supportsCustomGeometry = config.mode != RemoteMode.MIRROR && config.mode != RemoteMode.MIC_AUDIO
-    val supportsCustomDpi = config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE
+    val supportsCustomGeometry = config.mode != RemoteMode.MIC_AUDIO
+    val supportsCustomDpi = !config.mode.isPcRemote &&
+        config.mode != RemoteMode.MIC_AUDIO &&
+        config.mode != RemoteMode.REMOTE_CAM
+    val supportsTargetPhysicalResize = !config.mode.isPcRemote &&
+        config.mode != RemoteMode.VIRTUAL_DISPLAY &&
+        config.mode != RemoteMode.MIC_AUDIO &&
+        config.mode != RemoteMode.REMOTE_CAM &&
+        onApplyTargetDeviceResolution != null
     val supportsVideoTuning = config.mode != RemoteMode.MIC_AUDIO
     val supportsAudioCodec = config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.MIC_AUDIO
+    val supportsScrcpyPort = !config.mode.isPcRemote
     val supportsCursor = config.mode == RemoteMode.VIRTUAL_DISPLAY ||
         config.mode == RemoteMode.MIRROR ||
         config.mode == RemoteMode.GAME_MODE
@@ -429,6 +439,49 @@ fun QuickCustomDisplayPanel(
                         }
                     }
 
+                    if (supportsTargetPhysicalResize) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val w = parsedW ?: config.width
+                                    val h = parsedH ?: config.height
+                                    val alignedW = StreamConfig.alignToStep(w, alignStep)
+                                    val alignedH = StreamConfig.alignToStep(h, alignStep)
+                                    onApplyCustomResolution(alignedW, alignedH, alignStep)
+                                    onApplyTargetDeviceResolution?.invoke(
+                                        alignedW,
+                                        alignedH,
+                                        config.dpi.takeIf { it in 100..640 }
+                                    )
+                                },
+                                enabled = validRes,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("apply_target_wm_size_button")
+                            ) {
+                                Text("Set Target Display (${alignedPreviewW}×${alignedPreviewH})", maxLines = 1, softWrap = false)
+                            }
+                            if (onResetTargetDeviceResolution != null) {
+                                OutlinedButton(
+                                    onClick = onResetTargetDeviceResolution,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("reset_target_wm_size_button")
+                                ) {
+                                    Text("Reset Native", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+
                     // Compact chip-based DPI row right inside Size tab
                     if (supportsCustomDpi) {
                         Row(
@@ -638,36 +691,8 @@ fun QuickCustomDisplayPanel(
                 }
 
                 CustomDisplayTab.TUNING -> {
-                    // Chip-first codec & cursor rows (no bloated nested boxes)
-                    if (supportsVideoTuning) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = stringResource(R.string.custom_video_codec_label),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            VideoCodecType.entries.forEach { codec ->
-                                val shortName = when (codec) {
-                                    VideoCodecType.AUTO -> stringResource(R.string.custom_bitrate_auto)
-                                    VideoCodecType.H264 -> "H.264"
-                                    VideoCodecType.HEVC -> "H.265"
-                                    VideoCodecType.AV1 -> "AV1"
-                                }
-                                FilterChip(
-                                    selected = config.videoCodec == codec,
-                                    onClick = { onSetVideoCodec(codec) },
-                                    label = { Text(shortName, style = MonoTextStyle) },
-                                    modifier = Modifier.testTag("video_codec_chip_${codec.id}")
-                                )
-                            }
-                        }
-                    }
+                    // Video codec, FPS, and Bitrate/ABR live in the main Display chip rows above;
+                    // keep Audio Codec, Cursor Mode, and exact numeric overrides here.
 
                     if (supportsAudioCodec) {
                         Row(
@@ -726,9 +751,10 @@ fun QuickCustomDisplayPanel(
                     val parsedFps = fpsInput.trim().toIntOrNull()
                     val validFps = fpsInput.isBlank() || (parsedFps != null && (parsedFps == 0 || parsedFps in 10..240))
                     val parsedBitrate = bitrateInput.trim().replace(',', '.').toFloatOrNull()
-                    val validBitrate = bitrateInput.isBlank() || (parsedBitrate != null && parsedBitrate in 0f..64f)
+                    val maxBitrateMbps = if (config.mode == RemoteMode.MOONLIGHT) 150f else 64f
+                    val validBitrate = bitrateInput.isBlank() || (parsedBitrate != null && parsedBitrate in 0f..maxBitrateMbps)
                     val parsedPort = portInput.toIntOrNull()
-                    val validPort = parsedPort != null && parsedPort in 1024..65535
+                    val validPort = !supportsScrcpyPort || (parsedPort != null && parsedPort in 1024..65535)
                     val allTuningValid = (!supportsVideoTuning || (validFps && validBitrate)) && validPort
 
                     Row(
@@ -752,40 +778,42 @@ fun QuickCustomDisplayPanel(
                             OutlinedTextField(
                                 value = bitrateInput,
                                 onValueChange = { raw ->
-                                    bitrateInput = raw.filter { it.isDigit() || it == '.' || it == ',' }.take(4)
+                                    bitrateInput = raw.filter { it.isDigit() || it == '.' || it == ',' }.take(5)
                                 },
                                 label = { Text("Mbps") },
                                 placeholder = { Text("Auto", style = MonoTextStyle) },
                                 singleLine = true,
                                 textStyle = MonoTextStyle,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = if (supportsScrcpyPort) ImeAction.Next else ImeAction.Done),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("custom_bitrate_input")
                             )
                         }
-                        OutlinedTextField(
-                            value = portInput,
-                            onValueChange = { raw -> portInput = raw.filter { it.isDigit() }.take(5) },
-                            label = { Text("Port") },
-                            singleLine = true,
-                            textStyle = MonoTextStyle,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    if (allTuningValid) {
-                                        if (supportsVideoTuning) {
-                                            onSetMaxFps(if (fpsInput.isBlank()) 0 else (parsedFps ?: 0))
-                                            onSetBitrate(if (bitrateInput.isBlank()) 0f else (parsedBitrate ?: 0f))
+                        if (supportsScrcpyPort) {
+                            OutlinedTextField(
+                                value = portInput,
+                                onValueChange = { raw -> portInput = raw.filter { it.isDigit() }.take(5) },
+                                label = { Text("Port") },
+                                singleLine = true,
+                                textStyle = MonoTextStyle,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (allTuningValid) {
+                                            if (supportsVideoTuning) {
+                                                onSetMaxFps(if (fpsInput.isBlank()) 0 else (parsedFps ?: 0))
+                                                onSetBitrate(if (bitrateInput.isBlank()) 0f else (parsedBitrate ?: 0f))
+                                            }
+                                            if (parsedPort != null) onSetScrcpyPort(parsedPort)
                                         }
-                                        if (parsedPort != null) onSetScrcpyPort(parsedPort)
                                     }
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1.1f)
-                                .testTag("custom_scrcpy_port_input")
-                        )
+                                ),
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .testTag("custom_scrcpy_port_input")
+                            )
+                        }
                         Button(
                             onClick = {
                                 if (allTuningValid) {
@@ -793,7 +821,7 @@ fun QuickCustomDisplayPanel(
                                         onSetMaxFps(if (fpsInput.isBlank()) 0 else (parsedFps ?: 0))
                                         onSetBitrate(if (bitrateInput.isBlank()) 0f else (parsedBitrate ?: 0f))
                                     }
-                                    if (parsedPort != null) onSetScrcpyPort(parsedPort)
+                                    if (supportsScrcpyPort && parsedPort != null) onSetScrcpyPort(parsedPort)
                                 }
                             },
                             enabled = allTuningValid,

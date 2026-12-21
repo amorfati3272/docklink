@@ -26,9 +26,18 @@ class EcosystemLauncher(private val context: Context) {
         val moonlightForks: List<MoonlightFork>,
         val installedApps: List<InstalledAppOption> = emptyList(),
         val tailscaleInstalled: Boolean,
+        val wireguardInstalled: Boolean = false,
         val termuxInstalled: Boolean,
         val rdpInstalled: Boolean = false,
         val rdpPackage: String = PKG_WINDOWS_APP,
+        val freeRdpInstalled: Boolean = false,
+        val vncInstalled: Boolean = false,
+        val vncPackage: String = PKG_AVNC,
+        val vncApps: List<InstalledAppOption> = emptyList(),
+        val syncthingInstalled: Boolean = false,
+        val syncthingPackage: String = PKG_SYNCTHING_FORK,
+        val sshAppInstalled: Boolean = false,
+        val sshPackage: String = PKG_TERMUX,
         val chromeRemoteInstalled: Boolean = false
     )
 
@@ -60,13 +69,29 @@ class EcosystemLauncher(private val context: Context) {
             )
         }
 
-        // Also check official Moonlight explicitly if visible via <package> query
-        if (!byPackage.containsKey(PKG_MOONLIGHT) && isPackageInstalled(PKG_MOONLIGHT)) {
-            byPackage[PKG_MOONLIGHT] = InstalledAppOption(
-                packageName = PKG_MOONLIGHT,
-                appName = getAppLabel(PKG_MOONLIGHT) ?: "Moonlight",
-                isLimelightPrefix = true
-            )
+        // Also check known companion apps explicitly if visible via <package> query
+        val explicitKnown = listOf(
+            PKG_MOONLIGHT to "Moonlight",
+            PKG_AVNC to "AVNC",
+            PKG_BVNC to "bVNC Pro",
+            PKG_BVNC_FREE to "bVNC Free",
+            PKG_REALVNC to "RealVNC Viewer",
+            PKG_MULTIVNC to "MultiVNC",
+            PKG_AFREERDP to "aFreeRDP",
+            PKG_WIREGUARD to "WireGuard",
+            PKG_SYNCTHING_FORK to "Syncthing-Fork",
+            PKG_SYNCTHING to "Syncthing",
+            PKG_CONNECTBOT to "ConnectBot",
+            PKG_JUICESSH to "JuiceSSH"
+        )
+        for ((pkg, fallbackLabel) in explicitKnown) {
+            if (!byPackage.containsKey(pkg) && isPackageInstalled(pkg)) {
+                byPackage[pkg] = InstalledAppOption(
+                    packageName = pkg,
+                    appName = getAppLabel(pkg) ?: fallbackLabel,
+                    isLimelightPrefix = pkg.startsWith("com.limelight", ignoreCase = true)
+                )
+            }
         }
 
         return byPackage.values.sortedWith(
@@ -79,7 +104,11 @@ class EcosystemLauncher(private val context: Context) {
         )
     }
 
-    fun queryInstalledStatus(preferredMoonlightPackage: String = ""): InstalledStatus {
+    fun queryInstalledStatus(
+        preferredMoonlightPackage: String = "",
+        preferredVncPackage: String = "",
+        preferredSyncthingPackage: String = ""
+    ): InstalledStatus {
         val installedApps = queryInstalledLauncherApps()
         val cleanCustom = preferredMoonlightPackage.trim()
 
@@ -102,12 +131,50 @@ class EcosystemLauncher(private val context: Context) {
             isInstalled = resolvedInstalled
         )
 
+        val knownVncPkgs = listOf(PKG_AVNC, PKG_BVNC, PKG_BVNC_FREE, PKG_REALVNC, PKG_MULTIVNC)
+        val vncApps = installedApps.filter {
+            it.packageName in knownVncPkgs ||
+                it.appName.contains("vnc", ignoreCase = true) ||
+                it.packageName.contains("vnc", ignoreCase = true)
+        }
+        val cleanVncCustom = preferredVncPackage.trim()
+        val resolvedVncPkg = when {
+            cleanVncCustom.isNotBlank() && isPackageInstalled(cleanVncCustom) -> cleanVncCustom
+            else -> knownVncPkgs.firstOrNull { isPackageInstalled(it) }
+                ?: vncApps.firstOrNull()?.packageName
+                ?: cleanVncCustom.ifBlank { PKG_AVNC }
+        }
+        val vncInstalled = isPackageInstalled(resolvedVncPkg) || vncApps.isNotEmpty()
+
+        val freeRdpInstalled = isPackageInstalled(PKG_AFREERDP)
         val rdpPkg = when {
+            freeRdpInstalled -> PKG_AFREERDP
             isPackageInstalled(PKG_WINDOWS_APP) -> PKG_WINDOWS_APP
             isPackageInstalled(PKG_MICROSOFT_RD) -> PKG_MICROSOFT_RD
-            else -> PKG_MICROSOFT_RD
+            else -> PKG_WINDOWS_APP
         }
-        val rdpInstalled = isPackageInstalled(PKG_WINDOWS_APP) || isPackageInstalled(PKG_MICROSOFT_RD)
+        val rdpInstalled = freeRdpInstalled ||
+            isPackageInstalled(PKG_WINDOWS_APP) ||
+            isPackageInstalled(PKG_MICROSOFT_RD)
+
+        val cleanSyncPkg = preferredSyncthingPackage.trim()
+        val resolvedSyncPkg = when {
+            cleanSyncPkg.isNotBlank() && isPackageInstalled(cleanSyncPkg) -> cleanSyncPkg
+            isPackageInstalled(PKG_SYNCTHING_FORK) -> PKG_SYNCTHING_FORK
+            isPackageInstalled(PKG_SYNCTHING) -> PKG_SYNCTHING
+            else -> cleanSyncPkg.ifBlank { PKG_SYNCTHING_FORK }
+        }
+        val syncthingInstalled = isPackageInstalled(resolvedSyncPkg)
+
+        val resolvedSshPkg = when {
+            isPackageInstalled(PKG_TERMUX) -> PKG_TERMUX
+            isPackageInstalled(PKG_CONNECTBOT) -> PKG_CONNECTBOT
+            isPackageInstalled(PKG_JUICESSH) -> PKG_JUICESSH
+            else -> PKG_TERMUX
+        }
+        val sshInstalled = isPackageInstalled(PKG_TERMUX) ||
+            isPackageInstalled(PKG_CONNECTBOT) ||
+            isPackageInstalled(PKG_JUICESSH)
 
         return InstalledStatus(
             moonlightInstalled = resolvedInstalled,
@@ -115,9 +182,18 @@ class EcosystemLauncher(private val context: Context) {
             moonlightForks = listOf(singleMoonlightEntry),
             installedApps = installedApps,
             tailscaleInstalled = isPackageInstalled(PKG_TAILSCALE),
+            wireguardInstalled = isPackageInstalled(PKG_WIREGUARD),
             termuxInstalled = isPackageInstalled(PKG_TERMUX),
             rdpInstalled = rdpInstalled,
             rdpPackage = rdpPkg,
+            freeRdpInstalled = freeRdpInstalled,
+            vncInstalled = vncInstalled,
+            vncPackage = resolvedVncPkg,
+            vncApps = vncApps,
+            syncthingInstalled = syncthingInstalled,
+            syncthingPackage = resolvedSyncPkg,
+            sshAppInstalled = sshInstalled,
+            sshPackage = resolvedSshPkg,
             chromeRemoteInstalled = isPackageInstalled(PKG_CHROME_REMOTE_DESKTOP)
         )
     }
@@ -177,20 +253,71 @@ class EcosystemLauncher(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    fun openRdpClient(host: String): Boolean {
+    fun openRdpClient(host: String, preferFreeRdp: Boolean = true): Boolean {
         val clean = host.trim().removePrefix("http://").removePrefix("https://").substringBefore('/')
+        val orderedPkgs = if (preferFreeRdp) {
+            listOf(PKG_AFREERDP, PKG_WINDOWS_APP, PKG_MICROSOFT_RD)
+        } else {
+            listOf(PKG_WINDOWS_APP, PKG_MICROSOFT_RD, PKG_AFREERDP)
+        }
         if (clean.isNotBlank()) {
             val rdpIntent = Intent(Intent.ACTION_VIEW, Uri.parse("rdp://full%20address=s:$clean")).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val targetPkg = orderedPkgs.firstOrNull { isPackageInstalled(it) }
+                if (targetPkg != null) setPackage(targetPkg)
             }
             if (runCatching { context.startActivity(rdpIntent); true }.getOrDefault(false)) {
                 return true
             }
+            val genericIntent = Intent(Intent.ACTION_VIEW, Uri.parse("rdp://full%20address=s:$clean")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(genericIntent); true }.getOrDefault(false)) {
+                return true
+            }
         }
-        val installedPkg = when {
-            isPackageInstalled(PKG_WINDOWS_APP) -> PKG_WINDOWS_APP
-            isPackageInstalled(PKG_MICROSOFT_RD) -> PKG_MICROSOFT_RD
-            else -> null
+        val installedPkg = orderedPkgs.firstOrNull { isPackageInstalled(it) }
+        if (installedPkg != null) {
+            val launch = context.packageManager.getLaunchIntentForPackage(installedPkg)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (runCatching { context.startActivity(launch); true }.getOrDefault(false)) {
+                    return true
+                }
+            }
+        }
+        return openSafeUrl(if (preferFreeRdp) URL_AFREERDP_REPO else URL_RDP_STORE)
+    }
+
+    fun openVncClient(host: String, port: Int = 5900, preferredPackage: String = ""): Boolean {
+        val clean = host.trim().removePrefix("vnc://").removePrefix("http://").removePrefix("https://")
+            .substringBefore('/').substringBefore(':')
+        val parsedPort = host.trim().substringAfter(':', "").toIntOrNull() ?: port.coerceIn(1, 65535)
+        val candidates = buildList {
+            if (preferredPackage.isNotBlank()) add(preferredPackage.trim())
+            add(PKG_AVNC)
+            add(PKG_BVNC)
+            add(PKG_BVNC_FREE)
+            add(PKG_REALVNC)
+            add(PKG_MULTIVNC)
+        }.distinct()
+        val installedPkg = candidates.firstOrNull { isPackageInstalled(it) }
+
+        if (clean.isNotBlank()) {
+            val uri = Uri.parse("vnc://$clean:$parsedPort")
+            val targeted = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (installedPkg != null) setPackage(installedPkg)
+            }
+            if (runCatching { context.startActivity(targeted); true }.getOrDefault(false)) {
+                return true
+            }
+            val generic = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(generic); true }.getOrDefault(false)) {
+                return true
+            }
         }
         if (installedPkg != null) {
             val launch = context.packageManager.getLaunchIntentForPackage(installedPkg)
@@ -201,7 +328,42 @@ class EcosystemLauncher(private val context: Context) {
                 }
             }
         }
-        return openSafeUrl(URL_RDP_STORE)
+        return openSafeUrl(URL_AVNC_FDROID)
+    }
+
+    fun openWireGuardApp(): Boolean =
+        launchPackageOrFallback(PKG_WIREGUARD, URL_WIREGUARD_STORE)
+
+    fun openSyncthingApp(preferredPackage: String = ""): Boolean {
+        val candidates = buildList {
+            if (preferredPackage.isNotBlank()) add(preferredPackage.trim())
+            add(PKG_SYNCTHING_FORK)
+            add(PKG_SYNCTHING)
+        }.distinct()
+        val installed = candidates.firstOrNull { isPackageInstalled(it) }
+        if (installed != null) {
+            return launchPackageOrFallback(installed, URL_SYNCTHING_FDROID)
+        }
+        return openSafeUrl(URL_SYNCTHING_FDROID)
+    }
+
+    fun openSshClient(host: String, port: Int = 22, username: String = ""): Boolean {
+        val clean = host.trim().substringBefore('/')
+        val userPrefix = if (username.isNotBlank()) "${username.trim()}@" else ""
+        if (clean.isNotBlank()) {
+            val sshUri = Uri.parse("ssh://$userPrefix$clean:${port.coerceIn(1, 65535)}")
+            val intent = Intent(Intent.ACTION_VIEW, sshUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        val pkg = listOf(PKG_CONNECTBOT, PKG_TERMUX, PKG_JUICESSH).firstOrNull { isPackageInstalled(it) }
+        if (pkg != null) {
+            return launchPackageOrFallback(pkg, URL_CONNECTBOT_FDROID)
+        }
+        return openSafeUrl(URL_CONNECTBOT_FDROID)
     }
 
     fun openChromeRemoteDesktopAppOnly(): Boolean {
@@ -218,14 +380,30 @@ class EcosystemLauncher(private val context: Context) {
     companion object {
         const val PKG_MOONLIGHT = "com.limelight"
         const val PKG_TAILSCALE = "com.tailscale.ipn"
+        const val PKG_WIREGUARD = "com.wireguard.android"
         const val PKG_TERMUX = "com.termux"
         const val PKG_MICROSOFT_RD = "com.microsoft.rdc.androidx"
         const val PKG_WINDOWS_APP = "com.microsoft.windowsapp"
+        const val PKG_AFREERDP = "com.freerdp.afreerdp"
+        const val PKG_AVNC = "com.gaurav.avnc"
+        const val PKG_BVNC = "com.iiordanov.bVNC"
+        const val PKG_BVNC_FREE = "com.iiordanov.freebVNC"
+        const val PKG_REALVNC = "com.realvnc.viewer.android"
+        const val PKG_MULTIVNC = "com.coboltforge.dontmind.multivnc"
+        const val PKG_SYNCTHING_FORK = "com.github.catfriend1.syncthingandroid"
+        const val PKG_SYNCTHING = "com.nutomic.syncthingandroid"
+        const val PKG_CONNECTBOT = "org.connectbot"
+        const val PKG_JUICESSH = "com.sonelli.juicessh"
         const val PKG_CHROME_REMOTE_DESKTOP = "com.google.chromeremotedesktop"
 
         const val URL_MOONLIGHT_STORE = "https://play.google.com/store/apps/details?id=com.limelight"
         const val URL_TAILSCALE_STORE = "https://play.google.com/store/apps/details?id=com.tailscale.ipn"
+        const val URL_WIREGUARD_STORE = "https://play.google.com/store/apps/details?id=com.wireguard.android"
         const val URL_RDP_STORE = "https://play.google.com/store/apps/details?id=com.microsoft.rdc.androidx"
+        const val URL_AFREERDP_REPO = "https://github.com/FreeRDP/FreeRDP"
+        const val URL_AVNC_FDROID = "https://f-droid.org/packages/com.gaurav.avnc/"
+        const val URL_SYNCTHING_FDROID = "https://f-droid.org/packages/com.github.catfriend1.syncthingandroid/"
+        const val URL_CONNECTBOT_FDROID = "https://f-droid.org/packages/org.connectbot/"
         const val URL_CHROME_REMOTE_STORE = "https://play.google.com/store/apps/details?id=com.google.chromeremotedesktop"
         const val URL_CHROME_REMOTE_WEB = "https://remotedesktop.google.com/access"
         const val URL_SUNSHINE_DOCS = "https://docs.lizardbyte.dev/projects/sunshine"

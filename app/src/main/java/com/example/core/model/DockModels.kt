@@ -44,9 +44,15 @@ enum class RemoteMode(
     ),
     RDP(
         id = "rdp",
-        title = "Microsoft RD",
-        shortLabel = "Microsoft RD",
-        description = "Microsoft Remote Desktop / Windows App session"
+        title = "Windows RD",
+        shortLabel = "Windows RD",
+        description = "Windows Remote Desktop (Embedded FreeRDP / Windows App)"
+    ),
+    VNC(
+        id = "vnc",
+        title = "VNC",
+        shortLabel = "VNC",
+        description = "RFB remote desktop (Embedded VNC / AVNC / bVNC / TigerVNC)"
     ),
     CHROME_REMOTE(
         id = "chrome_remote",
@@ -56,7 +62,7 @@ enum class RemoteMode(
     );
 
     val isPcRemote: Boolean
-        get() = this == MOONLIGHT || this == RDP || this == CHROME_REMOTE
+        get() = this == MOONLIGHT || this == RDP || this == VNC || this == CHROME_REMOTE
 
     companion object {
         fun fromId(id: String): RemoteMode = entries.firstOrNull { it.id == id } ?: VIRTUAL_DISPLAY
@@ -566,7 +572,11 @@ data class StreamConfig(
             }
             RemoteMode.RDP -> {
                 parts.clear()
-                parts += "rdp://full%20address=s:host:3389"
+                parts += "xfreerdp /v:host:3389 /dynamic-resolution +clipboard"
+            }
+            RemoteMode.VNC -> {
+                parts.clear()
+                parts += "vnc://host:5900"
             }
             RemoteMode.CHROME_REMOTE -> {
                 parts.clear()

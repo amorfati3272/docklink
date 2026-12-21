@@ -304,7 +304,12 @@ private fun DockLinkApp(
     val activeLinkProfileId by viewModel.activeLinkProfileId.collectAsStateWithLifecycle()
     val featureModulesState by viewModel.featureModulesState.collectAsStateWithLifecycle()
     val embeddedTailnetState by viewModel.embeddedTailnetState.collectAsStateWithLifecycle()
+    val embeddedWireGuardState by viewModel.embeddedWireGuardState.collectAsStateWithLifecycle()
     val moonlightSessionState by viewModel.moonlightSessionState.collectAsStateWithLifecycle()
+    val vncSessionState by viewModel.vncSessionState.collectAsStateWithLifecycle()
+    val freeRdpSessionState by viewModel.freeRdpSessionState.collectAsStateWithLifecycle()
+    val syncthingState by viewModel.syncthingState.collectAsStateWithLifecycle()
+    val remoteToolsState by viewModel.remoteToolsState.collectAsStateWithLifecycle()
     val builtInBrowserSession by viewModel.builtInBrowserSession.collectAsStateWithLifecycle()
     val powerBudgetState by viewModel.powerBudgetState.collectAsStateWithLifecycle()
 
@@ -312,8 +317,12 @@ private fun DockLinkApp(
         uiState.streamConfig.mode,
         streamTelemetry,
         moonlightSessionState,
+        vncSessionState,
+        freeRdpSessionState,
         settings.sunshineHost,
-        settings.moonlightVPlusConfig
+        settings.moonlightVPlusConfig,
+        settings.vncConfig,
+        settings.freeRdpConfig
     ) {
         when (uiState.streamConfig.mode) {
             RemoteMode.MOONLIGHT -> streamTelemetry.copy(
@@ -331,22 +340,42 @@ private fun DockLinkApp(
                 statusDetail = moonlightSessionState.statusMessage.ifBlank { "Ready to stream from Sunshine / Apollo" }
             )
             RemoteMode.RDP -> {
-                val activeHost = when (settings.moonlightVPlusConfig.hostRoute) {
-                    com.example.core.moonlight.MoonlightHostRoute.TAILNET ->
-                        settings.moonlightVPlusConfig.tailnetHost.ifBlank { settings.sunshineHost }
-                    com.example.core.moonlight.MoonlightHostRoute.LAN ->
-                        settings.sunshineHost.ifBlank { settings.moonlightVPlusConfig.tailnetHost }
-                    com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL ->
-                        settings.moonlightVPlusConfig.tailnetHost.ifBlank { settings.sunshineHost }
-                }.trim()
+                val activeHost = settings.freeRdpConfig.resolveEndpoint(
+                    fallbackLan = settings.sunshineHost,
+                    fallbackTailnet = settings.moonlightVPlusConfig.tailnetHost,
+                    fallbackWg = settings.wireguardConfig.peerIp
+                ).trim()
+                val rdpErr = freeRdpSessionState.error
                 streamTelemetry.copy(
-                    isStreaming = false,
+                    isStreaming = freeRdpSessionState.isConnected,
                     activeMode = RemoteMode.RDP,
-                    transportLabel = "Microsoft RD",
-                    statusDetail = if (activeHost.isNotBlank()) {
-                        "Ready to launch Windows App for $activeHost"
-                    } else {
-                        "Set a LAN or Tailnet host below to launch Windows App"
+                    transportLabel = if (freeRdpSessionState.isConnected) "Windows RD • FreeRDP" else "Windows RD",
+                    decodeLatencyMs = freeRdpSessionState.latencyMs?.toFloat() ?: streamTelemetry.decodeLatencyMs,
+                    statusDetail = when {
+                        !rdpErr.isNullOrBlank() -> rdpErr
+                        freeRdpSessionState.isConnected -> freeRdpSessionState.statusDetail
+                        activeHost.isNotBlank() -> "Ready for FreeRDP / Windows App ($activeHost)"
+                        else -> "Set a LAN, Tailnet, or WireGuard host below"
+                    }
+                )
+            }
+            RemoteMode.VNC -> {
+                val activeHost = settings.vncConfig.resolveEndpoint(
+                    fallbackLan = settings.sunshineHost,
+                    fallbackTailnet = settings.moonlightVPlusConfig.tailnetHost,
+                    fallbackWg = settings.wireguardConfig.peerIp
+                ).trim()
+                val vncErr = vncSessionState.error
+                streamTelemetry.copy(
+                    isStreaming = vncSessionState.isConnected,
+                    activeMode = RemoteMode.VNC,
+                    transportLabel = if (vncSessionState.isConnected) "VNC • ${vncSessionState.rfbVersion}" else "VNC",
+                    decodeLatencyMs = vncSessionState.latencyMs?.toFloat() ?: streamTelemetry.decodeLatencyMs,
+                    statusDetail = when {
+                        !vncErr.isNullOrBlank() -> vncErr
+                        vncSessionState.isConnected -> vncSessionState.statusDetail
+                        activeHost.isNotBlank() -> "Ready for RFB / VNC App ($activeHost:${settings.vncConfig.port})"
+                        else -> "Set a LAN, Tailnet, or WireGuard host below"
                     }
                 )
             }
@@ -1189,7 +1218,6 @@ private fun DockLinkApp(
                                 moonlightSessionState = moonlightSessionState,
                                 onSetMoonlightRoutingPreference = viewModel::setMoonlightRoutingPreference,
                                 onInstallMoonlightModule = { viewModel.installFeatureModule(DynamicModuleIds.FEATURE_MOONLIGHT) },
-                                onUninstallMoonlightModule = { viewModel.uninstallFeatureModule(DynamicModuleIds.FEATURE_MOONLIGHT) },
                                 onLaunchInstalledMoonlightApp = viewModel::launchInstalledMoonlightApp,
                                 onUpdateSunshineHost = { h -> viewModel.updateSunshineEndpoint(h, settings.sunshinePort) },
                                 onProbeMoonlightHost = viewModel::probeMoonlightHost,
@@ -1210,7 +1238,34 @@ private fun DockLinkApp(
                                 onOpenRdpStore = viewModel::openRdpStore,
                                 onLaunchChromeRemote = viewModel::launchChromeRemoteAppOrBrowser,
                                 onOpenChromeRemoteInBrowser = viewModel::openChromeRemoteInBrowser,
-                                onOpenChromeRemoteStore = viewModel::openChromeRemoteStore
+                                onOpenChromeRemoteStore = viewModel::openChromeRemoteStore,
+                                onApplyTargetResolution = viewModel::applyTargetDisplayResolution,
+                                onWakeMoonlightHost = viewModel::wakeMoonlightHost,
+                                vncRoutingPreference = settings.vncRoutingPreference,
+                                vncModuleState = featureModulesState.vnc,
+                                vncConfig = settings.vncConfig,
+                                vncSessionState = vncSessionState,
+                                onSetVncRoutingPreference = viewModel::setVncRoutingPreference,
+                                onUpdateVncConfig = viewModel::updateVncConfig,
+                                onSelectVncApp = viewModel::selectVncAppPackage,
+                                onEnableVncModule = { viewModel.setFeatureModuleEnabled(DynamicModuleIds.FEATURE_VNC, true) },
+                                onProbeVncHost = viewModel::probeVncHost,
+                                onConnectVncEmbedded = viewModel::startVncSession,
+                                onDisconnectVncEmbedded = viewModel::stopVncSession,
+                                onOpenVncApp = viewModel::launchVncApp,
+                                onVncSpecialAction = viewModel::sendVncSpecialAction,
+                                freeRdpRoutingPreference = settings.freeRdpRoutingPreference,
+                                freeRdpModuleState = featureModulesState.freerdp,
+                                freeRdpConfig = settings.freeRdpConfig,
+                                freeRdpSessionState = freeRdpSessionState,
+                                onSetFreeRdpRoutingPreference = viewModel::setFreeRdpRoutingPreference,
+                                onUpdateFreeRdpConfig = viewModel::updateFreeRdpConfig,
+                                onEnableFreeRdpModule = { viewModel.setFeatureModuleEnabled(DynamicModuleIds.FEATURE_FREERDP, true) },
+                                onProbeFreeRdpHost = viewModel::probeFreeRdpHost,
+                                onConnectFreeRdpEmbedded = viewModel::startFreeRdpSession,
+                                onDisconnectFreeRdpEmbedded = viewModel::stopFreeRdpSession,
+                                fallbackWireGuardIp = settings.wireguardConfig.peerIp.ifBlank { settings.selfHostedAltIps.wireguardIp },
+                                onNotify = viewModel::showBanner
                             )
                             val activeBrightMode = settings.moonlightVPlusConfig.brightnessSyncMode
                             val syncedPct = moonlightSessionState.hostBrightnessPct
@@ -1271,10 +1326,15 @@ private fun DockLinkApp(
                                 onOpenWearPreview = { showWearPreview = true },
                                 featureModulesState = featureModulesState,
                                 embeddedTailnetState = embeddedTailnetState,
+                                moonlightSessionState = moonlightSessionState,
                                 onInstallFeatureModule = viewModel::installFeatureModule,
-                                onUninstallFeatureModule = viewModel::uninstallFeatureModule,
-                                onSetMoonlightRoutingPreference = viewModel::setMoonlightRoutingPreference,
+                                onSetFeatureModuleEnabled = viewModel::setFeatureModuleEnabled,
                                 onLaunchInstalledMoonlightApp = viewModel::launchInstalledMoonlightApp,
+                                onSetMoonlightRoutingPreference = viewModel::setMoonlightRoutingPreference,
+                                onUpdateMoonlightVPlusConfig = viewModel::updateMoonlightVPlusConfig,
+                                onSetMoonlightSyncedBrightness = viewModel::setMoonlightSyncedBrightness,
+                                onProbeMoonlightHost = viewModel::probeMoonlightHost,
+                                onWakeMoonlightHost = viewModel::wakeMoonlightHost,
                                 onSetTailnetRoutingPreference = viewModel::setTailnetRoutingPreference,
                                 onUpdateEmbeddedTailnetConfig = viewModel::updateEmbeddedTailnetConfig,
                                 onToggleEmbeddedTailnet = viewModel::toggleEmbeddedTailnet,
@@ -1283,7 +1343,31 @@ private fun DockLinkApp(
                                     viewModel.selectRemoteMode(RemoteMode.MOONLIGHT)
                                     navigateTo(DockDestination.STREAM.route)
                                 },
-                                onLaunchInstalledTailscaleApp = viewModel::launchInstalledTailscaleApp
+                                onLaunchInstalledTailscaleApp = viewModel::launchInstalledTailscaleApp,
+                                onSetAllFeatureModulesEnabled = viewModel::setAllFeatureModulesEnabled,
+                                embeddedWireGuardState = embeddedWireGuardState,
+                                syncthingState = syncthingState,
+                                remoteToolsState = remoteToolsState,
+                                onSetVncRoutingPreference = viewModel::setVncRoutingPreference,
+                                onUpdateVncConfig = viewModel::updateVncConfig,
+                                onOpenVncApp = viewModel::launchVncApp,
+                                onSetFreeRdpRoutingPreference = viewModel::setFreeRdpRoutingPreference,
+                                onUpdateFreeRdpConfig = viewModel::updateFreeRdpConfig,
+                                onOpenRdpApp = viewModel::launchRdpClient,
+                                onSetWireGuardRoutingPreference = viewModel::setWireGuardRoutingPreference,
+                                onUpdateEmbeddedWireGuardConfig = viewModel::updateEmbeddedWireGuardConfig,
+                                onToggleEmbeddedWireGuard = viewModel::toggleEmbeddedWireGuard,
+                                onLaunchInstalledWireGuardApp = viewModel::launchInstalledWireGuardApp,
+                                onSetSyncthingRoutingPreference = viewModel::setSyncthingRoutingPreference,
+                                onUpdateSyncthingConfig = viewModel::updateSyncthingConfig,
+                                onRefreshSyncthing = viewModel::refreshSyncthing,
+                                onRescanSyncthing = viewModel::rescanSyncthing,
+                                onLaunchSyncthingApp = viewModel::launchSyncthingApp,
+                                onUpdateSelfHostedAltIps = viewModel::updateSelfHostedAltIps,
+                                onUpdateRemoteToolsConfig = viewModel::updateRemoteToolsConfig,
+                                onRunRemoteToolAction = viewModel::runRemoteToolAction,
+                                onLaunchExternalSshApp = viewModel::launchExternalSshApp,
+                                onNotify = viewModel::showBanner
                             )
                         }
                     }

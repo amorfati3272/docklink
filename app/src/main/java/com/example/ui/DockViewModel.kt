@@ -18,6 +18,7 @@ import com.example.core.hid.DsuServerStatus
 import com.example.core.hid.HidControllerProfile
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.integrations.HomeServerClient
+import com.example.core.integrations.WakeOnLanClient
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.AspectRatioOption
 import com.example.core.model.CustomDockMode
@@ -46,6 +47,7 @@ import com.example.core.modules.DynamicModuleIds
 import com.example.core.power.BatteryPowerMode
 import com.example.core.power.PowerBudgetState
 import com.example.core.modules.FeatureModulesState
+import com.example.core.moonlight.MoonlightHostInfo
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.scrcpy.LowLatencyVideoDecoder
@@ -161,7 +163,12 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val shizukuBridge = ShizukuBridge(app)
     private val featureModuleManager = app.featureModuleManager
     private val embeddedTailnetManager = app.embeddedTailnetManager
+    private val embeddedWireGuardManager = app.embeddedWireGuardManager
     private val moonlightSessionClient = app.moonlightSessionClient
+    private val vncSessionClient = app.vncSessionClient
+    private val freeRdpSessionClient = app.freeRdpSessionClient
+    private val syncthingClient = app.syncthingClient
+    private val remoteToolsClient = app.remoteToolsClient
     private val powerBudgetManager = app.powerBudgetManager
     val powerBudgetState: StateFlow<PowerBudgetState> = powerBudgetManager.state
 
@@ -264,12 +271,17 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         settingsProvider = { settings.value },
         shortcutsProvider = { shortcuts.value },
         logsProvider = { sessionLogs.value },
+        homeServerStateProvider = { homeServer.homeServerState.value },
+        resolvedHomeHostProvider = { homeServer.resolveHomeServerHost() },
         onSelectMode = { mode -> selectRemoteMode(mode) },
         onStartStream = { startStreamSession() },
         onStopStream = { stopStreamSession() },
         onResetDisplay = { resetTargetDisplay() },
         onLaunchShortcutBySlug = { slug -> launchShortcutBySlug(slug) },
         onOpenExternalUrl = { url, label -> openExternalUrl(url, label) },
+        onRefreshHomePc = { homeServer.refreshHomeServerHome() },
+        onWakeHomePc = { homeServer.wakeHomePc() },
+        onPingHomePeer = { ip, name -> homeServer.pingHomeServerPeerByIp(ip, name) },
         logEvent = ::logEvent,
         showBanner = ::showBanner
     )
@@ -347,7 +359,12 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val activeLinkProfileId: StateFlow<String?> = profileCoordinator.activeLinkProfileId
     val featureModulesState: StateFlow<FeatureModulesState> = featureModuleManager.state
     val embeddedTailnetState: StateFlow<EmbeddedTailnetState> = embeddedTailnetManager.state
+    val embeddedWireGuardState: StateFlow<com.example.core.wireguard.EmbeddedWireGuardState> = embeddedWireGuardManager.state
     val moonlightSessionState: StateFlow<MoonlightSessionState> = moonlightSessionClient.state
+    val vncSessionState: StateFlow<com.example.core.vnc.VncSessionState> = vncSessionClient.state
+    val freeRdpSessionState: StateFlow<com.example.core.rdp.FreeRdpSessionState> = freeRdpSessionClient.state
+    val syncthingState: StateFlow<com.example.core.syncthing.SyncthingState> = syncthingClient.state
+    val remoteToolsState: StateFlow<com.example.core.remotetools.RemoteToolsState> = remoteToolsClient.state
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -360,7 +377,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             app.adbKeyManager.getOrCreateCertificate()
             val fingerprint = app.adbKeyManager.getKeyFingerprintShort()
             val codecs = LowLatencyVideoDecoder.queryHardwareDecoders()
-            val installed = ecosystemLauncher.queryInstalledStatus(savedSettings.preferredMoonlightPackage)
+            val installed = ecosystemLauncher.queryInstalledStatus(
+                preferredMoonlightPackage = savedSettings.preferredMoonlightPackage,
+                preferredVncPackage = savedSettings.vncConfig.preferredAppPackage,
+                preferredSyncthingPackage = savedSettings.syncthingConfig.preferredAppPackage
+            )
             val net = networkInspector.readSnapshot()
             val savedSnap = TargetDisplaySnapshot.deserialize(savedSettings.preConnectDisplaySnapshotRaw)
             val savedTier = ResolutionTier.entries.firstOrNull { it.id == savedSettings.defaultResolutionTierId }
@@ -633,8 +654,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshEnvironment() {
         viewModelScope.launch(Dispatchers.IO) {
+            val s = settings.value
             val snap = networkInspector.readSnapshot()
-            val installed = ecosystemLauncher.queryInstalledStatus(settings.value.preferredMoonlightPackage)
+            val installed = ecosystemLauncher.queryInstalledStatus(
+                preferredMoonlightPackage = s.preferredMoonlightPackage,
+                preferredVncPackage = s.vncConfig.preferredAppPackage,
+                preferredSyncthingPackage = s.syncthingConfig.preferredAppPackage
+            )
             _uiState.update { it.copy(networkSnapshot = snap, installedStatus = installed) }
         }
     }
@@ -1249,8 +1275,33 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (cfg.mode == RemoteMode.RDP) {
-            val (target, _) = resolveEffectivePcHost()
-            launchRdpClient(target)
+            val s = settings.value
+            val installed = _uiState.value.installedStatus.rdpInstalled
+            val preferExternal = installed && s.freeRdpRoutingPreference != ClientRoutingPreference.EMBEDDED
+            if (preferExternal) {
+                launchRdpClient(resolveFreeRdpTargetHost())
+                return
+            }
+            if (!featureModuleManager.state.value.freerdp.isReady) {
+                installFeatureModule(DynamicModuleIds.FEATURE_FREERDP)
+                return
+            }
+            startFreeRdpSession()
+            return
+        }
+        if (cfg.mode == RemoteMode.VNC) {
+            val s = settings.value
+            val installed = _uiState.value.installedStatus.vncInstalled
+            val preferExternal = installed && s.vncRoutingPreference != ClientRoutingPreference.EMBEDDED
+            if (preferExternal) {
+                launchVncApp()
+                return
+            }
+            if (!featureModuleManager.state.value.vnc.isReady) {
+                installFeatureModule(DynamicModuleIds.FEATURE_VNC)
+                return
+            }
+            startVncSession()
             return
         }
         if (cfg.mode == RemoteMode.CHROME_REMOTE) {
@@ -2067,13 +2118,61 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun uninstallFeatureModule(moduleId: String) {
-        if (moduleId == DynamicModuleIds.FEATURE_TAILNET) {
-            embeddedTailnetManager.disconnect { logEvent("TAILNET", it) }
-        } else if (moduleId == DynamicModuleIds.FEATURE_MOONLIGHT) {
-            moonlightSessionClient.stopStream(quitRemoteApp = false) { logEvent("MOONLIGHT", it) }
+    fun setFeatureModuleEnabled(moduleId: String, enabled: Boolean) {
+        if (!enabled) {
+            when (moduleId) {
+                DynamicModuleIds.FEATURE_TAILNET -> {
+                    if (embeddedTailnetManager.state.value.isConnected || embeddedTailnetManager.state.value.isConnecting) {
+                        embeddedTailnetManager.disconnect { logEvent("TAILNET", it) }
+                    }
+                }
+                DynamicModuleIds.FEATURE_WIREGUARD -> {
+                    if (embeddedWireGuardManager.state.value.isConnected || embeddedWireGuardManager.state.value.isConnecting) {
+                        embeddedWireGuardManager.disconnect { logEvent("WIREGUARD", it) }
+                    }
+                }
+                DynamicModuleIds.FEATURE_MOONLIGHT -> {
+                    if (moonlightSessionClient.state.value.isStreaming) {
+                        moonlightSessionClient.stopStream(quitRemoteApp = false) { logEvent("MOONLIGHT", it) }
+                    }
+                }
+                DynamicModuleIds.FEATURE_VNC -> {
+                    if (vncSessionClient.state.value.isConnected || vncSessionClient.state.value.isConnecting) {
+                        vncSessionClient.disconnect { logEvent("VNC", it) }
+                    }
+                }
+                DynamicModuleIds.FEATURE_FREERDP -> {
+                    if (freeRdpSessionClient.state.value.isConnected || freeRdpSessionClient.state.value.isConnecting) {
+                        freeRdpSessionClient.disconnect { logEvent("FREERDP", it) }
+                    }
+                }
+            }
         }
-        featureModuleManager.uninstallModule(moduleId) { message ->
+        featureModuleManager.setModuleEnabled(moduleId, enabled) { _, message ->
+            logEvent("MODULE", message)
+            showBanner(message)
+        }
+    }
+
+    fun setAllFeatureModulesEnabled(enabled: Boolean) {
+        if (!enabled) {
+            if (embeddedTailnetManager.state.value.isConnected || embeddedTailnetManager.state.value.isConnecting) {
+                embeddedTailnetManager.disconnect { logEvent("TAILNET", it) }
+            }
+            if (embeddedWireGuardManager.state.value.isConnected || embeddedWireGuardManager.state.value.isConnecting) {
+                embeddedWireGuardManager.disconnect { logEvent("WIREGUARD", it) }
+            }
+            if (moonlightSessionClient.state.value.isStreaming) {
+                moonlightSessionClient.stopStream(quitRemoteApp = false) { logEvent("MOONLIGHT", it) }
+            }
+            if (vncSessionClient.state.value.isConnected || vncSessionClient.state.value.isConnecting) {
+                vncSessionClient.disconnect { logEvent("VNC", it) }
+            }
+            if (freeRdpSessionClient.state.value.isConnected || freeRdpSessionClient.state.value.isConnecting) {
+                freeRdpSessionClient.disconnect { logEvent("FREERDP", it) }
+            }
+        }
+        featureModuleManager.setAllModulesEnabled(enabled) { message ->
             logEvent("MODULE", message)
             showBanner(message)
         }
@@ -2094,10 +2193,20 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateEmbeddedTailnetConfig(config: EmbeddedTailnetConfig) {
+    fun updateEmbeddedTailnetConfig(
+        config: EmbeddedTailnetConfig,
+        reconnectIfConnected: Boolean = false
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setEmbeddedTailnetConfig(config)
-            showBanner("Tailnet settings saved")
+            if (reconnectIfConnected &&
+                (embeddedTailnetManager.state.value.isConnected || embeddedTailnetManager.state.value.isConnecting)
+            ) {
+                embeddedTailnetManager.connect(config) { msg -> logEvent("TAILNET", msg) }
+                showBanner("Tailnet settings applied & reconnecting")
+            } else {
+                showBanner("Tailnet settings saved")
+            }
         }
     }
 
@@ -2165,8 +2274,264 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun launchRdpClient(host: String) {
-        val ok = ecosystemLauncher.openRdpClient(host)
-        if (!ok) showBanner("Install Windows App / Microsoft Remote Desktop")
+        val target = host.ifBlank { resolveFreeRdpTargetHost() }
+        val preferFreeRdp = settings.value.freeRdpRoutingPreference != ClientRoutingPreference.EXTERNAL_APP
+        val ok = ecosystemLauncher.openRdpClient(target, preferFreeRdp = preferFreeRdp)
+        if (!ok) showBanner("Install aFreeRDP or Windows App")
+    }
+
+    // --- VNC ---
+    fun setVncRoutingPreference(pref: ClientRoutingPreference) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setVncRoutingPreference(pref)
+            if (pref == ClientRoutingPreference.EXTERNAL_APP && vncSessionClient.state.value.isConnected) {
+                vncSessionClient.disconnect { logEvent("VNC", it) }
+            }
+        }
+    }
+
+    fun updateVncConfig(transform: (com.example.core.vnc.VncConfig) -> com.example.core.vnc.VncConfig) {
+        val next = transform(settings.value.vncConfig)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setVncConfig(next)
+        }
+    }
+
+    fun selectVncAppPackage(packageName: String) {
+        updateVncConfig { it.copy(preferredAppPackage = packageName.trim()) }
+        refreshEnvironment()
+    }
+
+    private fun resolveVncTargetHost(): String {
+        val s = settings.value
+        val wgIp = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
+        val tnIp = s.moonlightVPlusConfig.tailnetHost.ifBlank { s.selfHostedAltIps.tailnetIp }
+        val lanIp = s.sunshineHost.ifBlank { s.selfHostedAltIps.lanIp }
+        return s.vncConfig.resolveEndpoint(fallbackLan = lanIp, fallbackTailnet = tnIp, fallbackWg = wgIp)
+    }
+
+    fun probeVncHost() {
+        val cfg = settings.value.vncConfig
+        val host = resolveVncTargetHost()
+        vncSessionClient.probeHost(host, cfg.port, cfg.hostRoute.label) { msg ->
+            logEvent("VNC", msg)
+            showBanner(msg)
+        }
+    }
+
+    fun startVncSession() {
+        if (!featureModuleManager.state.value.vnc.isReady) {
+            showBanner("Enable Embedded VNC in Hub → Add-ons first")
+            return
+        }
+        val cfg = settings.value.vncConfig
+        val host = resolveVncTargetHost()
+        vncSessionClient.connect(host, cfg, cfg.hostRoute.label) { msg ->
+            logEvent("VNC", msg)
+        }
+    }
+
+    fun stopVncSession() {
+        vncSessionClient.disconnect { msg -> logEvent("VNC", msg) }
+    }
+
+    fun sendVncSpecialAction(action: String) {
+        vncSessionClient.sendSpecialAction(action) { msg ->
+            logEvent("VNC", msg)
+            showBanner("VNC: $action")
+        }
+    }
+
+    fun launchVncApp() {
+        val cfg = settings.value.vncConfig
+        val host = resolveVncTargetHost()
+        val ok = ecosystemLauncher.openVncClient(
+            host = host,
+            port = cfg.port,
+            preferredPackage = cfg.preferredAppPackage
+        )
+        if (!ok) showBanner("Install AVNC, bVNC, or MultiVNC")
+    }
+
+    // --- Windows RD / FreeRDP ---
+    fun setFreeRdpRoutingPreference(pref: ClientRoutingPreference) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setFreeRdpRoutingPreference(pref)
+            if (pref == ClientRoutingPreference.EXTERNAL_APP && freeRdpSessionClient.state.value.isConnected) {
+                freeRdpSessionClient.disconnect { logEvent("FREERDP", it) }
+            }
+        }
+    }
+
+    fun updateFreeRdpConfig(transform: (com.example.core.rdp.FreeRdpConfig) -> com.example.core.rdp.FreeRdpConfig) {
+        val next = transform(settings.value.freeRdpConfig)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setFreeRdpConfig(next)
+        }
+    }
+
+    private fun resolveFreeRdpTargetHost(): String {
+        val s = settings.value
+        val wgIp = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
+        val tnIp = s.moonlightVPlusConfig.tailnetHost.ifBlank { s.selfHostedAltIps.tailnetIp }
+        val lanIp = s.sunshineHost.ifBlank { s.selfHostedAltIps.lanIp }
+        return s.freeRdpConfig.resolveEndpoint(fallbackLan = lanIp, fallbackTailnet = tnIp, fallbackWg = wgIp)
+    }
+
+    fun probeFreeRdpHost() {
+        val cfg = settings.value.freeRdpConfig
+        val host = resolveFreeRdpTargetHost()
+        freeRdpSessionClient.probeHost(host, cfg, cfg.hostRoute.label) { msg ->
+            logEvent("FREERDP", msg)
+            showBanner(msg)
+        }
+    }
+
+    fun startFreeRdpSession() {
+        if (!featureModuleManager.state.value.freerdp.isReady) {
+            showBanner("Enable Embedded FreeRDP in Hub → Add-ons first")
+            return
+        }
+        val cfg = settings.value.freeRdpConfig
+        val host = resolveFreeRdpTargetHost()
+        freeRdpSessionClient.connect(host, cfg, cfg.hostRoute.label) { msg ->
+            logEvent("FREERDP", msg)
+        }
+    }
+
+    fun stopFreeRdpSession() {
+        freeRdpSessionClient.disconnect { msg -> logEvent("FREERDP", msg) }
+    }
+
+    // --- WireGuard ---
+    fun setWireGuardRoutingPreference(pref: ClientRoutingPreference) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setWireGuardRoutingPreference(pref)
+            if (pref == ClientRoutingPreference.EXTERNAL_APP && embeddedWireGuardManager.state.value.isConnected) {
+                embeddedWireGuardManager.disconnect { logEvent("WIREGUARD", it) }
+            }
+        }
+    }
+
+    fun updateEmbeddedWireGuardConfig(
+        config: com.example.core.wireguard.EmbeddedWireGuardConfig,
+        reconnectIfConnected: Boolean = false
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setWireGuardConfig(config)
+            if (reconnectIfConnected &&
+                (embeddedWireGuardManager.state.value.isConnected || embeddedWireGuardManager.state.value.isConnecting)
+            ) {
+                embeddedWireGuardManager.connect(config) { msg -> logEvent("WIREGUARD", msg) }
+                showBanner("WireGuard settings applied & reconnecting")
+            } else {
+                showBanner("WireGuard settings saved")
+            }
+        }
+    }
+
+    fun toggleEmbeddedWireGuard() {
+        if (embeddedWireGuardManager.state.value.isConnected || embeddedWireGuardManager.state.value.isConnecting) {
+            embeddedWireGuardManager.disconnect { logEvent("WIREGUARD", it) }
+            showBanner("Embedded WireGuard disconnected")
+        } else {
+            if (!featureModuleManager.state.value.wireguard.isReady) {
+                installFeatureModule(DynamicModuleIds.FEATURE_WIREGUARD)
+            }
+            embeddedWireGuardManager.connect(settings.value.wireguardConfig) { msg ->
+                logEvent("WIREGUARD", msg)
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                if (settings.value.wireguardRoutingPreference == ClientRoutingPreference.EXTERNAL_APP) {
+                    preferences.setWireGuardRoutingPreference(ClientRoutingPreference.EMBEDDED)
+                }
+            }
+        }
+    }
+
+    fun launchInstalledWireGuardApp() {
+        val ok = ecosystemLauncher.openWireGuardApp()
+        if (!ok) showBanner("Could not open WireGuard")
+    }
+
+    // --- Syncthing ---
+    fun setSyncthingRoutingPreference(pref: ClientRoutingPreference) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setSyncthingRoutingPreference(pref)
+        }
+    }
+
+    fun updateSyncthingConfig(transform: (com.example.core.syncthing.SyncthingConfig) -> com.example.core.syncthing.SyncthingConfig) {
+        val next = transform(settings.value.syncthingConfig)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setSyncthingConfig(next)
+        }
+    }
+
+    fun refreshSyncthing() {
+        val s = settings.value
+        val wgIp = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
+        val tnIp = s.moonlightVPlusConfig.tailnetHost.ifBlank { s.selfHostedAltIps.tailnetIp }
+        val lanIp = s.sunshineHost.ifBlank { s.selfHostedAltIps.lanIp }
+        syncthingClient.refresh(s.syncthingConfig, lanIp, tnIp, wgIp) { msg ->
+            logEvent("SYNCTHING", msg)
+        }
+    }
+
+    fun rescanSyncthing() {
+        val s = settings.value
+        val wgIp = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
+        val tnIp = s.moonlightVPlusConfig.tailnetHost.ifBlank { s.selfHostedAltIps.tailnetIp }
+        val lanIp = s.sunshineHost.ifBlank { s.selfHostedAltIps.lanIp }
+        syncthingClient.triggerRescanAll(s.syncthingConfig, lanIp, tnIp, wgIp) { msg ->
+            logEvent("SYNCTHING", msg)
+            showBanner(msg)
+        }
+    }
+
+    fun launchSyncthingApp() {
+        val ok = ecosystemLauncher.openSyncthingApp(settings.value.syncthingConfig.preferredAppPackage)
+        if (!ok) showBanner("Install Syncthing-Fork")
+    }
+
+    // --- Self-Hosted Alt IPs ---
+    fun updateSelfHostedAltIps(transform: (com.example.core.integrations.SelfHostedAltIpsConfig) -> com.example.core.integrations.SelfHostedAltIpsConfig) {
+        val next = transform(settings.value.selfHostedAltIps)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setSelfHostedAltIps(next)
+        }
+    }
+
+    // --- SSH / SFTP / FTP / WebDAV ---
+    fun updateRemoteToolsConfig(transform: (com.example.core.remotetools.RemoteToolsConfig) -> com.example.core.remotetools.RemoteToolsConfig) {
+        val next = transform(settings.value.remoteToolsConfig)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setRemoteToolsConfig(next)
+        }
+    }
+
+    fun runRemoteToolAction() {
+        if (!featureModuleManager.state.value.remoteTools.isReady) {
+            showBanner("Enable SSH / SFTP / FTP / WebDAV in Hub → Add-ons first")
+            return
+        }
+        val s = settings.value
+        val wgIp = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
+        val tnIp = s.moonlightVPlusConfig.tailnetHost.ifBlank { s.selfHostedAltIps.tailnetIp }
+        val lanIp = s.sunshineHost.ifBlank { s.selfHostedAltIps.lanIp }
+        remoteToolsClient.connectOrList(s.remoteToolsConfig, lanIp, tnIp, wgIp) { msg ->
+            logEvent("REMOTE_TOOLS", msg)
+        }
+    }
+
+    fun launchExternalSshApp() {
+        val s = settings.value
+        val wgIp = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
+        val tnIp = s.moonlightVPlusConfig.tailnetHost.ifBlank { s.selfHostedAltIps.tailnetIp }
+        val lanIp = s.sunshineHost.ifBlank { s.selfHostedAltIps.lanIp }
+        val host = s.remoteToolsConfig.resolveHost(lanIp, tnIp, wgIp)
+        val ok = ecosystemLauncher.openSshClient(host, s.remoteToolsConfig.port, s.remoteToolsConfig.username)
+        if (!ok) showBanner("Install ConnectBot or Termux")
     }
 
     fun openRdpStore() {
@@ -2189,9 +2554,71 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateMoonlightVPlusConfig(transform: (MoonlightVPlusConfig) -> MoonlightVPlusConfig) {
-        val next = transform(settings.value.moonlightVPlusConfig)
+        val prev = settings.value.moonlightVPlusConfig
+        val next = transform(prev)
+        val switchedHost = next.activeHostId != prev.activeHostId && next.activeHostId.isNotBlank()
+        val switchedProfile = if (switchedHost) {
+            next.savedHosts.firstOrNull { it.id == next.activeHostId }
+        } else null
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setMoonlightVPlusConfig(next)
+            if (switchedProfile != null) {
+                preferences.setSunshineEndpoint(switchedProfile.lanHost.trim(), settings.value.sunshinePort)
+                moonlightSessionClient.clearHostSessionForSwitch()
+                val target = next.hostRoute.resolveEndpoint(
+                    lanHost = switchedProfile.lanHost,
+                    tailnetHost = switchedProfile.tailnetHost
+                )
+                if (target.isNotBlank()) {
+                    val res = moonlightSessionClient.probeHost(target)
+                    res.getOrNull()?.let { syncSavedHostMetadata(target, it) }
+                }
+            }
+        }
+    }
+
+    private suspend fun syncSavedHostMetadata(endpoint: String, info: MoonlightHostInfo) {
+        syncSavedHostPairedState(endpoint = endpoint, paired = info.isPaired, macAddress = info.macAddress)
+    }
+
+    private suspend fun syncSavedHostPairedState(
+        endpoint: String,
+        paired: Boolean,
+        macAddress: String = ""
+    ) {
+        val clean = endpoint.trim()
+        if (clean.isBlank()) return
+        val cleanMac = WakeOnLanClient.formatMac(macAddress).orEmpty()
+        val cur = settings.value.moonlightVPlusConfig
+        val idx = cur.savedHosts.indexOfFirst { it.matchesEndpoint(clean) }
+        val activeMatches = idx >= 0 && cur.savedHosts[idx].id == cur.activeHostId
+        val nextHostMac = if (cleanMac.isNotBlank() && (activeMatches || cur.hostMacAddress.isBlank())) {
+            cleanMac
+        } else {
+            cur.hostMacAddress
+        }
+        val hostsChanged = idx >= 0 && (
+            cur.savedHosts[idx].isPaired != paired ||
+                (cleanMac.isNotBlank() && cur.savedHosts[idx].macAddress != cleanMac)
+            )
+        if (hostsChanged || nextHostMac != cur.hostMacAddress) {
+            val updated = if (hostsChanged) {
+                cur.savedHosts.toMutableList().apply {
+                    val existing = this[idx]
+                    this[idx] = existing.copy(
+                        isPaired = paired,
+                        macAddress = cleanMac.ifBlank { existing.macAddress }
+                    )
+                }
+            } else {
+                cur.savedHosts
+            }
+            preferences.setMoonlightVPlusConfig(
+                cur.copy(
+                    savedHosts = updated,
+                    hostMacAddress = nextHostMac
+                )
+            )
         }
     }
 
@@ -2236,12 +2663,18 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 preferences.setSunshineEndpoint(clean, s.sunshinePort)
             }
             val firstRes = moonlightSessionClient.probeHost(primary)
-            if (firstRes.isFailure &&
+            val firstInfo = firstRes.getOrNull()
+            if (firstInfo != null) {
+                syncSavedHostMetadata(primary, firstInfo)
+            } else if (
                 vPlus.hostRoute == com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL &&
                 fallback.isNotBlank() &&
                 !fallback.equals(primary, ignoreCase = true)
             ) {
-                moonlightSessionClient.probeHost(fallback)
+                val fbInfo = moonlightSessionClient.probeHost(fallback).getOrNull()
+                if (fbInfo != null) {
+                    syncSavedHostMetadata(fallback, fbInfo)
+                }
             }
         }
     }
@@ -2259,7 +2692,42 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 preferences.setSunshineEndpoint(clean, s.sunshinePort)
             }
             val res = moonlightSessionClient.startPairing(target)
+            res.onSuccess { syncSavedHostPairedState(target, true) }
             res.onFailure { showBanner(it.message ?: "Pairing failed") }
+        }
+    }
+
+    fun wakeMoonlightHost(macOverride: String = "") {
+        val vPlus = settings.value.moonlightVPlusConfig
+        val resolvedMac = macOverride.trim()
+            .ifBlank { vPlus.hostMacAddress.trim() }
+            .ifBlank { vPlus.activeSavedHost()?.macAddress?.trim().orEmpty() }
+            .ifBlank { moonlightSessionState.value.hostInfo?.macAddress?.trim().orEmpty() }
+        if (resolvedMac.isBlank()) {
+            showBanner("Enter a PC MAC address (or Ping once on LAN) to send Wake-on-LAN")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            WakeOnLanClient.sendMagicPacket(macAddress = resolvedMac)
+                .onSuccess { msg ->
+                    logEvent("MOONLIGHT", msg)
+                    showBanner(msg)
+                }
+                .onFailure { err ->
+                    showBanner(err.message ?: "Wake-on-LAN failed")
+                }
+        }
+    }
+
+    fun applyTargetDisplayResolution(width: Int?, height: Int?, dpi: Int?) {
+        if (width != null && height != null && width >= 200 && height >= 200) {
+            deviceLink.setResolution("${width}x${height}")
+            if (dpi != null && dpi in 100..640) {
+                deviceLink.setDensity(dpi)
+            }
+        } else {
+            deviceLink.setResolution(null)
+            deviceLink.setDensity(null)
         }
     }
 
@@ -2270,6 +2738,14 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         if (primary.isBlank()) {
             showBanner("Enter a LAN or Tailnet PC host address first")
             return
+        }
+        val wolMac = vPlus.hostMacAddress.trim()
+            .ifBlank { vPlus.activeSavedHost()?.macAddress?.trim().orEmpty() }
+            .ifBlank { moonlightSessionState.value.hostInfo?.macAddress?.trim().orEmpty() }
+        if (vPlus.wolEnabled && wolMac.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                WakeOnLanClient.sendMagicPacket(macAddress = wolMac)
+            }
         }
         val lan = s.sunshineHost.trim().ifBlank { homeServer.resolveHomeServerHost().trim() }
         val tailnet = vPlus.tailnetHost.trim()
