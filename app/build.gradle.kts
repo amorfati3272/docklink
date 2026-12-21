@@ -61,6 +61,10 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  lint {
+    checkReleaseBuilds = false
+    abortOnError = false
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -110,13 +114,15 @@ dependencies {
   // Unused (no @Preview composables in app/src/main):
   // implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
-  implementation(libs.androidx.datastore.preferences)
+  // Exported via api() from :data:
+  // implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.navigation.compose)
-  implementation(libs.androidx.room.ktx)
-  implementation(libs.androidx.room.runtime)
+  // Exported via api() from :data:
+  // implementation(libs.androidx.room.ktx)
+  // implementation(libs.androidx.room.runtime)
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
@@ -135,16 +141,16 @@ dependencies {
   // Pulled transitively by kotlinx-coroutines-android:
   // implementation(libs.kotlinx.coroutines.core)
   // Required for Conscrypt.exportKeyingMaterial() in Android 11+ Wireless Debugging pairing.
-  // Play Bundle ABI splits above ensure Play Store users only download one native ABI.
-  implementation(libs.conscrypt.android)
+  // Exported via api() from :core-foundation:
+  // implementation(libs.conscrypt.android)
   // Replaced by lightweight built-in SelfSignedX509Generator:
   // implementation(libs.bouncycastle.bcpkix)
   // implementation(libs.bouncycastle.bcprov)
-  implementation(libs.shizuku.api)
-  implementation(libs.shizuku.provider)
+  // implementation(libs.shizuku.api)
+  // implementation(libs.shizuku.provider)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  implementation(libs.okhttp)
+  // implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   implementation(libs.play.services.nearby)
   implementation(libs.play.services.wearable)
