@@ -71,6 +71,10 @@
         <package android:name="com.nutomic.syncthingandroid" />
         <package android:name="org.connectbot" />
         <package android:name="com.sonelli.juicessh" />
+        <package android:name="com.carriez.flutter_hbb" />
+        <package android:name="com.nomachine.nxplayer" />
+        <package android:name="com.valvesoftware.steamlink" />
+        <package android:name="com.valvesoftware.android.steam.community" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

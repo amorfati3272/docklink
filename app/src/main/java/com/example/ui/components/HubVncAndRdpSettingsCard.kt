@@ -71,6 +71,7 @@ fun HubVncSettingsCard(
     onSetModuleEnabled: (Boolean) -> Unit,
     onUpdateConfig: ((VncConfig) -> VncConfig) -> Unit,
     onOpenVncApp: () -> Unit,
+    onOpenInStream: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -131,19 +132,25 @@ fun HubVncSettingsCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ClientRoutingPreference.entries.forEach { pref ->
-                FilterChip(
-                    selected = routingPreference == pref,
-                    onClick = { onSetRoutingPreference(pref) },
-                    label = { Text(pref.label, style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-            }
+            PipelineRoutingChips(
+                selected = routingPreference,
+                onSelect = onSetRoutingPreference,
+                autoLabel = ClientRoutingPreference.AUTO_PREFER_APP.label,
+                embeddedLabel = ClientRoutingPreference.EMBEDDED.label,
+                externalLabel = ClientRoutingPreference.EXTERNAL_APP.label,
+                chipModifier = Modifier.heightIn(min = 48.dp)
+            )
+            ChipGroupSeparator()
             TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Filled.Settings, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Settings")
                 Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(16.dp))
+            }
+            if (onOpenInStream != null) {
+                TextButton(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_vnc_open_stream_btn")) {
+                    Text("Stream")
+                }
             }
             TextButton(onClick = onOpenVncApp, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Open App")
@@ -216,7 +223,8 @@ fun HubVncSettingsCard(
                 CompactSwitchRow("TCP NoDelay (Low Latency)", vncConfig.lowLatencyNoDelay) { v -> onUpdateConfig { it.copy(lowLatencyNoDelay = v) } }
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     VncEncoding.entries.forEach { enc ->
                         FilterChip(
@@ -226,6 +234,7 @@ fun HubVncSettingsCard(
                             modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
+                    ChipGroupSeparator()
                     VncColorDepth.entries.forEach { depth ->
                         FilterChip(
                             selected = vncConfig.colorDepth == depth,
@@ -234,6 +243,7 @@ fun HubVncSettingsCard(
                             modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
+                    ChipGroupSeparator()
                     VncScaleMode.entries.forEach { sm ->
                         FilterChip(
                             selected = vncConfig.scaleMode == sm,
@@ -242,6 +252,7 @@ fun HubVncSettingsCard(
                             modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
+                    ChipGroupSeparator()
                     VncInputMode.entries.forEach { im ->
                         FilterChip(
                             selected = vncConfig.inputMode == im,
@@ -269,6 +280,7 @@ fun HubWindowsRdpSettingsCard(
     onSetModuleEnabled: (Boolean) -> Unit,
     onUpdateConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit,
     onOpenRdpApp: () -> Unit,
+    onOpenInStream: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -329,24 +341,23 @@ fun HubWindowsRdpSettingsCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ClientRoutingPreference.entries.forEach { pref ->
-                val lbl = when (pref) {
-                    ClientRoutingPreference.AUTO_PREFER_APP -> "Auto"
-                    ClientRoutingPreference.EMBEDDED -> "FreeRDP"
-                    ClientRoutingPreference.EXTERNAL_APP -> "External"
-                }
-                FilterChip(
-                    selected = routingPreference == pref,
-                    onClick = { onSetRoutingPreference(pref) },
-                    label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-            }
+            PipelineRoutingChips(
+                selected = routingPreference,
+                onSelect = onSetRoutingPreference,
+                embeddedLabel = "FreeRDP",
+                chipModifier = Modifier.heightIn(min = 48.dp)
+            )
+            ChipGroupSeparator()
             TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Filled.Settings, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Settings")
                 Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(16.dp))
+            }
+            if (onOpenInStream != null) {
+                TextButton(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_rdp_open_stream_btn")) {
+                    Text("Stream")
+                }
             }
             TextButton(onClick = onOpenRdpApp, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Open App")
@@ -398,7 +409,8 @@ fun HubWindowsRdpSettingsCard(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     RdpSecurityMode.entries.forEach { sec ->
                         FilterChip(
@@ -408,6 +420,7 @@ fun HubWindowsRdpSettingsCard(
                             modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
+                    ChipGroupSeparator()
                     RdpColorDepth.entries.forEach { d ->
                         FilterChip(
                             selected = rdpConfig.colorDepth == d,
@@ -416,6 +429,7 @@ fun HubWindowsRdpSettingsCard(
                             modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
+                    ChipGroupSeparator()
                     RdpAudioMode.entries.forEach { a ->
                         FilterChip(
                             selected = rdpConfig.audioMode == a,

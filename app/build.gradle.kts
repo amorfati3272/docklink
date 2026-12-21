@@ -13,8 +13,8 @@ android {
     applicationId = "com.aistudio.docklink.v7k2mx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 23
-    versionName = "23.0"
+    versionCode = 24
+    versionName = "24.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -104,7 +104,8 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
-  implementation(libs.androidx.compose.ui.tooling.preview)
+  // Unused (no @Preview composables in app/src/main):
+  // implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
@@ -128,7 +129,8 @@ dependencies {
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
-  implementation(libs.kotlinx.coroutines.core)
+  // Pulled transitively by kotlinx-coroutines-android:
+  // implementation(libs.kotlinx.coroutines.core)
   // Required for Conscrypt.exportKeyingMaterial() in Android 11+ Wireless Debugging pairing.
   // Play Bundle ABI splits above ensure Play Store users only download one native ABI.
   implementation(libs.conscrypt.android)
@@ -145,8 +147,9 @@ dependencies {
   implementation(libs.play.services.wearable)
   implementation(libs.androidx.wear.tiles)
   implementation(libs.androidx.wear.protolayout)
-  implementation(libs.androidx.wear.protolayout.material)
-  implementation(libs.androidx.wear.protolayout.expression)
+  // Unused (tile uses core androidx.wear.protolayout builders directly):
+  // implementation(libs.androidx.wear.protolayout.material)
+  // implementation(libs.androidx.wear.protolayout.expression)
   implementation(libs.androidx.wear.remote.interactions)
   implementation(libs.androidx.concurrent.futures.ktx)
   implementation(libs.guava.listenablefuture)
@@ -166,7 +169,7 @@ dependencies {
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
-  debugImplementation(libs.androidx.compose.ui.tooling)
+  // debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }

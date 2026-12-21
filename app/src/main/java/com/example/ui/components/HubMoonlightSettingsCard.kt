@@ -85,6 +85,7 @@ private enum class HubMoonlightTab(val label: String) {
 @Composable
 fun HubMoonlightSettingsCard(
     sunshineHost: String,
+    fallbackWireGuardIp: String = "",
     vPlusConfig: MoonlightVPlusConfig,
     sessionState: MoonlightSessionState,
     onUpdateSunshineHost: (String) -> Unit,
@@ -94,7 +95,7 @@ fun HubMoonlightSettingsCard(
     onWakeHost: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var expanded by rememberSaveable { mutableStateOf(true) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var activeTab by rememberSaveable { mutableStateOf(HubMoonlightTab.VIDEO) }
 
     MachinedCard(
@@ -186,6 +187,7 @@ fun HubMoonlightSettingsCard(
                         )
                         HubMoonlightTab.HOSTS_WOL -> HostsAndWolTab(
                             sunshineHost = sunshineHost,
+                            fallbackWireGuardIp = fallbackWireGuardIp,
                             vPlusConfig = vPlusConfig,
                             sessionState = sessionState,
                             onUpdateSunshineHost = onUpdateSunshineHost,
@@ -540,6 +542,7 @@ private fun BrightnessAndAudioTab(
 @Composable
 private fun HostsAndWolTab(
     sunshineHost: String,
+    fallbackWireGuardIp: String,
     vPlusConfig: MoonlightVPlusConfig,
     sessionState: MoonlightSessionState,
     onUpdateSunshineHost: (String) -> Unit,
@@ -551,12 +554,14 @@ private fun HostsAndWolTab(
     var nameDraft by remember(activeSaved?.id, activeSaved?.name) { mutableStateOf(activeSaved?.name.orEmpty()) }
     var lanDraft by remember(sunshineHost, activeSaved?.id) { mutableStateOf(sunshineHost) }
     var tailnetDraft by remember(vPlusConfig.tailnetHost, activeSaved?.id) { mutableStateOf(vPlusConfig.tailnetHost) }
+    var wgDraft by remember(vPlusConfig.wireguardHost, activeSaved?.id) { mutableStateOf(vPlusConfig.wireguardHost) }
     var macDraft by remember(vPlusConfig.hostMacAddress, activeSaved?.id) { mutableStateOf(vPlusConfig.hostMacAddress) }
 
     var showNewHostForm by rememberSaveable { mutableStateOf(false) }
     var newName by rememberSaveable { mutableStateOf("") }
     var newLan by rememberSaveable { mutableStateOf("") }
     var newTailnet by rememberSaveable { mutableStateOf("") }
+    var newWg by rememberSaveable { mutableStateOf("") }
     var newMac by rememberSaveable { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -624,25 +629,46 @@ private fun HostsAndWolTab(
             )
         }
 
-        OutlinedTextField(
-            value = macDraft,
-            onValueChange = { raw ->
-                macDraft = raw.uppercase().take(17)
-                val clean = raw.trim().uppercase()
-                onUpdateVPlusConfig { cfg ->
-                    val id = cfg.activeSavedHost()?.id
-                    val updated = if (id != null) {
-                        cfg.savedHosts.map { if (it.id == id) it.copy(macAddress = clean) else it }
-                    } else cfg.savedHosts
-                    cfg.copy(hostMacAddress = clean, savedHosts = updated)
-                }
-            },
-            label = { Text("Host MAC Address (Wake-on-LAN)") },
-            placeholder = { Text("AA:BB:CC:DD:EE:FF") },
-            singleLine = true,
-            textStyle = MonoTextStyle,
-            modifier = Modifier.fillMaxWidth().testTag("hub_ml_mac_input")
-        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = wgDraft,
+                onValueChange = { raw ->
+                    wgDraft = raw
+                    val clean = raw.trim()
+                    onUpdateVPlusConfig { cfg ->
+                        val id = cfg.activeSavedHost()?.id
+                        val updated = if (id != null) {
+                            cfg.savedHosts.map { if (it.id == id) it.copy(wireguardHost = clean, isPaired = false) else it }
+                        } else cfg.savedHosts
+                        cfg.copy(wireguardHost = clean, savedHosts = updated)
+                    }
+                },
+                label = { Text("WireGuard IP") },
+                placeholder = { Text(fallbackWireGuardIp.ifBlank { "10.66.66.2" }) },
+                singleLine = true,
+                textStyle = MonoTextStyle,
+                modifier = Modifier.weight(1f).testTag("hub_ml_wg_input")
+            )
+            OutlinedTextField(
+                value = macDraft,
+                onValueChange = { raw ->
+                    macDraft = raw.uppercase().take(17)
+                    val clean = raw.trim().uppercase()
+                    onUpdateVPlusConfig { cfg ->
+                        val id = cfg.activeSavedHost()?.id
+                        val updated = if (id != null) {
+                            cfg.savedHosts.map { if (it.id == id) it.copy(macAddress = clean) else it }
+                        } else cfg.savedHosts
+                        cfg.copy(hostMacAddress = clean, savedHosts = updated)
+                    }
+                },
+                label = { Text("Host MAC (WoL)") },
+                placeholder = { Text("AA:BB:CC:DD:EE:FF") },
+                singleLine = true,
+                textStyle = MonoTextStyle,
+                modifier = Modifier.weight(1f).testTag("hub_ml_mac_input")
+            )
+        }
 
         SettingSwitchItem(
             title = "Auto-Wake on Stream Start",
@@ -652,13 +678,14 @@ private fun HostsAndWolTab(
             testTag = "hub_ml_wol_switch"
         )
 
+        val effectiveWg = wgDraft.ifBlank { fallbackWireGuardIp }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(
                 onClick = {
-                    val target = vPlusConfig.hostRoute.resolveEndpoint(lanDraft, tailnetDraft)
+                    val target = vPlusConfig.hostRoute.resolveEndpoint(lanDraft, tailnetDraft, effectiveWg)
                     if (target.isNotBlank()) onProbeHost(target)
                 },
-                enabled = !sessionState.isQueryingHost && (lanDraft.isNotBlank() || tailnetDraft.isNotBlank()),
+                enabled = !sessionState.isQueryingHost && (lanDraft.isNotBlank() || tailnetDraft.isNotBlank() || effectiveWg.isNotBlank()),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("hub_ml_ping_host_btn")
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -726,6 +753,14 @@ private fun HostsAndWolTab(
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
+                        value = newWg,
+                        onValueChange = { newWg = it },
+                        label = { Text("WireGuard IP") },
+                        singleLine = true,
+                        textStyle = MonoTextStyle,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
                         value = newMac,
                         onValueChange = { newMac = it.uppercase().take(17) },
                         label = { Text("MAC") },
@@ -738,12 +773,14 @@ private fun HostsAndWolTab(
                     onClick = {
                         val cLan = newLan.trim()
                         val cTail = newTailnet.trim()
-                        if (cLan.isNotBlank() || cTail.isNotBlank()) {
+                        val cWg = newWg.trim()
+                        if (cLan.isNotBlank() || cTail.isNotBlank() || cWg.isNotBlank()) {
                             val profile = SunshineHostProfile(
                                 id = "host_${System.currentTimeMillis()}",
-                                name = newName.trim().ifBlank { cLan.ifBlank { cTail } },
+                                name = newName.trim().ifBlank { cLan.ifBlank { cTail.ifBlank { cWg } } },
                                 lanHost = cLan,
                                 tailnetHost = cTail,
+                                wireguardHost = cWg,
                                 macAddress = newMac.trim().uppercase()
                             )
                             onUpdateVPlusConfig { cfg ->
@@ -751,6 +788,7 @@ private fun HostsAndWolTab(
                                     savedHosts = cfg.savedHosts + profile,
                                     activeHostId = profile.id,
                                     tailnetHost = profile.tailnetHost,
+                                    wireguardHost = profile.wireguardHost,
                                     hostMacAddress = profile.macAddress
                                 )
                             }
@@ -758,11 +796,12 @@ private fun HostsAndWolTab(
                             newName = ""
                             newLan = ""
                             newTailnet = ""
+                            newWg = ""
                             newMac = ""
                             showNewHostForm = false
                         }
                     },
-                    enabled = newLan.isNotBlank() || newTailnet.isNotBlank(),
+                    enabled = newLan.isNotBlank() || newTailnet.isNotBlank() || newWg.isNotBlank(),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("hub_ml_save_new_host_btn")
                 ) {
                     Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -794,6 +833,7 @@ private fun HostsAndWolTab(
                             text = listOfNotNull(
                                 host.lanHost.takeIf { it.isNotBlank() },
                                 host.tailnetHost.takeIf { it.isNotBlank() },
+                                host.wireguardHost.takeIf { it.isNotBlank() },
                                 host.macAddress.takeIf { it.isNotBlank() }
                             ).joinToString(" · ").ifBlank { "No endpoint set" },
                             style = MonoTextStyle,
@@ -810,6 +850,7 @@ private fun HostsAndWolTab(
                                         cfg.copy(
                                             activeHostId = host.id,
                                             tailnetHost = host.tailnetHost,
+                                            wireguardHost = host.wireguardHost,
                                             hostMacAddress = host.macAddress
                                         )
                                     }
@@ -832,6 +873,7 @@ private fun HostsAndWolTab(
                                             savedHosts = remaining,
                                             activeHostId = if (isSelected) next?.id.orEmpty() else cfg.activeHostId,
                                             tailnetHost = if (isSelected) next?.tailnetHost.orEmpty() else cfg.tailnetHost,
+                                            wireguardHost = if (isSelected) next?.wireguardHost.orEmpty() else cfg.wireguardHost,
                                             hostMacAddress = if (isSelected) next?.macAddress.orEmpty() else cfg.hostMacAddress
                                         )
                                     }

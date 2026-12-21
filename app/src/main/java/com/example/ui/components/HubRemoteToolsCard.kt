@@ -70,17 +70,28 @@ fun HubRemoteToolsCard(
     onRunAction: () -> Unit,
     onOpenExternalSshApp: () -> Unit,
     onNotify: (String) -> Unit = {},
+    title: String = "SSH / SFTP / FTP / WebDAV",
+    allowedProtocols: List<RemoteToolProtocol> = RemoteToolProtocol.entries,
+    showExternalAppButton: Boolean = true,
+    onRunProtocolAction: ((RemoteToolProtocol) -> Unit)? = null,
+    testTagPrefix: String = "hub_remote_tools",
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
-    var expanded by rememberSaveable { mutableStateOf(true) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var showPassword by rememberSaveable { mutableStateOf(false) }
 
-    val uri = config.buildUri(fallbackLanIp, fallbackTailnetIp, fallbackWireGuardIp)
+    val effectiveProtocols = allowedProtocols.ifEmpty { RemoteToolProtocol.entries }
+    val activeProtocol = if (config.protocol in effectiveProtocols) config.protocol else effectiveProtocols.first()
+    val effectiveConfig = if (config.protocol == activeProtocol) config else config.copy(
+        protocol = activeProtocol,
+        port = activeProtocol.defaultPort
+    )
+    val uri = effectiveConfig.buildUri(fallbackLanIp, fallbackTailnetIp, fallbackWireGuardIp)
 
     MachinedCard(
         borderColor = when {
-            state.isReachable -> MaterialTheme.colorScheme.primary
+            state.isReachable && config.protocol == activeProtocol -> MaterialTheme.colorScheme.primary
             moduleState.isReady -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
             else -> MaterialTheme.colorScheme.outlineVariant
         },
@@ -98,9 +109,9 @@ fun HubRemoteToolsCard(
             ) {
                 Icon(Icons.Filled.Terminal, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
                 Column {
-                    Text("SSH / SFTP / FTP / WebDAV", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (moduleState.isReady) state.statusDetail else "Disabled · external SSH app only",
+                        if (moduleState.isReady) state.statusDetail else "Disabled · external client only",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (state.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -111,7 +122,7 @@ fun HubRemoteToolsCard(
             if (moduleState.isReady) {
                 OutlinedButton(
                     onClick = { onSetModuleEnabled(false) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_remote_tools_remove_btn")
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("${testTagPrefix}_remove_btn")
                 ) {
                     Icon(Icons.Filled.Delete, null, Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
@@ -120,7 +131,7 @@ fun HubRemoteToolsCard(
             } else {
                 Button(
                     onClick = { onSetModuleEnabled(true) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_remote_tools_enable_btn")
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("${testTagPrefix}_enable_btn")
                 ) {
                     Icon(Icons.Filled.Download, null, Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
@@ -129,20 +140,22 @@ fun HubRemoteToolsCard(
             }
         }
 
-        // Protocol selector chips
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            RemoteToolProtocol.entries.forEach { proto ->
-                FilterChip(
-                    selected = config.protocol == proto,
-                    onClick = {
-                        onUpdateConfig { it.copy(protocol = proto, port = proto.defaultPort) }
-                    },
-                    label = { Text("${proto.label} :${proto.defaultPort}", style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
+        // Protocol selector chips (when multiple protocols in this card)
+        if (effectiveProtocols.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                effectiveProtocols.forEach { proto ->
+                    FilterChip(
+                        selected = activeProtocol == proto,
+                        onClick = {
+                            onUpdateConfig { it.copy(protocol = proto, port = proto.defaultPort) }
+                        },
+                        label = { Text("${proto.label} :${proto.defaultPort}", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                }
             }
         }
 
@@ -154,12 +167,15 @@ fun HubRemoteToolsCard(
         ) {
             RemoteToolRoute.entries.forEach { route ->
                 FilterChip(
-                    selected = config.route == route,
-                    onClick = { onUpdateConfig { it.copy(route = route) } },
+                    selected = effectiveConfig.route == route,
+                    onClick = {
+                        onUpdateConfig { it.copy(protocol = activeProtocol, route = route) }
+                    },
                     label = { Text(route.label, style = MaterialTheme.typography.labelSmall) },
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
             }
+            ChipGroupSeparator()
             TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Filled.Settings, null, Modifier.size(16.dp))
                 Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(16.dp))
@@ -173,14 +189,22 @@ fun HubRemoteToolsCard(
         ) {
             if (moduleState.isReady) {
                 Button(
-                    onClick = onRunAction,
+                    onClick = {
+                        if (onRunProtocolAction != null) onRunProtocolAction(activeProtocol)
+                        else {
+                            if (config.protocol != activeProtocol) {
+                                onUpdateConfig { it.copy(protocol = activeProtocol, port = activeProtocol.defaultPort) }
+                            }
+                            onRunAction()
+                        }
+                    },
                     enabled = !state.isBusy,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_remote_tools_connect_btn")
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("${testTagPrefix}_connect_btn")
                 ) {
                     Text(
                         if (state.isBusy) "Working…"
-                        else if (config.protocol == RemoteToolProtocol.FTP || config.protocol == RemoteToolProtocol.WEBDAV) "List Dir"
-                        else "Probe ${config.protocol.label}"
+                        else if (activeProtocol == RemoteToolProtocol.FTP || activeProtocol == RemoteToolProtocol.WEBDAV) "List ${activeProtocol.label}"
+                        else "Probe ${activeProtocol.label}"
                     )
                 }
             }
@@ -193,13 +217,15 @@ fun HubRemoteToolsCard(
             ) {
                 Text("Copy URI")
             }
-            OutlinedButton(
-                onClick = onOpenExternalSshApp,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("SSH App")
+            if (showExternalAppButton) {
+                OutlinedButton(
+                    onClick = onOpenExternalSshApp,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("SSH App")
+                }
             }
         }
 

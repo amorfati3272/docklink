@@ -1,9 +1,12 @@
 package com.example.core.vnc
 
+import com.example.core.network.NetworkEndpointUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,6 +15,7 @@ import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Pure-Kotlin RFB (VNC 3.3 / 3.7 / 3.8) socket handshake & session client.
@@ -24,9 +28,13 @@ class VncSessionClient {
     private val _state = MutableStateFlow(VncSessionState())
     val state: StateFlow<VncSessionState> = _state.asStateFlow()
 
+    private val socketLock = Any()
     @Volatile
     private var activeSocket: Socket? = null
     private var connectJob: Job? = null
+    private var probeJob: Job? = null
+    private val connectGen = AtomicLong(0L)
+    private val probeGen = AtomicLong(0L)
 
     fun probeHost(
         rawHost: String,
@@ -39,6 +47,8 @@ class VncSessionClient {
             _state.update { it.copy(error = "Enter a VNC host IP or hostname") }
             return
         }
+        probeJob?.cancel()
+        val gen = probeGen.incrementAndGet()
         _state.update {
             it.copy(
                 isProbing = true,
@@ -48,31 +58,40 @@ class VncSessionClient {
                 statusDetail = "Probing RFB $host:$port…"
             )
         }
-        scope.launch {
-            val result = performRfbProbe(host, port)
-            result.onSuccess { info ->
-                val secLabel = if (info.securityTypes.isNotEmpty()) info.securityTypes.joinToString(", ") else "Unknown"
-                _state.update {
-                    it.copy(
-                        isProbing = false,
-                        rfbVersion = info.rfbVersion,
-                        securityTypes = info.securityTypes,
-                        latencyMs = info.latencyMs,
-                        statusDetail = "${info.rfbVersion} · ${info.latencyMs}ms · $secLabel",
-                        error = null
-                    )
+        probeJob = scope.launch {
+            try {
+                val result = performRfbProbe(host, port)
+                if (gen != probeGen.get()) return@launch
+                result.onSuccess { info ->
+                    val secLabel = if (info.securityTypes.isNotEmpty()) info.securityTypes.joinToString(", ") else "Unknown"
+                    _state.update {
+                        it.copy(
+                            isProbing = false,
+                            rfbVersion = info.rfbVersion,
+                            securityTypes = info.securityTypes,
+                            latencyMs = info.latencyMs,
+                            statusDetail = "${info.rfbVersion} · ${info.latencyMs}ms · $secLabel",
+                            error = null
+                        )
+                    }
+                    onLog("VNC probe OK: $host:$port (${info.rfbVersion}, ${info.latencyMs}ms, $secLabel)")
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    _state.update {
+                        it.copy(
+                            isProbing = false,
+                            latencyMs = null,
+                            statusDetail = "Unreachable",
+                            error = err.message ?: "Unable to reach VNC server"
+                        )
+                    }
+                    onLog("VNC probe failed: $host:$port (${err.message})")
                 }
-                onLog("VNC probe OK: $host:$port (${info.rfbVersion}, ${info.latencyMs}ms, $secLabel)")
-            }.onFailure { err ->
-                _state.update {
-                    it.copy(
-                        isProbing = false,
-                        latencyMs = null,
-                        statusDetail = "Unreachable",
-                        error = err.message ?: "Unable to reach VNC server"
-                    )
+            } catch (ce: CancellationException) {
+                if (gen == probeGen.get()) {
+                    _state.update { it.copy(isProbing = false) }
                 }
-                onLog("VNC probe failed: $host:$port (${err.message})")
+                throw ce
             }
         }
     }
@@ -89,6 +108,7 @@ class VncSessionClient {
             _state.update { it.copy(error = "Enter a VNC host IP or hostname") }
             return
         }
+        val gen = connectGen.incrementAndGet()
         _state.update {
             it.copy(
                 isConnecting = true,
@@ -101,48 +121,62 @@ class VncSessionClient {
         }
         connectJob = scope.launch {
             val start = System.currentTimeMillis()
-            runCatching {
-                val socket = Socket().apply {
-                    tcpNoDelay = config.lowLatencyNoDelay
-                    soTimeout = 8_000
-                    connect(InetSocketAddress(host, port), 5_000)
+            try {
+                val res = runCatching {
+                    val socket = Socket()
+                    synchronized(socketLock) {
+                        if (gen != connectGen.get()) {
+                            runCatching { socket.close() }
+                            throw CancellationException("Superseded VNC connect")
+                        }
+                        runCatching { activeSocket?.close() }
+                        activeSocket = socket
+                    }
+                    socket.tcpNoDelay = config.lowLatencyNoDelay
+                    socket.soTimeout = 8_000
+                    socket.connect(InetSocketAddress(host, port), 5_000)
+                    val inp = BufferedInputStream(socket.getInputStream())
+                    val bannerBytes = ByteArray(12)
+                    val readCount = readExact(inp, bannerBytes)
+                    if (readCount < 12) throw IllegalStateException("Server did not send RFB banner")
+                    val banner = String(bannerBytes, Charsets.ISO_8859_1).trim()
+                    if (!banner.startsWith("RFB ")) throw IllegalStateException("Unexpected banner: $banner")
+                    val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                    val secTypes = readAdvertisedSecurityTypes(banner, inp, socket)
+                    Triple(banner, latency, secTypes)
                 }
-                activeSocket = socket
-                val inp = BufferedInputStream(socket.getInputStream())
-                val bannerBytes = ByteArray(12)
-                val readCount = readExact(inp, bannerBytes)
-                if (readCount < 12) throw IllegalStateException("Server did not send RFB banner")
-                val banner = String(bannerBytes, Charsets.ISO_8859_1).trim()
-                if (!banner.startsWith("RFB ")) throw IllegalStateException("Unexpected banner: $banner")
-                val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                val secTypes = readAdvertisedSecurityTypes(banner, inp, socket)
-                Triple(banner, latency, secTypes)
-            }.onSuccess { (banner, latency, secTypes) ->
-                val secText = if (secTypes.isNotEmpty()) secTypes.joinToString("/") else "Negotiated"
-                _state.value = VncSessionState(
-                    isConnecting = false,
-                    isConnected = true,
-                    endpoint = "$host:$port",
-                    routeLabel = routeLabel,
-                    rfbVersion = banner,
-                    securityTypes = secTypes,
-                    latencyMs = latency,
-                    statusDetail = "Connected · $banner · ${config.encoding.label} · ${config.colorDepth.label} · $secText",
-                    error = null
-                )
-                onLog("VNC connected to $host:$port ($banner, ${latency}ms, ${config.encoding.label})")
-            }.onFailure { err ->
-                runCatching { activeSocket?.close() }
-                activeSocket = null
-                _state.value = VncSessionState(
-                    isConnecting = false,
-                    isConnected = false,
-                    endpoint = "$host:$port",
-                    routeLabel = routeLabel,
-                    statusDetail = "Connection failed",
-                    error = err.message ?: "Failed to connect to VNC server"
-                )
-                onLog("VNC connect failed: $host:$port (${err.message})")
+                val failure = res.exceptionOrNull()
+                if (failure is CancellationException) throw failure
+                if (gen != connectGen.get()) return@launch
+                res.onSuccess { (banner, latency, secTypes) ->
+                    val secText = if (secTypes.isNotEmpty()) secTypes.joinToString("/") else "Negotiated"
+                    _state.value = VncSessionState(
+                        isConnecting = false,
+                        isConnected = true,
+                        endpoint = "$host:$port",
+                        routeLabel = routeLabel,
+                        rfbVersion = banner,
+                        securityTypes = secTypes,
+                        latencyMs = latency,
+                        statusDetail = "Connected · $banner · ${config.encoding.label} · ${config.colorDepth.label} · $secText",
+                        error = null
+                    )
+                    onLog("VNC connected to $host:$port ($banner, ${latency}ms, ${config.encoding.label})")
+                }.onFailure { err ->
+                    closeActiveSocket()
+                    _state.value = VncSessionState(
+                        isConnecting = false,
+                        isConnected = false,
+                        endpoint = "$host:$port",
+                        routeLabel = routeLabel,
+                        statusDetail = "Connection failed",
+                        error = err.message ?: "Failed to connect to VNC server"
+                    )
+                    onLog("VNC connect failed: $host:$port (${err.message})")
+                }
+            } catch (ce: CancellationException) {
+                closeActiveSocket()
+                throw ce
             }
         }
     }
@@ -153,11 +187,11 @@ class VncSessionClient {
     }
 
     fun disconnect(onLog: (String) -> Unit = {}) {
+        connectGen.incrementAndGet()
         connectJob?.cancel()
         connectJob = null
         val wasConnected = _state.value.isConnected || _state.value.isConnecting
-        runCatching { activeSocket?.close() }
-        activeSocket = null
+        closeActiveSocket()
         _state.update {
             it.copy(
                 isConnecting = false,
@@ -166,6 +200,21 @@ class VncSessionClient {
             )
         }
         if (wasConnected) onLog("VNC session disconnected")
+    }
+
+    fun release() {
+        probeGen.incrementAndGet()
+        probeJob?.cancel()
+        probeJob = null
+        disconnect()
+        scope.cancel()
+    }
+
+    private fun closeActiveSocket() {
+        synchronized(socketLock) {
+            runCatching { activeSocket?.close() }
+            activeSocket = null
+        }
     }
 
     private data class RfbProbeInfo(
@@ -197,7 +246,6 @@ class VncSessionClient {
         inp: BufferedInputStream,
         socket: Socket
     ): List<String> = runCatching {
-        // Reply with matching minor version (3.3 / 3.7 / 3.8)
         val out = socket.getOutputStream()
         val replyVer = when {
             banner.contains("003.008") -> "RFB 003.008\n"
@@ -250,15 +298,6 @@ class VncSessionClient {
         return offset
     }
 
-    private fun parseHostPort(rawHost: String, defaultPort: Int): Pair<String, Int> {
-        val clean = rawHost.trim().removePrefix("vnc://").substringBefore('/')
-        val idx = clean.lastIndexOf(':')
-        return if (idx > 0 && !clean.endsWith("]")) {
-            val h = clean.substring(0, idx).trim()
-            val p = clean.substring(idx + 1).trim().toIntOrNull() ?: defaultPort
-            h to p.coerceIn(1, 65535)
-        } else {
-            clean to defaultPort.coerceIn(1, 65535)
-        }
-    }
+    private fun parseHostPort(rawHost: String, defaultPort: Int): Pair<String, Int> =
+        NetworkEndpointUtils.parseHostPort(rawHost, defaultPort)
 }

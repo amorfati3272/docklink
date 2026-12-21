@@ -4,10 +4,13 @@ import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.DynamicModuleIds
 import com.example.core.modules.FeatureModuleManager
 import com.example.core.network.DockHttpClients
+import com.example.core.network.NetworkEndpointUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +28,7 @@ import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.util.concurrent.atomic.AtomicLong
 
 enum class TailnetEffectiveSource(val label: String) {
     TAILSCALE_APP("Tailscale App"),
@@ -91,9 +95,12 @@ class EmbeddedTailnetManager(
     private val _state = MutableStateFlow(EmbeddedTailnetState())
     val state: StateFlow<EmbeddedTailnetState> = _state.asStateFlow()
 
+    private val socketLock = Any()
     @Volatile
     private var serverSocket: ServerSocket? = null
+    private var connectJob: Job? = null
     private var acceptJob: Job? = null
+    private val sessionGen = AtomicLong(0L)
 
     fun resolveEffectiveSource(
         preference: ClientRoutingPreference,
@@ -127,6 +134,7 @@ class EmbeddedTailnetManager(
 
     fun connect(config: EmbeddedTailnetConfig, onLog: (String) -> Unit = {}) {
         disconnect()
+        val gen = sessionGen.incrementAndGet()
         _state.update {
             it.copy(
                 isConnecting = true,
@@ -136,99 +144,116 @@ class EmbeddedTailnetManager(
             )
         }
 
-        scope.launch {
-            val normalizedControl = config.controlUrl.trim()
-                .ifBlank { EmbeddedTailnetConfig.DEFAULT_CONTROL_URL }
-            val (upstreamHost, upstreamPort) = parseHostPort(config.upstreamProxyAddress)
+        connectJob = scope.launch {
+            try {
+                val normalizedControl = config.controlUrl.trim()
+                    .ifBlank { EmbeddedTailnetConfig.DEFAULT_CONTROL_URL }
+                val (upstreamHost, upstreamPort) = parseHostPort(config.upstreamProxyAddress)
 
-            // 1. Check control plane reachability (Tailscale or Headscale)
-            val startMs = System.currentTimeMillis()
-            val controlOk = probeControlPlane(normalizedControl)
-            val latencyMs = if (controlOk) (System.currentTimeMillis() - startMs).coerceAtLeast(1L) else null
+                val startMs = System.currentTimeMillis()
+                val controlOk = probeControlPlane(normalizedControl)
+                val latencyMs = if (controlOk) (System.currentTimeMillis() - startMs).coerceAtLeast(1L) else null
 
-            // 2. Check if an upstream userspace SOCKS5/HTTP tailnet proxy is listening (e.g. 127.0.0.1:1055)
-            val upstreamReachable = upstreamHost.isNotBlank() && upstreamPort in 1..65535 &&
-                probeTcp(upstreamHost, upstreamPort)
+                val upstreamReachable = upstreamHost.isNotBlank() && upstreamPort in 1..65535 &&
+                    probeTcp(upstreamHost, upstreamPort)
 
-            // 3. Start local loopback HTTP/CONNECT bridge for Built-in Browser & DockHttpClients
-            val boundSocket = runCatching {
-                ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
-            }.getOrElse { exc ->
-                _state.update {
-                    it.copy(
-                        isConnecting = false,
-                        isConnected = false,
-                        statusDetail = "Bridge failed to bind",
-                        error = exc.message ?: "Unable to start local Tailnet bridge"
-                    )
+                if (!isActive || gen != sessionGen.get()) return@launch
+
+                val boundSocket = runCatching {
+                    ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
+                }.getOrElse { exc ->
+                    if (gen == sessionGen.get()) {
+                        _state.update {
+                            it.copy(
+                                isConnecting = false,
+                                isConnected = false,
+                                statusDetail = "Bridge failed to bind",
+                                error = exc.message ?: "Unable to start local Tailnet bridge"
+                            )
+                        }
+                    }
+                    return@launch
                 }
-                return@launch
-            }
 
-            serverSocket = boundSocket
-            val localPort = boundSocket.localPort
-            val hasNativeTsnet = featureModuleManager.resolveTailnetContract()?.hasNativeTsnetCore == true
+                synchronized(socketLock) {
+                    if (!isActive || gen != sessionGen.get()) {
+                        runCatching { boundSocket.close() }
+                        return@launch
+                    }
+                    runCatching { serverSocket?.close() }
+                    serverSocket = boundSocket
+                }
 
-            // Route DockHttpClients Tailnet requests through the local bridge
-            DockHttpClients.setTailnetProxy("127.0.0.1", localPort, Proxy.Type.HTTP)
+                val localPort = boundSocket.localPort
+                val hasNativeTsnet = featureModuleManager.resolveTailnetContract()?.hasNativeTsnetCore == true
 
-            val cleanExit = config.exitNode.trim()
-            val cleanRoutes = config.advertiseRoutes.trim()
-            val clampedMtu = config.mtu.coerceIn(1100, 1500)
-            val suffixParts = buildList {
-                if (config.acceptDns) add("MagicDNS")
-                if (cleanExit.isNotBlank()) add("Exit:${cleanExit.substringBefore('.')}")
-                if (config.bypassLocalLan) add("LAN direct")
-            }
-            val suffix = if (suffixParts.isNotEmpty()) " • ${suffixParts.joinToString(" · ")}" else ""
+                DockHttpClients.setTailnetProxy("127.0.0.1", localPort, Proxy.Type.HTTP)
 
-            val modeSummary = when {
-                hasNativeTsnet -> "Embedded tsnet node online (:$localPort)$suffix"
-                upstreamReachable -> "Userspace Tailnet proxy via $upstreamHost:$upstreamPort (:$localPort)$suffix"
-                controlOk -> "Embedded Tailnet bridge online (:$localPort)$suffix"
-                else -> "Local Tailnet bridge active (:$localPort)$suffix"
-            }
+                val cleanExit = config.exitNode.trim()
+                val cleanRoutes = config.advertiseRoutes.trim()
+                val clampedMtu = config.mtu.coerceIn(1100, 1500)
+                val suffixParts = buildList {
+                    if (config.acceptDns) add("MagicDNS")
+                    if (cleanExit.isNotBlank()) add("Exit:${cleanExit.substringBefore('.')}")
+                    if (config.bypassLocalLan) add("LAN direct")
+                }
+                val suffix = if (suffixParts.isNotEmpty()) " • ${suffixParts.joinToString(" · ")}" else ""
 
-            _state.value = EmbeddedTailnetState(
-                isConnected = true,
-                isConnecting = false,
-                localBridgePort = localPort,
-                upstreamProxyActive = upstreamReachable,
-                controlPlaneReachable = controlOk,
-                controlLatencyMs = latencyMs,
-                assignedLabel = config.hostname.ifBlank { "docklink-android" },
-                acceptDnsActive = config.acceptDns,
-                acceptRoutesActive = config.acceptRoutes,
-                bypassLocalLanActive = config.bypassLocalLan,
-                activeExitNode = cleanExit,
-                activeAdvertiseRoutes = cleanRoutes,
-                effectiveMtu = clampedMtu,
-                statusDetail = modeSummary,
-                error = null
-            )
-            onLog("Embedded Tailnet connected: $modeSummary (MTU $clampedMtu)")
+                val modeSummary = when {
+                    hasNativeTsnet -> "Embedded tsnet node online (:$localPort)$suffix"
+                    upstreamReachable -> "Userspace Tailnet proxy via $upstreamHost:$upstreamPort (:$localPort)$suffix"
+                    controlOk -> "Embedded Tailnet bridge online (:$localPort)$suffix"
+                    else -> "Local Tailnet bridge active (:$localPort)$suffix"
+                }
 
-            acceptJob = scope.launch {
-                while (isActive && !boundSocket.isClosed) {
-                    val client = runCatching { boundSocket.accept() }.getOrNull() ?: break
-                    launch {
-                        handleProxyClient(
-                            client = client,
-                            upstreamHost = if (upstreamReachable) upstreamHost else null,
-                            upstreamPort = upstreamPort,
-                            bypassLocalLan = config.bypassLocalLan
-                        )
+                _state.value = EmbeddedTailnetState(
+                    isConnected = true,
+                    isConnecting = false,
+                    localBridgePort = localPort,
+                    upstreamProxyActive = upstreamReachable,
+                    controlPlaneReachable = controlOk,
+                    controlLatencyMs = latencyMs,
+                    assignedLabel = config.hostname.ifBlank { "docklink-android" },
+                    acceptDnsActive = config.acceptDns,
+                    acceptRoutesActive = config.acceptRoutes,
+                    bypassLocalLanActive = config.bypassLocalLan,
+                    activeExitNode = cleanExit,
+                    activeAdvertiseRoutes = cleanRoutes,
+                    effectiveMtu = clampedMtu,
+                    statusDetail = modeSummary,
+                    error = null
+                )
+                onLog("Embedded Tailnet connected: $modeSummary (MTU $clampedMtu)")
+
+                acceptJob = scope.launch {
+                    while (isActive && !boundSocket.isClosed && gen == sessionGen.get()) {
+                        val client = runCatching { boundSocket.accept() }.getOrNull() ?: break
+                        launch {
+                            handleProxyClient(
+                                client = client,
+                                upstreamHost = if (upstreamReachable) upstreamHost else null,
+                                upstreamPort = upstreamPort,
+                                bypassLocalLan = config.bypassLocalLan
+                            )
+                        }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             }
         }
     }
 
     fun disconnect(onLog: (String) -> Unit = {}) {
+        sessionGen.incrementAndGet()
+        connectJob?.cancel()
+        connectJob = null
         acceptJob?.cancel()
         acceptJob = null
-        runCatching { serverSocket?.close() }
-        serverSocket = null
+        synchronized(socketLock) {
+            runCatching { serverSocket?.close() }
+            serverSocket = null
+        }
         DockHttpClients.clearTailnetProxy()
         if (_state.value.isConnected || _state.value.isConnecting) {
             onLog("Embedded Tailnet disconnected")
@@ -238,6 +263,11 @@ class EmbeddedTailnetManager(
             isConnecting = false,
             statusDetail = "Disconnected"
         )
+    }
+
+    fun release() {
+        disconnect()
+        scope.cancel()
     }
 
     private fun handleProxyClient(
@@ -474,19 +504,9 @@ class EmbeddedTailnetManager(
         }
     }.getOrDefault(false)
 
-    private fun probeTcp(host: String, port: Int): Boolean = runCatching {
-        Socket().use { s ->
-            s.connect(InetSocketAddress(host, port), 1_200)
-            true
-        }
-    }.getOrDefault(false)
+    private fun probeTcp(host: String, port: Int): Boolean =
+        NetworkEndpointUtils.isTcpReachable(host, port, timeoutMs = 1_200)
 
-    private fun parseHostPort(raw: String): Pair<String, Int> {
-        val clean = raw.trim().removePrefix("socks5://").removePrefix("http://")
-        val idx = clean.lastIndexOf(':')
-        if (idx <= 0) return clean to 1055
-        val h = clean.substring(0, idx).trim()
-        val p = clean.substring(idx + 1).trim().toIntOrNull() ?: 1055
-        return h to p
-    }
+    private fun parseHostPort(raw: String): Pair<String, Int> =
+        NetworkEndpointUtils.parseHostPort(raw, defaultPort = 1055)
 }

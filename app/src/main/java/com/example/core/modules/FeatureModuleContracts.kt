@@ -12,6 +12,7 @@ object DynamicModuleIds {
     const val FEATURE_WIREGUARD = "feature_wireguard"
     const val FEATURE_SYNCTHING = "feature_syncthing"
     const val FEATURE_REMOTE_TOOLS = "feature_remote_tools"
+    const val FEATURE_EXTRA_REMOTE = "feature_extra_remote"
 
     const val MOONLIGHT_PROVIDER_CLASS =
         "com.example.feature.moonlight.MoonlightDynamicProvider"
@@ -25,7 +26,8 @@ object DynamicModuleIds {
         FEATURE_TAILNET,
         FEATURE_WIREGUARD,
         FEATURE_SYNCTHING,
-        FEATURE_REMOTE_TOOLS
+        FEATURE_REMOTE_TOOLS,
+        FEATURE_EXTRA_REMOTE
     )
 }
 

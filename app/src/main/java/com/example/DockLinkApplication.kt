@@ -13,6 +13,7 @@ import com.example.core.moonlight.MoonlightSessionClient
 import com.example.core.network.NetworkInspector
 import com.example.core.power.PowerBudgetManager
 import com.example.core.rdp.FreeRdpSessionClient
+import com.example.core.remotedesktop.ExtraRemoteClient
 import com.example.core.remotetools.RemoteToolsClient
 import com.example.core.scrcpy.ScrcpySessionClient
 import com.example.core.syncthing.SyncthingClient
@@ -71,6 +72,8 @@ class DockLinkApplication : Application() {
         private set
     lateinit var remoteToolsClient: RemoteToolsClient
         private set
+    lateinit var extraRemoteClient: ExtraRemoteClient
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -105,5 +108,6 @@ class DockLinkApplication : Application() {
         freeRdpSessionClient = FreeRdpSessionClient()
         syncthingClient = SyncthingClient()
         remoteToolsClient = RemoteToolsClient()
+        extraRemoteClient = ExtraRemoteClient()
     }
 }

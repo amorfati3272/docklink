@@ -37,11 +37,12 @@ data class FeatureModulesState(
     val tailnet: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_TAILNET),
     val wireguard: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_WIREGUARD),
     val syncthing: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_SYNCTHING),
-    val remoteTools: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_REMOTE_TOOLS)
+    val remoteTools: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_REMOTE_TOOLS),
+    val extraRemote: ModuleInstallState = ModuleInstallState(DynamicModuleIds.FEATURE_EXTRA_REMOTE)
 ) {
     fun readyCount(): Int = all().count { it.isReady }
     fun totalCount(): Int = all().size
-    fun all(): List<ModuleInstallState> = listOf(moonlight, vnc, freerdp, tailnet, wireguard, syncthing, remoteTools)
+    fun all(): List<ModuleInstallState> = listOf(moonlight, vnc, freerdp, tailnet, wireguard, syncthing, remoteTools, extraRemote)
     fun byId(moduleId: String): ModuleInstallState = when (moduleId) {
         DynamicModuleIds.FEATURE_MOONLIGHT -> moonlight
         DynamicModuleIds.FEATURE_VNC -> vnc
@@ -50,6 +51,7 @@ data class FeatureModulesState(
         DynamicModuleIds.FEATURE_WIREGUARD -> wireguard
         DynamicModuleIds.FEATURE_SYNCTHING -> syncthing
         DynamicModuleIds.FEATURE_REMOTE_TOOLS -> remoteTools
+        DynamicModuleIds.FEATURE_EXTRA_REMOTE -> extraRemote
         else -> ModuleInstallState(moduleId, isSplitInstalled = false, isEmbeddedEnabled = false)
     }
 }
@@ -112,7 +114,8 @@ class FeatureModuleManager(private val context: Context) {
             tailnet = probeModule(DynamicModuleIds.FEATURE_TAILNET),
             wireguard = probeModule(DynamicModuleIds.FEATURE_WIREGUARD),
             syncthing = probeModule(DynamicModuleIds.FEATURE_SYNCTHING),
-            remoteTools = probeModule(DynamicModuleIds.FEATURE_REMOTE_TOOLS)
+            remoteTools = probeModule(DynamicModuleIds.FEATURE_REMOTE_TOOLS),
+            extraRemote = probeModule(DynamicModuleIds.FEATURE_EXTRA_REMOTE)
         )
     }
 
@@ -194,6 +197,7 @@ class FeatureModuleManager(private val context: Context) {
                 DynamicModuleIds.FEATURE_WIREGUARD -> state.copy(wireguard = transform(state.wireguard))
                 DynamicModuleIds.FEATURE_SYNCTHING -> state.copy(syncthing = transform(state.syncthing))
                 DynamicModuleIds.FEATURE_REMOTE_TOOLS -> state.copy(remoteTools = transform(state.remoteTools))
+                DynamicModuleIds.FEATURE_EXTRA_REMOTE -> state.copy(extraRemote = transform(state.extraRemote))
                 else -> state
             }
         }
@@ -207,6 +211,7 @@ class FeatureModuleManager(private val context: Context) {
         DynamicModuleIds.FEATURE_WIREGUARD -> "Embedded WireGuard"
         DynamicModuleIds.FEATURE_SYNCTHING -> "Embedded Syncthing"
         DynamicModuleIds.FEATURE_REMOTE_TOOLS -> "Remote Tools (SSH/SFTP/FTP/WebDAV)"
+        DynamicModuleIds.FEATURE_EXTRA_REMOTE -> "Extra Remote Protocols"
         else -> moduleId
     }
 

@@ -80,7 +80,6 @@ import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Touchpad
 import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.ViewCarousel
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,14 +94,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.ui.icons.filled.Key
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -164,9 +160,11 @@ import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
 import com.example.ui.DockUiState
+import com.example.ui.components.ChipGroupSeparator
 import com.example.ui.components.GameModeAppPickerCard
 import com.example.ui.components.GamepadCustomizeDialog
 import com.example.ui.components.MachinedCard
+import com.example.ui.components.ProxiedWebView
 import com.example.ui.components.RemoteKeyboardDeck
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
@@ -175,577 +173,17 @@ import com.example.ui.components.VirtualControllerPanel
 import com.example.ui.components.rememberVirtualGamepadState
 import com.example.ui.components.resolveCustomModeIcon
 import com.example.ui.theme.MonoTextStyle
+import android.webkit.WebView
+import com.example.core.remotedesktop.ExtraRemoteConfig
+import com.example.core.remotedesktop.ExtraRemoteProtocol
+import com.example.core.remotedesktop.ExtraRemoteState
+import com.example.core.tailnet.EmbeddedTailnetState
+import com.example.core.wireguard.EmbeddedWireGuardState
+import com.example.ui.icons.automirrored.filled.OpenInNew
+import com.example.ui.icons.filled.Language
+import com.example.ui.icons.filled.LinkOff
 import kotlin.math.roundToInt
 
-
-@Composable
-internal fun StreamInputModeStrip(
-    activeInput: StreamInputMode,
-    onSelectInput: (StreamInputMode) -> Unit,
-    onEnterFullScreen: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        StreamInputMode.entries.forEach { mode ->
-            val icon = when (mode) {
-                StreamInputMode.TOUCH -> Icons.Filled.TouchApp
-                StreamInputMode.TOUCHPAD -> Icons.Filled.Touchpad
-                StreamInputMode.KEYBOARD -> Icons.Filled.Keyboard
-                StreamInputMode.GAMEPAD -> Icons.Filled.SportsEsports
-                StreamInputMode.MEDIA -> Icons.Filled.PlayCircle
-            }
-            val labelRes = when (mode) {
-                StreamInputMode.TOUCH -> R.string.stream_input_touch
-                StreamInputMode.TOUCHPAD -> R.string.stream_input_touchpad
-                StreamInputMode.KEYBOARD -> R.string.stream_input_keyboard
-                StreamInputMode.GAMEPAD -> R.string.stream_input_gamepad
-                StreamInputMode.MEDIA -> R.string.control_pane_media
-            }
-            FilterChip(
-                selected = activeInput == mode,
-                onClick = { onSelectInput(mode) },
-                leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = { Text(stringResource(labelRes), maxLines = 1) },
-                modifier = Modifier.testTag("stream_input_${mode.name.lowercase()}")
-            )
-        }
-        Surface(
-            onClick = onEnterFullScreen,
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .height(32.dp)
-                .testTag("stream_fullscreen_btn")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
-                Text(
-                    text = stringResource(R.string.control_fullscreen_btn),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun StreamActiveInputDeck(
-    activeInput: StreamInputMode,
-    trackpadSensitivity: Float,
-    virtualDragHeld: Boolean,
-    showKeyboardModifiers: Boolean,
-    onToggleShowModifiers: (Boolean) -> Unit,
-    gamepadState: com.example.ui.components.VirtualGamepadControllerState,
-    gamepadScale: Float,
-    gamepadOpacity: Float,
-    gamepadHapticsEnabled: Boolean,
-    gamepadVibrationIntensity: Float = 0.75f,
-    gamepadStyle: GamepadStyle,
-    gamepadLayoutMode: GamepadLayoutMode = GamepadLayoutMode.AUTO,
-    gamepadTouchpadVisibility: GamepadTouchpadVisibility = GamepadTouchpadVisibility.AUTO,
-    gamepadShowL3R3: Boolean = true,
-    gamepadGyroEnabled: Boolean = false,
-    gamepadGyroSensitivity: Float = 1.6f,
-    gamepadGyroTarget: com.example.data.GamepadGyroTarget = com.example.data.GamepadGyroTarget.RIGHT_STICK,
-    gamepadAnalogTriggersEnabled: Boolean = false,
-    gamepadFreeSticksEnabled: Boolean = false,
-    gamepadAbxyHoldLockEnabled: Boolean = false,
-    gamepadStickClickL3R3Enabled: Boolean = false,
-    gamepadShowReadouts: Boolean = true,
-    gamepadControlOffsets: Map<String, GamepadControlOffset> = emptyMap(),
-    gamepadEditLayoutMode: Boolean = false,
-    onSetGamepadEditLayoutMode: (Boolean) -> Unit = {},
-    onUpdateGamepadControlOffsets: (Map<String, GamepadControlOffset>) -> Unit = {},
-    gamepadHidProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT,
-    gamepadButtonBoxCount: Int = 32,
-    gamepadButtonBoxLabels: Map<Int, String> = emptyMap(),
-    onRenameButtonBoxLabel: (Int, String) -> Unit = { _, _ -> },
-    onCycleGamepadStyle: () -> Unit = {},
-    onToggleGamepadGyro: () -> Unit = {},
-    gamepadMacros: List<GamepadComboMacro>,
-    activeRouteLabel: String = "",
-    isMoonlightMode: Boolean = false,
-    fillAvailableHeight: Boolean = false,
-    onRelativeMove: (Float, Float) -> Unit,
-    onRelativeTap: () -> Unit,
-    onRelativeLongPressChanged: (Boolean) -> Unit,
-    onSendKey: (Int) -> Unit,
-    onSendText: (String) -> Unit,
-    onCloseKeyboard: () -> Unit,
-    onOpenGamepadCustomize: () -> Unit,
-    onEnterFullScreen: () -> Unit,
-    padHeightDp: Int
-) {
-    when (activeInput) {
-        StreamInputMode.TOUCH -> {
-            MachinedCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.TouchApp,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.stream_direct_touch_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-        StreamInputMode.TOUCHPAD -> {
-            Column(
-                modifier = if (fillAvailableHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TrackpadSurface(
-                    isBluetoothHid = false,
-                    sensitivity = trackpadSensitivity,
-                    dragLocked = virtualDragHeld,
-                    hintTitle = stringResource(
-                        if (virtualDragHeld) R.string.stream_touchpad_holding else R.string.stream_touchpad_title
-                    ),
-                    hintSubtitle = stringResource(R.string.stream_touchpad_subtitle),
-                    testTagName = "stream_inline_touchpad",
-                    modifier = if (fillAvailableHeight) {
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .height(padHeightDp.dp)
-                    },
-                    onRelativeMove = onRelativeMove,
-                    onRelativeTap = onRelativeTap,
-                    onRelativeLongPressChanged = onRelativeLongPressChanged
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(0.dp)
-                ) {
-                    Button(
-                        onClick = onRelativeTap,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 50.dp)
-                            .testTag("stream_touchpad_click_btn")
-                    ) {
-                        Text(stringResource(R.string.stream_touchpad_click_btn), fontWeight = FontWeight.SemiBold)
-                    }
-                    AnimatedVisibility(
-                        visible = !isMoonlightMode,
-                        enter = DockMotion.chipEnter,
-                        exit = DockMotion.chipExit
-                    ) {
-                        Row {
-                            Spacer(Modifier.width(8.dp))
-                            OutlinedButton(
-                                onClick = { onSendKey(4) },
-                                modifier = Modifier
-                                    .width(128.dp)
-                                    .heightIn(min = 50.dp)
-                                    .testTag("stream_touchpad_back_btn")
-                            ) {
-                                Text(stringResource(R.string.stream_touchpad_back_btn))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        StreamInputMode.KEYBOARD -> {
-            Box(
-                modifier = if (fillAvailableHeight) {
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                } else {
-                    Modifier.fillMaxWidth()
-                }
-            ) {
-                RemoteKeyboardDeck(
-                    isBluetoothHid = false,
-                    showModifiers = showKeyboardModifiers,
-                    onToggleShowModifiers = onToggleShowModifiers,
-                    onSendText = onSendText,
-                    onSendKey = { _, _, adbKey ->
-                        if (adbKey != null) onSendKey(adbKey)
-                    },
-                    autoFocus = true,
-                    onClose = onCloseKeyboard
-                )
-            }
-        }
-        StreamInputMode.GAMEPAD -> {
-            Box(
-                modifier = if (fillAvailableHeight) {
-                    Modifier.fillMaxSize()
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .height((padHeightDp + 160).dp)
-                }
-            ) {
-                VirtualControllerPanel(
-                    gamepadState = gamepadState,
-                    isBluetoothHid = false,
-                    controlScale = gamepadScale,
-                    controlOpacity = gamepadOpacity,
-                    hapticsEnabled = gamepadHapticsEnabled,
-                    vibrationIntensity = gamepadVibrationIntensity,
-                    gamepadStyle = gamepadStyle,
-                    layoutMode = gamepadLayoutMode,
-                    touchpadVisibility = gamepadTouchpadVisibility,
-                    showL3R3 = gamepadShowL3R3,
-                    gyroEnabled = gamepadGyroEnabled,
-                    gyroSensitivity = gamepadGyroSensitivity,
-                    gyroTarget = gamepadGyroTarget,
-                    analogTriggersEnabled = false,
-                    freeSticksEnabled = gamepadFreeSticksEnabled,
-                    abxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
-                    stickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
-                    showReadouts = gamepadShowReadouts,
-                    controlOffsets = gamepadControlOffsets,
-                    editLayoutMode = gamepadEditLayoutMode,
-                    onEditLayoutModeChange = onSetGamepadEditLayoutMode,
-                    onControlOffsetsChange = onUpdateGamepadControlOffsets,
-                    hidProfile = gamepadHidProfile,
-                    buttonBoxCount = gamepadButtonBoxCount,
-                    buttonBoxLabels = gamepadButtonBoxLabels,
-                    onRenameButtonBoxLabel = onRenameButtonBoxLabel,
-                    onCycleStyle = onCycleGamepadStyle,
-                    onToggleGyro = onToggleGamepadGyro,
-                    onTouchpadMove = { dx, dy -> onRelativeMove(dx * 0.0025f, dy * 0.0025f) },
-                    onTouchpadClick = { onSendKey(109) },
-                    macros = gamepadMacros,
-                    onOpenCustomize = onOpenGamepadCustomize,
-                    onEnterFullScreenLandscape = onEnterFullScreen,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-        StreamInputMode.MEDIA -> {
-            val stageAccent = MaterialTheme.colorScheme.primary
-            val stageCenterColor = MaterialTheme.colorScheme.surfaceContainerHigh
-            val stageEdgeColor = MaterialTheme.colorScheme.surfaceContainerLow
-            val dotGridColor = MaterialTheme.colorScheme.outlineVariant
-            Column(
-                modifier = (if (fillAvailableHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
-                    .testTag("stream_media_deck"),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // 1. Transport Bar: Prev | Play / Pause | Next
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = { onSendKey(88) },
-                        shape = RoundedCornerShape(24.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("stream_media_prev")
-                    ) {
-                        Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(R.string.media_prev), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.media_prev),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Button(
-                        onClick = { onSendKey(85) },
-                        shape = RoundedCornerShape(24.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1.35f)
-                            .heightIn(min = 48.dp)
-                            .testTag("stream_media_play_pause")
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.media_play_pause), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.media_play_pause),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { onSendKey(87) },
-                        shape = RoundedCornerShape(24.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("stream_media_next")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.media_next),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Filled.SkipNext, contentDescription = stringResource(R.string.media_next), modifier = Modifier.size(20.dp))
-                    }
-                }
-
-                // 2. Center D-pad Stage (matches Control tab Media focal stage)
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.2.dp, stageAccent.copy(alpha = 0.5f)),
-                    color = stageEdgeColor,
-                    modifier = if (fillAvailableHeight) {
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .clip(RoundedCornerShape(20.dp))
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .height(216.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                    }
-                ) {
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.radialGradient(colors = listOf(stageCenterColor, stageEdgeColor)))
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val step = 32.dp.toPx()
-                            val dotColor = dotGridColor.copy(alpha = 0.65f)
-                            var x = step
-                            while (x < size.width) {
-                                var y = step
-                                while (y < size.height) {
-                                    drawCircle(color = dotColor, radius = 1.4.dp.toPx(), center = Offset(x, y))
-                                    y += step
-                                }
-                                x += step
-                            }
-                        }
-                        if (activeRouteLabel.isNotBlank()) {
-                            Text(
-                                text = activeRouteLabel,
-                                style = MonoTextStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
-                        val dpadScale = when {
-                            maxHeight < 185.dp -> 0.72f
-                            maxHeight < 225.dp -> 0.84f
-                            else -> 0.96f
-                        }
-                        val petalLong = (72.dp * dpadScale).coerceAtLeast(52.dp)
-                        val petalShort = (56.dp * dpadScale).coerceAtLeast(48.dp)
-                        val okSize = (64.dp * dpadScale).coerceAtLeast(48.dp)
-                        val gap = (8.dp * dpadScale).coerceAtLeast(5.dp)
-
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(gap)
-                        ) {
-                            StreamMediaDpadKey(
-                                icon = Icons.Filled.KeyboardArrowUp,
-                                contentDescription = "Up",
-                                tag = "stream_media_dpad_up",
-                                widthDp = petalLong.value,
-                                heightDp = petalShort.value,
-                                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 14.dp, bottomEnd = 14.dp),
-                                onClick = { onSendKey(19) }
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(gap),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                StreamMediaDpadKey(
-                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                    contentDescription = "Left",
-                                    tag = "stream_media_dpad_left",
-                                    widthDp = petalShort.value,
-                                    heightDp = petalLong.value,
-                                    shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 14.dp, bottomEnd = 14.dp),
-                                    onClick = { onSendKey(21) }
-                                )
-                                StreamMediaDpadKey(
-                                    icon = Icons.AutoMirrored.Filled.KeyboardReturn,
-                                    contentDescription = "OK",
-                                    label = "OK",
-                                    tag = "stream_media_dpad_ok",
-                                    widthDp = okSize.value,
-                                    heightDp = okSize.value,
-                                    shape = RoundedCornerShape(22.dp),
-                                    primary = true,
-                                    onClick = { onSendKey(66) }
-                                )
-                                StreamMediaDpadKey(
-                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "Right",
-                                    tag = "stream_media_dpad_right",
-                                    widthDp = petalShort.value,
-                                    heightDp = petalLong.value,
-                                    shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp, topEnd = 24.dp, bottomEnd = 24.dp),
-                                    onClick = { onSendKey(22) }
-                                )
-                            }
-                            StreamMediaDpadKey(
-                                icon = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "Down",
-                                tag = "stream_media_dpad_down",
-                                widthDp = petalLong.value,
-                                heightDp = petalShort.value,
-                                shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
-                                onClick = { onSendKey(20) }
-                            )
-                        }
-                    }
-                }
-
-                // 3. Volume Bar: Vol- | Mute | Vol+
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = { onSendKey(25) },
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("stream_media_vol_down")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.VolumeDown, contentDescription = stringResource(R.string.media_vol_down), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.media_vol_down),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = { onSendKey(164) },
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(0.95f)
-                            .heightIn(min = 48.dp)
-                            .testTag("stream_media_mute")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = stringResource(R.string.media_mute), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.media_mute),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { onSendKey(24) },
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("stream_media_vol_up")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = stringResource(R.string.media_vol_up), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.media_vol_up),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StreamMediaDpadKey(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String,
-    tag: String,
-    widthDp: Float,
-    heightDp: Float,
-    shape: RoundedCornerShape,
-    label: String? = null,
-    primary: Boolean = false,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = shape,
-        color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
-        contentColor = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(
-            width = if (primary) 1.5.dp else 1.dp,
-            color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .width(widthDp.dp)
-            .height(heightDp.dp)
-            .testTag(tag)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (label != null) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
-            } else {
-                Icon(imageVector = icon, contentDescription = contentDescription, modifier = Modifier.size(24.dp))
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -776,6 +214,7 @@ internal fun StreamViewportCard(
     onToggleTopBarHidden: (() -> Unit)? = null,
     fillViewportHeight: Boolean = true,
     sunshineHost: String = "",
+    fallbackWireGuardIp: String = "",
     moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
     moonlightSessionState: MoonlightSessionState = MoonlightSessionState(),
     moonlightModuleReady: Boolean = false,
@@ -784,15 +223,33 @@ internal fun StreamViewportCard(
     onProbeMoonlightHost: (String) -> Unit = {},
     onPairMoonlightHost: (String) -> Unit = {},
     onSelectMoonlightApp: (MoonlightAppEntry) -> Unit = {},
+    extraRemoteConfig: ExtraRemoteConfig = ExtraRemoteConfig(),
+    extraRemoteState: ExtraRemoteState = ExtraRemoteState(),
+    rustdeskInstalled: Boolean = false,
+    nomachineInstalled: Boolean = false,
+    steamLinkInstalled: Boolean = false,
+    embeddedStreamWebUrl: String? = null,
+    embeddedStreamWebLabel: String = "",
+    tailnetState: EmbeddedTailnetState = EmbeddedTailnetState(),
+    wireguardState: EmbeddedWireGuardState = EmbeddedWireGuardState(),
+    onOpenExtraExternalApp: (ExtraRemoteProtocol) -> Unit = {},
+    onEmbedExtraWebClient: (ExtraRemoteProtocol) -> Unit = {},
+    onEmbedSteamBigPicture: () -> Unit = {},
+    onProbeExtraRemote: (ExtraRemoteProtocol) -> Unit = {},
+    onToggleRemoteAppDisabled: (RemoteMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var quickOverlayOpen by remember { mutableStateOf(false) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var decoderSurface by remember { mutableStateOf<Surface?>(null) }
+    var inlineWebViewRef by remember { mutableStateOf<WebView?>(null) }
 
     val isCameraMode = uiState.streamConfig.mode == RemoteMode.REMOTE_CAM
     val isMoonlightMode = uiState.streamConfig.mode == RemoteMode.MOONLIGHT
     val isVideoMode = uiState.streamConfig.mode != RemoteMode.MIC_AUDIO
+    val extraProto = uiState.streamConfig.mode.toExtraRemoteProtocolOrNull()
+    val isInlineWebStreaming = isVideoMode && telemetry.isStreaming && extraProto != null && !embeddedStreamWebUrl.isNullOrBlank()
+    val isDeskflowKvmStreaming = uiState.streamConfig.mode == RemoteMode.DESKFLOW && telemetry.isStreaming
 
     // Effective rotation applied to the incoming remote stream viewport
     val effectiveRemoteRotationDeg = remember(
@@ -918,7 +375,7 @@ internal fun StreamViewportCard(
                                     dotColor = if (autoRotateCamera) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
                                 )
                             }
-                            if (telemetry.isStreaming && isVideoMode) {
+                            if (telemetry.isStreaming && isVideoMode && !isInlineWebStreaming && !isDeskflowKvmStreaming) {
                                 TelemetryPill(
                                     label = "${"%.0f".format(telemetry.fps)} FPS",
                                     dotColor = MaterialTheme.colorScheme.primary
@@ -929,6 +386,11 @@ internal fun StreamViewportCard(
                                 )
                                 TelemetryPill(
                                     label = "${"%.1f".format(telemetry.bitrateMbps)}M",
+                                    dotColor = MaterialTheme.colorScheme.primary
+                                )
+                            } else if (isInlineWebStreaming && embeddedStreamWebLabel.isNotBlank()) {
+                                TelemetryPill(
+                                    label = embeddedStreamWebLabel,
                                     dotColor = MaterialTheme.colorScheme.primary
                                 )
                             } else if (!telemetry.isStreaming && isMoonlightMode) {
@@ -951,6 +413,18 @@ internal fun StreamViewportCard(
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (telemetry.isStreaming && uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
+                                if (isInlineWebStreaming) {
+                                    IconButton(
+                                        onClick = { inlineWebViewRef?.reload() },
+                                        modifier = Modifier.testTag("hud_inline_web_reload_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Refresh,
+                                            contentDescription = "Reload",
+                                            tint = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
                                 if (onEnterFullScreen != null) {
                                     IconButton(
                                         onClick = onEnterFullScreen,
@@ -963,7 +437,7 @@ internal fun StreamViewportCard(
                                         )
                                     }
                                 }
-                                if (!isMoonlightMode) {
+                                if (!isMoonlightMode && !isInlineWebStreaming && !isDeskflowKvmStreaming) {
                                     IconButton(
                                         onClick = { quickOverlayOpen = !quickOverlayOpen },
                                         modifier = Modifier.testTag("hud_quick_overlay_toggle")
@@ -1004,7 +478,7 @@ internal fun StreamViewportCard(
             }
 
             // Pure unobstructed video viewport
-            val showStandby = !telemetry.isStreaming || uiState.streamConfig.mode == RemoteMode.MIC_AUDIO
+            val showStandby = !telemetry.isStreaming || uiState.streamConfig.mode == RemoteMode.MIC_AUDIO || isDeskflowKvmStreaming
             val viewportBoxModifier = when {
                 fillViewportHeight -> Modifier
                     .fillMaxWidth()
@@ -1021,7 +495,19 @@ internal fun StreamViewportCard(
                     .clipToBounds()
                     .onSizeChanged { viewportSize = it }
             ) {
-                if (isVideoMode && telemetry.isStreaming) {
+                if (isInlineWebStreaming) {
+                    ProxiedWebView(
+                        initialUrl = embeddedStreamWebUrl.orEmpty(),
+                        proxyRule = tailnetState.localProxyRule ?: wireguardState.localProxyRule,
+                        autoSyncUrl = true,
+                        sslProceedTestTag = "stream_inline_ssl_proceed",
+                        sslCancelTestTag = "stream_inline_ssl_cancel",
+                        onWebViewReady = { inlineWebViewRef = it },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("stream_inline_webview")
+                    )
+                } else if (isVideoMode && telemetry.isStreaming && !isDeskflowKvmStreaming) {
                     AndroidView(
                         factory = { ctx ->
                             TextureView(ctx).apply {
@@ -1159,19 +645,25 @@ internal fun StreamViewportCard(
                             val resolvedTailnet = moonlightVPlusConfig.tailnetHost.ifBlank {
                                 activeSavedHost?.tailnetHost.orEmpty()
                             }
+                            val resolvedWireGuard = moonlightVPlusConfig.wireguardHost.ifBlank {
+                                activeSavedHost?.wireguardHost.orEmpty()
+                            }.ifBlank { fallbackWireGuardIp }
                             val activeHost = moonlightVPlusConfig.hostRoute.resolveEndpoint(
                                 lanHost = resolvedLan,
-                                tailnetHost = resolvedTailnet
+                                tailnetHost = resolvedTailnet,
+                                wireguardHost = resolvedWireGuard
                             )
                             val routeLabel = when (moonlightVPlusConfig.hostRoute) {
                                 MoonlightHostRoute.TAILNET -> "Tailnet"
+                                MoonlightHostRoute.WIREGUARD -> "WireGuard"
                                 MoonlightHostRoute.LAN -> "LAN"
                                 MoonlightHostRoute.AUTO_DUAL -> "Auto"
                             }
                             val info = moonlightSessionState.hostInfo
                             val probeMatchesHost = info != null && (
                                 info.host.equals(resolvedLan.trim(), ignoreCase = true) ||
-                                    info.host.equals(resolvedTailnet.trim(), ignoreCase = true)
+                                    info.host.equals(resolvedTailnet.trim(), ignoreCase = true) ||
+                                    (resolvedWireGuard.isNotBlank() && info.host.equals(resolvedWireGuard.trim(), ignoreCase = true))
                                 )
                             val isHostPaired = (info?.isPaired == true && probeMatchesHost) ||
                                 (activeSavedHost?.isPaired == true && !(probeMatchesHost && info?.isPaired == false))
@@ -1319,14 +811,20 @@ internal fun StreamViewportCard(
                                 }
                             }
                         } else if (uiState.streamConfig.mode == RemoteMode.RDP) {
-                            val activeRdpHost = when (moonlightVPlusConfig.hostRoute) {
-                                com.example.core.moonlight.MoonlightHostRoute.TAILNET ->
-                                    moonlightVPlusConfig.tailnetHost.ifBlank { sunshineHost }
-                                com.example.core.moonlight.MoonlightHostRoute.LAN ->
-                                    sunshineHost.ifBlank { moonlightVPlusConfig.tailnetHost }
-                                com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL ->
-                                    moonlightVPlusConfig.tailnetHost.ifBlank { sunshineHost }
-                            }.trim()
+                            val activeSavedHost = moonlightVPlusConfig.activeSavedHost()
+                            val resolvedLan = sunshineHost.ifBlank { activeSavedHost?.lanHost.orEmpty() }
+                            val resolvedTailnet = moonlightVPlusConfig.tailnetHost.ifBlank {
+                                activeSavedHost?.tailnetHost.orEmpty()
+                            }
+                            val resolvedWg = moonlightVPlusConfig.wireguardHost.ifBlank {
+                                activeSavedHost?.wireguardHost.orEmpty()
+                            }.ifBlank { fallbackWireGuardIp }
+                            val activeRdpHost = moonlightVPlusConfig.hostRoute.resolveEndpoint(
+                                lanHost = resolvedLan,
+                                tailnetHost = resolvedTailnet,
+                                wireguardHost = resolvedWg,
+                                preferTailnetOnAuto = true
+                            ).trim()
                             Text(
                                 text = "WINDOWS RD",
                                 style = MaterialTheme.typography.labelLarge,
@@ -1373,18 +871,92 @@ internal fun StreamViewportCard(
                                 dotColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                             )
                         } else if (uiState.streamConfig.mode == RemoteMode.CHROME_REMOTE) {
-                            Text(
-                                text = "CHROME RD",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                textAlign = TextAlign.Center
-                            )
+                            val chromeDisabled = RemoteMode.CHROME_REMOTE.id in extraRemoteConfig.disabledProtocols
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "CHROME RD",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (chromeDisabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                )
+                                TelemetryPill(
+                                    label = if (chromeDisabled) "DISABLED" else "APP / WEB",
+                                    dotColor = if (chromeDisabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                )
+                            }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = telemetry.statusDetail.ifBlank { "Launch Chrome Remote Desktop app or browser" },
+                                text = if (chromeDisabled) {
+                                    "Chrome Remote Desktop is disabled"
+                                } else {
+                                    telemetry.statusDetail.ifBlank { "Launch Chrome Remote Desktop app or browser" }
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else if (extraProto != null) {
+                            val isDisabled = extraRemoteConfig.isProtocolDisabled(extraProto)
+                            val matchesState = extraRemoteState.activeProtocol == extraProto
+                            val summary = extraRemoteConfig.buildEndpointSummary(
+                                protocolOverride = extraProto,
+                                fallbackLan = sunshineHost,
+                                fallbackTailnet = moonlightVPlusConfig.tailnetHost,
+                                fallbackWg = fallbackWireGuardIp
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = extraProto.label.uppercase(),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDisabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                )
+                                TelemetryPill(
+                                    label = when {
+                                        isDisabled -> "DISABLED"
+                                        isDeskflowKvmStreaming -> "KVM LIVE"
+                                        matchesState && extraRemoteState.latencyMs != null -> "${extraRemoteState.latencyMs}ms"
+                                        matchesState && extraRemoteState.isReachable -> "ONLINE"
+                                        else -> "STANDBY"
+                                    },
+                                    dotColor = when {
+                                        isDisabled -> MaterialTheme.colorScheme.error
+                                        isDeskflowKvmStreaming || (matchesState && extraRemoteState.isReachable) -> MaterialTheme.colorScheme.secondary
+                                        else -> MaterialTheme.colorScheme.outline
+                                    }
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = summary,
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            val detailMsg = when {
+                                isDisabled -> "${extraProto.label} is disabled"
+                                matchesState && !extraRemoteState.error.isNullOrBlank() -> extraRemoteState.error
+                                else -> telemetry.statusDetail.ifBlank { extraProto.transportSummary }
+                            }
+                            Text(
+                                text = detailMsg.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isDisabled || (matchesState && !extraRemoteState.error.isNullOrBlank())) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -1431,20 +1003,224 @@ internal fun StreamViewportCard(
 
                         Spacer(Modifier.height(10.dp))
 
-                        if (uiState.streamConfig.mode == RemoteMode.MOONLIGHT && !telemetry.isStreaming) {
+                        if (extraProto != null) {
+                            val isDisabled = extraRemoteConfig.isProtocolDisabled(extraProto)
+                            val matchesState = extraRemoteState.activeProtocol == extraProto
+                            val appInstalled = when (extraProto) {
+                                ExtraRemoteProtocol.RUSTDESK -> rustdeskInstalled
+                                ExtraRemoteProtocol.NOMACHINE -> nomachineInstalled
+                                ExtraRemoteProtocol.STEAM_REMOTE -> steamLinkInstalled
+                                else -> false
+                            }
+                            val preferExternal = extraProto.hasExternalApp && (
+                                extraRemoteConfig.routingPreference == ClientRoutingPreference.EXTERNAL_APP ||
+                                    (extraRemoteConfig.routingPreference == ClientRoutingPreference.AUTO_PREFER_APP && appInstalled)
+                                )
+                            if (isDisabled) {
+                                Button(
+                                    onClick = { onToggleRemoteAppDisabled(uiState.streamConfig.mode) },
+                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_extra_enable_button")
+                                ) {
+                                    Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Enable ${extraProto.label}", fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            } else if (isDeskflowKvmStreaming) {
+                                Button(
+                                    onClick = onStopStream,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_toggle_button")
+                                ) {
+                                    Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Disconnect KVM", fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            } else {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (extraProto != ExtraRemoteProtocol.DESKFLOW) {
+                                        OutlinedButton(
+                                            onClick = { onProbeExtraRemote(extraProto) },
+                                            enabled = !(extraRemoteState.isBusy && matchesState),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("stream_extra_ping_btn")
+                                        ) {
+                                            if (extraRemoteState.isBusy && matchesState) {
+                                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                                            } else {
+                                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            }
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Ping", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    when (extraProto) {
+                                        ExtraRemoteProtocol.XPRA,
+                                        ExtraRemoteProtocol.SELKIES -> {
+                                            Button(
+                                                onClick = { onEmbedExtraWebClient(extraProto) },
+                                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("stream_toggle_button")
+                                            ) {
+                                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Embed Web", fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                        }
+                                        ExtraRemoteProtocol.RUSTDESK,
+                                        ExtraRemoteProtocol.NOMACHINE -> {
+                                            Button(
+                                                onClick = {
+                                                    if (preferExternal) onOpenExtraExternalApp(extraProto)
+                                                    else onEmbedExtraWebClient(extraProto)
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("stream_toggle_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (preferExternal) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.PlayArrow,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (preferExternal) "Open ${extraProto.label}" else "Embed Web",
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    if (preferExternal) onEmbedExtraWebClient(extraProto)
+                                                    else onOpenExtraExternalApp(extraProto)
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("stream_extra_secondary_btn")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (preferExternal) Icons.Filled.Language else Icons.AutoMirrored.Filled.OpenInNew,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = if (preferExternal) "Embed" else if (appInstalled) "App" else "Get App",
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        ExtraRemoteProtocol.DESKFLOW -> {
+                                            Button(
+                                                onClick = onStartStream,
+                                                enabled = !(extraRemoteState.isBusy && matchesState),
+                                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("stream_toggle_button")
+                                            ) {
+                                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Connect KVM", fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                        }
+                                        ExtraRemoteProtocol.STEAM_REMOTE -> {
+                                            val embedFirst = extraRemoteConfig.routingPreference == ClientRoutingPreference.EMBEDDED
+                                            Button(
+                                                onClick = {
+                                                    if (embedFirst) onEmbedSteamBigPicture()
+                                                    else onOpenExtraExternalApp(ExtraRemoteProtocol.STEAM_REMOTE)
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("stream_toggle_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (embedFirst) Icons.Filled.SportsEsports else Icons.AutoMirrored.Filled.OpenInNew,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (embedFirst) "Embed Big Picture" else "Steam Link",
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    if (embedFirst) onOpenExtraExternalApp(ExtraRemoteProtocol.STEAM_REMOTE)
+                                                    else onEmbedSteamBigPicture()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("stream_extra_secondary_btn")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (embedFirst) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.SportsEsports,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(if (embedFirst) "App" else "Embed", maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (uiState.streamConfig.mode == RemoteMode.CHROME_REMOTE &&
+                            RemoteMode.CHROME_REMOTE.id in extraRemoteConfig.disabledProtocols
+                        ) {
+                            Button(
+                                onClick = { onToggleRemoteAppDisabled(RemoteMode.CHROME_REMOTE) },
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("stream_chrome_enable_button")
+                            ) {
+                                Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Enable Chrome RD", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        } else if (uiState.streamConfig.mode == RemoteMode.MOONLIGHT && !telemetry.isStreaming) {
                             val activeSavedHost = moonlightVPlusConfig.activeSavedHost()
                             val resolvedLan = sunshineHost.ifBlank { activeSavedHost?.lanHost.orEmpty() }
                             val resolvedTailnet = moonlightVPlusConfig.tailnetHost.ifBlank {
                                 activeSavedHost?.tailnetHost.orEmpty()
                             }
+                            val resolvedWireGuard = moonlightVPlusConfig.wireguardHost.ifBlank {
+                                activeSavedHost?.wireguardHost.orEmpty()
+                            }.ifBlank { fallbackWireGuardIp }
                             val activeHost = moonlightVPlusConfig.hostRoute.resolveEndpoint(
                                 lanHost = resolvedLan,
-                                tailnetHost = resolvedTailnet
+                                tailnetHost = resolvedTailnet,
+                                wireguardHost = resolvedWireGuard
                             )
                             val info = moonlightSessionState.hostInfo
                             val probeMatchesHost = info != null && (
                                 info.host.equals(resolvedLan.trim(), ignoreCase = true) ||
-                                    info.host.equals(resolvedTailnet.trim(), ignoreCase = true)
+                                    info.host.equals(resolvedTailnet.trim(), ignoreCase = true) ||
+                                    (resolvedWireGuard.isNotBlank() && info.host.equals(resolvedWireGuard.trim(), ignoreCase = true))
                                 )
                             val isHostPaired = (info?.isPaired == true && probeMatchesHost) ||
                                 (activeSavedHost?.isPaired == true && !(probeMatchesHost && info?.isPaired == false))
@@ -1622,7 +1398,7 @@ internal fun StreamViewportCard(
 
             // Quick-Overlay Control Strip placed BELOW the video viewport so it never overlaps
             AnimatedVisibility(
-                visible = !isFullScreen && !isMoonlightMode && telemetry.isStreaming && isVideoMode && quickOverlayOpen,
+                visible = !isFullScreen && !isMoonlightMode && !isInlineWebStreaming && !isDeskflowKvmStreaming && telemetry.isStreaming && isVideoMode && quickOverlayOpen,
                 enter = DockMotion.rowEnter,
                 exit = DockMotion.rowExit
             ) {
@@ -1674,6 +1450,7 @@ internal fun StreamViewportCard(
                             label = { Text(stringResource(R.string.action_flip_orientation)) },
                             modifier = Modifier.testTag("overlay_flip_orientation")
                         )
+                        ChipGroupSeparator()
                         listOf(ResolutionTier.P720, ResolutionTier.P1080, ResolutionTier.P1440).forEach { tier ->
                             FilterChip(
                                 selected = !uiState.streamConfig.isCustomResolution && uiState.streamConfig.resolutionTier == tier,
@@ -1684,6 +1461,7 @@ internal fun StreamViewportCard(
                                 modifier = Modifier.testTag("overlay_res_${tier.id}")
                             )
                         }
+                        ChipGroupSeparator()
                         FilterChip(
                             selected = !targetScreenOn,
                             onClick = onTogglePower,

@@ -79,6 +79,9 @@ object SelfHostedPresets {
         SelfHostedPreset("grafana", "Grafana", 3000, "http", "", SelfHostedCategory.INFRA, "Metrics dashboards"),
         SelfHostedPreset("open_webui", "Open WebUI", 3000, "http", "", SelfHostedCategory.INFRA, "Local LLM UI"),
         SelfHostedPreset("sunshine", "Sunshine", 47990, "https", "", SelfHostedCategory.HOME, "GameStream host"),
+        SelfHostedPreset("xpra", "Xpra HTML5", 14500, "http", "", SelfHostedCategory.INFRA, "HTML5 desktop & seamless apps"),
+        SelfHostedPreset("selkies", "Selkies WebRTC", 8080, "http", "", SelfHostedCategory.INFRA, "WebRTC remote desktop"),
+        SelfHostedPreset("nomachine_web", "NoMachine Web", 4443, "https", "", SelfHostedCategory.INFRA, "NoMachine Web Player"),
         SelfHostedPreset("qbittorrent", "qBittorrent", 8080, "http", "", SelfHostedCategory.ARR, "Torrent Web UI"),
         SelfHostedPreset("radarr", "Radarr", 7878, "http", "", SelfHostedCategory.ARR, "Movies manager"),
         SelfHostedPreset("sonarr", "Sonarr", 8989, "http", "", SelfHostedCategory.ARR, "TV series manager")

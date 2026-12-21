@@ -38,7 +38,10 @@ class EcosystemLauncher(private val context: Context) {
         val syncthingPackage: String = PKG_SYNCTHING_FORK,
         val sshAppInstalled: Boolean = false,
         val sshPackage: String = PKG_TERMUX,
-        val chromeRemoteInstalled: Boolean = false
+        val chromeRemoteInstalled: Boolean = false,
+        val rustdeskInstalled: Boolean = false,
+        val nomachineInstalled: Boolean = false,
+        val steamLinkInstalled: Boolean = false
     )
 
     fun queryInstalledLauncherApps(): List<InstalledAppOption> {
@@ -82,7 +85,10 @@ class EcosystemLauncher(private val context: Context) {
             PKG_SYNCTHING_FORK to "Syncthing-Fork",
             PKG_SYNCTHING to "Syncthing",
             PKG_CONNECTBOT to "ConnectBot",
-            PKG_JUICESSH to "JuiceSSH"
+            PKG_JUICESSH to "JuiceSSH",
+            PKG_RUSTDESK to "RustDesk",
+            PKG_NOMACHINE to "NoMachine",
+            PKG_STEAM_LINK to "Steam Link"
         )
         for ((pkg, fallbackLabel) in explicitKnown) {
             if (!byPackage.containsKey(pkg) && isPackageInstalled(pkg)) {
@@ -194,7 +200,10 @@ class EcosystemLauncher(private val context: Context) {
             syncthingPackage = resolvedSyncPkg,
             sshAppInstalled = sshInstalled,
             sshPackage = resolvedSshPkg,
-            chromeRemoteInstalled = isPackageInstalled(PKG_CHROME_REMOTE_DESKTOP)
+            chromeRemoteInstalled = isPackageInstalled(PKG_CHROME_REMOTE_DESKTOP),
+            rustdeskInstalled = isPackageInstalled(PKG_RUSTDESK),
+            nomachineInstalled = isPackageInstalled(PKG_NOMACHINE),
+            steamLinkInstalled = isPackageInstalled(PKG_STEAM_LINK)
         )
     }
 
@@ -377,6 +386,27 @@ class EcosystemLauncher(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun openRustDesk(idOrHost: String = ""): Boolean {
+        val target = idOrHost.trim().removePrefix("rustdesk://")
+        val installed = isPackageInstalled(PKG_RUSTDESK)
+        if (target.isNotBlank() && installed) {
+            val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse("rustdesk://$target")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                setPackage(PKG_RUSTDESK)
+            }
+            if (runCatching { context.startActivity(deepLink); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        return launchPackageOrFallback(PKG_RUSTDESK, URL_RUSTDESK_RELEASES)
+    }
+
+    fun openNoMachine(): Boolean =
+        launchPackageOrFallback(PKG_NOMACHINE, URL_NOMACHINE_STORE)
+
+    fun openSteamLink(): Boolean =
+        launchPackageOrFallback(PKG_STEAM_LINK, URL_STEAM_LINK_STORE)
+
     companion object {
         const val PKG_MOONLIGHT = "com.limelight"
         const val PKG_TAILSCALE = "com.tailscale.ipn"
@@ -395,6 +425,10 @@ class EcosystemLauncher(private val context: Context) {
         const val PKG_CONNECTBOT = "org.connectbot"
         const val PKG_JUICESSH = "com.sonelli.juicessh"
         const val PKG_CHROME_REMOTE_DESKTOP = "com.google.chromeremotedesktop"
+        const val PKG_RUSTDESK = "com.carriez.flutter_hbb"
+        const val PKG_NOMACHINE = "com.nomachine.nxplayer"
+        const val PKG_STEAM_LINK = "com.valvesoftware.steamlink"
+        const val PKG_STEAM_MOBILE = "com.valvesoftware.android.steam.community"
 
         const val URL_MOONLIGHT_STORE = "https://play.google.com/store/apps/details?id=com.limelight"
         const val URL_TAILSCALE_STORE = "https://play.google.com/store/apps/details?id=com.tailscale.ipn"
@@ -407,5 +441,8 @@ class EcosystemLauncher(private val context: Context) {
         const val URL_CHROME_REMOTE_STORE = "https://play.google.com/store/apps/details?id=com.google.chromeremotedesktop"
         const val URL_CHROME_REMOTE_WEB = "https://remotedesktop.google.com/access"
         const val URL_SUNSHINE_DOCS = "https://docs.lizardbyte.dev/projects/sunshine"
+        const val URL_RUSTDESK_RELEASES = "https://github.com/rustdesk/rustdesk/releases"
+        const val URL_NOMACHINE_STORE = "https://play.google.com/store/apps/details?id=com.nomachine.nxplayer"
+        const val URL_STEAM_LINK_STORE = "https://play.google.com/store/apps/details?id=com.valvesoftware.steamlink"
     }
 }

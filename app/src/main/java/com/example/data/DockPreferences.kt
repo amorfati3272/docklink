@@ -418,6 +418,7 @@ data class DockSettings(
     val syncthingConfig: com.example.core.syncthing.SyncthingConfig = com.example.core.syncthing.SyncthingConfig(),
     val selfHostedAltIps: com.example.core.integrations.SelfHostedAltIpsConfig = com.example.core.integrations.SelfHostedAltIpsConfig(),
     val remoteToolsConfig: com.example.core.remotetools.RemoteToolsConfig = com.example.core.remotetools.RemoteToolsConfig(),
+    val extraRemoteConfig: com.example.core.remotedesktop.ExtraRemoteConfig = com.example.core.remotedesktop.ExtraRemoteConfig(),
     val batteryPowerMode: BatteryPowerMode = BatteryPowerMode.BALANCED,
     val pausePollingInBackground: Boolean = true
 )
@@ -551,6 +552,7 @@ class DockPreferences(private val context: Context) {
             syncthingConfig = decodeSyncthingConfig(prefs[KEY_SYNCTHING_CONFIG] ?: ""),
             selfHostedAltIps = decodeSelfHostedAltIps(prefs[KEY_SELF_HOSTED_ALT_IPS] ?: ""),
             remoteToolsConfig = decodeRemoteToolsConfig(prefs[KEY_REMOTE_TOOLS_CONFIG] ?: ""),
+            extraRemoteConfig = decodeExtraRemoteConfig(prefs[KEY_EXTRA_REMOTE_CONFIG] ?: ""),
             batteryPowerMode = BatteryPowerMode.fromId(prefs[KEY_BATTERY_POWER_MODE]),
             pausePollingInBackground = prefs[KEY_PAUSE_POLLING_IN_BG] ?: true
         )
@@ -1322,6 +1324,10 @@ class DockPreferences(private val context: Context) {
         context.dockDataStore.edit { it[KEY_REMOTE_TOOLS_CONFIG] = encodeRemoteToolsConfig(config) }
     }
 
+    suspend fun setExtraRemoteConfig(config: com.example.core.remotedesktop.ExtraRemoteConfig) {
+        context.dockDataStore.edit { it[KEY_EXTRA_REMOTE_CONFIG] = encodeExtraRemoteConfig(config) }
+    }
+
     suspend fun setBatteryPowerMode(mode: BatteryPowerMode) {
         context.dockDataStore.edit { it[KEY_BATTERY_POWER_MODE] = mode.id }
     }
@@ -1438,6 +1444,7 @@ class DockPreferences(private val context: Context) {
         private val KEY_SYNCTHING_CONFIG = stringPreferencesKey("syncthing_config")
         private val KEY_SELF_HOSTED_ALT_IPS = stringPreferencesKey("self_hosted_alt_ips")
         private val KEY_REMOTE_TOOLS_CONFIG = stringPreferencesKey("remote_tools_config")
+        private val KEY_EXTRA_REMOTE_CONFIG = stringPreferencesKey("extra_remote_config")
         private val KEY_BATTERY_POWER_MODE = stringPreferencesKey("battery_power_mode")
         private val KEY_PAUSE_POLLING_IN_BG = booleanPreferencesKey("pause_polling_in_background")
 
@@ -1498,6 +1505,7 @@ class DockPreferences(private val context: Context) {
             put("syncedBrightnessPct", cfg.syncedBrightnessPct)
             put("wolEnabled", cfg.wolEnabled)
             put("tailnetHost", cfg.tailnetHost)
+            put("wireguardHost", cfg.wireguardHost)
             put("hostRoute", cfg.hostRoute.id)
             put("showStatsOverlay", cfg.showStatsOverlay)
             put("rumbleEnabled", cfg.rumbleEnabled)
@@ -1528,6 +1536,7 @@ class DockPreferences(private val context: Context) {
                                 put("name", host.name)
                                 put("lanHost", host.lanHost)
                                 put("tailnetHost", host.tailnetHost)
+                                put("wireguardHost", host.wireguardHost)
                                 put("isPaired", host.isPaired)
                                 put("macAddress", host.macAddress)
                             }
@@ -1554,6 +1563,7 @@ class DockPreferences(private val context: Context) {
                                         name = h.optString("name", ""),
                                         lanHost = h.optString("lanHost", ""),
                                         tailnetHost = h.optString("tailnetHost", ""),
+                                        wireguardHost = h.optString("wireguardHost", ""),
                                         isPaired = h.optBoolean("isPaired", false),
                                         macAddress = h.optString("macAddress", "")
                                     )
@@ -1584,6 +1594,7 @@ class DockPreferences(private val context: Context) {
                     syncedBrightnessPct = o.optInt("syncedBrightnessPct", 70).coerceIn(1, 100),
                     wolEnabled = o.optBoolean("wolEnabled", false),
                     tailnetHost = o.optString("tailnetHost", ""),
+                    wireguardHost = o.optString("wireguardHost", ""),
                     hostRoute = MoonlightHostRoute.fromId(o.optString("hostRoute")),
                     showStatsOverlay = o.optBoolean("showStatsOverlay", true),
                     rumbleEnabled = o.optBoolean("rumbleEnabled", true),
@@ -1841,6 +1852,90 @@ class DockPreferences(private val context: Context) {
                     useHttpsForWebDav = o.optBoolean("useHttpsForWebDav", false)
                 )
             }.getOrDefault(com.example.core.remotetools.RemoteToolsConfig())
+        }
+
+        private fun encodeExtraRemoteConfig(cfg: com.example.core.remotedesktop.ExtraRemoteConfig): String = JSONObject().apply {
+            put("protocol", cfg.protocol.id)
+            put("routingPreference", cfg.routingPreference.id)
+            put("route", cfg.route.id)
+            put("lanHost", cfg.lanHost)
+            put("tailnetHost", cfg.tailnetHost)
+            put("wireguardHost", cfg.wireguardHost)
+            put("rustdeskId", cfg.rustdeskId)
+            put("rustdeskPassword", cfg.rustdeskPassword)
+            put("rustdeskRelayHost", cfg.rustdeskRelayHost)
+            put("rustdeskPort", cfg.rustdeskPort)
+            put("rustdeskWebUrl", cfg.rustdeskWebUrl)
+            put("xpraPort", cfg.xpraPort)
+            put("xpraUseHttps", cfg.xpraUseHttps)
+            put("xpraDisplay", cfg.xpraDisplay)
+            put("xpraSound", cfg.xpraSound)
+            put("xpraClipboard", cfg.xpraClipboard)
+            put("selkiesPort", cfg.selkiesPort)
+            put("selkiesUseHttps", cfg.selkiesUseHttps)
+            put("selkiesPath", cfg.selkiesPath)
+            put("nomachinePort", cfg.nomachinePort)
+            put("nomachineWebPort", cfg.nomachineWebPort)
+            put("deskflowPort", cfg.deskflowPort)
+            put("deskflowScreenName", cfg.deskflowScreenName)
+            put("deskflowUseTls", cfg.deskflowUseTls)
+            put("steamPort", cfg.steamPort)
+            put("steamAppId", cfg.steamAppId)
+            put("disabledProtocols", org.json.JSONArray(cfg.disabledProtocols.toList()))
+            put("hiddenProtocols", org.json.JSONArray(cfg.hiddenProtocols.toList()))
+        }.toString()
+
+        private fun decodeExtraRemoteConfig(raw: String): com.example.core.remotedesktop.ExtraRemoteConfig {
+            if (raw.isBlank()) return com.example.core.remotedesktop.ExtraRemoteConfig()
+            return runCatching {
+                val o = JSONObject(raw)
+                val disabledArr = o.optJSONArray("disabledProtocols")
+                val disabledSet = buildSet {
+                    if (disabledArr != null) {
+                        for (i in 0 until disabledArr.length()) {
+                            disabledArr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                        }
+                    }
+                }
+                val hiddenArr = o.optJSONArray("hiddenProtocols")
+                val hiddenSet = buildSet {
+                    if (hiddenArr != null) {
+                        for (i in 0 until hiddenArr.length()) {
+                            hiddenArr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                        }
+                    }
+                }
+                com.example.core.remotedesktop.ExtraRemoteConfig(
+                    protocol = com.example.core.remotedesktop.ExtraRemoteProtocol.fromId(o.optString("protocol")),
+                    routingPreference = com.example.core.modules.ClientRoutingPreference.fromId(o.optString("routingPreference")),
+                    route = com.example.core.remotedesktop.ExtraRemoteRoute.fromId(o.optString("route")),
+                    lanHost = o.optString("lanHost", ""),
+                    tailnetHost = o.optString("tailnetHost", ""),
+                    wireguardHost = o.optString("wireguardHost", ""),
+                    rustdeskId = o.optString("rustdeskId", ""),
+                    rustdeskPassword = o.optString("rustdeskPassword", ""),
+                    rustdeskRelayHost = o.optString("rustdeskRelayHost", ""),
+                    rustdeskPort = o.optInt("rustdeskPort", 21118).coerceIn(1, 65535),
+                    rustdeskWebUrl = o.optString("rustdeskWebUrl", "https://web.rustdesk.com").ifBlank { "https://web.rustdesk.com" },
+                    xpraPort = o.optInt("xpraPort", 14500).coerceIn(1, 65535),
+                    xpraUseHttps = o.optBoolean("xpraUseHttps", false),
+                    xpraDisplay = o.optString("xpraDisplay", ":100"),
+                    xpraSound = o.optBoolean("xpraSound", true),
+                    xpraClipboard = o.optBoolean("xpraClipboard", true),
+                    selkiesPort = o.optInt("selkiesPort", 8080).coerceIn(1, 65535),
+                    selkiesUseHttps = o.optBoolean("selkiesUseHttps", false),
+                    selkiesPath = o.optString("selkiesPath", "/").ifBlank { "/" },
+                    nomachinePort = o.optInt("nomachinePort", 4000).coerceIn(1, 65535),
+                    nomachineWebPort = o.optInt("nomachineWebPort", 4443).coerceIn(1, 65535),
+                    deskflowPort = o.optInt("deskflowPort", 24800).coerceIn(1, 65535),
+                    deskflowScreenName = o.optString("deskflowScreenName", "DockLink-Android").ifBlank { "DockLink-Android" },
+                    deskflowUseTls = o.optBoolean("deskflowUseTls", false),
+                    steamPort = o.optInt("steamPort", 27036).coerceIn(1, 65535),
+                    steamAppId = o.optString("steamAppId", ""),
+                    disabledProtocols = disabledSet,
+                    hiddenProtocols = hiddenSet
+                )
+            }.getOrDefault(com.example.core.remotedesktop.ExtraRemoteConfig())
         }
 
         private fun encodeButtonBoxLabels(map: Map<Int, String>): String {

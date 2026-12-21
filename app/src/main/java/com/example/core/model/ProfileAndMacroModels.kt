@@ -333,7 +333,16 @@ object StreamModeDefaults {
                 turnScreenOff = false,
                 stayAwake = true
             )
-        RemoteMode.MOONLIGHT, RemoteMode.RDP, RemoteMode.VNC, RemoteMode.CHROME_REMOTE -> base
+        RemoteMode.MOONLIGHT,
+        RemoteMode.RDP,
+        RemoteMode.VNC,
+        RemoteMode.CHROME_REMOTE,
+        RemoteMode.RUSTDESK,
+        RemoteMode.XPRA,
+        RemoteMode.SELKIES,
+        RemoteMode.NOMACHINE,
+        RemoteMode.DESKFLOW,
+        RemoteMode.STEAM_REMOTE -> base
             .withDisplayGeometry(
                 tier = ResolutionTier.P1080,
                 ratioOption = AspectRatioOption.DEFAULT_16_9,
@@ -341,7 +350,7 @@ object StreamModeDefaults {
             )
             .copy(
                 mode = mode,
-                maxFps = if (mode == RemoteMode.MOONLIGHT) 60 else 30,
+                maxFps = if (mode == RemoteMode.MOONLIGHT || mode == RemoteMode.SELKIES || mode == RemoteMode.STEAM_REMOTE) 60 else 30,
                 bitrateMbps = if (mode == RemoteMode.MOONLIGHT) 20f else 10f,
                 videoCodec = VideoCodecType.HEVC,
                 turnScreenOff = false,

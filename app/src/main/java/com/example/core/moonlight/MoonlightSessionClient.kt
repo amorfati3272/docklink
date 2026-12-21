@@ -5,11 +5,14 @@ import com.example.core.model.StreamConfig
 import com.example.core.model.VideoCodecType
 import com.example.core.modules.FeatureModuleManager
 import com.example.core.network.DockHttpClients
+import com.example.core.network.NetworkEndpointUtils
 import com.example.core.power.PowerBudgetManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +21,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import com.example.core.crypto.SelfSignedX509Generator
@@ -62,6 +66,7 @@ class MoonlightSessionClient(
     val state: StateFlow<MoonlightSessionState> = _state.asStateFlow()
 
     private var telemetryLoopJob: Job? = null
+    private val streamGen = AtomicLong(0L)
     @Volatile private var powerBudgetManager: PowerBudgetManager? = null
 
     fun setPowerBudgetManager(manager: PowerBudgetManager) {
@@ -165,6 +170,8 @@ class MoonlightSessionClient(
             )
             hostInfo
         }
+        val failure = result.exceptionOrNull()
+        if (failure is CancellationException) throw failure
         result.onSuccess { info ->
             _state.update {
                 it.copy(
@@ -346,6 +353,11 @@ class MoonlightSessionClient(
             pin
         }
 
+        val failure = res.exceptionOrNull()
+        if (failure is CancellationException) {
+            _state.update { it.copy(isPairing = false, activePairPin = null) }
+            throw failure
+        }
         res.onSuccess {
             _state.update {
                 it.copy(
@@ -402,6 +414,7 @@ class MoonlightSessionClient(
         vPlusConfig: MoonlightVPlusConfig,
         fallbackHost: String = "",
         routeLabel: String = "",
+        fallbackCandidates: List<Pair<String, String>> = emptyList(),
         onLog: (String) -> Unit = {}
     ) {
         val cleanHost = sanitizeHost(rawHost)
@@ -410,7 +423,10 @@ class MoonlightSessionClient(
             _state.update { it.copy(error = "Configure a Sunshine / PC host address first") }
             return
         }
-        stopStream(quitRemoteApp = false)
+        // Cancel previous telemetry loop cleanly without flashing Disconnected state
+        val gen = streamGen.incrementAndGet()
+        telemetryLoopJob?.cancel()
+        telemetryLoopJob = null
 
         val targetFps = if (streamConfig.maxFps > 0) streamConfig.maxFps else 60
         val initialBitrate = when {
@@ -461,19 +477,37 @@ class MoonlightSessionClient(
             )
         }
 
+        val normalizedFallbacks = buildList {
+            fallbackCandidates.forEach { (candHost, candRoute) ->
+                val clean = sanitizeHost(candHost)
+                if (clean.isNotBlank() && !clean.equals(cleanHost, ignoreCase = true)) {
+                    add(clean to candRoute.ifBlank { "ALT" })
+                }
+            }
+            if (cleanFallback.isNotBlank() && !cleanFallback.equals(cleanHost, ignoreCase = true)) {
+                val fbRoute = if (effectiveRouteLabel == "TAILNET") "LAN" else "TAILNET"
+                if (none { it.first.equals(cleanFallback, ignoreCase = true) }) {
+                    add(cleanFallback to fbRoute)
+                }
+            }
+        }
+
         telemetryLoopJob = scope.launch {
             var activeHost = cleanHost
             var activeRoute = effectiveRouteLabel
             var hostInfo = _state.value.hostInfo?.takeIf { it.host.equals(cleanHost, ignoreCase = true) }
                 ?: probeHost(cleanHost).getOrNull()
-            if (hostInfo == null && cleanFallback.isNotBlank() && !cleanFallback.equals(cleanHost, ignoreCase = true)) {
-                val fbRoute = if (effectiveRouteLabel == "TAILNET") "LAN" else "TAILNET"
-                val fbInfo = probeHost(cleanFallback).getOrNull()
-                if (fbInfo != null) {
-                    hostInfo = fbInfo
-                    activeHost = cleanFallback
-                    activeRoute = fbRoute
-                    _state.update { it.copy(activeHostRouteLabel = activeRoute) }
+            if (hostInfo == null) {
+                for ((fbHost, fbRoute) in normalizedFallbacks) {
+                    if (!isActive || gen != streamGen.get()) return@launch
+                    val fbInfo = probeHost(fbHost).getOrNull()
+                    if (fbInfo != null) {
+                        hostInfo = fbInfo
+                        activeHost = fbHost
+                        activeRoute = fbRoute
+                        _state.update { it.copy(activeHostRouteLabel = activeRoute) }
+                        break
+                    }
                 }
             }
 
@@ -534,7 +568,7 @@ class MoonlightSessionClient(
             val floor = vPlusConfig.adaptiveFloorMbps.coerceAtLeast(1f)
             val ceiling = maxOf(initialBitrate, vPlusConfig.adaptiveCeilingMbps).coerceAtLeast(floor)
 
-            while (isActive) {
+            while (isActive && gen == streamGen.get()) {
                 val measuredRtt = measureTcpRttMs(activeHost, hostInfo?.httpPort ?: 47989)
                 val jitter = if (measuredRtt != null && prevRtt > 0f) {
                     kotlin.math.abs(measuredRtt - prevRtt)
@@ -584,7 +618,7 @@ class MoonlightSessionClient(
                 var polledBrightness: Int? = null
                 var bridgeStatus = _state.value.brightnessBridgeStatus
                 if (vPlusConfig.brightnessSyncMode != MoonlightBrightnessSyncMode.OFF) {
-                    val hostPct = fetchHostDdcBrightnessPct(cleanHost)
+                    val hostPct = fetchHostDdcBrightnessPct(activeHost)
                     if (hostPct != null) {
                         polledBrightness = hostPct
                         bridgeStatus = "DDC/CI live ($hostPct%)"
@@ -669,6 +703,7 @@ class MoonlightSessionClient(
     }.getOrNull()
 
     fun stopStream(quitRemoteApp: Boolean = false, onLog: (String) -> Unit = {}) {
+        streamGen.incrementAndGet()
         telemetryLoopJob?.cancel()
         telemetryLoopJob = null
         val hostInfo = _state.value.hostInfo
@@ -698,6 +733,11 @@ class MoonlightSessionClient(
                 }
             )
         }
+    }
+
+    fun release() {
+        stopStream(quitRemoteApp = false)
+        scope.cancel()
     }
 
     private fun measureTcpRttMs(host: String, port: Int): Float? = runCatching {
@@ -739,15 +779,10 @@ class MoonlightSessionClient(
         return regex.find(xml)?.groupValues?.getOrNull(1)?.trim()
     }
 
-    private fun sanitizeHost(raw: String): String {
-        return raw.trim()
-            .removePrefix("https://")
-            .removePrefix("http://")
-            .substringBefore('/')
-            .substringBefore(':')
-            .trim()
-    }
+    private fun sanitizeHost(raw: String): String =
+        NetworkEndpointUtils.sanitizeHost(raw)
 
+    @Synchronized
     private fun loadOrCreateClientIdentity(): ClientIdentity {
         val dir = File(context.filesDir, "moonlight").apply { mkdirs() }
         val ksFile = File(dir, "client_identity.p12")
@@ -780,7 +815,12 @@ class MoonlightSessionClient(
 
         ks.load(null, pass)
         ks.setKeyEntry("moonlight", kp.private, pass, arrayOf(cert))
-        ksFile.outputStream().use { ks.store(it, pass) }
+        val tmpFile = File(dir, "client_identity.p12.tmp")
+        tmpFile.outputStream().use { ks.store(it, pass) }
+        if (!tmpFile.renameTo(ksFile)) {
+            ksFile.outputStream().use { ks.store(it, pass) }
+            tmpFile.delete()
+        }
 
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
         kmf.init(ks, pass)

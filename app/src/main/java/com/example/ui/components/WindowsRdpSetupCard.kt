@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,13 +18,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,6 +53,7 @@ import com.example.ui.icons.filled.Download
 import com.example.ui.icons.filled.LinkOff
 import com.example.ui.icons.filled.Mic
 import com.example.ui.icons.filled.Monitor
+import com.example.ui.icons.filled.PowerSettingsNew
 import com.example.ui.icons.filled.Security
 import com.example.ui.icons.filled.Speed
 import com.example.ui.icons.filled.Storage
@@ -85,6 +83,8 @@ fun WindowsRdpSetupCard(
     onConnectEmbedded: () -> Unit,
     onDisconnectEmbedded: () -> Unit,
     onOpenExternalRdp: (String) -> Unit,
+    onDisableModule: () -> Unit = {},
+    onRemoveFromList: () -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -114,29 +114,15 @@ fun WindowsRdpSetupCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                ClientRoutingPreference.entries.forEach { pref ->
-                    val shortLabel = when (pref) {
-                        ClientRoutingPreference.AUTO_PREFER_APP -> "Auto"
-                        ClientRoutingPreference.EMBEDDED -> "Embedded"
-                        ClientRoutingPreference.EXTERNAL_APP -> "External"
-                    }
-                    FilterChip(
-                        selected = routingPreference == pref,
-                        onClick = { onSetRoutingPreference(pref) },
-                        label = {
-                            Text(
-                                text = shortLabel,
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("rdp_routing_${pref.id}")
-                    )
-                }
-
+                PipelineRoutingChips(
+                    selected = routingPreference,
+                    onSelect = onSetRoutingPreference,
+                    testTagPrefix = "rdp_routing"
+                )
+                ChipGroupSeparator()
                 RdpHostRoute.entries.forEach { route ->
                     val chipIp = when (route) {
                         RdpHostRoute.AUTO -> ""
@@ -269,6 +255,8 @@ fun WindowsRdpSetupCard(
                     )
                 }
 
+                ChipGroupSeparator()
+
                 PipelineActionChip(
                     label = "Copy xfreerdp",
                     icon = Icons.Filled.ContentCopy,
@@ -307,6 +295,23 @@ fun WindowsRdpSetupCard(
                         )
                     },
                     modifier = Modifier.testTag("rdp_probe_btn")
+                )
+
+                ChipGroupSeparator()
+                if (moduleState.isReady) {
+                    PipelineActionChip(
+                        label = "Disable",
+                        icon = Icons.Filled.PowerSettingsNew,
+                        onClick = onDisableModule,
+                        testTag = "rdp_disable_module_btn"
+                    )
+                }
+                PipelineActionChip(
+                    label = "Remove",
+                    icon = Icons.Filled.Close,
+                    destructive = true,
+                    onClick = onRemoveFromList,
+                    testTag = "rdp_remove_mode_btn"
                 )
             }
         }
@@ -411,252 +416,147 @@ fun WindowsRdpSetupCard(
     }
 }
 
-private enum class FreeRdpFeatureTab(val id: String, val label: String) {
-    DISPLAY("display", "Display"),
-    IO("io", "Audio & I/O"),
-    SECURITY("security", "Security")
-}
-
 /**
- * Compact tabbed FreeRDP parity panel inside StreamTuningCard matching QuickMoonlightForkPanel.
+ * Inline Windows RD (FreeRDP) display, audio/I/O, and security chips docked inside StreamTuningCard,
+ * matching MoonlightDisplaySettingsSection's chip-row design.
  */
 @Composable
-fun QuickFreeRdpFeaturesPanel(
+fun FreeRdpDisplaySettingsSection(
+    routingPreference: ClientRoutingPreference,
+    moduleState: ModuleInstallState,
     rdpConfig: FreeRdpConfig,
     onUpdateConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit,
-    onClose: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var activeTab by rememberSaveable { mutableStateOf(FreeRdpFeatureTab.DISPLAY) }
-
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+    val showEmbeddedControls = moduleState.isReady || routingPreference == ClientRoutingPreference.EMBEDDED
+    AnimatedVisibility(
+        visible = showEmbeddedControls,
+        enter = DockMotion.panelEnter,
+        exit = DockMotion.panelExit,
         modifier = modifier
-            .fillMaxWidth()
-            .testTag("rdp_feature_config_panel")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy((-8).dp)
         ) {
+            // Row 1: Color Depth + GFX/AVC444, Resize, ClearType, Multi-Mon
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FreeRdpFeatureTab.entries.forEach { tab ->
-                        FilterChip(
-                            selected = activeTab == tab,
-                            onClick = { activeTab = tab },
-                            label = {
-                                Text(
-                                    text = tab.label,
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("rdp_feature_tab_${tab.id}")
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = {
-                        onUpdateConfig { cfg ->
-                            val defaults = FreeRdpConfig()
-                            cfg.copy(
-                                securityMode = defaults.securityMode,
-                                colorDepth = defaults.colorDepth,
-                                audioMode = defaults.audioMode,
-                                gfxRemoteFx = defaults.gfxRemoteFx,
-                                dynamicResize = defaults.dynamicResize,
-                                clipboardSync = defaults.clipboardSync,
-                                driveRedirect = defaults.driveRedirect,
-                                micRedirect = defaults.micRedirect,
-                                multiMonitor = defaults.multiMonitor,
-                                ignoreCertErrors = defaults.ignoreCertErrors,
-                                fontSmoothing = defaults.fontSmoothing,
-                                compression = defaults.compression
-                            )
-                        }
-                    },
-                    modifier = Modifier.testTag("rdp_feature_reset_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = stringResource(R.string.action_reset),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                RdpColorDepth.entries.forEach { depth ->
+                    FilterChip(
+                        selected = rdpConfig.colorDepth == depth,
+                        onClick = { onUpdateConfig { it.copy(colorDepth = depth) } },
+                        label = { Text(depth.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("rdp_depth_${depth.id}")
                     )
                 }
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.testTag("rdp_feature_close_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = stringResource(R.string.action_close),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                ChipGroupSeparator()
+                PipelineFeatureChip(
+                    selected = rdpConfig.gfxRemoteFx,
+                    label = "GFX/AVC444",
+                    icon = Icons.Filled.Speed,
+                    onClick = { onUpdateConfig { it.copy(gfxRemoteFx = !it.gfxRemoteFx) } },
+                    testTag = "rdp_feat_gfx"
+                )
+                PipelineFeatureChip(
+                    selected = rdpConfig.dynamicResize,
+                    label = "Resize",
+                    icon = Icons.Filled.Monitor,
+                    onClick = { onUpdateConfig { it.copy(dynamicResize = !it.dynamicResize) } },
+                    testTag = "rdp_feat_resize"
+                )
+                PipelineFeatureChip(
+                    selected = rdpConfig.fontSmoothing,
+                    label = "ClearType",
+                    icon = Icons.Filled.Tune,
+                    onClick = { onUpdateConfig { it.copy(fontSmoothing = !it.fontSmoothing) } },
+                    testTag = "rdp_feat_cleartype"
+                )
+                PipelineFeatureChip(
+                    selected = rdpConfig.multiMonitor,
+                    label = "Multi-Mon",
+                    icon = Icons.Filled.Monitor,
+                    onClick = { onUpdateConfig { it.copy(multiMonitor = !it.multiMonitor) } },
+                    testTag = "rdp_feat_multimon"
+                )
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            when (activeTab) {
-                FreeRdpFeatureTab.DISPLAY -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RdpColorDepth.entries.forEach { depth ->
-                            FilterChip(
-                                selected = rdpConfig.colorDepth == depth,
-                                onClick = { onUpdateConfig { it.copy(colorDepth = depth) } },
-                                label = { Text(depth.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                                modifier = Modifier.testTag("rdp_depth_${depth.id}")
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PipelineFeatureChip(
-                            selected = rdpConfig.gfxRemoteFx,
-                            label = "GFX/AVC444",
-                            icon = Icons.Filled.Speed,
-                            onClick = { onUpdateConfig { it.copy(gfxRemoteFx = !it.gfxRemoteFx) } },
-                            testTag = "rdp_feat_gfx"
-                        )
-                        PipelineFeatureChip(
-                            selected = rdpConfig.dynamicResize,
-                            label = "Resize",
-                            icon = Icons.Filled.Monitor,
-                            onClick = { onUpdateConfig { it.copy(dynamicResize = !it.dynamicResize) } },
-                            testTag = "rdp_feat_resize"
-                        )
-                        PipelineFeatureChip(
-                            selected = rdpConfig.fontSmoothing,
-                            label = "ClearType",
-                            icon = Icons.Filled.Tune,
-                            onClick = { onUpdateConfig { it.copy(fontSmoothing = !it.fontSmoothing) } },
-                            testTag = "rdp_feat_cleartype"
-                        )
-                        PipelineFeatureChip(
-                            selected = rdpConfig.multiMonitor,
-                            label = "Multi-Mon",
-                            icon = Icons.Filled.Monitor,
-                            onClick = { onUpdateConfig { it.copy(multiMonitor = !it.multiMonitor) } },
-                            testTag = "rdp_feat_multimon"
-                        )
-                    }
+            // Row 2: Audio Mode + Clipboard, Drives, Mic Redirection
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RdpAudioMode.entries.forEach { audio ->
+                    FilterChip(
+                        selected = rdpConfig.audioMode == audio,
+                        onClick = { onUpdateConfig { it.copy(audioMode = audio) } },
+                        label = { Text(audio.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("rdp_audio_${audio.id}")
+                    )
                 }
+                ChipGroupSeparator()
+                PipelineFeatureChip(
+                    selected = rdpConfig.clipboardSync,
+                    label = "Clipboard",
+                    icon = Icons.Filled.Tune,
+                    onClick = { onUpdateConfig { it.copy(clipboardSync = !it.clipboardSync) } },
+                    testTag = "rdp_feat_clipboard"
+                )
+                PipelineFeatureChip(
+                    selected = rdpConfig.driveRedirect,
+                    label = "Drives",
+                    icon = Icons.Filled.Storage,
+                    onClick = { onUpdateConfig { it.copy(driveRedirect = !it.driveRedirect) } },
+                    testTag = "rdp_feat_drives"
+                )
+                PipelineFeatureChip(
+                    selected = rdpConfig.micRedirect,
+                    label = "Mic",
+                    icon = Icons.Filled.Mic,
+                    onClick = { onUpdateConfig { it.copy(micRedirect = !it.micRedirect) } },
+                    testTag = "rdp_feat_mic"
+                )
+            }
 
-                FreeRdpFeatureTab.IO -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RdpAudioMode.entries.forEach { audio ->
-                            FilterChip(
-                                selected = rdpConfig.audioMode == audio,
-                                onClick = { onUpdateConfig { it.copy(audioMode = audio) } },
-                                label = { Text(audio.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                                modifier = Modifier.testTag("rdp_audio_${audio.id}")
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PipelineFeatureChip(
-                            selected = rdpConfig.clipboardSync,
-                            label = "Clipboard",
-                            icon = Icons.Filled.Tune,
-                            onClick = { onUpdateConfig { it.copy(clipboardSync = !it.clipboardSync) } },
-                            testTag = "rdp_feat_clipboard"
-                        )
-                        PipelineFeatureChip(
-                            selected = rdpConfig.driveRedirect,
-                            label = "Drives",
-                            icon = Icons.Filled.Storage,
-                            onClick = { onUpdateConfig { it.copy(driveRedirect = !it.driveRedirect) } },
-                            testTag = "rdp_feat_drives"
-                        )
-                        PipelineFeatureChip(
-                            selected = rdpConfig.micRedirect,
-                            label = "Mic",
-                            icon = Icons.Filled.Mic,
-                            onClick = { onUpdateConfig { it.copy(micRedirect = !it.micRedirect) } },
-                            testTag = "rdp_feat_mic"
-                        )
-                    }
+            // Row 3: Security Negotiation Mode + Trust Cert & Compression
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RdpSecurityMode.entries.forEach { sec ->
+                    FilterChip(
+                        selected = rdpConfig.securityMode == sec,
+                        onClick = { onUpdateConfig { it.copy(securityMode = sec) } },
+                        label = { Text(sec.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("rdp_sec_${sec.id}")
+                    )
                 }
-
-                FreeRdpFeatureTab.SECURITY -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RdpSecurityMode.entries.forEach { sec ->
-                            FilterChip(
-                                selected = rdpConfig.securityMode == sec,
-                                onClick = { onUpdateConfig { it.copy(securityMode = sec) } },
-                                label = { Text(sec.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                                modifier = Modifier.testTag("rdp_sec_${sec.id}")
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PipelineFeatureChip(
-                            selected = rdpConfig.ignoreCertErrors,
-                            label = "Trust Cert",
-                            icon = Icons.Filled.Security,
-                            onClick = { onUpdateConfig { it.copy(ignoreCertErrors = !it.ignoreCertErrors) } },
-                            testTag = "rdp_feat_trust_cert"
-                        )
-                        PipelineFeatureChip(
-                            selected = rdpConfig.compression,
-                            label = "Compress",
-                            icon = Icons.Filled.Tune,
-                            onClick = { onUpdateConfig { it.copy(compression = !it.compression) } },
-                            testTag = "rdp_feat_compression"
-                        )
-                    }
-                }
+                ChipGroupSeparator()
+                PipelineFeatureChip(
+                    selected = rdpConfig.ignoreCertErrors,
+                    label = "Trust Cert",
+                    icon = Icons.Filled.Security,
+                    onClick = { onUpdateConfig { it.copy(ignoreCertErrors = !it.ignoreCertErrors) } },
+                    testTag = "rdp_feat_trust_cert"
+                )
+                PipelineFeatureChip(
+                    selected = rdpConfig.compression,
+                    label = "Compress",
+                    icon = Icons.Filled.Tune,
+                    onClick = { onUpdateConfig { it.copy(compression = !it.compression) } },
+                    testTag = "rdp_feat_compression"
+                )
             }
         }
     }

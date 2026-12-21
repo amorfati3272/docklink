@@ -140,14 +140,15 @@ fun HubSyncthingCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ClientRoutingPreference.entries.forEach { pref ->
-                FilterChip(
-                    selected = routingPreference == pref,
-                    onClick = { onSetRoutingPreference(pref) },
-                    label = { Text(pref.label, style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-            }
+            PipelineRoutingChips(
+                selected = routingPreference,
+                onSelect = onSetRoutingPreference,
+                autoLabel = ClientRoutingPreference.AUTO_PREFER_APP.label,
+                embeddedLabel = ClientRoutingPreference.EMBEDDED.label,
+                externalLabel = ClientRoutingPreference.EXTERNAL_APP.label,
+                chipModifier = Modifier.heightIn(min = 48.dp)
+            )
+            ChipGroupSeparator()
             SyncthingRoute.entries.forEach { route ->
                 FilterChip(
                     selected = config.route == route,

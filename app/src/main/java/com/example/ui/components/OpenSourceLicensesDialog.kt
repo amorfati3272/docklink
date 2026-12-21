@@ -62,7 +62,7 @@ private val OPEN_SOURCE_CREDITS = listOf(
         authors = "Cameron Gutman & Moonlight Stream Contributors",
         license = "GPL-3.0",
         licenseGroup = "GPL",
-        role = "GameStream / Sunshine streaming protocol, PIN pairing flow, and Android client design.",
+        role = "Supported external app & protocol reference for GameStream / Sunshine pairing and streaming.",
         url = "https://github.com/moonlight-stream/moonlight-android"
     ),
     OpenSourceCredit(
@@ -71,7 +71,7 @@ private val OPEN_SOURCE_CREDITS = listOf(
         authors = "ClassicOldSong & Community Fork Contributors",
         license = "GPL-3.0",
         licenseGroup = "GPL",
-        role = "Inspiration for Moonlight V+ controls: Background Play, Adaptive Bitrate, Virtual Display, Frame Pacing, and Stats HUD.",
+        role = "Fork inspiration for Background Play, Adaptive Bitrate, Virtual Display, Frame Pacing, and Stats HUD.",
         url = "https://github.com/ClassicOldSong/moonlight-android"
     ),
     OpenSourceCredit(
@@ -80,8 +80,107 @@ private val OPEN_SOURCE_CREDITS = listOf(
         authors = "LizardByte, ClassicOldSong & Contributors",
         license = "GPL-3.0",
         licenseGroup = "GPL",
-        role = "Self-hosted low-latency PC streaming server, Web UI, and automatic virtual display host.",
+        role = "Self-hosted low-latency PC streaming host, Web UI, and virtual display integration.",
         url = "https://github.com/LizardByte/Sunshine"
+    ),
+    OpenSourceCredit(
+        id = "avnc",
+        name = "AVNC",
+        authors = "Gaurav Ujjwal & Contributors",
+        license = "GPL-3.0",
+        licenseGroup = "GPL",
+        role = "Open-source Android VNC client supported as a pickable external app launcher.",
+        url = "https://github.com/gujjwal00/avnc"
+    ),
+    OpenSourceCredit(
+        id = "bvnc_multivnc",
+        name = "bVNC Free & MultiVNC",
+        authors = "iordan iordanov, Christian Beier & Contributors",
+        license = "GPL-2.0 / GPL-3.0",
+        licenseGroup = "GPL",
+        role = "Open-source Android VNC apps supported alongside DockLink's clean-room RFB client.",
+        url = "https://github.com/iiordanov/remote-desktop-clients"
+    ),
+    OpenSourceCredit(
+        id = "freerdp_afreerdp",
+        name = "FreeRDP & aFreeRDP",
+        authors = "FreeRDP Contributors",
+        license = "Apache-2.0",
+        licenseGroup = "APACHE",
+        role = "Open-source RDP specification reference & Android client supported under Windows RD.",
+        url = "https://github.com/FreeRDP/FreeRDP"
+    ),
+    OpenSourceCredit(
+        id = "rustdesk",
+        name = "RustDesk",
+        authors = "RustDesk Authors",
+        license = "AGPL-3.0",
+        licenseGroup = "MPL_AGPL",
+        role = "Open-source remote desktop app & Web client supported via rustdesk:// intents and TCP port checks.",
+        url = "https://github.com/rustdesk/rustdesk"
+    ),
+    OpenSourceCredit(
+        id = "xpra",
+        name = "Xpra & Xpra-HTML5",
+        authors = "Antoine Martin & Xpra Contributors",
+        license = "GPL-2.0 / MPL-2.0",
+        licenseGroup = "GPL",
+        role = "Rootless X11/desktop HTML5 streamer launched inside DockLink's Built-in Browser via HTTP/HTTPS.",
+        url = "https://github.com/Xpra-org/xpra"
+    ),
+    OpenSourceCredit(
+        id = "selkies",
+        name = "Selkies (WebRTC)",
+        authors = "Selkies Project Contributors",
+        license = "Apache-2.0",
+        licenseGroup = "APACHE",
+        role = "Browser-native GStreamer WebRTC desktop streamer opened in DockLink's Built-in Browser.",
+        url = "https://github.com/selkies-project/selkies"
+    ),
+    OpenSourceCredit(
+        id = "deskflow",
+        name = "Deskflow (Synergy / Input Leap)",
+        authors = "Deskflow, Input Leap & Synergy Contributors",
+        license = "GPL-2.0",
+        licenseGroup = "GPL",
+        role = "Software KVM keyboard/mouse sharing protocol; DockLink implements a clean-room Kotlin TCP :24800 client.",
+        url = "https://github.com/deskflow/deskflow"
+    ),
+    OpenSourceCredit(
+        id = "nomachine",
+        name = "NoMachine NX",
+        authors = "NoMachine S.a r.l.",
+        license = "Proprietary (External App)",
+        licenseGroup = "OTHER",
+        role = "Proprietary NX desktop client & Web Player (:4443) launched separately as an installed app or URL — zero binaries bundled.",
+        url = "https://www.nomachine.com"
+    ),
+    OpenSourceCredit(
+        id = "steam_link",
+        name = "Steam Link / Steam Remote Play",
+        authors = "Valve Corporation",
+        license = "Proprietary (External App)",
+        licenseGroup = "OTHER",
+        role = "Proprietary Steam Remote Play client (uses zlib-licensed SDL upstream) launched separately via Android intents + clean-room :27036 probe; zero Valve SDK binaries bundled. Steam Big Picture can also stream embedded via Moonlight/Sunshine.",
+        url = "https://store.steampowered.com/app/353380/Steam_Link/"
+    ),
+    OpenSourceCredit(
+        id = "wireguard_android",
+        name = "WireGuard",
+        authors = "Jason A. Donenfeld & WireGuard Contributors",
+        license = "GPL-2.0 / Apache-2.0",
+        licenseGroup = "GPL",
+        role = "Supported external WireGuard app & encrypted peer routing alongside DockLink's tunnel manager.",
+        url = "https://git.zx2c4.com/wireguard-android"
+    ),
+    OpenSourceCredit(
+        id = "syncthing",
+        name = "Syncthing & Syncthing-Fork",
+        authors = "The Syncthing Authors & Catfriend1",
+        license = "MPL-2.0",
+        licenseGroup = "MPL_AGPL",
+        role = "Decentralized folder sync controlled via REST API and external Android launcher.",
+        url = "https://github.com/syncthing/syncthing"
     ),
     OpenSourceCredit(
         id = "jellyfin",
@@ -89,8 +188,35 @@ private val OPEN_SOURCE_CREDITS = listOf(
         authors = "Jellyfin Contributors",
         license = "GPL-2.0",
         licenseGroup = "GPL",
-        role = "Free-software media server integrated in DockLink's Home PC dashboard and browser bookmarks.",
+        role = "Self-hosted media server linked in Hub Home Server telemetry and self-hosted shortcuts.",
         url = "https://github.com/jellyfin/jellyfin"
+    ),
+    OpenSourceCredit(
+        id = "immich",
+        name = "Immich",
+        authors = "Immich Contributors",
+        license = "AGPL-3.0",
+        licenseGroup = "MPL_AGPL",
+        role = "Self-hosted photo and video backup service linked in Hub self-hosted shortcuts.",
+        url = "https://github.com/immich-app/immich"
+    ),
+    OpenSourceCredit(
+        id = "home_assistant",
+        name = "Home Assistant",
+        authors = "Home Assistant Contributors",
+        license = "Apache-2.0",
+        licenseGroup = "APACHE",
+        role = "Open-source home automation platform linked in Hub self-hosted shortcuts.",
+        url = "https://github.com/home-assistant/core"
+    ),
+    OpenSourceCredit(
+        id = "termux_openssh",
+        name = "OpenSSH & Termux",
+        authors = "OpenBSD Project & Termux Contributors",
+        license = "BSD / GPL-3.0",
+        licenseGroup = "BSD_MIT",
+        role = "External terminal/SSH ecosystem alongside DockLink's clean-room SSH, SFTP, FTP & WebDAV tools.",
+        url = "https://github.com/termux/termux-app"
     ),
     OpenSourceCredit(
         id = "scrcpy",
@@ -98,16 +224,16 @@ private val OPEN_SOURCE_CREDITS = listOf(
         authors = "Romain Vimont (Genymobile) & Contributors",
         license = "Apache-2.0",
         licenseGroup = "APACHE",
-        role = "Android mirroring, virtual display, remote camera, audio, and UHID input architecture.",
+        role = "Android mirroring, virtual display, remote camera, audio, and UHID input protocol.",
         url = "https://github.com/Genymobile/scrcpy"
     ),
     OpenSourceCredit(
         id = "tailscale",
         name = "Tailscale",
-        authors = "Tailscale Inc. & WireGuard Contributors",
+        authors = "Tailscale Inc. & Contributors",
         license = "BSD-3-Clause",
         licenseGroup = "BSD_MIT",
-        role = "WireGuard mesh Tailnet, MagicDNS (*.ts.net) routing, and peer status integration.",
+        role = "Mesh Tailnet, MagicDNS (*.ts.net) routing, and external Tailscale client integration.",
         url = "https://github.com/tailscale/tailscale"
     ),
     OpenSourceCredit(
@@ -125,26 +251,17 @@ private val OPEN_SOURCE_CREDITS = listOf(
         authors = "RikkaApps & Contributors",
         license = "Apache-2.0",
         licenseGroup = "APACHE",
-        role = "Local privileged Android API bridge for non-root display and device link operations.",
+        role = "Bundled Apache-2.0 local privileged Android API bridge for non-root display and device link operations.",
         url = "https://github.com/RikkaApps/Shizuku"
     ),
     OpenSourceCredit(
-        id = "nanohttpd",
-        name = "NanoHTTPD",
-        authors = "NanoHTTPD Contributors",
-        license = "BSD-3-Clause",
-        licenseGroup = "BSD_MIT",
-        role = "Embedded lightweight HTTP server powering DockLink's Local Web Hub.",
-        url = "https://github.com/NanoHttpd/nanohttpd"
-    ),
-    OpenSourceCredit(
-        id = "zxing",
-        name = "ZXing (Zebra Crossing)",
-        authors = "ZXing Authors",
+        id = "conscrypt",
+        name = "Conscrypt",
+        authors = "Google LLC",
         license = "Apache-2.0",
         licenseGroup = "APACHE",
-        role = "QR code matrix generation for instant Web Hub Auto-PIN browser pairing.",
-        url = "https://github.com/zxing/zxing"
+        role = "Bundled TLS / exportKeyingMaterial provider for Android 11+ Wireless Debugging SPAKE2+ pairing.",
+        url = "https://github.com/google/conscrypt"
     ),
     OpenSourceCredit(
         id = "okhttp",
@@ -152,7 +269,7 @@ private val OPEN_SOURCE_CREDITS = listOf(
         authors = "Square, Inc.",
         license = "Apache-2.0",
         licenseGroup = "APACHE",
-        role = "HTTP/HTTPS client for Home Server telemetry, Sunshine pairing, and Tailnet proxy routing.",
+        role = "Bundled HTTP/HTTPS client for Home Server telemetry, Sunshine pairing, Syncthing & Tailnet requests.",
         url = "https://github.com/square/okhttp"
     ),
     OpenSourceCredit(
@@ -161,7 +278,7 @@ private val OPEN_SOURCE_CREDITS = listOf(
         authors = "Google LLC & JetBrains s.r.o.",
         license = "Apache-2.0",
         licenseGroup = "APACHE",
-        role = "Jetpack Compose Material 3, Room, DataStore, Navigation, WebKit, Play Feature Delivery, and Kotlin Coroutines.",
+        role = "Bundled Jetpack Compose Material 3, Room, DataStore, Navigation, WebKit, Wear OS & Kotlin Coroutines.",
         url = "https://github.com/androidx/androidx"
     )
 )
@@ -265,8 +382,8 @@ fun OpenSourceLicensesDialog(
                         )
                         if (showGplTermsSummary) {
                             Text(
-                                text = "SPDX-License-Identifier: GPL-3.0-or-later\n" +
-                                    "Key obligations: preserve copyright and license notices, provide corresponding source code for GPLv3-covered modules, state significant changes, and distribute derivative works under compatible GPLv3 terms without warranty.",
+                                text = "Bundled APK dependencies: Apache-2.0 & Google SDK only (zero GPL/AGPL code or native .so binaries compiled in).\n" +
+                                    "Built-in protocol clients (Web Hub, QR, VNC, RDP, Moonlight, WireGuard, Syncthing, SSH/SFTP/FTP/WebDAV) are clean-room Kotlin over standard sockets/HTTP; external GPL/AGPL/MPL apps launch as separate APKs via Android intents.",
                                 style = MonoTextStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -278,7 +395,7 @@ fun OpenSourceLicensesDialog(
                                     .heightIn(min = 48.dp)
                                     .testTag("licenses_toggle_gpl_text")
                             ) {
-                                Text(if (showGplTermsSummary) "Hide GPLv3 Summary" else "GPLv3 Summary")
+                                Text(if (showGplTermsSummary) "Hide Details" else "Compliance Details")
                             }
                             OutlinedButton(
                                 onClick = { onOpenUrl("https://www.gnu.org/licenses/gpl-3.0.html", "GNU GPLv3") },
@@ -288,7 +405,7 @@ fun OpenSourceLicensesDialog(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Full GPLv3")
+                                Text("GNU GPLv3 Ref")
                             }
                         }
                     }
@@ -303,9 +420,11 @@ fun OpenSourceLicensesDialog(
                 ) {
                     listOf(
                         "ALL" to "All (${OPEN_SOURCE_CREDITS.size})",
-                        "GPL" to "GPLv3 / GPLv2",
                         "APACHE" to "Apache 2.0",
-                        "BSD_MIT" to "BSD / MIT"
+                        "GPL" to "GPLv3 / GPLv2",
+                        "MPL_AGPL" to "MPL / AGPL",
+                        "BSD_MIT" to "BSD / MIT",
+                        "OTHER" to "External / Prop."
                     ).forEach { (key, label) ->
                         FilterChip(
                             selected = selectedFilter == key,

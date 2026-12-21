@@ -87,6 +87,7 @@ class NetworkInspector(private val context: Context) {
     fun readSnapshot(): NetworkSnapshot {
         var lanIp: String? = null
         var tailscaleIp: String? = null
+        var wgActive = false
         var activeIf = "Offline"
 
         runCatching {
@@ -102,6 +103,14 @@ class NetworkInspector(private val context: Context) {
                         val ip = addr.hostAddress ?: continue
                         if (isTailscaleAddress(ip) || name.contains("tailscale") || (name.startsWith("tun") && isTailscaleAddress(ip))) {
                             tailscaleIp = ip
+                        } else if (name.startsWith("wg") || name.contains("wireguard") ||
+                            (name.startsWith("tun") && !isTailscaleAddress(ip) && !name.contains("tailscale"))
+                        ) {
+                            wgActive = true
+                            if (lanIp == null) {
+                                lanIp = ip
+                                activeIf = iface.name
+                            }
                         } else if (lanIp == null && (name.startsWith("wlan") || name.startsWith("eth") || name.startsWith("en"))) {
                             lanIp = ip
                             activeIf = iface.name
@@ -126,6 +135,7 @@ class NetworkInspector(private val context: Context) {
             lanIp = lanIp,
             tailscaleIp = tailscaleIp,
             isTailscaleActive = tailscaleIp != null,
+            isWireGuardVpnActive = wgActive,
             activeInterfaceName = activeIf,
             dockBatteryPct = pct,
             dockIsCharging = charging,

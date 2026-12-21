@@ -336,10 +336,10 @@
     <string name="battery_pause_background_title">Arka planda sorguları duraklat</string>
     <string name="battery_pause_background_subtitle">Uygulama arka plana alındığında veya ekran kapandığında telemetri ve tarama döngülerini duraklatır</string>
 
-    <!-- Açık Kaynak Lisansları ve Emeği Geçenler -->
-    <string name="settings_licenses_button">Açık Kaynak Lisansları ve Krediler (GPLv3)</string>
+    <!-- Açık Kaynak Lisansları ve Atıflar -->
+    <string name="settings_licenses_button">Açık Kaynak Lisansları ve Atıflar</string>
     <string name="licenses_dialog_title">Açık Kaynak Lisansları ve Krediler</string>
-    <string name="licenses_gpl_banner_title">GNU Genel Kamu Lisansı v3.0</string>
+    <string name="licenses_gpl_banner_title">Açık Kaynak ve Protokol Uyumluluğu</string>
     <string name="moonlight_disconnect_btn">Ayır</string>
     <string name="moonlight_quit_app_btn">Uygulamayı Kapat</string>
     <string name="moonlight_feat_chroma444">YUV 4:4:4</string>
@@ -354,6 +354,12 @@
     <string name="stream_mode_short_rdp">Windows RD</string>
     <string name="stream_mode_short_vnc">VNC</string>
     <string name="stream_mode_short_chrome_rd">Chrome RD</string>
+    <string name="stream_mode_short_rustdesk">RustDesk</string>
+    <string name="stream_mode_short_xpra">Xpra</string>
+    <string name="stream_mode_short_selkies">Selkies</string>
+    <string name="stream_mode_short_nomachine">NoMachine</string>
+    <string name="stream_mode_short_deskflow">Deskflow</string>
+    <string name="stream_mode_short_steam_link">Steam Link</string>
     <string name="rdp_open_app_btn">Windows App Aç</string>
     <string name="rdp_open_rd_store_btn">Windows App İndir</string>
     <string name="rdp_copy_uri_btn">rdp:// Kopyala</string>
@@ -363,6 +369,7 @@
     <string name="chrome_rd_open_app_btn">Chrome Remote Aç</string>
     <string name="chrome_rd_open_browser_btn">Tarayıcıda Aç</string>
     <string name="moonlight_tailnet_host_short">Tailnet IP</string>
+    <string name="moonlight_wireguard_host_short">WireGuard IP</string>
     <string name="chrome_rd_get_app_btn">Uygulamayı İndir</string>
-    <string name="licenses_gpl_banner_body">DockLink, entegre edilen veya desteklenen tüm açık kaynak uygulama, protokol ve kütüphanelere saygı duyar ve emeği geçenleri belirtir. GPLv3/GPLv2 bileşenleri kendi GNU lisansları altında kalır.</string>
+    <string name="licenses_gpl_banner_body">DockLink yalnızca izin verici Apache-2.0 kütüphaneleri ve saf Kotlin protokol istemcilerini içerir. GPL, AGPL, MPL veya BSD lisanslı harici uygulamalar Android intent\u0027leri ile ayrı başlatılır ve kendi lisanslarına tabi kalır.</string>
 </resources>

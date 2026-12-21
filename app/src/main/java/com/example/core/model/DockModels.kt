@@ -42,6 +42,12 @@ enum class RemoteMode(
         shortLabel = "Moonlight",
         description = "PC game & desktop stream (Sunshine / Apollo)"
     ),
+    STEAM_REMOTE(
+        id = "steam_remote",
+        title = "Steam Link",
+        shortLabel = "Steam Link",
+        description = "Steam Remote Play · App & Big Picture Embed"
+    ),
     RDP(
         id = "rdp",
         title = "Windows RD",
@@ -59,13 +65,79 @@ enum class RemoteMode(
         title = "Chrome Remote",
         shortLabel = "Chrome RD",
         description = "Chrome Remote Desktop app or Built-in Browser"
+    ),
+    RUSTDESK(
+        id = "rustdesk",
+        title = "RustDesk",
+        shortLabel = "RustDesk",
+        description = "P2P / Relay remote desktop (App & Web Client)"
+    ),
+    XPRA(
+        id = "xpra",
+        title = "Xpra",
+        shortLabel = "Xpra",
+        description = "HTML5 remote desktop & seamless Linux/X11 apps"
+    ),
+    SELKIES(
+        id = "selkies",
+        title = "Selkies",
+        shortLabel = "Selkies",
+        description = "Low-latency WebRTC remote desktop"
+    ),
+    NOMACHINE(
+        id = "nomachine",
+        title = "NoMachine",
+        shortLabel = "NoMachine",
+        description = "NX remote desktop (App & Web Player)"
+    ),
+    DESKFLOW(
+        id = "deskflow",
+        title = "Deskflow",
+        shortLabel = "Deskflow",
+        description = "Software KVM (Shared mouse & keyboard over TCP :24800)"
     );
 
     val isPcRemote: Boolean
-        get() = this == MOONLIGHT || this == RDP || this == VNC || this == CHROME_REMOTE
+        get() = this == MOONLIGHT ||
+            this == STEAM_REMOTE ||
+            this == RDP ||
+            this == VNC ||
+            this == CHROME_REMOTE ||
+            this == RUSTDESK ||
+            this == XPRA ||
+            this == SELKIES ||
+            this == NOMACHINE ||
+            this == DESKFLOW
+
+    val isExtraRemote: Boolean
+        get() = this == STEAM_REMOTE ||
+            this == RUSTDESK ||
+            this == XPRA ||
+            this == SELKIES ||
+            this == NOMACHINE ||
+            this == DESKFLOW
+
+    fun toExtraRemoteProtocolOrNull(): com.example.core.remotedesktop.ExtraRemoteProtocol? = when (this) {
+        STEAM_REMOTE -> com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE
+        RUSTDESK -> com.example.core.remotedesktop.ExtraRemoteProtocol.RUSTDESK
+        XPRA -> com.example.core.remotedesktop.ExtraRemoteProtocol.XPRA
+        SELKIES -> com.example.core.remotedesktop.ExtraRemoteProtocol.SELKIES
+        NOMACHINE -> com.example.core.remotedesktop.ExtraRemoteProtocol.NOMACHINE
+        DESKFLOW -> com.example.core.remotedesktop.ExtraRemoteProtocol.DESKFLOW
+        else -> null
+    }
 
     companion object {
         fun fromId(id: String): RemoteMode = entries.firstOrNull { it.id == id } ?: VIRTUAL_DISPLAY
+
+        fun fromExtraRemoteProtocol(protocol: com.example.core.remotedesktop.ExtraRemoteProtocol): RemoteMode = when (protocol) {
+            com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE -> STEAM_REMOTE
+            com.example.core.remotedesktop.ExtraRemoteProtocol.RUSTDESK -> RUSTDESK
+            com.example.core.remotedesktop.ExtraRemoteProtocol.XPRA -> XPRA
+            com.example.core.remotedesktop.ExtraRemoteProtocol.SELKIES -> SELKIES
+            com.example.core.remotedesktop.ExtraRemoteProtocol.NOMACHINE -> NOMACHINE
+            com.example.core.remotedesktop.ExtraRemoteProtocol.DESKFLOW -> DESKFLOW
+        }
     }
 }
 
@@ -582,6 +654,30 @@ data class StreamConfig(
                 parts.clear()
                 parts += "https://remotedesktop.google.com/access"
             }
+            RemoteMode.RUSTDESK -> {
+                parts.clear()
+                parts += "rustdesk://peer-id"
+            }
+            RemoteMode.XPRA -> {
+                parts.clear()
+                parts += "xpra attach http://host:14500/"
+            }
+            RemoteMode.SELKIES -> {
+                parts.clear()
+                parts += "http://host:8080/"
+            }
+            RemoteMode.NOMACHINE -> {
+                parts.clear()
+                parts += "nx://host:4000"
+            }
+            RemoteMode.DESKFLOW -> {
+                parts.clear()
+                parts += "deskflow-core client host:24800"
+            }
+            RemoteMode.STEAM_REMOTE -> {
+                parts.clear()
+                parts += "steam://open/bigpicture"
+            }
         }
         return parts.joinToString(" ")
     }
@@ -716,6 +812,7 @@ data class NetworkSnapshot(
     val lanIp: String? = null,
     val tailscaleIp: String? = null,
     val isTailscaleActive: Boolean = false,
+    val isWireGuardVpnActive: Boolean = false,
     val activeInterfaceName: String = "Offline",
     val dockBatteryPct: Int = -1,
     val dockIsCharging: Boolean = false,

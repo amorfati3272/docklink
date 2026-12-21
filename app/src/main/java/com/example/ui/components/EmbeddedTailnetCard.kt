@@ -175,26 +175,13 @@ fun EmbeddedTailnetCard(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            ClientRoutingPreference.entries.forEach { pref ->
-                FilterChip(
-                    selected = routingPreference == pref,
-                    onClick = { onSetRoutingPreference(pref) },
-                    label = {
-                        Text(
-                            text = when (pref) {
-                                ClientRoutingPreference.AUTO_PREFER_APP ->
-                                    if (tailscaleAppInstalled) "Auto (App)" else "Auto"
-                                ClientRoutingPreference.EMBEDDED -> "Embedded"
-                                ClientRoutingPreference.EXTERNAL_APP -> "External"
-                            },
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("tailnet_routing_${pref.id}")
-                )
-            }
+            PipelineRoutingChips(
+                selected = routingPreference,
+                onSelect = onSetRoutingPreference,
+                testTagPrefix = "tailnet_routing",
+                autoLabel = if (tailscaleAppInstalled) "Auto (App)" else "Auto",
+                chipModifier = Modifier.heightIn(min = 48.dp)
+            )
         }
 
         if (moduleState.isInstalling) {

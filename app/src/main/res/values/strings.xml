@@ -582,10 +582,10 @@
     <string name="battery_pause_background_title">Pause polling in background</string>
     <string name="battery_pause_background_subtitle">Suspends telemetry, discovery &amp; status loops when the app is minimized or screen turns off</string>
 
-    <!-- Open-Source Licenses & Credits (GPLv3) -->
-    <string name="settings_licenses_button">Open-Source Licenses &amp; Credits (GPLv3)</string>
+    <!-- Open-Source Licenses & Attributions -->
+    <string name="settings_licenses_button">Open-Source Licenses &amp; Attributions</string>
     <string name="licenses_dialog_title">Open-Source Licenses &amp; Credits</string>
-    <string name="licenses_gpl_banner_title">GNU General Public License v3.0</string>
+    <string name="licenses_gpl_banner_title">Open-Source &amp; Protocol Compliance</string>
     <string name="moonlight_disconnect_btn">Disconnect</string>
     <string name="moonlight_quit_app_btn">Quit App</string>
     <string name="moonlight_feat_chroma444">YUV 4:4:4</string>
@@ -600,6 +600,12 @@
     <string name="stream_mode_short_rdp">Windows RD</string>
     <string name="stream_mode_short_vnc">VNC</string>
     <string name="stream_mode_short_chrome_rd">Chrome RD</string>
+    <string name="stream_mode_short_rustdesk">RustDesk</string>
+    <string name="stream_mode_short_xpra">Xpra</string>
+    <string name="stream_mode_short_selkies">Selkies</string>
+    <string name="stream_mode_short_nomachine">NoMachine</string>
+    <string name="stream_mode_short_deskflow">Deskflow</string>
+    <string name="stream_mode_short_steam_link">Steam Link</string>
     <string name="rdp_open_app_btn">Open Windows App</string>
     <string name="rdp_open_rd_store_btn">Get Windows App</string>
     <string name="rdp_copy_uri_btn">Copy rdp://</string>
@@ -609,6 +615,7 @@
     <string name="chrome_rd_open_app_btn">Open Chrome Remote</string>
     <string name="chrome_rd_open_browser_btn">Open in Browser</string>
     <string name="moonlight_tailnet_host_short">Tailnet IP</string>
+    <string name="moonlight_wireguard_host_short">WireGuard IP</string>
     <string name="chrome_rd_get_app_btn">Get App</string>
-    <string name="licenses_gpl_banner_body">DockLink respects and credits all open-source apps, protocols, and libraries integrated or supported. Components under GPLv3/GPLv2 remain licensed under their respective GNU licenses with full source attribution.</string>
+    <string name="licenses_gpl_banner_body">DockLink bundles only permissive Apache-2.0 libraries and clean-room Kotlin protocol clients. External open-source apps under GPL, AGPL, MPL, or BSD licenses launch separately via Android intents and remain governed by their upstream licenses.</string>
 </resources>

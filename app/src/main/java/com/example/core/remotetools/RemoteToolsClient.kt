@@ -1,9 +1,12 @@
 package com.example.core.remotetools
 
 import com.example.core.network.DockHttpClients
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +20,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicLong
 
 enum class RemoteToolProtocol(val id: String, val label: String, val defaultPort: Int, val uriScheme: String) {
     SSH("ssh", "SSH", 22, "ssh"),
@@ -99,6 +103,9 @@ class RemoteToolsClient {
     private val _state = MutableStateFlow(RemoteToolsState())
     val state: StateFlow<RemoteToolsState> = _state.asStateFlow()
 
+    private var activeJob: Job? = null
+    private val requestGen = AtomicLong(0L)
+
     fun connectOrList(
         config: RemoteToolsConfig,
         fallbackLan: String = "",
@@ -111,6 +118,8 @@ class RemoteToolsClient {
             _state.update { it.copy(error = "Enter a LAN, Tailnet, or WireGuard host first") }
             return
         }
+        activeJob?.cancel()
+        val gen = requestGen.incrementAndGet()
         _state.update {
             it.copy(
                 isBusy = true,
@@ -119,26 +128,43 @@ class RemoteToolsClient {
                 statusDetail = "Connecting ${config.protocol.label} → $host:${config.port}…"
             )
         }
-        scope.launch {
-            val res = when (config.protocol) {
-                RemoteToolProtocol.SSH, RemoteToolProtocol.SFTP -> probeSsh(host, config.port, config.protocol)
-                RemoteToolProtocol.FTP -> listFtp(host, config.port, config.username, config.password, config.remotePath)
-                RemoteToolProtocol.WEBDAV -> listWebDav(host, config)
-            }
-            res.onSuccess { next ->
-                _state.value = next
-                onLog("${config.protocol.label} OK: $host:${config.port} (${next.statusDetail})")
-            }.onFailure { err ->
-                _state.value = RemoteToolsState(
-                    isBusy = false,
-                    isReachable = false,
-                    protocol = config.protocol,
-                    statusDetail = "Connection failed",
-                    error = err.message ?: "${config.protocol.label} failed"
-                )
-                onLog("${config.protocol.label} failed: $host:${config.port} (${err.message})")
+        activeJob = scope.launch {
+            try {
+                val res = when (config.protocol) {
+                    RemoteToolProtocol.SSH, RemoteToolProtocol.SFTP -> probeSsh(host, config.port, config.protocol)
+                    RemoteToolProtocol.FTP -> listFtp(host, config.port, config.username, config.password, config.remotePath)
+                    RemoteToolProtocol.WEBDAV -> listWebDav(host, config)
+                }
+                val failure = res.exceptionOrNull()
+                if (failure is CancellationException) throw failure
+                if (gen != requestGen.get()) return@launch
+                res.onSuccess { next ->
+                    _state.value = next
+                    onLog("${config.protocol.label} OK: $host:${config.port} (${next.statusDetail})")
+                }.onFailure { err ->
+                    _state.value = RemoteToolsState(
+                        isBusy = false,
+                        isReachable = false,
+                        protocol = config.protocol,
+                        statusDetail = "Connection failed",
+                        error = err.message ?: "${config.protocol.label} failed"
+                    )
+                    onLog("${config.protocol.label} failed: $host:${config.port} (${err.message})")
+                }
+            } catch (ce: CancellationException) {
+                if (gen == requestGen.get()) {
+                    _state.update { it.copy(isBusy = false) }
+                }
+                throw ce
             }
         }
+    }
+
+    fun release() {
+        requestGen.incrementAndGet()
+        activeJob?.cancel()
+        activeJob = null
+        scope.cancel()
     }
 
     private fun probeSsh(host: String, port: Int, protocol: RemoteToolProtocol): Result<RemoteToolsState> =
@@ -202,7 +228,8 @@ class RemoteToolsClient {
             }
             send("TYPE I")
             val pasvResp = send("PASV")
-            val listing = parsePasvEndpoint(pasvResp)?.let { (dh, dp) ->
+            val listing = parsePasvEndpoint(pasvResp)?.let { (rawPasvHost, dp) ->
+                val dh = if (rawPasvHost == "0.0.0.0" || rawPasvHost.startsWith("127.")) host else rawPasvHost
                 runCatching {
                     Socket().use { data ->
                         data.soTimeout = 5_000

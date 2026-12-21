@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -69,24 +67,23 @@ import com.example.core.model.StreamConfig
 import com.example.core.model.VideoCodecType
 import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.ModuleInstallState
+import com.example.core.moonlight.MoonlightHostRoute
 import com.example.core.moonlight.MoonlightPreferredCodec
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.rdp.FreeRdpConfig
 import com.example.core.rdp.FreeRdpSessionState
-import com.example.core.rdp.RdpAudioMode
-import com.example.core.rdp.RdpSecurityMode
+import com.example.core.remotedesktop.ExtraRemoteConfig
 import com.example.core.vnc.VncConfig
-import com.example.core.vnc.VncEncoding
-import com.example.core.vnc.VncScaleMode
 import com.example.core.vnc.VncSessionState
+import com.example.ui.components.ChipGroupSeparator
 import com.example.ui.components.DockMotion
+import com.example.ui.components.ExtraRemoteDisplaySettingsSection
+import com.example.ui.components.FreeRdpDisplaySettingsSection
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.MoonlightDisplaySettingsSection
-import com.example.ui.components.QuickFreeRdpFeaturesPanel
-import com.example.ui.components.QuickMoonlightForkPanel
-import com.example.ui.components.QuickVncFeaturesPanel
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.VncDisplaySettingsSection
 import com.example.ui.components.resolveCustomModeIcon
 import com.example.ui.icons.filled.Bookmark
 import com.example.ui.icons.filled.ContentCopy
@@ -132,6 +129,7 @@ internal fun StreamTuningCard(
     onResetDeviceProfile: () -> Unit,
     onApplyTargetResolution: (width: Int?, height: Int?, dpi: Int?) -> Unit = { _, _, _ -> },
     sunshineHost: String = "",
+    fallbackWireGuardIp: String = "",
     moonlightAppInstalled: Boolean = false,
     moonlightRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
     moonlightModuleState: ModuleInstallState = ModuleInstallState("feature_moonlight"),
@@ -153,14 +151,13 @@ internal fun StreamTuningCard(
     freeRdpModuleState: ModuleInstallState = ModuleInstallState("feature_freerdp"),
     freeRdpConfig: FreeRdpConfig = FreeRdpConfig(),
     freeRdpSessionState: FreeRdpSessionState = FreeRdpSessionState(),
-    onUpdateFreeRdpConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit = {}
+    onUpdateFreeRdpConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit = {},
+    extraRemoteConfig: ExtraRemoteConfig = ExtraRemoteConfig(),
+    onUpdateExtraRemoteConfig: ((ExtraRemoteConfig) -> ExtraRemoteConfig) -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     val cmd = remember(config, serial) { config.buildScrcpyCommand(serial) }
     var showCustomDisplayPanel by remember { mutableStateOf(false) }
-    var showMoonlightForkPanel by remember { mutableStateOf(false) }
-    var showVncFeaturePanel by remember { mutableStateOf(false) }
-    var showFreeRdpFeaturePanel by remember { mutableStateOf(false) }
     var showScrcpyCommand by remember { mutableStateOf(true) }
     var pendingRemoveMode by remember { mutableStateOf<PendingModeRemoval?>(null) }
 
@@ -226,53 +223,15 @@ internal fun StreamTuningCard(
     MachinedCard(
         modifier = Modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
-        val isExternalPcMode = config.mode == RemoteMode.RDP || config.mode == RemoteMode.VNC || config.mode == RemoteMode.CHROME_REMOTE
+        val isExternalPcMode = config.mode == RemoteMode.RDP ||
+            config.mode == RemoteMode.VNC ||
+            config.mode == RemoteMode.CHROME_REMOTE ||
+            config.mode.isExtraRemote
         val isMoonlightMode = config.mode == RemoteMode.MOONLIGHT
-        val isVncMode = config.mode == RemoteMode.VNC
-        val isRdpMode = config.mode == RemoteMode.RDP
         val isAudioMode = config.mode == RemoteMode.MIC_AUDIO
         val tuneBadgeLabel = when {
             isAudioMode -> "${config.audioCodec.label} • ${stringResource(R.string.stream_tune_badge)}"
             else -> "${config.width}×${config.height}"
-        }
-        val preferInstalledMoonlightApp = moonlightAppInstalled &&
-            moonlightRoutingPreference != ClientRoutingPreference.EMBEDDED
-        val forkBadgeStatusLabel = when {
-            moonlightSessionState.isStreaming -> "LIVE · Forks"
-            preferInstalledMoonlightApp -> "APP · Forks"
-            moonlightModuleState.isReady -> "READY · Forks"
-            else -> "SETUP · Forks"
-        }
-        val forkBadgeDotColor = when {
-            moonlightSessionState.isStreaming -> MaterialTheme.colorScheme.secondary
-            moonlightModuleState.isReady || preferInstalledMoonlightApp -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.outline
-        }
-        val preferInstalledVncApp = vncInstalled &&
-            vncRoutingPreference != ClientRoutingPreference.EMBEDDED
-        val vncBadgeStatusLabel = when {
-            vncSessionState.isConnected -> "LIVE · VNC"
-            preferInstalledVncApp -> "APP · VNC"
-            vncModuleState.isReady -> "READY · VNC"
-            else -> "SETUP · VNC"
-        }
-        val vncBadgeDotColor = when {
-            vncSessionState.isConnected -> MaterialTheme.colorScheme.secondary
-            vncModuleState.isReady || preferInstalledVncApp -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.outline
-        }
-        val preferInstalledRdpApp = rdpInstalled &&
-            freeRdpRoutingPreference != ClientRoutingPreference.EMBEDDED
-        val rdpBadgeStatusLabel = when {
-            freeRdpSessionState.isConnected -> "LIVE · FreeRDP"
-            preferInstalledRdpApp -> "APP · FreeRDP"
-            freeRdpModuleState.isReady -> "READY · FreeRDP"
-            else -> "SETUP · FreeRDP"
-        }
-        val rdpBadgeDotColor = when {
-            freeRdpSessionState.isConnected -> MaterialTheme.colorScheme.secondary
-            freeRdpModuleState.isReady || preferInstalledRdpApp -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.outline
         }
         SectionHeader(
             title = stringResource(R.string.section_hardware_pipeline),
@@ -308,156 +267,6 @@ internal fun StreamTuningCard(
                         }
                     }
                     AnimatedVisibility(
-                        visible = isMoonlightMode,
-                        enter = DockMotion.chipEnter,
-                        exit = DockMotion.chipExit
-                    ) {
-                        Surface(
-                            color = if (showMoonlightForkPanel) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                            } else {
-                                Color.Transparent
-                            },
-                            shape = MaterialTheme.shapes.small,
-                            border = BorderStroke(
-                                1.dp,
-                                if (showMoonlightForkPanel) MaterialTheme.colorScheme.primary else forkBadgeDotColor.copy(alpha = 0.55f)
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clickable {
-                                    showMoonlightForkPanel = !showMoonlightForkPanel
-                                    if (showMoonlightForkPanel) showCustomDisplayPanel = false
-                                }
-                                .testTag("moonlight_forks_config_tile")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .background(forkBadgeDotColor, CircleShape)
-                                )
-                                Text(
-                                    text = forkBadgeStatusLabel,
-                                    style = MonoTextStyle,
-                                    color = if (showMoonlightForkPanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = "Configure Moonlight fork options",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
-                    AnimatedVisibility(
-                        visible = isVncMode,
-                        enter = DockMotion.chipEnter,
-                        exit = DockMotion.chipExit
-                    ) {
-                        Surface(
-                            color = if (showVncFeaturePanel) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                            } else {
-                                Color.Transparent
-                            },
-                            shape = MaterialTheme.shapes.small,
-                            border = BorderStroke(
-                                1.dp,
-                                if (showVncFeaturePanel) MaterialTheme.colorScheme.primary else vncBadgeDotColor.copy(alpha = 0.55f)
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clickable {
-                                    showVncFeaturePanel = !showVncFeaturePanel
-                                    if (showVncFeaturePanel) showCustomDisplayPanel = false
-                                }
-                                .testTag("vnc_features_config_tile")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .background(vncBadgeDotColor, CircleShape)
-                                )
-                                Text(
-                                    text = vncBadgeStatusLabel,
-                                    style = MonoTextStyle,
-                                    color = if (showVncFeaturePanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = "Configure VNC options",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
-                    AnimatedVisibility(
-                        visible = isRdpMode,
-                        enter = DockMotion.chipEnter,
-                        exit = DockMotion.chipExit
-                    ) {
-                        Surface(
-                            color = if (showFreeRdpFeaturePanel) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                            } else {
-                                Color.Transparent
-                            },
-                            shape = MaterialTheme.shapes.small,
-                            border = BorderStroke(
-                                1.dp,
-                                if (showFreeRdpFeaturePanel) MaterialTheme.colorScheme.primary else rdpBadgeDotColor.copy(alpha = 0.55f)
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clickable {
-                                    showFreeRdpFeaturePanel = !showFreeRdpFeaturePanel
-                                    if (showFreeRdpFeaturePanel) showCustomDisplayPanel = false
-                                }
-                                .testTag("rdp_features_config_tile")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .background(rdpBadgeDotColor, CircleShape)
-                                )
-                                Text(
-                                    text = rdpBadgeStatusLabel,
-                                    style = MonoTextStyle,
-                                    color = if (showFreeRdpFeaturePanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = "Configure FreeRDP options",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
-                    AnimatedVisibility(
                         visible = !isExternalPcMode,
                         enter = DockMotion.chipEnter,
                         exit = DockMotion.chipExit
@@ -477,7 +286,6 @@ internal fun StreamTuningCard(
                                 .minimumInteractiveComponentSize()
                                 .clickable {
                                     showCustomDisplayPanel = !showCustomDisplayPanel
-                                    if (showCustomDisplayPanel) showMoonlightForkPanel = false
                                 }
                                 .testTag("resolution_readout_quick_edit")
                         ) {
@@ -523,54 +331,7 @@ internal fun StreamTuningCard(
                 modifier = Modifier.padding(top = 2.dp)
             )
         }
-        AnimatedVisibility(
-            visible = showMoonlightForkPanel && isMoonlightMode,
-            enter = DockMotion.panelEnter,
-            exit = DockMotion.panelExit
-        ) {
-            Column {
-                Spacer(Modifier.height(6.dp))
-                QuickMoonlightForkPanel(
-                    vPlusConfig = moonlightVPlusConfig,
-                    sessionState = moonlightSessionState,
-                    onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
-                    onWakeHost = onWakeMoonlightHost,
-                    onClose = { showMoonlightForkPanel = false }
-                )
-                Spacer(Modifier.height(4.dp))
-            }
-        }
-        AnimatedVisibility(
-            visible = showVncFeaturePanel && isVncMode,
-            enter = DockMotion.panelEnter,
-            exit = DockMotion.panelExit
-        ) {
-            Column {
-                Spacer(Modifier.height(6.dp))
-                QuickVncFeaturesPanel(
-                    vncConfig = vncConfig,
-                    onUpdateConfig = onUpdateVncConfig,
-                    onSpecialAction = onVncSpecialAction,
-                    onClose = { showVncFeaturePanel = false }
-                )
-                Spacer(Modifier.height(4.dp))
-            }
-        }
-        AnimatedVisibility(
-            visible = showFreeRdpFeaturePanel && isRdpMode,
-            enter = DockMotion.panelEnter,
-            exit = DockMotion.panelExit
-        ) {
-            Column {
-                Spacer(Modifier.height(6.dp))
-                QuickFreeRdpFeaturesPanel(
-                    rdpConfig = freeRdpConfig,
-                    onUpdateConfig = onUpdateFreeRdpConfig,
-                    onClose = { showFreeRdpFeaturePanel = false }
-                )
-                Spacer(Modifier.height(4.dp))
-            }
-        }
+
         AnimatedVisibility(
             visible = showCustomDisplayPanel && !isExternalPcMode,
             enter = DockMotion.panelEnter,
@@ -706,10 +467,21 @@ internal fun StreamTuningCard(
             else RemoteMode.entries.filterNot { it.id in hiddenModeIds }
             base.filterNot { it.isPcRemote }
         }
-        val visiblePcRemoteModes = remember(isCreatingCustomMode, hiddenModeIds) {
+        val visiblePcRemoteModes = remember(isCreatingCustomMode, hiddenModeIds, extraRemoteConfig.hiddenProtocols) {
             val base = if (isCreatingCustomMode) RemoteMode.entries
-            else RemoteMode.entries.filterNot { it.id in hiddenModeIds }
+            else RemoteMode.entries.filterNot { mode ->
+                mode.id in hiddenModeIds ||
+                    mode.toExtraRemoteProtocolOrNull()?.let { extraRemoteConfig.isProtocolHidden(it) } == true
+            }
             base.filter { it.isPcRemote }
+        }
+        val hiddenPcCount = remember(hiddenModeIds, extraRemoteConfig.hiddenProtocols) {
+            RemoteMode.entries.count { mode ->
+                mode.isPcRemote && (
+                    mode.id in hiddenModeIds ||
+                        mode.toExtraRemoteProtocolOrNull()?.let { extraRemoteConfig.isProtocolHidden(it) } == true
+                    )
+            }
         }
         val visibleCustomModes = remember(customDockModes, hiddenModeIds) {
             customDockModes.filterNot { it.id in hiddenModeIds }
@@ -737,6 +509,12 @@ internal fun StreamTuningCard(
                     RemoteMode.RDP -> R.string.stream_mode_short_rdp
                     RemoteMode.VNC -> R.string.stream_mode_short_vnc
                     RemoteMode.CHROME_REMOTE -> R.string.stream_mode_short_chrome_rd
+                    RemoteMode.RUSTDESK -> R.string.stream_mode_short_rustdesk
+                    RemoteMode.XPRA -> R.string.stream_mode_short_xpra
+                    RemoteMode.SELKIES -> R.string.stream_mode_short_selkies
+                    RemoteMode.NOMACHINE -> R.string.stream_mode_short_nomachine
+                    RemoteMode.DESKFLOW -> R.string.stream_mode_short_deskflow
+                    RemoteMode.STEAM_REMOTE -> R.string.stream_mode_short_steam_link
                 }
                 val modeLabel = stringResource(modeTitleRes)
                 StreamModeChip(
@@ -891,7 +669,8 @@ internal fun StreamTuningCard(
                     )
                 }
 
-                if (hiddenModeIds.isNotEmpty()) {
+                val totalHiddenCount = hiddenModeIds.size.coerceAtLeast(hiddenPcCount)
+                if (totalHiddenCount > 0) {
                     FilterChip(
                         selected = false,
                         onClick = onRestoreHiddenModes,
@@ -904,7 +683,7 @@ internal fun StreamTuningCard(
                         },
                         label = {
                             Text(
-                                text = stringResource(R.string.restore_hidden_modes_chip, hiddenModeIds.size),
+                                text = stringResource(R.string.restore_hidden_modes_chip, totalHiddenCount),
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
@@ -916,8 +695,8 @@ internal fun StreamTuningCard(
             }
         }
 
-        // Row 2 (directly under Modes): PC / Remote options (Moonlight, Windows RD, VNC, Chrome RD)
-        if (visiblePcRemoteModes.isNotEmpty()) {
+        // Row 2 (directly under Modes): PC / Remote options (Moonlight, Windows RD, VNC, Chrome RD, RustDesk, Xpra, Selkies, NoMachine, Deskflow, Steam Link)
+        if (visiblePcRemoteModes.isNotEmpty() || (!isCreatingCustomMode && hiddenPcCount > 0)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -931,23 +710,58 @@ internal fun StreamTuningCard(
                         RemoteMode.RDP -> R.string.stream_mode_short_rdp
                         RemoteMode.VNC -> R.string.stream_mode_short_vnc
                         RemoteMode.CHROME_REMOTE -> R.string.stream_mode_short_chrome_rd
+                        RemoteMode.RUSTDESK -> R.string.stream_mode_short_rustdesk
+                        RemoteMode.XPRA -> R.string.stream_mode_short_xpra
+                        RemoteMode.SELKIES -> R.string.stream_mode_short_selkies
+                        RemoteMode.NOMACHINE -> R.string.stream_mode_short_nomachine
+                        RemoteMode.DESKFLOW -> R.string.stream_mode_short_deskflow
+                        RemoteMode.STEAM_REMOTE -> R.string.stream_mode_short_steam_link
                         else -> R.string.stream_mode_short_moonlight
                     }
-                    val modeLabel = stringResource(modeTitleRes)
+                    val baseLabel = stringResource(modeTitleRes)
+                    val extraProto = mode.toExtraRemoteProtocolOrNull()
+                    val isDisabled = when {
+                        extraProto != null -> extraRemoteConfig.isProtocolDisabled(extraProto)
+                        mode == RemoteMode.CHROME_REMOTE -> RemoteMode.CHROME_REMOTE.id in extraRemoteConfig.disabledProtocols
+                        else -> false
+                    }
+                    val chipLabel = if (isDisabled) "$baseLabel · Off" else baseLabel
                     StreamModeChip(
                         selected = (isCreatingCustomMode || activeCustomModeId == null) && config.mode == mode,
-                        label = modeLabel,
+                        label = chipLabel,
                         onClick = { onSelectMode(mode) },
                         onLongClick = {
                             if (!isCreatingCustomMode) {
                                 pendingRemoveMode = PendingModeRemoval(
                                     modeId = mode.id,
-                                    label = modeLabel,
+                                    label = baseLabel,
                                     isCustomMode = false
                                 )
                             }
                         },
                         modifier = Modifier.testTag("stream_mode_${mode.id}")
+                    )
+                }
+                if (!isCreatingCustomMode && hiddenPcCount > 0) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onRestoreHiddenModes,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.RestartAlt,
+                                contentDescription = stringResource(R.string.cd_restore_hidden_modes),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.restore_hidden_modes_chip, hiddenPcCount),
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("stream_pc_mode_restore_hidden")
                     )
                 }
             }
@@ -959,14 +773,12 @@ internal fun StreamTuningCard(
             enter = DockMotion.rowEnter,
             exit = DockMotion.rowExit
         ) {
-            val activeProbeHost = when (moonlightVPlusConfig.hostRoute) {
-                com.example.core.moonlight.MoonlightHostRoute.TAILNET ->
-                    moonlightVPlusConfig.tailnetHost.ifBlank { sunshineHost }
-                com.example.core.moonlight.MoonlightHostRoute.LAN ->
-                    sunshineHost.ifBlank { moonlightVPlusConfig.tailnetHost }
-                com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL ->
-                    sunshineHost.ifBlank { moonlightVPlusConfig.tailnetHost }
-            }
+            val activeSaved = moonlightVPlusConfig.activeSavedHost()
+            val activeProbeHost = moonlightVPlusConfig.hostRoute.resolveEndpoint(
+                lanHost = sunshineHost.ifBlank { activeSaved?.lanHost.orEmpty() },
+                tailnetHost = moonlightVPlusConfig.tailnetHost.ifBlank { activeSaved?.tailnetHost.orEmpty() },
+                wireguardHost = moonlightVPlusConfig.wireguardHost.ifBlank { activeSaved?.wireguardHost.orEmpty() }.ifBlank { fallbackWireGuardIp }
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1011,6 +823,7 @@ internal fun StreamTuningCard(
                         modifier = Modifier.testTag("stream_sunshine_app_default")
                     )
                 }
+                ChipGroupSeparator()
                 FilterChip(
                     selected = false,
                     enabled = !moonlightSessionState.isQueryingHost && activeProbeHost.isNotBlank(),
@@ -1030,140 +843,47 @@ internal fun StreamTuningCard(
             }
         }
 
-        // Row 3 (directly under VNC): quick encoding/scale/view-only & remote hotkey chips
+        // Inline VNC chip settings directly under PC Remote mode chips
         AnimatedVisibility(
             visible = config.mode == RemoteMode.VNC,
             enter = DockMotion.rowEnter,
             exit = DockMotion.rowExit
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(animationSpec = DockMotion.sizeSpring)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = true,
-                    onClick = {
-                        val vals = VncEncoding.entries
-                        val next = vals[(vals.indexOf(vncConfig.encoding) + 1) % vals.size]
-                        onUpdateVncConfig { it.copy(encoding = next) }
-                    },
-                    label = {
-                        Text(
-                            text = "Enc · ${vncConfig.encoding.label}",
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("stream_vnc_quick_enc")
-                )
-                FilterChip(
-                    selected = true,
-                    onClick = {
-                        val vals = VncScaleMode.entries
-                        val next = vals[(vals.indexOf(vncConfig.scaleMode) + 1) % vals.size]
-                        onUpdateVncConfig { it.copy(scaleMode = next) }
-                    },
-                    label = {
-                        Text(
-                            text = "Scale · ${vncConfig.scaleMode.label}",
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("stream_vnc_quick_scale")
-                )
-                FilterChip(
-                    selected = vncConfig.viewOnly,
-                    onClick = { onUpdateVncConfig { it.copy(viewOnly = !it.viewOnly) } },
-                    label = { Text("View Only", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("stream_vnc_quick_viewonly")
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = { onVncSpecialAction("Ctrl+Alt+Del") },
-                    label = { Text("Ctrl+Alt+Del", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("stream_vnc_quick_cad")
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = { onVncSpecialAction("Refresh Frame") },
-                    label = { Text("Refresh", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("stream_vnc_quick_refresh")
-                )
-            }
+            VncDisplaySettingsSection(
+                routingPreference = vncRoutingPreference,
+                moduleState = vncModuleState,
+                vncConfig = vncConfig,
+                onUpdateConfig = onUpdateVncConfig,
+                onSpecialAction = onVncSpecialAction
+            )
         }
 
-        // Row 3 (directly under Windows RD): quick FreeRDP security, audio, GFX, resize & clipboard chips
+        // Inline Windows RD (FreeRDP) chip settings directly under PC Remote mode chips
         AnimatedVisibility(
             visible = config.mode == RemoteMode.RDP,
             enter = DockMotion.rowEnter,
             exit = DockMotion.rowExit
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(animationSpec = DockMotion.sizeSpring)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = true,
-                    onClick = {
-                        val vals = RdpSecurityMode.entries
-                        val next = vals[(vals.indexOf(freeRdpConfig.securityMode) + 1) % vals.size]
-                        onUpdateFreeRdpConfig { it.copy(securityMode = next) }
-                    },
-                    label = {
-                        Text(
-                            text = "Sec · ${freeRdpConfig.securityMode.label}",
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("stream_rdp_quick_sec")
-                )
-                FilterChip(
-                    selected = true,
-                    onClick = {
-                        val vals = RdpAudioMode.entries
-                        val next = vals[(vals.indexOf(freeRdpConfig.audioMode) + 1) % vals.size]
-                        onUpdateFreeRdpConfig { it.copy(audioMode = next) }
-                    },
-                    label = {
-                        Text(
-                            text = "Audio · ${freeRdpConfig.audioMode.label}",
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("stream_rdp_quick_audio")
-                )
-                FilterChip(
-                    selected = freeRdpConfig.gfxRemoteFx,
-                    onClick = { onUpdateFreeRdpConfig { it.copy(gfxRemoteFx = !it.gfxRemoteFx) } },
-                    label = { Text("GFX/AVC444", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("stream_rdp_quick_gfx")
-                )
-                FilterChip(
-                    selected = freeRdpConfig.dynamicResize,
-                    onClick = { onUpdateFreeRdpConfig { it.copy(dynamicResize = !it.dynamicResize) } },
-                    label = { Text("Resize", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("stream_rdp_quick_resize")
-                )
-                FilterChip(
-                    selected = freeRdpConfig.clipboardSync,
-                    onClick = { onUpdateFreeRdpConfig { it.copy(clipboardSync = !it.clipboardSync) } },
-                    label = { Text("Clipboard", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("stream_rdp_quick_clipboard")
+            FreeRdpDisplaySettingsSection(
+                routingPreference = freeRdpRoutingPreference,
+                moduleState = freeRdpModuleState,
+                rdpConfig = freeRdpConfig,
+                onUpdateConfig = onUpdateFreeRdpConfig
+            )
+        }
+
+        // Inline Extra Remote (RustDesk, Xpra, Selkies, NoMachine, Deskflow, Steam Link) chip settings
+        val activeExtraProto = config.mode.toExtraRemoteProtocolOrNull()
+        AnimatedVisibility(
+            visible = activeExtraProto != null,
+            enter = DockMotion.rowEnter,
+            exit = DockMotion.rowExit
+        ) {
+            if (activeExtraProto != null) {
+                ExtraRemoteDisplaySettingsSection(
+                    protocol = activeExtraProto,
+                    config = extraRemoteConfig,
+                    onUpdateConfig = onUpdateExtraRemoteConfig
                 )
             }
         }
@@ -1256,6 +976,7 @@ internal fun StreamTuningCard(
                         label = { Text(stringResource(R.string.custom_mode_badge_emoji), style = MonoTextStyle) },
                         modifier = Modifier.testTag("custom_mode_badge_type_emoji")
                     )
+                    ChipGroupSeparator()
                     if (!customUseEmoji) {
                         CustomDockMode.CURATED_ICON_KEYS.forEach { (key, label) ->
                             FilterChip(
@@ -1343,7 +1064,8 @@ internal fun StreamTuningCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 aspectRatioOptions.forEach { ratioOpt ->
                     FilterChip(
@@ -1353,6 +1075,7 @@ internal fun StreamTuningCard(
                         modifier = Modifier.testTag("aspect_ratio_chip_${ratioOpt.id}")
                     )
                 }
+                ChipGroupSeparator()
                 DisplayOrientation.entries.forEach { orient ->
                     FilterChip(
                         selected = config.orientation == orient,
@@ -1433,7 +1156,8 @@ internal fun StreamTuningCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     val bitrateStops = if (isMoonlightMode) {
                         listOf(0f, 8f, 12f, 20f, 40f, 64f, 100f)
@@ -1459,6 +1183,7 @@ internal fun StreamTuningCard(
                         )
                     }
                     if (showMoonlightEmbeddedOptions) {
+                        ChipGroupSeparator()
                         FilterChip(
                             selected = moonlightVPlusConfig.adaptiveBitrate,
                             onClick = { onUpdateMoonlightVPlusConfig { it.copy(adaptiveBitrate = !it.adaptiveBitrate) } },
@@ -1487,7 +1212,8 @@ internal fun StreamTuningCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     VideoCodecType.entries.forEach { codec ->
                         val shortName = when (codec) {
@@ -1515,6 +1241,7 @@ internal fun StreamTuningCard(
                         )
                     }
                     if (showMoonlightEmbeddedOptions) {
+                        ChipGroupSeparator()
                         FilterChip(
                             selected = moonlightVPlusConfig.chroma444,
                             onClick = { onUpdateMoonlightVPlusConfig { it.copy(chroma444 = !it.chroma444) } },
@@ -1563,7 +1290,8 @@ internal fun StreamTuningCard(
                     vPlusConfig = moonlightVPlusConfig,
                     sessionState = moonlightSessionState,
                     onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
-                    onSetSyncedBrightness = onSetSyncedBrightness
+                    onSetSyncedBrightness = onSetSyncedBrightness,
+                    onWakeHost = onWakeMoonlightHost
                 )
             }
             }
@@ -1580,7 +1308,8 @@ internal fun StreamTuningCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 CameraFacing.entries.forEach { facing ->
                     FilterChip(
@@ -1590,6 +1319,7 @@ internal fun StreamTuningCard(
                         modifier = Modifier.testTag("camera_facing_${facing.id}")
                     )
                 }
+                ChipGroupSeparator()
                 FilterChip(
                     selected = autoRotateCamera,
                     onClick = onToggleAutoRotateCamera,
@@ -1634,8 +1364,7 @@ internal fun StreamTuningCard(
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(end = 6.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
                             selected = !config.turnScreenOff,
@@ -1649,6 +1378,7 @@ internal fun StreamTuningCard(
                             label = { Text(stringResource(R.string.stream_turn_screen_off)) },
                             modifier = Modifier.testTag("turn_target_screen_off_chip")
                         )
+                        ChipGroupSeparator()
                     }
                 }
                 FilterChip(

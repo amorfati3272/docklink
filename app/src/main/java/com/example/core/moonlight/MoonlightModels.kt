@@ -107,24 +107,31 @@ enum class MoonlightBrightnessSyncMode(val id: String, val label: String) {
 }
 
 enum class MoonlightHostRoute(val id: String, val label: String) {
-    AUTO_DUAL("auto", "Auto (Dual)"),
+    AUTO_DUAL("auto", "Auto"),
     LAN("lan", "LAN"),
-    TAILNET("tailnet", "Tailnet");
+    TAILNET("tailnet", "Tailnet"),
+    WIREGUARD("wireguard", "WireGuard");
 
     fun resolveEndpoint(
         lanHost: String,
         tailnetHost: String,
-        preferTailnetOnAuto: Boolean = false
+        wireguardHost: String = "",
+        preferTailnetOnAuto: Boolean = false,
+        preferWireGuardOnAuto: Boolean = false
     ): String {
         val cleanLan = lanHost.trim()
         val cleanTailnet = tailnetHost.trim()
+        val cleanWg = wireguardHost.trim()
         return when (this) {
-            TAILNET -> cleanTailnet.ifBlank { cleanLan }
-            LAN -> cleanLan.ifBlank { cleanTailnet }
-            AUTO_DUAL -> if (preferTailnetOnAuto) {
-                cleanTailnet.ifBlank { cleanLan }
-            } else {
-                cleanLan.ifBlank { cleanTailnet }
+            TAILNET -> cleanTailnet.ifBlank { cleanWg.ifBlank { cleanLan } }
+            WIREGUARD -> cleanWg.ifBlank { cleanTailnet.ifBlank { cleanLan } }
+            LAN -> cleanLan.ifBlank { cleanTailnet.ifBlank { cleanWg } }
+            AUTO_DUAL -> when {
+                preferTailnetOnAuto && cleanTailnet.isNotBlank() -> cleanTailnet
+                preferWireGuardOnAuto && cleanWg.isNotBlank() -> cleanWg
+                cleanLan.isNotBlank() -> cleanLan
+                cleanTailnet.isNotBlank() -> cleanTailnet
+                else -> cleanWg
             }
         }
     }
@@ -184,6 +191,7 @@ data class SunshineHostProfile(
     val name: String = "",
     val lanHost: String = "",
     val tailnetHost: String = "",
+    val wireguardHost: String = "",
     val isPaired: Boolean = false,
     val macAddress: String = ""
 ) {
@@ -191,11 +199,18 @@ data class SunshineHostProfile(
         val clean = endpoint.trim()
         if (clean.isBlank()) return false
         return lanHost.trim().equals(clean, ignoreCase = true) ||
-            tailnetHost.trim().equals(clean, ignoreCase = true)
+            tailnetHost.trim().equals(clean, ignoreCase = true) ||
+            wireguardHost.trim().equals(clean, ignoreCase = true)
     }
 
     fun displayLabel(): String =
-        name.trim().ifBlank { lanHost.trim().ifBlank { tailnetHost.trim().ifBlank { "PC Host" } } }
+        name.trim().ifBlank {
+            lanHost.trim().ifBlank {
+                tailnetHost.trim().ifBlank {
+                    wireguardHost.trim().ifBlank { "PC Host" }
+                }
+            }
+        }
 }
 
 /**
@@ -223,6 +238,7 @@ data class MoonlightVPlusConfig(
     val syncedBrightnessPct: Int = 70,
     val wolEnabled: Boolean = false,
     val tailnetHost: String = "",
+    val wireguardHost: String = "",
     val hostRoute: MoonlightHostRoute = MoonlightHostRoute.AUTO_DUAL,
     val showStatsOverlay: Boolean = true,
     val rumbleEnabled: Boolean = true,

@@ -1,9 +1,12 @@
 package com.example.core.rdp
 
+import com.example.core.network.NetworkEndpointUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,6 +15,7 @@ import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Pure-Kotlin FreeRDP / X.224 (MS-RDPBCGR) handshake probe and session manager.
@@ -24,9 +28,13 @@ class FreeRdpSessionClient {
     private val _state = MutableStateFlow(FreeRdpSessionState())
     val state: StateFlow<FreeRdpSessionState> = _state.asStateFlow()
 
+    private val socketLock = Any()
     @Volatile
     private var activeSocket: Socket? = null
     private var connectJob: Job? = null
+    private var probeJob: Job? = null
+    private val connectGen = AtomicLong(0L)
+    private val probeGen = AtomicLong(0L)
 
     fun probeHost(
         rawHost: String,
@@ -39,6 +47,8 @@ class FreeRdpSessionClient {
             _state.update { it.copy(error = "Enter a Windows RD host IP or hostname") }
             return
         }
+        probeJob?.cancel()
+        val gen = probeGen.incrementAndGet()
         _state.update {
             it.copy(
                 isProbing = true,
@@ -48,21 +58,24 @@ class FreeRdpSessionClient {
                 statusDetail = "Probing RDP $host:$port…"
             )
         }
-        scope.launch {
-            performX224Handshake(host, port, config.securityMode.requestedProtocols)
-                .onSuccess { res ->
+        probeJob = scope.launch {
+            try {
+                val res = performX224Handshake(host, port, config.securityMode.requestedProtocols)
+                val failure = res.exceptionOrNull()
+                if (failure is CancellationException) throw failure
+                if (gen != probeGen.get()) return@launch
+                res.onSuccess { info ->
                     _state.update {
                         it.copy(
                             isProbing = false,
-                            negotiatedProtocol = res.protocolLabel,
-                            latencyMs = res.latencyMs,
-                            statusDetail = "RDP Ready · ${res.protocolLabel} · ${res.latencyMs}ms",
+                            negotiatedProtocol = info.protocolLabel,
+                            latencyMs = info.latencyMs,
+                            statusDetail = "RDP Ready · ${info.protocolLabel} · ${info.latencyMs}ms",
                             error = null
                         )
                     }
-                    onLog("FreeRDP probe OK: $host:$port (${res.protocolLabel}, ${res.latencyMs}ms)")
-                }
-                .onFailure { err ->
+                    onLog("FreeRDP probe OK: $host:$port (${info.protocolLabel}, ${info.latencyMs}ms)")
+                }.onFailure { err ->
                     _state.update {
                         it.copy(
                             isProbing = false,
@@ -73,6 +86,12 @@ class FreeRdpSessionClient {
                     }
                     onLog("FreeRDP probe failed: $host:$port (${err.message})")
                 }
+            } catch (ce: CancellationException) {
+                if (gen == probeGen.get()) {
+                    _state.update { it.copy(isProbing = false) }
+                }
+                throw ce
+            }
         }
     }
 
@@ -88,6 +107,7 @@ class FreeRdpSessionClient {
             _state.update { it.copy(error = "Enter a Windows RD host IP or hostname") }
             return
         }
+        val gen = connectGen.incrementAndGet()
         _state.update {
             it.copy(
                 isConnecting = true,
@@ -100,56 +120,70 @@ class FreeRdpSessionClient {
         }
         connectJob = scope.launch {
             val start = System.currentTimeMillis()
-            runCatching {
-                val socket = Socket().apply {
-                    tcpNoDelay = true
-                    soTimeout = 8_000
-                    connect(InetSocketAddress(host, port), 5_000)
+            try {
+                val res = runCatching {
+                    val socket = Socket()
+                    synchronized(socketLock) {
+                        if (gen != connectGen.get()) {
+                            runCatching { socket.close() }
+                            throw CancellationException("Superseded FreeRDP connect")
+                        }
+                        runCatching { activeSocket?.close() }
+                        activeSocket = socket
+                    }
+                    socket.tcpNoDelay = true
+                    socket.soTimeout = 8_000
+                    socket.connect(InetSocketAddress(host, port), 5_000)
+                    val req = buildX224NegRequest(config.securityMode.requestedProtocols)
+                    socket.getOutputStream().write(req)
+                    socket.getOutputStream().flush()
+                    val inp = BufferedInputStream(socket.getInputStream())
+                    val resp = ByteArray(19)
+                    val n = inp.read(resp)
+                    val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                    val proto = decodeNegResponse(resp, n)
+                    proto to latency
                 }
-                activeSocket = socket
-                val req = buildX224NegRequest(config.securityMode.requestedProtocols)
-                socket.getOutputStream().write(req)
-                socket.getOutputStream().flush()
-                val inp = BufferedInputStream(socket.getInputStream())
-                val resp = ByteArray(19)
-                val n = inp.read(resp)
-                val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                val proto = decodeNegResponse(resp, n)
-                proto to latency
-            }.onSuccess { (proto, latency) ->
-                _state.value = FreeRdpSessionState(
-                    isConnecting = false,
-                    isConnected = true,
-                    endpoint = "$host:$port",
-                    routeLabel = routeLabel,
-                    negotiatedProtocol = proto,
-                    latencyMs = latency,
-                    statusDetail = "FreeRDP Connected · $proto · ${config.colorDepth.label} · ${latency}ms",
-                    error = null
-                )
-                onLog("FreeRDP connected to $host:$port ($proto, ${latency}ms)")
-            }.onFailure { err ->
-                runCatching { activeSocket?.close() }
-                activeSocket = null
-                _state.value = FreeRdpSessionState(
-                    isConnecting = false,
-                    isConnected = false,
-                    endpoint = "$host:$port",
-                    routeLabel = routeLabel,
-                    statusDetail = "Connection failed",
-                    error = err.message ?: "FreeRDP connection failed"
-                )
-                onLog("FreeRDP connect failed: $host:$port (${err.message})")
+                val failure = res.exceptionOrNull()
+                if (failure is CancellationException) throw failure
+                if (gen != connectGen.get()) return@launch
+                res.onSuccess { (proto, latency) ->
+                    _state.value = FreeRdpSessionState(
+                        isConnecting = false,
+                        isConnected = true,
+                        endpoint = "$host:$port",
+                        routeLabel = routeLabel,
+                        negotiatedProtocol = proto,
+                        latencyMs = latency,
+                        statusDetail = "FreeRDP Connected · $proto · ${config.colorDepth.label} · ${latency}ms",
+                        error = null
+                    )
+                    onLog("FreeRDP connected to $host:$port ($proto, ${latency}ms)")
+                }.onFailure { err ->
+                    closeActiveSocket()
+                    _state.value = FreeRdpSessionState(
+                        isConnecting = false,
+                        isConnected = false,
+                        endpoint = "$host:$port",
+                        routeLabel = routeLabel,
+                        statusDetail = "Connection failed",
+                        error = err.message ?: "FreeRDP connection failed"
+                    )
+                    onLog("FreeRDP connect failed: $host:$port (${err.message})")
+                }
+            } catch (ce: CancellationException) {
+                closeActiveSocket()
+                throw ce
             }
         }
     }
 
     fun disconnect(onLog: (String) -> Unit = {}) {
+        connectGen.incrementAndGet()
         connectJob?.cancel()
         connectJob = null
         val wasActive = _state.value.isConnected || _state.value.isConnecting
-        runCatching { activeSocket?.close() }
-        activeSocket = null
+        closeActiveSocket()
         _state.update {
             it.copy(
                 isConnecting = false,
@@ -158,6 +192,21 @@ class FreeRdpSessionClient {
             )
         }
         if (wasActive) onLog("FreeRDP session disconnected")
+    }
+
+    fun release() {
+        probeGen.incrementAndGet()
+        probeJob?.cancel()
+        probeJob = null
+        disconnect()
+        scope.cancel()
+    }
+
+    private fun closeActiveSocket() {
+        synchronized(socketLock) {
+            runCatching { activeSocket?.close() }
+            activeSocket = null
+        }
     }
 
     private data class HandshakeResult(val protocolLabel: String, val latencyMs: Long)
@@ -190,16 +239,14 @@ class FreeRdpSessionClient {
         val tpktLen = 4 + 1 + x224Len
         val out = ByteArray(tpktLen)
         var i = 0
-        // TPKT Header
         out[i++] = 0x03; out[i++] = 0x00
         out[i++] = ((tpktLen shr 8) and 0xFF).toByte()
         out[i++] = (tpktLen and 0xFF).toByte()
-        // X.224 Connection Request
         out[i++] = x224Len.toByte()
-        out[i++] = 0xE0.toByte() // CR TPDU
-        out[i++] = 0x00; out[i++] = 0x00 // dst-ref
-        out[i++] = 0x00; out[i++] = 0x00 // src-ref
-        out[i++] = 0x00 // class 0
+        out[i++] = 0xE0.toByte()
+        out[i++] = 0x00; out[i++] = 0x00
+        out[i++] = 0x00; out[i++] = 0x00
+        out[i++] = 0x00
         System.arraycopy(cookie, 0, out, i, cookie.size); i += cookie.size
         System.arraycopy(rdpNegReq, 0, out, i, rdpNegReq.size)
         return out
@@ -222,15 +269,6 @@ class FreeRdpSessionClient {
         return "X.224 Confirm"
     }
 
-    private fun parseHostPort(rawHost: String, defaultPort: Int): Pair<String, Int> {
-        val clean = rawHost.trim().removePrefix("rdp://").substringBefore('/')
-        val idx = clean.lastIndexOf(':')
-        return if (idx > 0 && !clean.endsWith("]")) {
-            val h = clean.substring(0, idx).trim()
-            val p = clean.substring(idx + 1).trim().toIntOrNull() ?: defaultPort
-            h to p.coerceIn(1, 65535)
-        } else {
-            clean to defaultPort.coerceIn(1, 65535)
-        }
-    }
+    private fun parseHostPort(rawHost: String, defaultPort: Int): Pair<String, Int> =
+        NetworkEndpointUtils.parseHostPort(rawHost, defaultPort)
 }

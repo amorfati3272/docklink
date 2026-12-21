@@ -1,9 +1,12 @@
 package com.example.core.syncthing
 
 import com.example.core.network.DockHttpClients
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,6 +16,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 
 enum class SyncthingRoute(val id: String, val label: String) {
     AUTO("auto", "Auto"),
@@ -84,6 +88,10 @@ class SyncthingClient {
     private val _state = MutableStateFlow(SyncthingState())
     val state: StateFlow<SyncthingState> = _state.asStateFlow()
 
+    private var refreshJob: Job? = null
+    private var rescanJob: Job? = null
+    private val refreshGen = AtomicLong(0L)
+
     fun refresh(
         config: SyncthingConfig,
         fallbackLan: String = "",
@@ -92,120 +100,138 @@ class SyncthingClient {
         onLog: (String) -> Unit = {}
     ) {
         val baseUrl = config.buildBaseUrl(fallbackLan, fallbackTailnet, fallbackWg)
+        refreshJob?.cancel()
+        val gen = refreshGen.incrementAndGet()
         _state.update { it.copy(isRefreshing = true, lastUrl = baseUrl, error = null) }
 
-        scope.launch {
-            val start = System.currentTimeMillis()
-            val pingOk = runCatching {
-                val req = Request.Builder()
-                    .url("$baseUrl/rest/system/ping")
-                    .apply { if (config.apiKey.isNotBlank()) header("X-API-Key", config.apiKey.trim()) }
-                    .get()
-                    .build()
-                DockHttpClients.shared.newCall(req).execute().use { res -> res.isSuccessful }
-            }.getOrDefault(false)
+        refreshJob = scope.launch {
+            try {
+                val start = System.currentTimeMillis()
+                val pingRes = runCatching {
+                    val req = Request.Builder()
+                        .url("$baseUrl/rest/system/ping")
+                        .apply { if (config.apiKey.isNotBlank()) header("X-API-Key", config.apiKey.trim()) }
+                        .get()
+                        .build()
+                    DockHttpClients.shared.newCall(req).execute().use { res -> res.isSuccessful }
+                }
+                if (pingRes.exceptionOrNull() is CancellationException) throw pingRes.exceptionOrNull()!!
+                val pingOk = pingRes.getOrDefault(false)
+                if (gen != refreshGen.get()) return@launch
 
-            val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
 
-            if (!pingOk && config.apiKey.isBlank()) {
-                // Check if web UI responds (403 means Syncthing is online, API key needed)
-                val uiCode = runCatching {
-                    val req = Request.Builder().url(baseUrl).get().build()
-                    DockHttpClients.shared.newCall(req).execute().use { it.code }
-                }.getOrDefault(0)
-                if (uiCode in 200..499) {
+                if (!pingOk && config.apiKey.isBlank()) {
+                    val uiCodeRes = runCatching {
+                        val req = Request.Builder().url(baseUrl).get().build()
+                        DockHttpClients.shared.newCall(req).execute().use { it.code }
+                    }
+                    if (uiCodeRes.exceptionOrNull() is CancellationException) throw uiCodeRes.exceptionOrNull()!!
+                    if (gen != refreshGen.get()) return@launch
+                    val uiCode = uiCodeRes.getOrDefault(0)
+                    if (uiCode in 200..499) {
+                        _state.value = SyncthingState(
+                            isRefreshing = false,
+                            isOnline = true,
+                            latencyMs = latency,
+                            lastUrl = baseUrl,
+                            statusDetail = "Web UI reachable (HTTP $uiCode) · add API key for live stats",
+                            error = null
+                        )
+                        onLog("Syncthing reachable at $baseUrl (HTTP $uiCode)")
+                    } else {
+                        _state.value = SyncthingState(
+                            isRefreshing = false,
+                            isOnline = false,
+                            lastUrl = baseUrl,
+                            statusDetail = "Unreachable",
+                            error = "Cannot reach Syncthing at $baseUrl"
+                        )
+                    }
+                    return@launch
+                }
+
+                if (config.apiKey.isBlank()) {
                     _state.value = SyncthingState(
                         isRefreshing = false,
                         isOnline = true,
                         latencyMs = latency,
                         lastUrl = baseUrl,
-                        statusDetail = "Web UI reachable (HTTP $uiCode) · add API key for live stats",
-                        error = null
+                        statusDetail = "Online (${latency}ms) · API key optional for folder list"
                     )
-                    onLog("Syncthing reachable at $baseUrl (HTTP $uiCode)")
-                } else {
+                    return@launch
+                }
+
+                val apiRes = runCatching {
+                    val statusJson = getJsonObject("$baseUrl/rest/system/status", config.apiKey)
+                    val myId = statusJson.optString("myID", "").take(7)
+                    val uptime = if (statusJson.has("uptime")) statusJson.optLong("uptime") else null
+
+                    val connJson = runCatching {
+                        getJsonObject("$baseUrl/rest/system/connections", config.apiKey)
+                    }.getOrNull()
+                    val connections = connJson?.optJSONObject("connections")
+                    var totalPeers = 0
+                    var connectedPeers = 0
+                    if (connections != null) {
+                        val keys = connections.keys()
+                        while (keys.hasNext()) {
+                            totalPeers++
+                            if (connections.optJSONObject(keys.next())?.optBoolean("connected") == true) {
+                                connectedPeers++
+                            }
+                        }
+                    }
+
+                    val folders = runCatching {
+                        val arr = getJsonArray("$baseUrl/rest/config/folders", config.apiKey)
+                        buildList {
+                            for (i in 0 until arr.length()) {
+                                val o = arr.optJSONObject(i) ?: continue
+                                add(
+                                    SyncthingFolderSummary(
+                                        id = o.optString("id"),
+                                        label = o.optString("label").ifBlank { o.optString("id") },
+                                        path = o.optString("path")
+                                    )
+                                )
+                            }
+                        }
+                    }.getOrDefault(emptyList())
+
+                    SyncthingState(
+                        isRefreshing = false,
+                        isOnline = true,
+                        myIdShort = myId,
+                        connectedPeers = connectedPeers,
+                        totalPeers = totalPeers,
+                        folders = folders,
+                        uptimeSec = uptime,
+                        latencyMs = latency,
+                        lastUrl = baseUrl,
+                        statusDetail = "Online · $connectedPeers/$totalPeers peers · ${folders.size} folders · ${latency}ms"
+                    )
+                }
+                val failure = apiRes.exceptionOrNull()
+                if (failure is CancellationException) throw failure
+                if (gen != refreshGen.get()) return@launch
+                apiRes.onSuccess { next ->
+                    _state.value = next
+                    onLog("Syncthing synced: ${next.statusDetail}")
+                }.onFailure { err ->
                     _state.value = SyncthingState(
                         isRefreshing = false,
                         isOnline = false,
                         lastUrl = baseUrl,
-                        statusDetail = "Unreachable",
-                        error = "Cannot reach Syncthing at $baseUrl"
+                        statusDetail = "Auth or API error",
+                        error = err.message ?: "Failed to query Syncthing API"
                     )
                 }
-                return@launch
-            }
-
-            if (config.apiKey.isBlank()) {
-                _state.value = SyncthingState(
-                    isRefreshing = false,
-                    isOnline = true,
-                    latencyMs = latency,
-                    lastUrl = baseUrl,
-                    statusDetail = "Online (${latency}ms) · API key optional for folder list"
-                )
-                return@launch
-            }
-
-            runCatching {
-                val statusJson = getJsonObject("$baseUrl/rest/system/status", config.apiKey)
-                val myId = statusJson.optString("myID", "").take(7)
-                val uptime = if (statusJson.has("uptime")) statusJson.optLong("uptime") else null
-
-                val connJson = runCatching {
-                    getJsonObject("$baseUrl/rest/system/connections", config.apiKey)
-                }.getOrNull()
-                val connections = connJson?.optJSONObject("connections")
-                var totalPeers = 0
-                var connectedPeers = 0
-                if (connections != null) {
-                    val keys = connections.keys()
-                    while (keys.hasNext()) {
-                        totalPeers++
-                        if (connections.optJSONObject(keys.next())?.optBoolean("connected") == true) {
-                            connectedPeers++
-                        }
-                    }
+            } catch (ce: CancellationException) {
+                if (gen == refreshGen.get()) {
+                    _state.update { it.copy(isRefreshing = false) }
                 }
-
-                val folders = runCatching {
-                    val arr = getJsonArray("$baseUrl/rest/config/folders", config.apiKey)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            add(
-                                SyncthingFolderSummary(
-                                    id = o.optString("id"),
-                                    label = o.optString("label").ifBlank { o.optString("id") },
-                                    path = o.optString("path")
-                                )
-                            )
-                        }
-                    }
-                }.getOrDefault(emptyList())
-
-                SyncthingState(
-                    isRefreshing = false,
-                    isOnline = true,
-                    myIdShort = myId,
-                    connectedPeers = connectedPeers,
-                    totalPeers = totalPeers,
-                    folders = folders,
-                    uptimeSec = uptime,
-                    latencyMs = latency,
-                    lastUrl = baseUrl,
-                    statusDetail = "Online · $connectedPeers/$totalPeers peers · ${folders.size} folders · ${latency}ms"
-                )
-            }.onSuccess { next ->
-                _state.value = next
-                onLog("Syncthing synced: ${next.statusDetail}")
-            }.onFailure { err ->
-                _state.value = SyncthingState(
-                    isRefreshing = false,
-                    isOnline = false,
-                    lastUrl = baseUrl,
-                    statusDetail = "Auth or API error",
-                    error = err.message ?: "Failed to query Syncthing API"
-                )
+                throw ce
             }
         }
     }
@@ -222,8 +248,9 @@ class SyncthingClient {
             return
         }
         val baseUrl = config.buildBaseUrl(fallbackLan, fallbackTailnet, fallbackWg)
-        scope.launch {
-            runCatching {
+        rescanJob?.cancel()
+        rescanJob = scope.launch {
+            val res = runCatching {
                 val req = Request.Builder()
                     .url("$baseUrl/rest/db/scan")
                     .header("X-API-Key", config.apiKey.trim())
@@ -232,13 +259,25 @@ class SyncthingClient {
                 DockHttpClients.shared.newCall(req).execute().use { res ->
                     if (!res.isSuccessful) error("HTTP ${res.code}")
                 }
-            }.onSuccess {
+            }
+            val failure = res.exceptionOrNull()
+            if (failure is CancellationException) throw failure
+            res.onSuccess {
                 _state.update { it.copy(statusDetail = "Rescan requested on all folders", error = null) }
                 onLog("Syncthing rescan triggered at $baseUrl")
             }.onFailure { err ->
                 _state.update { it.copy(error = "Rescan failed: ${err.message}") }
             }
         }
+    }
+
+    fun release() {
+        refreshGen.incrementAndGet()
+        refreshJob?.cancel()
+        refreshJob = null
+        rescanJob?.cancel()
+        rescanJob = null
+        scope.cancel()
     }
 
     private fun getJsonObject(url: String, apiKey: String): JSONObject {

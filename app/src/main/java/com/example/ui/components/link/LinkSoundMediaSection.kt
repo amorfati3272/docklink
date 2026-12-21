@@ -100,23 +100,15 @@ import com.example.core.link.MediaSessionInfo
 import com.example.core.link.RingerMode
 import com.example.core.link.SoundMediaState
 import com.example.core.link.VolumeStreamType
+import com.example.core.network.DockHttpClients
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.MonoTextStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
-
-private val artworkHttpClient by lazy {
-    OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .build()
-}
 
 @Composable
 private fun rememberRemoteArtworkBitmap(uri: String?): ImageBitmap? {
@@ -129,7 +121,7 @@ private fun rememberRemoteArtworkBitmap(uri: String?): ImageBitmap? {
         bitmap = withContext(Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder().url(uri).build()
-                artworkHttpClient.newCall(req).execute().use { resp ->
+                DockHttpClients.shared.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val bytes = resp.body?.bytes() ?: return@use null
                     if (bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) return@use null

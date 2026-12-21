@@ -138,6 +138,11 @@ import com.example.core.modules.ModuleInstallState
 import com.example.core.moonlight.MoonlightAppEntry
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
+import com.example.core.remotedesktop.ExtraRemoteConfig
+import com.example.core.remotedesktop.ExtraRemoteProtocol
+import com.example.core.remotedesktop.ExtraRemoteState
+import com.example.core.tailnet.EmbeddedTailnetState
+import com.example.core.wireguard.EmbeddedWireGuardState
 import com.example.data.GamepadControlOffset
 import com.example.data.GamepadGenrePreset
 import com.example.data.GamepadLayoutMode
@@ -315,6 +320,23 @@ fun StreamScreen(
     onProbeFreeRdpHost: () -> Unit = {},
     onConnectFreeRdpEmbedded: () -> Unit = {},
     onDisconnectFreeRdpEmbedded: () -> Unit = {},
+    extraRemoteModuleState: ModuleInstallState = ModuleInstallState("feature_extra_remote"),
+    extraRemoteConfig: ExtraRemoteConfig = ExtraRemoteConfig(),
+    extraRemoteState: ExtraRemoteState = ExtraRemoteState(),
+    embeddedStreamWebUrl: String? = null,
+    embeddedStreamWebLabel: String = "",
+    tailnetState: EmbeddedTailnetState = EmbeddedTailnetState(),
+    wireguardState: EmbeddedWireGuardState = EmbeddedWireGuardState(),
+    onEnableExtraRemoteModule: () -> Unit = {},
+    onUpdateExtraRemoteConfig: ((ExtraRemoteConfig) -> ExtraRemoteConfig) -> Unit = {},
+    onProbeOrConnectExtraRemote: (ExtraRemoteProtocol) -> Unit = {},
+    onDisconnectDeskflow: () -> Unit = {},
+    onEmbedExtraWebClient: (ExtraRemoteProtocol) -> Unit = {},
+    onStopEmbeddedWeb: () -> Unit = {},
+    onOpenExtraFullBrowser: (ExtraRemoteProtocol) -> Unit = {},
+    onOpenExtraExternalApp: (ExtraRemoteProtocol) -> Unit = {},
+    onEmbedSteamBigPicture: () -> Unit = {},
+    onToggleRemoteAppDisabled: (RemoteMode) -> Unit = {},
     fallbackWireGuardIp: String = "",
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -497,6 +519,24 @@ fun StreamScreen(
                 cursorX = virtualCursorX,
                 cursorY = virtualCursorY,
                 cursorHeld = virtualDragHeld,
+                sunshineHost = sunshineHost,
+                fallbackWireGuardIp = fallbackWireGuardIp,
+                moonlightVPlusConfig = moonlightVPlusConfig,
+                moonlightSessionState = moonlightSessionState,
+                extraRemoteConfig = extraRemoteConfig,
+                extraRemoteState = extraRemoteState,
+                rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                embeddedStreamWebUrl = embeddedStreamWebUrl,
+                embeddedStreamWebLabel = embeddedStreamWebLabel,
+                tailnetState = tailnetState,
+                wireguardState = wireguardState,
+                onOpenExtraExternalApp = onOpenExtraExternalApp,
+                onEmbedExtraWebClient = onEmbedExtraWebClient,
+                onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                onProbeExtraRemote = onProbeOrConnectExtraRemote,
+                onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -611,6 +651,7 @@ fun StreamScreen(
                             onToggleTopBarHidden = { topBarHidden = !topBarHidden },
                             onEnterFullScreen = enterFullScreenOverlay,
                             sunshineHost = sunshineHost,
+                            fallbackWireGuardIp = fallbackWireGuardIp,
                             moonlightVPlusConfig = moonlightVPlusConfig,
                             moonlightSessionState = moonlightSessionState,
                             moonlightModuleReady = moonlightModuleState.isReady,
@@ -623,6 +664,20 @@ fun StreamScreen(
                                     cfg.copy(selectedAppId = app.id, selectedAppTitle = app.title)
                                 }
                             },
+                            extraRemoteConfig = extraRemoteConfig,
+                            extraRemoteState = extraRemoteState,
+                            rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                            nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                            steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                            embeddedStreamWebUrl = embeddedStreamWebUrl,
+                            embeddedStreamWebLabel = embeddedStreamWebLabel,
+                            tailnetState = tailnetState,
+                            wireguardState = wireguardState,
+                            onOpenExtraExternalApp = onOpenExtraExternalApp,
+                            onEmbedExtraWebClient = onEmbedExtraWebClient,
+                            onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                            onProbeExtraRemote = onProbeOrConnectExtraRemote,
+                            onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
                             modifier = Modifier.weight(1f)
                         )
                         if (isConnectedStreaming) {
@@ -712,6 +767,24 @@ fun StreamScreen(
                                 onProbeFreeRdpHost = onProbeFreeRdpHost,
                                 onConnectFreeRdpEmbedded = onConnectFreeRdpEmbedded,
                                 onDisconnectFreeRdpEmbedded = onDisconnectFreeRdpEmbedded,
+                                extraRemoteModuleState = extraRemoteModuleState,
+                                extraRemoteConfig = extraRemoteConfig,
+                                extraRemoteState = extraRemoteState,
+                                rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                                nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                                steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                                isInlineWebActive = !embeddedStreamWebUrl.isNullOrBlank(),
+                                onEnableExtraRemoteModule = onEnableExtraRemoteModule,
+                                onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                                onProbeOrConnectExtraRemote = onProbeOrConnectExtraRemote,
+                                onDisconnectDeskflow = onDisconnectDeskflow,
+                                onEmbedExtraWebClient = onEmbedExtraWebClient,
+                                onStopEmbeddedWeb = onStopEmbeddedWeb,
+                                onOpenExtraFullBrowser = onOpenExtraFullBrowser,
+                                onOpenExtraExternalApp = onOpenExtraExternalApp,
+                                onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                                onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                                onRemoveRemoteModeFromList = { m -> onRemoveMode(m.id, false, true) },
                                 fallbackWireGuardIp = fallbackWireGuardIp,
                                 onNotify = onNotify
                             )
@@ -843,6 +916,7 @@ fun StreamScreen(
                                     onResetDeviceProfile = onResetDeviceProfile,
                                     onApplyTargetResolution = onApplyTargetResolution,
                                     sunshineHost = sunshineHost,
+                                    fallbackWireGuardIp = fallbackWireGuardIp,
                                     moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
                                     moonlightRoutingPreference = moonlightRoutingPreference,
                                     moonlightModuleState = moonlightModuleState,
@@ -864,7 +938,9 @@ fun StreamScreen(
                                     freeRdpModuleState = freeRdpModuleState,
                                     freeRdpConfig = freeRdpConfig,
                                     freeRdpSessionState = freeRdpSessionState,
-                                    onUpdateFreeRdpConfig = onUpdateFreeRdpConfig
+                                    onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                                    extraRemoteConfig = extraRemoteConfig,
+                                    onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig
                                 )
                                 AnimatedVisibility(
                                     visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
@@ -929,8 +1005,23 @@ fun StreamScreen(
                             onEnterFullScreen = enterFullScreenOverlay,
                             fillViewportHeight = false,
                             sunshineHost = sunshineHost,
+                            fallbackWireGuardIp = fallbackWireGuardIp,
                             moonlightVPlusConfig = moonlightVPlusConfig,
                             moonlightSessionState = moonlightSessionState,
+                            extraRemoteConfig = extraRemoteConfig,
+                            extraRemoteState = extraRemoteState,
+                            rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                            nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                            steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                            embeddedStreamWebUrl = embeddedStreamWebUrl,
+                            embeddedStreamWebLabel = embeddedStreamWebLabel,
+                            tailnetState = tailnetState,
+                            wireguardState = wireguardState,
+                            onOpenExtraExternalApp = onOpenExtraExternalApp,
+                            onEmbedExtraWebClient = onEmbedExtraWebClient,
+                            onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                            onProbeExtraRemote = onProbeOrConnectExtraRemote,
+                            onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
                             modifier = Modifier.fillMaxWidth()
                         )
                         AnimatedVisibility(
@@ -1056,6 +1147,7 @@ fun StreamScreen(
                             onEnterFullScreen = enterFullScreenOverlay,
                             fillViewportHeight = false,
                             sunshineHost = sunshineHost,
+                            fallbackWireGuardIp = fallbackWireGuardIp,
                             moonlightVPlusConfig = moonlightVPlusConfig,
                             moonlightSessionState = moonlightSessionState,
                             moonlightModuleReady = moonlightModuleState.isReady,
@@ -1068,6 +1160,20 @@ fun StreamScreen(
                                     cfg.copy(selectedAppId = app.id, selectedAppTitle = app.title)
                                 }
                             },
+                            extraRemoteConfig = extraRemoteConfig,
+                            extraRemoteState = extraRemoteState,
+                            rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                            nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                            steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                            embeddedStreamWebUrl = embeddedStreamWebUrl,
+                            embeddedStreamWebLabel = embeddedStreamWebLabel,
+                            tailnetState = tailnetState,
+                            wireguardState = wireguardState,
+                            onOpenExtraExternalApp = onOpenExtraExternalApp,
+                            onEmbedExtraWebClient = onEmbedExtraWebClient,
+                            onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                            onProbeExtraRemote = onProbeOrConnectExtraRemote,
+                            onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(12.dp))
@@ -1135,6 +1241,24 @@ fun StreamScreen(
                             onProbeFreeRdpHost = onProbeFreeRdpHost,
                             onConnectFreeRdpEmbedded = onConnectFreeRdpEmbedded,
                             onDisconnectFreeRdpEmbedded = onDisconnectFreeRdpEmbedded,
+                            extraRemoteModuleState = extraRemoteModuleState,
+                            extraRemoteConfig = extraRemoteConfig,
+                            extraRemoteState = extraRemoteState,
+                            rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                            nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                            steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                            isInlineWebActive = !embeddedStreamWebUrl.isNullOrBlank(),
+                            onEnableExtraRemoteModule = onEnableExtraRemoteModule,
+                            onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                            onProbeOrConnectExtraRemote = onProbeOrConnectExtraRemote,
+                            onDisconnectDeskflow = onDisconnectDeskflow,
+                            onEmbedExtraWebClient = onEmbedExtraWebClient,
+                            onStopEmbeddedWeb = onStopEmbeddedWeb,
+                            onOpenExtraFullBrowser = onOpenExtraFullBrowser,
+                            onOpenExtraExternalApp = onOpenExtraExternalApp,
+                            onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                            onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                            onRemoveRemoteModeFromList = { m -> onRemoveMode(m.id, false, true) },
                             fallbackWireGuardIp = fallbackWireGuardIp,
                             onNotify = onNotify
                         )
@@ -1186,6 +1310,7 @@ fun StreamScreen(
                                 onResetDeviceProfile = onResetDeviceProfile,
                                 onApplyTargetResolution = onApplyTargetResolution,
                                 sunshineHost = sunshineHost,
+                                fallbackWireGuardIp = fallbackWireGuardIp,
                                 moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
                                 moonlightRoutingPreference = moonlightRoutingPreference,
                                 moonlightModuleState = moonlightModuleState,
@@ -1207,7 +1332,9 @@ fun StreamScreen(
                                 freeRdpModuleState = freeRdpModuleState,
                                 freeRdpConfig = freeRdpConfig,
                                 freeRdpSessionState = freeRdpSessionState,
-                                onUpdateFreeRdpConfig = onUpdateFreeRdpConfig
+                                onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                                extraRemoteConfig = extraRemoteConfig,
+                                onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig
                             )
                             AnimatedVisibility(
                                 visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,

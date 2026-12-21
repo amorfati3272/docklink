@@ -81,10 +81,11 @@ import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.RemoteMode
 import com.example.core.modules.DynamicModuleIds
 import com.example.core.moonlight.MoonlightBrightnessSyncMode
+import com.example.core.remotedesktop.ExtraRemoteProtocol
 import com.example.data.AppThemeMode
 import com.example.ui.DockViewModel
-import com.example.ui.components.TailnetBrowserBookmark
-import com.example.ui.components.TailnetWebBrowserOverlay
+import com.example.ui.components.BrowserBookmark
+import com.example.ui.components.BuiltInWebBrowserOverlay
 import com.example.ui.components.rememberIsAndroidTv
 import com.example.ui.components.rememberIsWearOs
 import com.example.ui.screens.ControlScreen
@@ -310,6 +311,8 @@ private fun DockLinkApp(
     val freeRdpSessionState by viewModel.freeRdpSessionState.collectAsStateWithLifecycle()
     val syncthingState by viewModel.syncthingState.collectAsStateWithLifecycle()
     val remoteToolsState by viewModel.remoteToolsState.collectAsStateWithLifecycle()
+    val extraRemoteState by viewModel.extraRemoteState.collectAsStateWithLifecycle()
+    val embeddedStreamWebSession by viewModel.embeddedStreamWebSession.collectAsStateWithLifecycle()
     val builtInBrowserSession by viewModel.builtInBrowserSession.collectAsStateWithLifecycle()
     val powerBudgetState by viewModel.powerBudgetState.collectAsStateWithLifecycle()
 
@@ -319,10 +322,15 @@ private fun DockLinkApp(
         moonlightSessionState,
         vncSessionState,
         freeRdpSessionState,
+        extraRemoteState,
+        embeddedStreamWebSession,
         settings.sunshineHost,
         settings.moonlightVPlusConfig,
         settings.vncConfig,
-        settings.freeRdpConfig
+        settings.freeRdpConfig,
+        settings.extraRemoteConfig,
+        settings.wireguardConfig.peerIp,
+        settings.selfHostedAltIps.wireguardIp
     ) {
         when (uiState.streamConfig.mode) {
             RemoteMode.MOONLIGHT -> streamTelemetry.copy(
@@ -379,13 +387,62 @@ private fun DockLinkApp(
                     }
                 )
             }
-            RemoteMode.CHROME_REMOTE -> streamTelemetry.copy(
-                isStreaming = false,
-                activeMode = RemoteMode.CHROME_REMOTE,
-                transportLabel = "Chrome RD",
-                statusDetail = "Launch Chrome Remote Desktop app or open in browser"
-            )
-            else -> streamTelemetry
+            RemoteMode.CHROME_REMOTE -> {
+                val chromeDisabled = RemoteMode.CHROME_REMOTE.id in settings.extraRemoteConfig.disabledProtocols
+                streamTelemetry.copy(
+                    isStreaming = false,
+                    activeMode = RemoteMode.CHROME_REMOTE,
+                    transportLabel = if (chromeDisabled) "Chrome RD · Off" else "Chrome RD",
+                    statusDetail = if (chromeDisabled) {
+                        "Chrome Remote Desktop is disabled"
+                    } else {
+                        "Launch Chrome Remote Desktop app or open in browser"
+                    }
+                )
+            }
+            else -> {
+                val extraProto = uiState.streamConfig.mode.toExtraRemoteProtocolOrNull()
+                if (extraProto != null) {
+                    val isDisabled = settings.extraRemoteConfig.isProtocolDisabled(extraProto)
+                    val webLive = !isDisabled && embeddedStreamWebSession?.mode == uiState.streamConfig.mode
+                    val kvmLive = !isDisabled && extraProto == ExtraRemoteProtocol.DESKFLOW && extraRemoteState.isKvmConnected
+                    val wgIp = settings.wireguardConfig.peerIp.ifBlank { settings.selfHostedAltIps.wireguardIp }
+                    val endpoint = settings.extraRemoteConfig.buildEndpointSummary(
+                        protocolOverride = extraProto,
+                        fallbackLan = settings.sunshineHost,
+                        fallbackTailnet = settings.moonlightVPlusConfig.tailnetHost,
+                        fallbackWg = wgIp
+                    )
+                    val matchesState = extraRemoteState.activeProtocol == extraProto
+                    val measuredLatency = extraRemoteState.latencyMs
+                    streamTelemetry.copy(
+                        isStreaming = webLive || kvmLive,
+                        activeMode = uiState.streamConfig.mode,
+                        transportLabel = when {
+                            isDisabled -> "${extraProto.label} · Off"
+                            webLive -> "${extraProto.label} • Web"
+                            kvmLive -> "Deskflow • KVM"
+                            else -> extraProto.label
+                        },
+                        decodeLatencyMs = if (matchesState && measuredLatency != null) {
+                            measuredLatency.toFloat()
+                        } else {
+                            streamTelemetry.decodeLatencyMs
+                        },
+                        statusDetail = when {
+                            isDisabled -> "${extraProto.label} is disabled"
+                            webLive -> "Inline WebView streaming ($endpoint)"
+                            kvmLive -> extraRemoteState.statusDetail
+                            matchesState && !extraRemoteState.error.isNullOrBlank() -> extraRemoteState.error.orEmpty()
+                            matchesState && extraRemoteState.statusDetail.isNotBlank() && extraRemoteState.statusDetail != "Ready" ->
+                                extraRemoteState.statusDetail
+                            else -> endpoint
+                        }
+                    )
+                } else {
+                    streamTelemetry
+                }
+            }
         }
     }
 
@@ -1264,6 +1321,23 @@ private fun DockLinkApp(
                                 onProbeFreeRdpHost = viewModel::probeFreeRdpHost,
                                 onConnectFreeRdpEmbedded = viewModel::startFreeRdpSession,
                                 onDisconnectFreeRdpEmbedded = viewModel::stopFreeRdpSession,
+                                extraRemoteModuleState = featureModulesState.extraRemote,
+                                extraRemoteConfig = settings.extraRemoteConfig,
+                                extraRemoteState = extraRemoteState,
+                                embeddedStreamWebUrl = embeddedStreamWebSession?.takeIf { it.mode == uiState.streamConfig.mode }?.url,
+                                embeddedStreamWebLabel = embeddedStreamWebSession?.takeIf { it.mode == uiState.streamConfig.mode }?.label.orEmpty(),
+                                tailnetState = embeddedTailnetState,
+                                wireguardState = embeddedWireGuardState,
+                                onEnableExtraRemoteModule = { viewModel.setFeatureModuleEnabled(DynamicModuleIds.FEATURE_EXTRA_REMOTE, true) },
+                                onUpdateExtraRemoteConfig = viewModel::updateExtraRemoteConfig,
+                                onProbeOrConnectExtraRemote = viewModel::probeOrConnectExtraRemote,
+                                onDisconnectDeskflow = viewModel::disconnectDeskflowKvm,
+                                onEmbedExtraWebClient = viewModel::startExtraRemoteEmbeddedWeb,
+                                onStopEmbeddedWeb = viewModel::stopExtraRemoteEmbeddedWeb,
+                                onOpenExtraFullBrowser = viewModel::openExtraRemoteWebClient,
+                                onOpenExtraExternalApp = viewModel::openExtraRemoteExternalApp,
+                                onEmbedSteamBigPicture = viewModel::launchSteamBigPictureEmbedded,
+                                onToggleRemoteAppDisabled = viewModel::toggleRemoteAppDisabled,
                                 fallbackWireGuardIp = settings.wireguardConfig.peerIp.ifBlank { settings.selfHostedAltIps.wireguardIp },
                                 onNotify = viewModel::showBanner
                             )
@@ -1343,6 +1417,14 @@ private fun DockLinkApp(
                                     viewModel.selectRemoteMode(RemoteMode.MOONLIGHT)
                                     navigateTo(DockDestination.STREAM.route)
                                 },
+                                onOpenRdpInStream = {
+                                    viewModel.selectRemoteMode(RemoteMode.RDP)
+                                    navigateTo(DockDestination.STREAM.route)
+                                },
+                                onOpenVncInStream = {
+                                    viewModel.selectRemoteMode(RemoteMode.VNC)
+                                    navigateTo(DockDestination.STREAM.route)
+                                },
                                 onLaunchInstalledTailscaleApp = viewModel::launchInstalledTailscaleApp,
                                 onSetAllFeatureModulesEnabled = viewModel::setAllFeatureModulesEnabled,
                                 embeddedWireGuardState = embeddedWireGuardState,
@@ -1367,6 +1449,32 @@ private fun DockLinkApp(
                                 onUpdateRemoteToolsConfig = viewModel::updateRemoteToolsConfig,
                                 onRunRemoteToolAction = viewModel::runRemoteToolAction,
                                 onLaunchExternalSshApp = viewModel::launchExternalSshApp,
+                                extraRemoteState = extraRemoteState,
+                                onUpdateExtraRemoteConfig = viewModel::updateExtraRemoteConfig,
+                                onProbeOrConnectExtraRemote = viewModel::probeOrConnectExtraRemote,
+                                onDisconnectDeskflowKvm = viewModel::disconnectDeskflowKvm,
+                                onOpenExtraRemoteWebClient = viewModel::openExtraRemoteWebClient,
+                                onOpenExtraRemoteExternalApp = viewModel::openExtraRemoteExternalApp,
+                                onOpenExtraRemoteInStream = { proto ->
+                                    viewModel.selectRemoteMode(RemoteMode.fromExtraRemoteProtocol(proto))
+                                    navigateTo(DockDestination.STREAM.route)
+                                },
+                                onToggleExtraProtocolDisabled = viewModel::toggleExtraProtocolDisabled,
+                                onRemoveExtraRemoteProtocol = viewModel::removeExtraRemoteProtocol,
+                                onRestoreHiddenExtraRemoteProtocols = viewModel::restoreHiddenExtraRemoteProtocols,
+                                onEmbedSteamBigPicture = {
+                                    viewModel.launchSteamBigPictureEmbedded()
+                                    navigateTo(DockDestination.STREAM.route)
+                                },
+                                adbState = adbState,
+                                connectedEndpoint = connectedEndpoint,
+                                shizukuStatus = shizukuStatus,
+                                isStreamConnected = streamTelemetry.isStreaming,
+                                onRunAdbShellCommand = viewModel::runAdbShellCommand,
+                                onPickApkForAdb = { apkPickerLauncher.launch(arrayOf("application/vnd.android.package-archive", "*/*")) },
+                                onRequestShizukuPermission = viewModel::requestShizukuPermission,
+                                onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
+                                onSendClipboardToTarget = viewModel::sendRemoteText,
                                 onNotify = viewModel::showBanner
                             )
                         }
@@ -1464,25 +1572,27 @@ private fun DockLinkApp(
             ) {
                 buildList {
                     if (settings.homeServerUrl.isNotBlank()) {
-                        add(TailnetBrowserBookmark("Home PC", settings.homeServerUrl))
+                        add(BrowserBookmark("Home PC", settings.homeServerUrl))
                     }
                     val host = settings.sunshineHost.trim().ifBlank { viewModel.resolveHomeServerHost() }
                     if (host.isNotBlank()) {
-                        add(TailnetBrowserBookmark("Sunshine UI", "https://$host:${settings.sunshinePort}"))
-                        add(TailnetBrowserBookmark("Jellyfin", "http://$host:8096"))
+                        add(BrowserBookmark("Sunshine UI", "https://$host:${settings.sunshinePort}"))
+                        add(BrowserBookmark("Jellyfin", "http://$host:8096"))
                     }
                     if (isWebHubRunning) {
                         val hubHost = uiState.networkSnapshot.lanIp ?: "127.0.0.1"
-                        add(TailnetBrowserBookmark("Web Hub", "http://$hubHost:$webHubActivePort"))
+                        add(BrowserBookmark("Web Hub", "http://$hubHost:$webHubActivePort"))
                     }
-                    add(TailnetBrowserBookmark("Tailscale Admin", "https://login.tailscale.com/admin/machines"))
+                    add(BrowserBookmark("Tailscale Admin", "https://login.tailscale.com/admin/machines"))
                 }
             }
-            TailnetWebBrowserOverlay(
+            BuiltInWebBrowserOverlay(
                 initialUrl = session.url,
                 initialTitle = session.title,
                 tailnetState = embeddedTailnetState,
                 systemTailscaleActive = uiState.networkSnapshot.isTailscaleActive,
+                wireguardState = embeddedWireGuardState,
+                systemWireGuardActive = uiState.networkSnapshot.isWireGuardVpnActive,
                 bookmarks = browserBookmarks,
                 onClose = viewModel::closeBuiltInBrowser
             )

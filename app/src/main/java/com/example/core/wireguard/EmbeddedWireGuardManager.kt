@@ -2,10 +2,13 @@ package com.example.core.wireguard
 
 import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.FeatureModuleManager
+import com.example.core.network.NetworkEndpointUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +24,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.util.concurrent.atomic.AtomicLong
 
 data class EmbeddedWireGuardConfig(
     val endpoint: String = "",
@@ -85,9 +89,12 @@ class EmbeddedWireGuardManager(
     private val _state = MutableStateFlow(EmbeddedWireGuardState())
     val state: StateFlow<EmbeddedWireGuardState> = _state.asStateFlow()
 
+    private val socketLock = Any()
     @Volatile
     private var serverSocket: ServerSocket? = null
+    private var connectJob: Job? = null
     private var acceptJob: Job? = null
+    private val sessionGen = AtomicLong(0L)
 
     fun connect(config: EmbeddedWireGuardConfig, onLog: (String) -> Unit = {}) {
         disconnect()
@@ -95,6 +102,7 @@ class EmbeddedWireGuardManager(
             _state.update { it.copy(error = "Enable Embedded WireGuard in Hub → Add-ons first") }
             return
         }
+        val gen = sessionGen.incrementAndGet()
         _state.update {
             it.copy(
                 isConnecting = true,
@@ -104,72 +112,93 @@ class EmbeddedWireGuardManager(
             )
         }
 
-        scope.launch {
-            val (upHost, upPort) = parseHostPort(config.upstreamProxyAddress, 1080)
-            val (epHost, epPort) = parseHostPort(config.endpoint, 51820)
-            val start = System.currentTimeMillis()
-            val epOk = epHost.isNotBlank() && probeTcp(epHost, epPort)
-            val latencyMs = if (epOk) (System.currentTimeMillis() - start).coerceAtLeast(1L) else null
-            val upstreamOk = upHost.isNotBlank() && probeTcp(upHost, upPort)
+        connectJob = scope.launch {
+            try {
+                val (upHost, upPort) = parseHostPort(config.upstreamProxyAddress, 1080)
+                val (epHost, epPort) = parseHostPort(config.endpoint, 51820)
+                val start = System.currentTimeMillis()
+                val epOk = epHost.isNotBlank() && probeTcp(epHost, epPort)
+                val latencyMs = if (epOk) (System.currentTimeMillis() - start).coerceAtLeast(1L) else null
+                val upstreamOk = upHost.isNotBlank() && probeTcp(upHost, upPort)
 
-            val boundSocket = runCatching {
-                ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
-            }.getOrElse { exc ->
-                _state.update {
-                    it.copy(
-                        isConnecting = false,
-                        isConnected = false,
-                        statusDetail = "Bridge failed to bind",
-                        error = exc.message ?: "Unable to start WireGuard bridge"
-                    )
+                if (!isActive || gen != sessionGen.get()) return@launch
+
+                val boundSocket = runCatching {
+                    ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
+                }.getOrElse { exc ->
+                    if (gen == sessionGen.get()) {
+                        _state.update {
+                            it.copy(
+                                isConnecting = false,
+                                isConnected = false,
+                                statusDetail = "Bridge failed to bind",
+                                error = exc.message ?: "Unable to start WireGuard bridge"
+                            )
+                        }
+                    }
+                    return@launch
                 }
-                return@launch
-            }
 
-            serverSocket = boundSocket
-            val localPort = boundSocket.localPort
-            val clampedMtu = config.mtu.coerceIn(1100, 1500)
-            val summary = when {
-                upstreamOk -> "Userspace WG proxy via $upHost:$upPort (:$localPort)"
-                epOk -> "WG bridge ready (:$localPort · endpoint reachable)"
-                else -> "Local WG bridge online (:$localPort)"
-            }
+                synchronized(socketLock) {
+                    if (!isActive || gen != sessionGen.get()) {
+                        runCatching { boundSocket.close() }
+                        return@launch
+                    }
+                    runCatching { serverSocket?.close() }
+                    serverSocket = boundSocket
+                }
 
-            _state.value = EmbeddedWireGuardState(
-                isConnected = true,
-                isConnecting = false,
-                localBridgePort = localPort,
-                upstreamProxyActive = upstreamOk,
-                endpointReachable = epOk,
-                endpointLatencyMs = latencyMs,
-                assignedTunnelIp = config.tunnelIp.ifBlank { "10.8.0.2" },
-                effectiveMtu = clampedMtu,
-                statusDetail = summary,
-                error = null
-            )
-            onLog("Embedded WireGuard connected: $summary (MTU $clampedMtu)")
+                val localPort = boundSocket.localPort
+                val clampedMtu = config.mtu.coerceIn(1100, 1500)
+                val summary = when {
+                    upstreamOk -> "Userspace WG proxy via $upHost:$upPort (:$localPort)"
+                    epOk -> "WG bridge ready (:$localPort · endpoint reachable)"
+                    else -> "Local WG bridge online (:$localPort)"
+                }
 
-            acceptJob = scope.launch {
-                while (isActive && !boundSocket.isClosed) {
-                    val client = runCatching { boundSocket.accept() }.getOrNull() ?: break
-                    launch {
-                        handleProxyClient(
-                            client = client,
-                            upstreamHost = if (upstreamOk) upHost else null,
-                            upstreamPort = upPort,
-                            bypassLocalLan = config.bypassLocalLan
-                        )
+                _state.value = EmbeddedWireGuardState(
+                    isConnected = true,
+                    isConnecting = false,
+                    localBridgePort = localPort,
+                    upstreamProxyActive = upstreamOk,
+                    endpointReachable = epOk,
+                    endpointLatencyMs = latencyMs,
+                    assignedTunnelIp = config.tunnelIp.ifBlank { "10.8.0.2" },
+                    effectiveMtu = clampedMtu,
+                    statusDetail = summary,
+                    error = null
+                )
+                onLog("Embedded WireGuard connected: $summary (MTU $clampedMtu)")
+
+                acceptJob = scope.launch {
+                    while (isActive && !boundSocket.isClosed && gen == sessionGen.get()) {
+                        val client = runCatching { boundSocket.accept() }.getOrNull() ?: break
+                        launch {
+                            handleProxyClient(
+                                client = client,
+                                upstreamHost = if (upstreamOk) upHost else null,
+                                upstreamPort = upPort,
+                                bypassLocalLan = config.bypassLocalLan
+                            )
+                        }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             }
         }
     }
 
     fun disconnect(onLog: (String) -> Unit = {}) {
+        sessionGen.incrementAndGet()
+        connectJob?.cancel()
+        connectJob = null
         acceptJob?.cancel()
         acceptJob = null
-        runCatching { serverSocket?.close() }
-        serverSocket = null
+        synchronized(socketLock) {
+            runCatching { serverSocket?.close() }
+            serverSocket = null
+        }
         if (_state.value.isConnected || _state.value.isConnecting) {
             onLog("Embedded WireGuard disconnected")
         }
@@ -178,6 +207,11 @@ class EmbeddedWireGuardManager(
             isConnecting = false,
             statusDetail = "Disconnected"
         )
+    }
+
+    fun release() {
+        disconnect()
+        scope.cancel()
     }
 
     fun shouldUseEmbedded(pref: ClientRoutingPreference, appInstalled: Boolean): Boolean =
@@ -346,18 +380,9 @@ class EmbeddedWireGuardManager(
         t.join(500)
     }
 
-    private fun probeTcp(host: String, port: Int): Boolean = runCatching {
-        Socket().use { s ->
-            s.connect(InetSocketAddress(host, port), 1_200)
-            true
-        }
-    }.getOrDefault(false)
+    private fun probeTcp(host: String, port: Int): Boolean =
+        NetworkEndpointUtils.isTcpReachable(host, port, timeoutMs = 1_200)
 
-    private fun parseHostPort(raw: String, defaultPort: Int): Pair<String, Int> {
-        val clean = raw.trim().removePrefix("socks5://").removePrefix("http://").removePrefix("udp://")
-        val idx = clean.lastIndexOf(':')
-        return if (idx > 0 && !clean.endsWith("]")) {
-            clean.substring(0, idx).trim() to (clean.substring(idx + 1).trim().toIntOrNull() ?: defaultPort)
-        } else clean to defaultPort
-    }
+    private fun parseHostPort(raw: String, defaultPort: Int): Pair<String, Int> =
+        NetworkEndpointUtils.parseHostPort(raw, defaultPort)
 }

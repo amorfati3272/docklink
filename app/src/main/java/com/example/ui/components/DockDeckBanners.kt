@@ -199,13 +199,12 @@ fun DockHeroBanner(
                         ) {
                             val modeIcon = when {
                                 activeCustomMode != null -> resolveCustomModeIcon(activeCustomMode.iconKey)
-                                uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY ||
-                                    uiState.streamConfig.mode == RemoteMode.RDP ||
-                                    uiState.streamConfig.mode == RemoteMode.VNC ||
-                                    uiState.streamConfig.mode == RemoteMode.CHROME_REMOTE -> Icons.Filled.DesktopWindows
-                                uiState.streamConfig.mode == RemoteMode.MIRROR -> Icons.Filled.Cast
                                 uiState.streamConfig.mode == RemoteMode.GAME_MODE ||
-                                    uiState.streamConfig.mode == RemoteMode.MOONLIGHT -> Icons.Filled.SportsEsports
+                                    uiState.streamConfig.mode == RemoteMode.MOONLIGHT ||
+                                    uiState.streamConfig.mode == RemoteMode.STEAM_REMOTE -> Icons.Filled.SportsEsports
+                                uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY ||
+                                    uiState.streamConfig.mode.isPcRemote -> Icons.Filled.DesktopWindows
+                                uiState.streamConfig.mode == RemoteMode.MIRROR -> Icons.Filled.Cast
                                 uiState.streamConfig.mode == RemoteMode.REMOTE_CAM -> Icons.Filled.Videocam
                                 else -> Icons.Filled.Mic
                             }
