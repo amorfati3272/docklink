@@ -342,13 +342,13 @@ fun HubChromeRemoteSettingsCard(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            ClientRoutingPreference.entries.forEach { pref ->
-                                FilterChip(
-                                    selected = config.chromeRemoteRouting == pref,
-                                    onClick = { onUpdateConfig { it.copy(chromeRemoteRouting = pref) } },
-                                    label = { Text(pref.label, style = MonoTextStyle, maxLines = 1, softWrap = false) }
-                                )
-                            }
+                            PipelineRoutingChips(
+                                selected = config.chromeRemoteRouting,
+                                onSelect = { pref -> onUpdateConfig { it.copy(chromeRemoteRouting = pref) } },
+                                testTagPrefix = "chrome_rd_routing",
+                                hasEmbedded = true,
+                                hasExternal = true
+                            )
                         }
                         OutlinedTextField(
                             value = config.chromeRemoteWebUrl,

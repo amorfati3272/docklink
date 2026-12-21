@@ -138,7 +138,14 @@ data class DockUiState(
     val localDeviceTelemetry: com.example.core.link.PeerDeviceTelemetry? = null,
     val peerTelemetryMap: Map<String, com.example.core.link.PeerDeviceTelemetry> = emptyMap(),
     val isRefreshingPeerTelemetry: Boolean = false,
-    val lastFleetTelemetryRefreshMs: Long = 0L
+    val lastFleetTelemetryRefreshMs: Long = 0L,
+    val pendingTelemetryPermissionPrompt: PendingTelemetryPermissionPrompt? = null
+)
+
+data class PendingTelemetryPermissionPrompt(
+    val profileId: String,
+    val displayName: String,
+    val host: String = ""
 )
 
 data class AppearanceSettings(
@@ -414,6 +421,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val steamLinkState: StateFlow<com.example.core.steam.SteamLinkSessionState> = steamLinkClient.state
 
     init {
+        deviceLink.onProfileConnected = { profile -> maybePromptTelemetryPermission(profile) }
         viewModelScope.launch(Dispatchers.IO) {
             repository.seedBuiltInShortcutsIfNeeded()
             val pin = preferences.ensureAccessPin()
@@ -1121,6 +1129,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     telemetry = telemetry,
                     currentConfig = _uiState.value.streamConfig
                 )
+                maybePromptTelemetryPermission(recognizedProfile)
                 recognizedProfile.modeStreamProfiles.forEach { (modeId, prof) ->
                     sessionModeProfiles["$endpoint#$modeId"] = prof
                 }
@@ -2307,6 +2316,57 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             logEvent(
                 "LINK",
                 if (allowed) "Restored telemetry permission for $cleanKey" else "Revoked telemetry permission for $cleanKey"
+            )
+        }
+    }
+
+    fun setPinnedHeaderDeviceKey(deviceKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setPinnedHeaderDeviceKey(deviceKey)
+        }
+    }
+
+    private fun maybePromptTelemetryPermission(profile: com.example.core.model.SavedDeviceProfile) {
+        if (profile.telemetryPermissionAsked) return
+        _uiState.update { state ->
+            if (state.pendingTelemetryPermissionPrompt != null) state
+            else state.copy(
+                pendingTelemetryPermissionPrompt = PendingTelemetryPermissionPrompt(
+                    profileId = profile.profileId,
+                    displayName = profile.effectiveDisplayName().ifBlank { "New Device" },
+                    host = profile.adbHost.ifBlank { profile.tailscaleHost }
+                )
+            )
+        }
+    }
+
+    fun resolveTelemetryPermissionPrompt(allowed: Boolean) {
+        val prompt = _uiState.value.pendingTelemetryPermissionPrompt ?: return
+        _uiState.update { it.copy(pendingTelemetryPermissionPrompt = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.updateSavedDeviceProfile(prompt.profileId) {
+                it.copy(
+                    telemetryPermissionGranted = allowed,
+                    telemetryPermissionAsked = true,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            }
+            val cur = settings.value
+            val updatedRevoked = if (allowed) {
+                cur.revokedTelemetryPeerIds - prompt.profileId
+            } else {
+                cur.revokedTelemetryPeerIds + prompt.profileId
+            }
+            preferences.setRevokedTelemetryPeerIds(updatedRevoked)
+            _uiState.update { state ->
+                val existing = state.peerTelemetryMap[prompt.profileId] ?: return@update state
+                state.copy(
+                    peerTelemetryMap = state.peerTelemetryMap + (prompt.profileId to existing.copy(permissionAllowed = allowed))
+                )
+            }
+            logEvent(
+                "LINK",
+                if (allowed) "Allowed telemetry for ${prompt.displayName}" else "Declined telemetry for ${prompt.displayName}"
             )
         }
     }

@@ -51,6 +51,8 @@ import com.example.ui.icons.filled.Mouse
 import com.example.ui.icons.filled.SwapHoriz
 import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Tv
+import androidx.compose.material.icons.filled.Warning
+import com.example.ui.components.DockHeaderDeviceItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -216,6 +218,8 @@ fun DockScreen(
     deckOrder: List<DockDeckId> = DockDeckId.DEFAULT_ORDER,
     onMoveDeckOrder: (DockDeckId, Int) -> Unit = { _, _ -> },
     heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
+    pinnedHeaderDeviceKey: String = "",
+    onPinHeaderDevice: (String) -> Unit = {},
     onRefreshFleetTelemetry: () -> Unit = {},
     onTogglePeerTelemetryPermission: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
@@ -375,16 +379,144 @@ fun DockScreen(
         // 0. Borderless full-bleed DockLink ambient background header with Settings
         item(key = "dock_top_header") {
             val isAnyConnected = linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
-            val headerDeviceName = activeLinkDevice?.name?.takeIf { it.isNotBlank() }
-                ?: linkTransportState.connectedPeer?.name
-                ?: connectedEndpoint?.takeIf { adbState == AdbConnectionState.CONNECTED }
-                ?: ""
-            val headerDeviceSubtitle = when {
-                linkTransportState.connectedPeer != null ->
-                    "${linkTransportState.connectedPeer.transport.shortLabel} · ${linkTransportState.connectedPeer.address}"
-                adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank() ->
-                    "ADB · $connectedEndpoint"
-                else -> activeLinkDevice?.subtitle.orEmpty()
+            val headerDevices = remember(
+                linkDevices,
+                uiState.peerTelemetryMap,
+                uiState.deviceTelemetry,
+                linkDeviceState,
+                linkTransportState.connectedPeer,
+                adbState,
+                connectedEndpoint
+            ) {
+                val matchedTeleKeys = mutableSetOf<String>()
+                val items = linkDevices.map { candidate ->
+                    val prof = candidate.profile
+                    val teleMatch = uiState.peerTelemetryMap.entries.firstOrNull { (k, t) ->
+                        (prof != null && k == prof.profileId) ||
+                            (prof != null && prof.adbHost.isNotBlank() && t.ipAddress.equals(prof.adbHost, ignoreCase = true)) ||
+                            (prof != null && prof.tailscaleHost.isNotBlank() && t.ipAddress.equals(prof.tailscaleHost, ignoreCase = true)) ||
+                            (candidate.adbTarget != null && t.ipAddress.equals(candidate.adbTarget.host, ignoreCase = true)) ||
+                            t.deviceName.equals(candidate.name, ignoreCase = true)
+                    }
+                    if (teleMatch != null) matchedTeleKeys += teleMatch.key
+                    val tele = teleMatch?.value
+                    val isPeerLiveActive = candidate.discoveredPeer != null &&
+                        linkTransportState.connectedPeer?.id == candidate.discoveredPeer.id
+                    val isAdbLiveActive = adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank() &&
+                        ((prof?.adbHost?.isNotBlank() == true && connectedEndpoint.substringBefore(':') == prof.adbHost) ||
+                            (candidate.adbTarget != null && connectedEndpoint.substringBefore(':') == candidate.adbTarget.host))
+                    val isLiveActive = isPeerLiveActive || isAdbLiveActive
+                    val batPct = when {
+                        isPeerLiveActive && linkDeviceState.powerSystem.batteryPercent in 0..100 -> linkDeviceState.powerSystem.batteryPercent
+                        isAdbLiveActive && uiState.deviceTelemetry.batteryLevel in 0..100 -> uiState.deviceTelemetry.batteryLevel
+                        tele != null && tele.batteryPercent in 0..100 -> tele.batteryPercent
+                        prof != null && prof.lastBatteryPercent in 0..100 -> prof.lastBatteryPercent
+                        else -> null
+                    }
+                    val charging = when {
+                        isPeerLiveActive && linkDeviceState.powerSystem.batteryPercent in 0..100 -> linkDeviceState.powerSystem.isCharging
+                        isAdbLiveActive && uiState.deviceTelemetry.batteryLevel in 0..100 -> uiState.deviceTelemetry.isCharging
+                        tele != null && tele.batteryPercent in 0..100 -> tele.isCharging
+                        prof != null -> prof.lastIsCharging
+                        else -> false
+                    }
+                    val androidVer = when {
+                        isAdbLiveActive && uiState.deviceTelemetry.androidVersion.isNotBlank() && uiState.deviceTelemetry.androidVersion != "-" ->
+                            uiState.deviceTelemetry.androidVersion
+                        tele?.androidVersion?.isNotBlank() == true -> tele.androidVersion
+                        prof?.lastAndroidVersion?.isNotBlank() == true -> prof.lastAndroidVersion
+                        else -> null
+                    }
+                    val res = when {
+                        isPeerLiveActive -> linkDeviceState.display.effectiveResolution
+                            .takeIf { it.isNotBlank() && it != "Unknown" }
+                        isAdbLiveActive -> uiState.deviceTelemetry.resolution
+                            .takeIf { it.isNotBlank() && it != "-" }
+                        else -> null
+                    }
+                    val tempC = when {
+                        isPeerLiveActive && linkDeviceState.powerSystem.batteryTempC != null -> linkDeviceState.powerSystem.batteryTempC
+                        isAdbLiveActive && uiState.deviceTelemetry.tempC != null -> uiState.deviceTelemetry.tempC
+                        tele?.batteryTempC != null -> tele.batteryTempC
+                        prof?.lastBatteryTempC != null -> prof.lastBatteryTempC
+                        else -> null
+                    }
+                    val netLabel = tele?.networkLabel()?.takeIf { it.isNotBlank() && it != "Offline" }
+                        ?: prof?.let { p ->
+                            buildString {
+                                if (p.lastNetworkType.isNotBlank()) append(p.lastNetworkType)
+                                p.lastWifiSpeedMbps?.takeIf { it > 0 }?.let {
+                                    if (isNotEmpty()) append(' ')
+                                    append("${it}M")
+                                }
+                            }.takeIf { it.isNotBlank() }
+                        }
+                    val sub = buildList {
+                        when {
+                            isPeerLiveActive && linkTransportState.connectedPeer != null ->
+                                add("${linkTransportState.connectedPeer.transport.shortLabel} · ${linkTransportState.connectedPeer.address}")
+                            isAdbLiveActive && !connectedEndpoint.isNullOrBlank() ->
+                                add("ADB · $connectedEndpoint")
+                            candidate.subtitle.isNotBlank() -> add(candidate.subtitle)
+                        }
+                        if (isAdbLiveActive) {
+                            uiState.deviceTelemetry.model.takeIf {
+                                it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) &&
+                                    !it.equals(candidate.name, ignoreCase = true) &&
+                                    none { s -> s.contains(it, ignoreCase = true) }
+                            }?.let { add(it) }
+                        }
+                    }.joinToString(" · ")
+                    DockHeaderDeviceItem(
+                        key = candidate.id,
+                        displayName = candidate.name,
+                        role = candidate.role,
+                        subtitle = sub,
+                        isOnline = isLiveActive || (tele?.isOnline == true),
+                        isActiveConnected = isLiveActive,
+                        batteryPercent = batPct,
+                        isCharging = charging,
+                        androidVersion = androidVer,
+                        resolution = res,
+                        tempC = tempC,
+                        networkLabel = netLabel,
+                        ramUsedPercent = tele?.ramUsedPercent,
+                        freeStorageGb = tele?.freeStorageGb,
+                        updatedAtMs = maxOf(tele?.updatedAtMs ?: 0L, prof?.lastTelemetryAtMs ?: 0L),
+                        error = tele?.error?.takeIf { !isLiveActive && it.isNotBlank() },
+                        onConnect = { activateLinkDevice(candidate) }
+                    )
+                }
+                val extraPeers = uiState.peerTelemetryMap.entries
+                    .filterNot { it.key in matchedTeleKeys }
+                    .map { (k, tele) ->
+                        DockHeaderDeviceItem(
+                            key = "tele:$k",
+                            displayName = tele.deviceName.ifBlank { tele.ipAddress },
+                            role = DeviceRole.infer(name = tele.deviceName),
+                            subtitle = listOfNotNull(
+                                "DockLink",
+                                tele.ipAddress.takeIf { it.isNotBlank() }
+                            ).joinToString(" · "),
+                            isOnline = tele.isOnline,
+                            isActiveConnected = false,
+                            batteryPercent = tele.batteryPercent.takeIf { it in 0..100 },
+                            isCharging = tele.isCharging,
+                            androidVersion = tele.androidVersion.takeIf { it.isNotBlank() },
+                            tempC = tele.batteryTempC,
+                            networkLabel = tele.networkLabel().takeIf { it.isNotBlank() && it != "Offline" },
+                            ramUsedPercent = tele.ramUsedPercent,
+                            freeStorageGb = tele.freeStorageGb,
+                            updatedAtMs = tele.updatedAtMs,
+                            error = tele.error?.takeIf { it.isNotBlank() }
+                        )
+                    }
+                (items + extraPeers).sortedWith(
+                    compareByDescending<DockHeaderDeviceItem> { pinnedHeaderDeviceKey.isNotBlank() && it.key == pinnedHeaderDeviceKey }
+                        .thenByDescending { it.isActiveConnected }
+                        .thenByDescending { it.isOnline }
+                        .thenByDescending { it.role == DeviceRole.WATCH }
+                )
             }
             DockAmbientHeader(
                 subtitle = if (adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank()) {
@@ -394,16 +526,12 @@ fun DockScreen(
                 },
                 isAdbConnected = adbState == AdbConnectionState.CONNECTED,
                 isConnected = isAnyConnected,
-                connectedDeviceName = headerDeviceName,
-                connectedDeviceRole = activeLinkDevice?.role ?: DeviceRole.OTHER,
-                connectedDeviceSubtitle = headerDeviceSubtitle,
-                deviceTelemetry = uiState.deviceTelemetry,
-                linkDeviceState = linkDeviceState,
+                headerDevices = headerDevices,
+                pinnedDeviceKey = pinnedHeaderDeviceKey,
+                onPinDevice = onPinHeaderDevice,
                 localTelemetry = uiState.localDeviceTelemetry,
-                peerTelemetryList = uiState.peerTelemetryMap.values.toList(),
                 isRefreshingFleetTelemetry = uiState.isRefreshingPeerTelemetry,
                 onRefreshFleetTelemetry = onRefreshFleetTelemetry,
-                onTogglePeerTelemetryPermission = onTogglePeerTelemetryPermission,
                 onOpenSettings = onOpenSettings
             )
         }
@@ -423,18 +551,7 @@ fun DockScreen(
                             activeDeviceSubtitle = activeLinkDevice?.subtitle.orEmpty(),
                             deviceCount = linkDevices.size,
                             heroBannerStyle = heroBannerStyle,
-                            onCycleDevice = {
-                                if (linkDevices.isEmpty()) {
-                                    onScanLinkPeers()
-                                    expandedDeckName = ExpandedDockDeck.LINK.name
-                                } else if (linkDevices.size == 1) {
-                                    activateLinkDevice(linkDevices.first())
-                                } else {
-                                    val idx = linkDevices.indexOfFirst { it.id == activeLinkDevice?.id }
-                                    val next = linkDevices[(idx + 1).mod(linkDevices.size)]
-                                    activateLinkDevice(next)
-                                }
-                            },
+                            onCycleTransport = onCycleLinkTransport,
                             onOpenLink = onOpenLink,
                             onExpandDeck = { expandedDeckName = ExpandedDockDeck.LINK.name }
                         )
@@ -873,9 +990,30 @@ fun DockScreen(
                     }
                 }
 
-                // Live mDNS Wireless Debugging Discoveries
+                val savedAdbHosts = remember(savedDevices, savedDeviceProfiles) {
+                    buildSet {
+                        savedDevices.forEach { if (it.host.isNotBlank()) add(it.host.lowercase()) }
+                        savedDeviceProfiles.forEach {
+                            if (it.adbHost.isNotBlank()) add(it.adbHost.lowercase())
+                            if (it.tailscaleHost.isNotBlank()) add(it.tailscaleHost.lowercase())
+                        }
+                    }
+                }
+                val newDiscoveredServices = remember(discoveredServices, savedAdbHosts) {
+                    discoveredServices.filter { svc ->
+                        svc.isPairingService || svc.host.lowercase() !in savedAdbHosts
+                    }
+                }
+                val savedOpenAdbHosts = remember(discoveredServices, savedAdbHosts) {
+                    discoveredServices
+                        .filter { !it.isPairingService && it.host.lowercase() in savedAdbHosts }
+                        .map { it.host.lowercase() }
+                        .toSet()
+                }
+
+                // Live mDNS Wireless Debugging Discoveries (excludes already-saved connect endpoints)
                 AnimatedVisibility(
-                    visible = isMdnsScanning || discoveredServices.isNotEmpty(),
+                    visible = isMdnsScanning || newDiscoveredServices.isNotEmpty() || savedOpenAdbHosts.isNotEmpty(),
                     enter = DockMotion.panelEnter,
                     exit = DockMotion.panelExit
                 ) {
@@ -883,97 +1021,126 @@ fun DockScreen(
                         modifier = Modifier.padding(top = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Wifi,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (isMdnsScanning) "Scanning mDNS (_adb-tls-pairing / _adb-tls-connect)..." else "Discovered Wireless Debugging Targets",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        if (discoveredServices.isEmpty()) {
-                            Text(
-                                text = "Open Developer Options -> Wireless debugging on your target phone. Tap 'Pair device with pairing code' to advertise a pairing port.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            discoveredServices.forEach { svc ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    shape = MaterialTheme.shapes.small,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (svc.isPairingService) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
-                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                    )
+                        if (savedOpenAdbHosts.isNotEmpty()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    Icon(
+                                        imageVector = Icons.Filled.Warning,
+                                        contentDescription = "ADB still open warning",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "ADB is still open on ${savedOpenAdbHosts.size} saved device(s). Turn off Wireless debugging when you're done.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+                        if (isMdnsScanning || newDiscoveredServices.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Wifi,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isMdnsScanning) "Scanning mDNS (_adb-tls-pairing / _adb-tls-connect)..." else "Discovered Wireless Debugging Targets",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (newDiscoveredServices.isEmpty()) {
+                                Text(
+                                    text = "Open Developer Options -> Wireless debugging on your target phone. Tap 'Pair device with pairing code' to advertise a pairing port.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                newDiscoveredServices.forEach { svc ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        shape = MaterialTheme.shapes.small,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (svc.isPairingService) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                        )
                                     ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(
-                                                text = svc.serviceName,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "${svc.host}:${svc.port}",
-                                                style = MonoTextStyle,
-                                                color = if (svc.isPairingService) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = if (svc.isPairingService) "Pairing Port" else "Connect Port",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1
-                                            )
-                                        }
-                                        if (svc.isPairingService) {
-                                            Button(
-                                                onClick = {
-                                                    pairPrefillHost = svc.host
-                                                    pairPrefillPort = svc.port.toString()
-                                                    showPairDialog = true
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = MaterialTheme.colorScheme.tertiary,
-                                                    contentColor = MaterialTheme.colorScheme.onTertiary
-                                                ),
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("pair_mdns_${svc.port}")
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
-                                                Text("Pair", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                Text(
+                                                    text = svc.serviceName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${svc.host}:${svc.port}",
+                                                    style = MonoTextStyle,
+                                                    color = if (svc.isPairingService) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (svc.isPairingService) "Pairing Port" else "Connect Port",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
                                             }
-                                        } else {
-                                            FilledTonalButton(
-                                                onClick = { pendingMdnsSave = svc },
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("import_mdns_${svc.port}")
-                                            ) {
-                                                Text("Save", maxLines = 1, softWrap = false)
+                                            if (svc.isPairingService) {
+                                                Button(
+                                                    onClick = {
+                                                        pairPrefillHost = svc.host
+                                                        pairPrefillPort = svc.port.toString()
+                                                        showPairDialog = true
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MaterialTheme.colorScheme.tertiary,
+                                                        contentColor = MaterialTheme.colorScheme.onTertiary
+                                                    ),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("pair_mdns_${svc.port}")
+                                                ) {
+                                                    Text("Pair", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                }
+                                            } else {
+                                                FilledTonalButton(
+                                                    onClick = { pendingMdnsSave = svc },
+                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("import_mdns_${svc.port}")
+                                                ) {
+                                                    Text("Save", maxLines = 1, softWrap = false)
+                                                }
                                             }
                                         }
                                     }
@@ -987,6 +1154,19 @@ fun DockScreen(
 
         // Unified Saved Devices (ADB Targets + BT HID + Link peers in one card)
         item {
+            val savedOpenAdbHosts = remember(discoveredServices, savedDevices, savedDeviceProfiles) {
+                val savedHosts = buildSet {
+                    savedDevices.forEach { if (it.host.isNotBlank()) add(it.host.lowercase()) }
+                    savedDeviceProfiles.forEach {
+                        if (it.adbHost.isNotBlank()) add(it.adbHost.lowercase())
+                        if (it.tailscaleHost.isNotBlank()) add(it.tailscaleHost.lowercase())
+                    }
+                }
+                discoveredServices
+                    .filter { !it.isPairingService && it.host.lowercase() in savedHosts }
+                    .map { it.host.lowercase() }
+                    .toSet()
+            }
             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
             SavedDeviceProfilesCard(
                 profiles = savedDeviceProfiles,
@@ -1002,7 +1182,8 @@ fun DockScreen(
                 onDeleteProfile = onDeleteSavedDeviceProfile,
                 onMergeProfiles = onMergeDeviceProfiles,
                 peerTelemetryByKey = uiState.peerTelemetryMap,
-                onToggleTelemetryPermission = onTogglePeerTelemetryPermission
+                onToggleTelemetryPermission = onTogglePeerTelemetryPermission,
+                openAdbHosts = savedOpenAdbHosts
             )
             }
         }
@@ -1139,15 +1320,6 @@ private fun SavedDeviceRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (!roleBadge.isNullOrBlank()) {
-                        Text(
-                            text = roleBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
                     if (device.isTailscale) {
                         Text(
                             text = "TAILSCALE",

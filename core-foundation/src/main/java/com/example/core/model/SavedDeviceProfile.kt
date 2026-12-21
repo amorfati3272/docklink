@@ -110,6 +110,7 @@ data class SavedDeviceProfile(
     val updatedAtMs: Long = 0L,
     val isDockLinkPeer: Boolean = false,
     val telemetryPermissionGranted: Boolean = true,
+    val telemetryPermissionAsked: Boolean = false,
     val webHubPort: Int = 8765,
     val lastBatteryPercent: Int = -1,
     val lastIsCharging: Boolean = false,
@@ -199,6 +200,7 @@ object SavedDeviceProfileCodec {
                 .put("updatedAtMs", p.updatedAtMs)
                 .put("isDockLinkPeer", p.isDockLinkPeer)
                 .put("telemetryPermissionGranted", p.telemetryPermissionGranted)
+                .put("telemetryPermissionAsked", p.telemetryPermissionAsked)
                 .put("webHubPort", p.webHubPort)
                 .put("lastBatteryPercent", p.lastBatteryPercent)
                 .put("lastIsCharging", p.lastIsCharging)
@@ -298,6 +300,11 @@ object SavedDeviceProfileCodec {
                             updatedAtMs = obj.optLong("updatedAtMs", 0L),
                             isDockLinkPeer = obj.optBoolean("isDockLinkPeer", false),
                             telemetryPermissionGranted = obj.optBoolean("telemetryPermissionGranted", true),
+                            telemetryPermissionAsked = if (obj.has("telemetryPermissionAsked")) {
+                                obj.optBoolean("telemetryPermissionAsked", false)
+                            } else {
+                                obj.optLong("lastTelemetryAtMs", 0L) > 0L
+                            },
                             webHubPort = obj.optInt("webHubPort", 8765).coerceIn(1024, 65535),
                             lastBatteryPercent = obj.optInt("lastBatteryPercent", -1).coerceIn(-1, 100),
                             lastIsCharging = obj.optBoolean("lastIsCharging", false),

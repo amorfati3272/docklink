@@ -24,6 +24,7 @@ import com.example.ui.icons.filled.Bluetooth
 import com.example.ui.icons.filled.DeveloperMode
 import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
+import com.example.ui.icons.filled.Hub
 import com.example.ui.icons.filled.LinkOff
 import com.example.ui.icons.filled.PhoneAndroid
 import com.example.ui.icons.filled.Public
@@ -73,6 +74,7 @@ import com.example.ui.theme.MonoTextStyle
 
 fun LinkTransportType.iconVector(): ImageVector = when (this) {
     LinkTransportType.AUTO -> Icons.Filled.AutoAwesome
+    LinkTransportType.DOCKLINK -> Icons.Filled.Hub
     LinkTransportType.NEARBY -> Icons.Filled.Sensors
     LinkTransportType.TAILSCALE -> Icons.Filled.Public
     LinkTransportType.WIFI_MDNS -> Icons.Filled.Wifi
@@ -587,22 +589,6 @@ fun LinkTransportHeaderCard(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        if (matchedProfile != null) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.secondaryContainer
-                                            ) {
-                                                Text(
-                                                    text = matchedProfile.role.shortBadge,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
                                             color = MaterialTheme.colorScheme.surface
@@ -658,8 +644,7 @@ fun LinkTransportHeaderCard(
                                 val selected = adbState == AdbConnectionState.CONNECTED &&
                                     !transportState.isDirectPeerConnected &&
                                     (connectedEndpoint == endpoint || connectedEndpoint?.substringBefore(":") == dev.host)
-                                val labelText = matchedProfile?.let { "${it.displayName} (${it.role.shortBadge})" }
-                                    ?: "${dev.name} (ADB)"
+                                val labelText = matchedProfile?.displayName ?: "${dev.name} (ADB)"
                                 FilterChip(
                                     selected = selected,
                                     onClick = {

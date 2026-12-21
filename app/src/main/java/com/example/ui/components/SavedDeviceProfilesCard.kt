@@ -77,6 +77,9 @@ import com.example.ui.icons.filled.Security
 import com.example.ui.icons.filled.Thermostat
 import com.example.ui.icons.filled.Wifi
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.foundation.verticalScroll
 import com.example.ui.theme.MonoTextStyle
 
 fun DeviceRole.iconVector(): ImageVector = when (this) {
@@ -107,10 +110,90 @@ fun SavedDeviceProfilesCard(
     onMergeProfiles: (primaryId: String, secondaryId: String) -> Unit,
     peerTelemetryByKey: Map<String, PeerDeviceTelemetry> = emptyMap(),
     onToggleTelemetryPermission: ((String, Boolean) -> Unit)? = null,
+    openAdbHosts: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
     var editingProfile by remember { mutableStateOf<SavedDeviceProfile?>(null) }
+    var infoProfile by remember { mutableStateOf<SavedDeviceProfile?>(null) }
+
+    infoProfile?.let { target ->
+        val teleSnap = peerTelemetryByKey[target.profileId]
+            ?: peerTelemetryByKey.values.firstOrNull {
+                target.adbHost.isNotBlank() && it.ipAddress.equals(target.adbHost, ignoreCase = true)
+            }
+        val rows = buildList {
+            add("Name" to target.effectiveDisplayName())
+            add("Device Type" to target.role.label)
+            target.hardwareModel.takeIf { it.isNotBlank() }?.let { add("Hardware Model" to it) }
+            target.hardwareId.takeIf { it.isNotBlank() }?.let { add("Hardware ID" to it) }
+            target.btName.takeIf { it.isNotBlank() }?.let { add("Bluetooth Name" to it) }
+            target.btMacAddress.takeIf { it.isNotBlank() }?.let { add("Bluetooth MAC" to it) }
+            target.adbHost.takeIf { it.isNotBlank() }?.let {
+                add("ADB Address" to "$it:${target.adbPort}")
+                add("scrcpy Port" to target.scrcpyPort.toString())
+            }
+            target.tailscaleHost.takeIf { it.isNotBlank() }?.let { add("Tailscale IP" to it) }
+            target.wearNodeId.takeIf { it.isNotBlank() }?.let { add("Wear Node ID" to it) }
+            target.mdnsServiceName.takeIf { it.isNotBlank() }?.let { add("mDNS Service" to it) }
+            target.nearbyName.takeIf { it.isNotBlank() }?.let { add("Nearby Name" to it) }
+            if (target.isDockLinkPeer) {
+                add("WebHub Port" to target.webHubPort.toString())
+            }
+            val permAllowed = (teleSnap?.permissionAllowed ?: true) && target.telemetryPermissionGranted
+            add("Telemetry" to if (permAllowed) "Allowed" else "Revoked")
+            val teleAge = maxOf(teleSnap?.updatedAtMs ?: 0L, target.lastTelemetryAtMs)
+            if (teleAge > 0L) {
+                add("Last Telemetry" to PeerDeviceTelemetry.formatAge(teleAge))
+            }
+            if (target.lastSeenAtMs > 0L) {
+                add("Last Seen" to PeerDeviceTelemetry.formatAge(target.lastSeenAtMs))
+            }
+            if (target.legacyEndpointKeys.isNotEmpty()) {
+                add("Known Endpoints" to target.legacyEndpointKeys.joinToString(", "))
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { infoProfile = null },
+            icon = {
+                Icon(
+                    imageVector = target.role.iconVector(),
+                    contentDescription = target.role.label,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text(target.effectiveDisplayName()) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rows.forEach { (label, value) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = value,
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { infoProfile = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Close")
+                }
+            }
+        )
+    }
 
     editingProfile?.let { target ->
         var draftName by remember(target.profileId) { mutableStateOf(target.effectiveDisplayName()) }
@@ -288,16 +371,20 @@ fun SavedDeviceProfilesCard(
                             ?: peerTelemetryByKey.values.firstOrNull {
                                 profile.adbHost.isNotBlank() && it.ipAddress.equals(profile.adbHost, ignoreCase = true)
                             }
+                        val hasOpenAdbWarning = profile.adbHost.isNotBlank() &&
+                            profile.adbHost.lowercase() in openAdbHosts
                         SavedDeviceProfileItemRow(
                             profile = profile,
                             isActive = isActive || isAdbEndpointActive,
                             isAdbEndpointActive = isAdbEndpointActive,
+                            isAdbStillOpen = hasOpenAdbWarning,
                             liveTelemetry = liveSnap,
                             onConnectAdb = onConnectAdb?.takeIf { profile.adbHost.isNotBlank() }?.let { cb ->
                                 { cb(profile) }
                             },
                             onApply = { onApplyProfile(profile) },
                             onSaveCurrent = { onSaveCurrentToProfile(profile.profileId) },
+                            onShowInfo = { infoProfile = profile },
                             onEdit = { editingProfile = profile },
                             onReset = { onResetSettings(profile.profileId) },
                             onDelete = { onDeleteProfile(profile.profileId) },
@@ -318,10 +405,12 @@ private fun SavedDeviceProfileItemRow(
     profile: SavedDeviceProfile,
     isActive: Boolean,
     isAdbEndpointActive: Boolean = false,
+    isAdbStillOpen: Boolean = false,
     liveTelemetry: PeerDeviceTelemetry? = null,
     onConnectAdb: (() -> Unit)? = null,
     onApply: () -> Unit,
     onSaveCurrent: () -> Unit,
+    onShowInfo: () -> Unit,
     onEdit: () -> Unit,
     onReset: () -> Unit,
     onDelete: () -> Unit,
@@ -372,20 +461,6 @@ private fun SavedDeviceProfileItemRow(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest
-                        ) {
-                            Text(
-                                text = profile.role.shortBadge,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
                         if (isActive) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
@@ -431,7 +506,36 @@ private fun SavedDeviceProfileItemRow(
             val teleAgeMs = maxOf(liveTelemetry?.updatedAtMs ?: 0L, profile.lastTelemetryAtMs)
             val permAllowed = (liveTelemetry?.permissionAllowed ?: true) && profile.telemetryPermissionGranted
 
-            if (batPct != null || netLabel != null || tempC != null || profile.isDockLinkPeer || onToggleTelemetryPermission != null) {
+            if (isAdbStillOpen) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Warning,
+                            contentDescription = "Wireless debugging still open",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "ADB still open — turn off Wireless debugging when done",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (batPct != null || netLabel != null || tempC != null || profile.isDockLinkPeer) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -480,36 +584,13 @@ private fun SavedDeviceProfileItemRow(
                         )
                     }
                 }
-                if (onToggleTelemetryPermission != null) {
-                    FilterChip(
-                        selected = permAllowed,
-                        onClick = { onToggleTelemetryPermission(!permAllowed) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (permAllowed) Icons.Filled.Security else Icons.Filled.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = if (permAllowed) "Telemetry Allowed" else "Telemetry Revoked",
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("profile_telemetry_perm_${profile.profileId}")
-                    )
-                }
             }
 
-            // Summary text on left + 48dp management icon buttons on right
+            // Summary text on left + 48dp management icon buttons (Telemetry, Info, Edit, Reset, Delete)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 Text(
                     text = profile.settingsSummary(),
@@ -519,6 +600,34 @@ private fun SavedDeviceProfileItemRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (onToggleTelemetryPermission != null) {
+                    IconButton(
+                        onClick = { onToggleTelemetryPermission(!permAllowed) },
+                        modifier = Modifier.testTag("profile_telemetry_perm_${profile.profileId}")
+                    ) {
+                        Icon(
+                            imageVector = if (permAllowed) Icons.Filled.Security else Icons.Filled.Close,
+                            contentDescription = if (permAllowed) {
+                                "Telemetry allowed for ${profile.displayName} — tap to revoke"
+                            } else {
+                                "Telemetry revoked for ${profile.displayName} — tap to allow"
+                            },
+                            tint = if (permAllowed) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onShowInfo,
+                    modifier = Modifier.testTag("info_device_profile_${profile.profileId}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = "Info and addresses for ${profile.displayName}",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 IconButton(
                     onClick = onEdit,
                     modifier = Modifier.testTag("edit_device_profile_${profile.profileId}")

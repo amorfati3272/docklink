@@ -137,12 +137,16 @@ fun ExtraRemoteSetupSection(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (protocol.hasExternalApp) {
+                val hasEmbeddedClient = protocol.hasWebClient || protocol == ExtraRemoteProtocol.STEAM_REMOTE
+                if (hasEmbeddedClient || protocol.hasExternalApp) {
                     PipelineRoutingChips(
                         selected = config.routingPreference,
                         onSelect = { pref -> onUpdateConfig { it.copy(routingPreference = pref) } },
                         testTagPrefix = "extra_remote_routing",
-                        embeddedLabel = if (protocol == ExtraRemoteProtocol.STEAM_REMOTE) "Embed" else "Embed Web"
+                        embeddedLabel = "Embedded",
+                        externalLabel = "External",
+                        hasEmbedded = hasEmbeddedClient,
+                        hasExternal = protocol.hasExternalApp
                     )
                     ChipGroupSeparator()
                 }

@@ -269,11 +269,18 @@ internal fun StreamTuningCard(
         modifier = Modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
         val isSteamLinkMode = config.mode == RemoteMode.STEAM_REMOTE
-        val isExternalPcMode = config.mode == RemoteMode.RDP ||
-            config.mode == RemoteMode.VNC ||
-            config.mode == RemoteMode.CHROME_REMOTE ||
-            (config.mode.isExtraRemote && !isSteamLinkMode)
         val isMoonlightMode = config.mode == RemoteMode.MOONLIGHT
+        val isExternalPcMode = when {
+            isMoonlightMode -> moonlightRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
+            isSteamLinkMode -> extraRemoteConfig.routingPreference == ClientRoutingPreference.EXTERNAL_APP
+            config.mode == RemoteMode.RDP -> freeRdpRoutingPreference == ClientRoutingPreference.EXTERNAL_APP ||
+                freeRdpRoutingPreference != ClientRoutingPreference.EMBEDDED
+            config.mode == RemoteMode.VNC -> vncRoutingPreference == ClientRoutingPreference.EXTERNAL_APP ||
+                vncRoutingPreference != ClientRoutingPreference.EMBEDDED
+            config.mode == RemoteMode.CHROME_REMOTE -> true
+            config.mode.isExtraRemote -> true
+            else -> false
+        }
         val isAudioMode = config.mode == RemoteMode.MIC_AUDIO
         val tuneBadgeLabel = when {
             isAudioMode -> "${config.audioCodec.label} • ${stringResource(R.string.stream_tune_badge)}"
@@ -893,13 +900,6 @@ internal fun StreamTuningCard(
                                         selectedAppTitle = "Steam"
                                     )
                                 }
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.SportsEsports,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
                             },
                             label = {
                                 Text(
@@ -1811,25 +1811,6 @@ internal fun StreamTuningCard(
                     },
                     label = { Text(stringResource(R.string.stream_toggle_terminal)) },
                     modifier = Modifier.testTag("open_dock_terminal_chip")
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = onOpenTermux,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    },
-                    label = {
-                        Text(
-                            stringResource(
-                                if (termuxInstalled) R.string.terminal_chip_termux else R.string.terminal_chip_get_termux
-                            )
-                        )
-                    },
-                    modifier = Modifier.testTag("stream_termux_shortcut_chip")
                 )
             }
 

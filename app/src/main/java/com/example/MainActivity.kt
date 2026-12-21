@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
@@ -887,6 +888,40 @@ private fun DockLinkApp(
                     }
                 }
 
+                uiState.pendingTelemetryPermissionPrompt?.let { prompt ->
+                    AlertDialog(
+                        onDismissRequest = { viewModel.resolveTelemetryPermissionPrompt(false) },
+                        title = { Text("Share Telemetry with ${prompt.displayName}?") },
+                        text = {
+                            Text(
+                                "Allow DockLink to collect and share small status telemetry " +
+                                    "(battery, Wi-Fi, temperature, and RAM) for ${prompt.displayName}. " +
+                                    "You can change this anytime in Saved Devices."
+                            )
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = { viewModel.resolveTelemetryPermissionPrompt(false) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("telemetry_prompt_deny")
+                            ) {
+                                Text("Don't allow")
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = { viewModel.resolveTelemetryPermissionPrompt(true) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("telemetry_prompt_allow")
+                            ) {
+                                Text("Allow")
+                            }
+                        }
+                    )
+                }
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -1015,6 +1050,8 @@ private fun DockLinkApp(
                                 deckOrder = settings.dockDeckOrder,
                                 onMoveDeckOrder = viewModel::moveDockDeck,
                                 heroBannerStyle = settings.deckHeroBannerStyle,
+                                pinnedHeaderDeviceKey = settings.pinnedHeaderDeviceKey,
+                                onPinHeaderDevice = viewModel::setPinnedHeaderDeviceKey,
                                 onRefreshFleetTelemetry = { viewModel.refreshAllPeerTelemetry(silent = false) },
                                 onTogglePeerTelemetryPermission = viewModel::setPeerTelemetryPermission
                             )

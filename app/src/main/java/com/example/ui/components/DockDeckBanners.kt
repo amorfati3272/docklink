@@ -43,9 +43,11 @@ import com.example.ui.icons.filled.Memory
 import com.example.ui.icons.filled.Mic
 import com.example.ui.icons.filled.Mouse
 import com.example.ui.icons.filled.PlayCircle
+import com.example.ui.icons.filled.PushPin
 import com.example.ui.icons.filled.Security
 import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.Storage
+import com.example.ui.icons.outlined.PushPin
 import com.example.ui.icons.filled.SwapHoriz
 import com.example.ui.icons.filled.Terminal
 import com.example.ui.icons.filled.Thermostat
@@ -101,8 +103,37 @@ import com.example.data.StreamDeckModeScope
 import com.example.data.TermuxDeckModeScope
 import com.example.ui.DockUiState
 import com.example.ui.components.link.FleetMetricChip
+import com.example.ui.components.link.iconVector
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.ObsidianBg
+
+data class DockHeaderDeviceItem(
+    val key: String,
+    val displayName: String,
+    val role: DeviceRole = DeviceRole.OTHER,
+    val subtitle: String = "",
+    val isOnline: Boolean = false,
+    val isActiveConnected: Boolean = false,
+    val batteryPercent: Int? = null,
+    val isCharging: Boolean = false,
+    val androidVersion: String? = null,
+    val resolution: String? = null,
+    val tempC: Float? = null,
+    val networkLabel: String? = null,
+    val ramUsedPercent: Int? = null,
+    val freeStorageGb: Float? = null,
+    val updatedAtMs: Long = 0L,
+    val error: String? = null,
+    val onConnect: (() -> Unit)? = null
+)
+
+private fun formatAndroidVersionLabel(raw: String): String? {
+    val clean = raw.trim()
+        .removePrefix("Android")
+        .removePrefix("android")
+        .trim()
+    return clean.takeIf { it.isNotBlank() && it != "-" }?.let { "Android $it" }
+}
 
 private val DECK_ACTION_BUTTON_WIDTH = 124.dp
 
@@ -113,22 +144,18 @@ fun DockAmbientHeader(
     isAdbConnected: Boolean,
     onOpenSettings: () -> Unit,
     isConnected: Boolean = isAdbConnected,
-    connectedDeviceName: String = "",
-    connectedDeviceRole: DeviceRole = DeviceRole.OTHER,
-    connectedDeviceSubtitle: String = "",
-    deviceTelemetry: DeviceTelemetry = DeviceTelemetry(),
-    linkDeviceState: DeviceLinkState = DeviceLinkState(),
+    headerDevices: List<DockHeaderDeviceItem> = emptyList(),
+    pinnedDeviceKey: String = "",
+    onPinDevice: (String) -> Unit = {},
     localTelemetry: PeerDeviceTelemetry? = null,
-    peerTelemetryList: List<PeerDeviceTelemetry> = emptyList(),
     isRefreshingFleetTelemetry: Boolean = false,
     onRefreshFleetTelemetry: () -> Unit = {},
-    onTogglePeerTelemetryPermission: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
-    val onlinePeerCount = remember(peerTelemetryList) {
-        peerTelemetryList.count { it.isOnline }
+    val onlineCount = remember(headerDevices) {
+        headerDevices.count { it.isOnline || it.isActiveConnected }
     }
-    val hasAnyConnectedDevice = isConnected || onlinePeerCount > 0
+    val hasAnyConnectedDevice = isConnected || onlineCount > 0
     var userToggledExpanded by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(hasAnyConnectedDevice) }
 
@@ -138,45 +165,40 @@ fun DockAmbientHeader(
         }
     }
 
+    val spotlightDevice = remember(headerDevices, pinnedDeviceKey) {
+        headerDevices.firstOrNull { pinnedDeviceKey.isNotBlank() && it.key == pinnedDeviceKey }
+            ?: headerDevices.firstOrNull { it.role == DeviceRole.WATCH && (it.isOnline || it.isActiveConnected) }
+            ?: headerDevices.firstOrNull { it.role == DeviceRole.WATCH }
+            ?: headerDevices.firstOrNull { it.isActiveConnected }
+            ?: headerDevices.firstOrNull { it.isOnline }
+    }
+
     val colorScheme = MaterialTheme.colorScheme
     val onHeaderColor = colorScheme.onBackground
     val onHeaderMuted = colorScheme.onSurfaceVariant
     val pillBg = colorScheme.surface.copy(alpha = if (colorScheme.background.luminance() > 0.5f) 0.72f else 0.48f)
 
-    val connectedBatteryPct = linkDeviceState.powerSystem.batteryPercent.takeIf { it >= 0 }
-        ?: deviceTelemetry.batteryLevel.takeIf { it >= 0 }
-    val connectedCharging = if (linkDeviceState.powerSystem.batteryPercent >= 0) {
-        linkDeviceState.powerSystem.isCharging
-    } else {
-        deviceTelemetry.isCharging
-    }
-    val connectedTempC = linkDeviceState.powerSystem.batteryTempC ?: deviceTelemetry.tempC
-    val connectedRes = linkDeviceState.display.effectiveResolution
-        .takeIf { it.isNotBlank() && it != "Unknown" }
-        ?: deviceTelemetry.resolution.takeIf { it.isNotBlank() && it != "-" }
-
     val compactStatusLine = remember(
-        isConnected,
-        connectedDeviceName,
-        connectedBatteryPct,
-        connectedCharging,
+        spotlightDevice,
         subtitle,
         localTelemetry,
-        peerTelemetryList.size,
-        onlinePeerCount
+        headerDevices.size,
+        onlineCount
     ) {
         buildList {
-            if (isConnected && connectedDeviceName.isNotBlank()) {
-                add(connectedDeviceName)
-                connectedBatteryPct?.let { add("$it%${if (connectedCharging) "+" else ""}") }
+            if (spotlightDevice != null) {
+                add(spotlightDevice.displayName.ifBlank { "Connected Device" })
+                spotlightDevice.batteryPercent?.takeIf { it in 0..100 }?.let {
+                    add("$it%${if (spotlightDevice.isCharging) "+" else ""}")
+                }
             } else {
                 add(subtitle)
                 localTelemetry?.takeIf { it.batteryPercent in 0..100 }?.let {
                     add("This ${it.batteryLabel()}")
                 }
             }
-            if (peerTelemetryList.isNotEmpty()) {
-                add("$onlinePeerCount/${peerTelemetryList.size} DockLink")
+            if (headerDevices.size > 1) {
+                add("$onlineCount/${headerDevices.size} live")
             }
         }.joinToString(" · ")
     }
@@ -192,7 +214,7 @@ fun DockAmbientHeader(
                 .padding(top = 18.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top borderless bar: DockLink name + live summary (tap to expand) + Settings button
+            // Top borderless bar: DockLink name + pinned/watch summary (tap to expand) + Refresh + Settings
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -208,7 +230,7 @@ fun DockAmbientHeader(
                             userToggledExpanded = true
                             expanded = !expanded
                         }
-                        .padding(end = 8.dp)
+                        .padding(end = 6.dp)
                         .testTag("dock_header_expand_toggle"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -240,14 +262,27 @@ fun DockAmbientHeader(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .background(
-                                        color = if (isConnected) colorScheme.secondary else colorScheme.primary,
-                                        shape = CircleShape
-                                    )
-                            )
+                            if (spotlightDevice != null) {
+                                Icon(
+                                    imageVector = spotlightDevice.role.iconVector(),
+                                    contentDescription = spotlightDevice.role.label,
+                                    tint = if (spotlightDevice.isOnline || spotlightDevice.isActiveConnected) {
+                                        colorScheme.secondary
+                                    } else {
+                                        colorScheme.primary
+                                    },
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .background(
+                                            color = if (isConnected) colorScheme.secondary else colorScheme.primary,
+                                            shape = CircleShape
+                                        )
+                                )
+                            }
                             Text(
                                 text = compactStatusLine,
                                 style = MonoTextStyle,
@@ -259,40 +294,68 @@ fun DockAmbientHeader(
                     }
                 }
 
-                Surface(
-                    onClick = onOpenSettings,
-                    shape = RoundedCornerShape(14.dp),
-                    color = pillBg,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("open_settings_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    if (expanded) {
+                        IconButton(
+                            onClick = onRefreshFleetTelemetry,
+                            enabled = !isRefreshingFleetTelemetry,
+                            modifier = Modifier.testTag("dock_header_refresh_devices")
+                        ) {
+                            if (isRefreshingFleetTelemetry) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                    color = colorScheme.primary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Refresh device telemetry",
+                                    tint = onHeaderColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = onOpenSettings,
+                        shape = RoundedCornerShape(14.dp),
+                        color = pillBg,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_settings_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Settings,
-                            contentDescription = stringResource(R.string.nav_settings),
-                            tint = onHeaderColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.nav_settings),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = onHeaderColor,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Settings,
+                                contentDescription = stringResource(R.string.nav_settings),
+                                tint = onHeaderColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.nav_settings),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = onHeaderColor,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
 
-            // Collapsed quick telemetry strip when a device is connected or local stats exist
+            // Collapsed quick telemetry strip showing pinned/watch device or local device stats
             AnimatedVisibility(
-                visible = !expanded && (isConnected || localTelemetry != null),
+                visible = !expanded && (spotlightDevice != null || localTelemetry != null),
                 enter = DockMotion.rowEnter,
                 exit = DockMotion.rowExit
             ) {
@@ -308,22 +371,25 @@ fun DockAmbientHeader(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isConnected) {
-                        if (connectedBatteryPct != null) {
+                    if (spotlightDevice != null) {
+                        spotlightDevice.batteryPercent?.takeIf { it in 0..100 }?.let { pct ->
                             FleetMetricChip(
-                                icon = if (connectedCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
-                                label = "${connectedDeviceRole.shortBadge} $connectedBatteryPct%${if (connectedCharging) "+" else ""}",
+                                icon = if (spotlightDevice.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+                                label = "$pct%${if (spotlightDevice.isCharging) "+" else ""}",
                                 tint = colorScheme.secondary
                             )
                         }
-                        deviceTelemetry.androidVersion.takeIf { it.isNotBlank() && it != "-" }?.let {
-                            FleetMetricChip(icon = Icons.Filled.Devices, label = "Android $it")
+                        spotlightDevice.androidVersion?.let(::formatAndroidVersionLabel)?.let { label ->
+                            FleetMetricChip(icon = Icons.Filled.Devices, label = label)
                         }
-                        connectedRes?.let {
+                        spotlightDevice.resolution?.takeIf { it.isNotBlank() && it != "-" }?.let {
                             FleetMetricChip(icon = Icons.Filled.DesktopWindows, label = it)
                         }
-                        connectedTempC?.takeIf { it > 0f }?.let {
+                        spotlightDevice.tempC?.takeIf { it > 0f }?.let {
                             FleetMetricChip(icon = Icons.Filled.Thermostat, label = "${it.toInt()}°C")
+                        }
+                        spotlightDevice.networkLabel?.takeIf { it.isNotBlank() }?.let {
+                            FleetMetricChip(icon = Icons.Filled.Wifi, label = it)
                         }
                     } else if (localTelemetry != null) {
                         if (localTelemetry.batteryPercent in 0..100) {
@@ -341,17 +407,10 @@ fun DockAmbientHeader(
                             FleetMetricChip(icon = Icons.Filled.Memory, label = "RAM $it%")
                         }
                     }
-                    if (peerTelemetryList.isNotEmpty()) {
-                        FleetMetricChip(
-                            icon = Icons.Filled.Link,
-                            label = "$onlinePeerCount/${peerTelemetryList.size} peers",
-                            tint = if (onlinePeerCount > 0) colorScheme.secondary else onHeaderMuted
-                        )
-                    }
                 }
             }
 
-            // Expanded borderless telemetry drawer (connected target + this device + concurrent DockLink peers)
+            // Expanded borderless telemetry drawer (all merged devices across connection types + This Device)
             AnimatedVisibility(
                 visible = expanded,
                 enter = DockMotion.panelEnter,
@@ -363,18 +422,25 @@ fun DockAmbientHeader(
                         .padding(horizontal = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Connected Device Telemetry Block
-                    if (isConnected) {
+                    headerDevices.forEach { dev ->
+                        val isPinned = pinnedDeviceKey.isNotBlank() && dev.key == pinnedDeviceKey
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = pillBg,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .let { base ->
+                                    if (dev.onConnect != null && !dev.isActiveConnected) {
+                                        base.clickable { dev.onConnect.invoke() }
+                                    } else base
+                                }
+                                .testTag("dock_header_device_${dev.key}")
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -383,64 +449,114 @@ fun DockAmbientHeader(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Icon(
-                                            imageVector = connectedDeviceRole.iconVector(),
-                                            contentDescription = connectedDeviceRole.label,
-                                            tint = colorScheme.secondary,
-                                            modifier = Modifier.size(16.dp)
+                                            imageVector = dev.role.iconVector(),
+                                            contentDescription = dev.role.label,
+                                            tint = if (dev.isOnline || dev.isActiveConnected) colorScheme.secondary else colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = connectedDeviceName.ifBlank { "Connected Device" },
+                                            text = dev.displayName.ifBlank { "Device" },
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             color = onHeaderColor,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .background(
+                                                    color = when {
+                                                        dev.isActiveConnected || dev.isOnline -> colorScheme.secondary
+                                                        else -> colorScheme.outline.copy(alpha = 0.65f)
+                                                    },
+                                                    shape = CircleShape
+                                                )
                                         )
                                     }
-                                    Text(
-                                        text = connectedDeviceRole.shortBadge,
-                                        style = MonoTextStyle,
-                                        color = colorScheme.secondary
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (dev.updatedAtMs > 0L) {
+                                            Text(
+                                                text = PeerDeviceTelemetry.formatAge(dev.updatedAtMs),
+                                                style = MonoTextStyle,
+                                                color = onHeaderMuted,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onPinDevice(if (isPinned) "" else dev.key) },
+                                            modifier = Modifier.testTag("dock_header_pin_${dev.key}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                                contentDescription = if (isPinned) "Unpin ${dev.displayName} from top bar" else "Pin ${dev.displayName} to top bar",
+                                                tint = if (isPinned) colorScheme.primary else onHeaderMuted,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
-                                val transportMeta = buildList {
-                                    connectedDeviceSubtitle.takeIf { it.isNotBlank() }?.let { add(it) }
-                                    deviceTelemetry.model.takeIf {
-                                        it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) && !it.equals(connectedDeviceName, ignoreCase = true)
-                                    }?.let { add(it) }
-                                }.joinToString(" · ")
-                                if (transportMeta.isNotBlank()) {
+                                if (dev.subtitle.isNotBlank()) {
                                     Text(
-                                        text = transportMeta,
+                                        text = dev.subtitle,
                                         style = MonoTextStyle,
                                         color = onHeaderMuted,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(end = 10.dp)
                                     )
                                 }
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    connectedBatteryPct?.let {
-                                        FleetMetricChip(
-                                            icon = if (connectedCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
-                                            label = "Bat $it%${if (connectedCharging) "+" else ""}",
-                                            tint = colorScheme.secondary
-                                        )
-                                    }
-                                    deviceTelemetry.androidVersion.takeIf { it.isNotBlank() && it != "-" }?.let {
-                                        FleetMetricChip(icon = Icons.Filled.Devices, label = "Android $it")
-                                    }
-                                    connectedRes?.let {
-                                        FleetMetricChip(icon = Icons.Filled.DesktopWindows, label = it)
-                                    }
-                                    connectedTempC?.takeIf { it > 0f }?.let {
-                                        FleetMetricChip(icon = Icons.Filled.Thermostat, label = "${it.toInt()}°C")
+                                val hasAnyChip = dev.batteryPercent in 0..100 ||
+                                    !dev.androidVersion.isNullOrBlank() ||
+                                    !dev.resolution.isNullOrBlank() ||
+                                    (dev.tempC != null && dev.tempC > 0f) ||
+                                    !dev.networkLabel.isNullOrBlank() ||
+                                    dev.ramUsedPercent != null ||
+                                    dev.freeStorageGb != null ||
+                                    !dev.error.isNullOrBlank()
+                                if (hasAnyChip) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(end = 10.dp, top = 2.dp)
+                                    ) {
+                                        dev.batteryPercent?.takeIf { it in 0..100 }?.let { pct ->
+                                            FleetMetricChip(
+                                                icon = if (dev.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+                                                label = "Bat $pct%${if (dev.isCharging) "+" else ""}",
+                                                tint = if (dev.isCharging) colorScheme.secondary else colorScheme.primary
+                                            )
+                                        }
+                                        dev.androidVersion?.let(::formatAndroidVersionLabel)?.let { label ->
+                                            FleetMetricChip(icon = Icons.Filled.Devices, label = label)
+                                        }
+                                        dev.resolution?.takeIf { it.isNotBlank() && it != "-" }?.let {
+                                            FleetMetricChip(icon = Icons.Filled.DesktopWindows, label = it)
+                                        }
+                                        dev.tempC?.takeIf { it > 0f }?.let {
+                                            FleetMetricChip(icon = Icons.Filled.Thermostat, label = "${it.toInt()}°C")
+                                        }
+                                        dev.networkLabel?.takeIf { it.isNotBlank() }?.let {
+                                            FleetMetricChip(icon = Icons.Filled.Wifi, label = it)
+                                        }
+                                        dev.ramUsedPercent?.let {
+                                            FleetMetricChip(icon = Icons.Filled.Memory, label = "RAM $it%")
+                                        }
+                                        dev.freeStorageGb?.let {
+                                            FleetMetricChip(icon = Icons.Filled.Storage, label = "%.1f GB".format(it))
+                                        }
+                                        dev.error?.takeIf { it.isNotBlank() }?.let { err ->
+                                            FleetMetricChip(
+                                                icon = Icons.Filled.Security,
+                                                label = err,
+                                                tint = colorScheme.error
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -503,170 +619,6 @@ fun DockAmbientHeader(
                                     }
                                     localTelemetry.freeStorageGb?.let {
                                         FleetMetricChip(icon = Icons.Filled.Storage, label = "%.1f GB".format(it))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // DockLink Fleet Concurrent Telemetry Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (peerTelemetryList.isEmpty()) {
-                                "Other DockLink devices"
-                            } else {
-                                "DockLink Fleet · $onlinePeerCount/${peerTelemetryList.size} live"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = onHeaderMuted
-                        )
-                        Surface(
-                            onClick = onRefreshFleetTelemetry,
-                            enabled = !isRefreshingFleetTelemetry,
-                            shape = RoundedCornerShape(12.dp),
-                            color = pillBg,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("dock_header_refresh_fleet")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (isRefreshingFleetTelemetry) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(14.dp),
-                                        color = colorScheme.primary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Filled.Refresh,
-                                        contentDescription = "Refresh all DockLink devices",
-                                        tint = colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                Text(
-                                    text = if (isRefreshingFleetTelemetry) "Polling..." else "Refresh",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = onHeaderColor
-                                )
-                            }
-                        }
-                    }
-
-                    if (peerTelemetryList.isEmpty()) {
-                        Text(
-                            text = "No DockLink peers discovered yet. Open Link to pair devices or scan LAN/Tailscale.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = onHeaderMuted
-                        )
-                    } else {
-                        peerTelemetryList.forEach { peer ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = pillBg,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .background(
-                                                        color = if (peer.isOnline) colorScheme.secondary else colorScheme.outline,
-                                                        shape = CircleShape
-                                                    )
-                                            )
-                                            Text(
-                                                text = peer.deviceName,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = onHeaderColor,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Text(
-                                            text = if (peer.updatedAtMs > 0L) PeerDeviceTelemetry.formatAge(peer.updatedAtMs) else "Pending",
-                                            style = MonoTextStyle,
-                                            color = onHeaderMuted
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (peer.batteryPercent in 0..100) {
-                                                FleetMetricChip(
-                                                    icon = if (peer.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
-                                                    label = peer.batteryLabel(),
-                                                    tint = if (peer.isCharging) colorScheme.secondary else colorScheme.primary
-                                                )
-                                            }
-                                            if (peer.networkType.isNotBlank() || peer.wifiSpeedMbps != null) {
-                                                FleetMetricChip(
-                                                    icon = Icons.Filled.Wifi,
-                                                    label = peer.networkLabel()
-                                                )
-                                            }
-                                            peer.error?.takeIf { it.isNotBlank() }?.let { err ->
-                                                FleetMetricChip(
-                                                    icon = Icons.Filled.Security,
-                                                    label = err,
-                                                    tint = colorScheme.error
-                                                )
-                                            }
-                                        }
-                                        FilterChip(
-                                            selected = peer.permissionAllowed,
-                                            onClick = { onTogglePeerTelemetryPermission(peer.deviceKey, !peer.permissionAllowed) },
-                                            label = {
-                                                Text(
-                                                    text = if (peer.permissionAllowed) "Allowed" else "Revoked",
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = if (peer.permissionAllowed) Icons.Filled.Check else Icons.Filled.Close,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            },
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("dock_header_perm_${peer.deviceKey}")
-                                        )
                                     }
                                 }
                             }
@@ -1441,7 +1393,7 @@ fun LinkDeckBanner(
     activeDeviceSubtitle: String = "",
     deviceCount: Int = 0,
     heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
-    onCycleDevice: () -> Unit,
+    onCycleTransport: () -> Unit,
     onOpenLink: () -> Unit,
     onExpandDeck: () -> Unit
 ) {
@@ -1449,16 +1401,8 @@ fun LinkDeckBanner(
     val bannerFg = if (lightTextSurface) MaterialTheme.colorScheme.onSurface else Color.White
     val bannerPillBg = if (lightTextSurface) MaterialTheme.colorScheme.surface.copy(alpha = 0.72f) else ObsidianBg.copy(alpha = 0.58f)
     val isConnected = linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
-    val statusBadge = when {
-        isConnected -> activeDeviceRole.shortBadge
-        deviceCount > 0 -> linkTransportState.selectedTransport.badgeTag
-        else -> "LINK"
-    }
-    val devicePillLabel = activeDeviceName.ifBlank {
-        linkTransportState.connectedPeer?.name
-            ?: connectedEndpoint?.takeIf { adbState == AdbConnectionState.CONNECTED }
-            ?: "Select Device"
-    }
+    val selectedTransport = linkTransportState.selectedTransport
+    val statusBadge = if (isConnected) "LIVE" else selectedTransport.badgeTag
 
     Surface(
         onClick = onExpandDeck,
@@ -1521,14 +1465,14 @@ fun LinkDeckBanner(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        onClick = onCycleDevice,
+                        onClick = onCycleTransport,
                         shape = RoundedCornerShape(14.dp),
                         color = bannerPillBg,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .testTag("link_deck_cycle_device")
+                            .testTag("link_deck_cycle_transport")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1541,13 +1485,13 @@ fun LinkDeckBanner(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
-                                    imageVector = activeDeviceRole.iconVector(),
-                                    contentDescription = activeDeviceRole.label,
+                                    imageVector = selectedTransport.iconVector(),
+                                    contentDescription = selectedTransport.title,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = devicePillLabel,
+                                    text = selectedTransport.shortLabel,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = bannerFg,
@@ -1558,7 +1502,7 @@ fun LinkDeckBanner(
                             Spacer(Modifier.width(6.dp))
                             Icon(
                                 imageVector = Icons.Filled.SwapHoriz,
-                                contentDescription = "Switch linked device",
+                                contentDescription = "Change connection type",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )

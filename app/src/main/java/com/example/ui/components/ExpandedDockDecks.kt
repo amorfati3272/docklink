@@ -1195,6 +1195,7 @@ private fun ExpandedLinkDeckView(
     val filteredDevices = remember(linkDevices, scopeFilter) {
         when (scopeFilter) {
             "all", LinkTransportType.AUTO.id -> linkDevices
+            LinkTransportType.DOCKLINK.id -> linkDevices.filter { it.profile?.isDockLinkPeer == true || it.isConnected }
             LinkTransportType.WIFI_MDNS.id, LinkTransportType.WIRELESS_ADB.id -> linkDevices.filter { it.supportsAdbWifi || it.isConnected }
             LinkTransportType.BT_RFCOMM.id -> linkDevices.filter { it.supportsBluetooth || it.isConnected }
             LinkTransportType.TAILSCALE.id -> linkDevices.filter { it.supportsTailscale || it.isConnected }

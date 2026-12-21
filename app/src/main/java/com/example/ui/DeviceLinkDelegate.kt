@@ -62,6 +62,8 @@ class DeviceLinkDelegate(
     @Volatile
     private var userStoppedScan: Boolean = false
 
+    var onProfileConnected: ((com.example.core.model.SavedDeviceProfile) -> Unit)? = null
+
     @Volatile
     private var isAutoConnecting: Boolean = false
 
@@ -126,7 +128,7 @@ class DeviceLinkDelegate(
     ): DiscoveredLinkPeer? {
         val eligible = when (selectedTransport) {
             LinkTransportType.AUTO -> peers
-            LinkTransportType.WIRELESS_ADB -> emptyList()
+            LinkTransportType.WIRELESS_ADB, LinkTransportType.DOCKLINK -> emptyList()
             else -> peers.filter { it.transport == selectedTransport }
         }.filterNot { it.id in failedAutoConnectPeerIds }
         if (eligible.isEmpty()) return null
@@ -277,11 +279,14 @@ class DeviceLinkDelegate(
         val remotePeerId = pingData?.optString("peerId", "").orEmpty()
         val remoteModel = pingData?.optString("model", "").orEmpty()
             .ifBlank { pingData?.optString("device", "").orEmpty() }
-        profileCoordinator?.onLinkPeerConnected(
+        val savedProfile = profileCoordinator?.onLinkPeerConnected(
             peer = peer,
             remoteHardwareId = remotePeerId,
             remoteModel = remoteModel
         )
+        if (savedProfile != null) {
+            onProfileConnected?.invoke(savedProfile)
+        }
     }
 
     fun connectPeer(peer: DiscoveredLinkPeer) {

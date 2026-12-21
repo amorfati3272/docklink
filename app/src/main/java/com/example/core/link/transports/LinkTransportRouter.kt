@@ -151,6 +151,10 @@ class LinkTransportRouter(
     }
 
     fun selectTransport(type: LinkTransportType) {
+        if (type != LinkTransportType.NEARBY) {
+            nearby.stopAdvertising()
+            nearby.stopDiscovery()
+        }
         _state.update { it.copy(selectedTransport = type, lastError = null) }
         refreshAvailability()
         recomputeState()
@@ -170,14 +174,21 @@ class LinkTransportRouter(
             if (port > 0) {
                 wifiMdns.startAdvertising()
             }
-            if (nearby.isPlayServicesAvailable() && hasNearbyPermissions()) {
-                nearby.startAdvertising()
-            }
             if (rfcomm.isBluetoothEnabled() && rfcomm.hasConnectPermission()) {
                 rfcomm.startServer()
             }
             if (wearDataLayer.isPlayServicesAvailable()) {
                 wearDataLayer.startListening()
+            }
+            // Do NOT auto-start Google Nearby Connections advertising globally:
+            // Nearby overwrites the device's Bluetooth Classic adapter name with a Base64 header
+            // and disrupts normal Bluetooth pairing/connections. Only advertise when NEARBY is selected.
+            if (_state.value.selectedTransport == LinkTransportType.NEARBY &&
+                nearby.isPlayServicesAvailable() && hasNearbyPermissions()
+            ) {
+                nearby.startAdvertising()
+            } else {
+                nearby.stopAdvertising()
             }
         } else {
             wifiMdns.stopAdvertising()
@@ -235,18 +246,19 @@ class LinkTransportRouter(
 
         scanJob = scope.launch {
             try {
-                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.NEARBY)) {
+                if (isActive && target == LinkTransportType.NEARBY) {
                     if (avail.playServicesAvailable && avail.nearbyPermissionsGranted) {
+                        nearby.startAdvertising()
                         nearby.startDiscovery()
                     }
                 }
-                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.WIFI_MDNS)) {
+                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.WIFI_MDNS || target == LinkTransportType.DOCKLINK)) {
                     wifiMdns.startDiscovery()
                 }
                 if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.BT_RFCOMM)) {
                     rfcomm.refreshPairedPeers()
                 }
-                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.TAILSCALE)) {
+                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.TAILSCALE || target == LinkTransportType.DOCKLINK)) {
                     tailscale.refreshTailscalePeers(cachedSavedDevices, cachedExtraTailscalePeers)
                 }
                 if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.WEAR_DATA_LAYER)) {
@@ -275,6 +287,9 @@ class LinkTransportRouter(
         scanAutoStopJob?.cancel()
         scanAutoStopJob = null
         nearby.stopDiscovery()
+        if (_state.value.selectedTransport != LinkTransportType.NEARBY) {
+            nearby.stopAdvertising()
+        }
         wifiMdns.stopDiscovery()
         _state.update { it.copy(isScanning = false) }
         recomputeState()
@@ -312,6 +327,16 @@ class LinkTransportRouter(
                 } else {
                     wearDataLayer.connect(peer.address)
                 }
+            }
+            LinkTransportType.DOCKLINK -> {
+                val host = peer.address.substringBefore(":")
+                val port = peer.address.substringAfter(":", LINK_TCP_PORT.toString()).toIntOrNull() ?: LINK_TCP_PORT
+                activeTcpTransport = LinkTransportType.WIFI_MDNS
+                tcpChannel.connectClient(
+                    host = host,
+                    port = port,
+                    authToken = peerAuthToken.ifBlank { null }
+                ).onFailure { activeTcpTransport = null }
             }
             LinkTransportType.WIRELESS_ADB, LinkTransportType.AUTO ->
                 Result.failure(IllegalArgumentException("Use ADB connection flow for Wireless ADB"))

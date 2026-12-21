@@ -36,7 +36,14 @@ enum class LinkTransportType(
         shortLabel = "Auto",
         badgeTag = "AUTO",
         title = "Auto Best Link",
-        subtitle = "Automatically picks Nearby, Wi-Fi mDNS, Tailscale, RFCOMM, Wear, or ADB"
+        subtitle = "Automatically picks Nearby, Wi-Fi mDNS, Tailscale, RFCOMM, DockLink, or ADB"
+    ),
+    DOCKLINK(
+        id = "docklink",
+        shortLabel = "DockLink",
+        badgeTag = "DL",
+        title = "DockLink Fleet",
+        subtitle = "Concurrent battery, Wi-Fi, and device telemetry across paired DockLink devices"
     ),
     NEARBY(
         id = "nearby",
@@ -87,11 +94,11 @@ enum class LinkTransportType(
 
         val cycleOrder: List<LinkTransportType> = listOf(
             AUTO,
+            DOCKLINK,
             NEARBY,
             TAILSCALE,
             WIFI_MDNS,
             BT_RFCOMM,
-            WEAR_DATA_LAYER,
             WIRELESS_ADB
         )
     }

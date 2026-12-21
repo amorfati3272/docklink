@@ -475,6 +475,7 @@ data class DockSettings(
     val autoConnectLinkPeer: Boolean = true,
     val linkHostServerEnabled: Boolean = true,
     val lastLinkedPeerKey: String = "",
+    val pinnedHeaderDeviceKey: String = "",
     val savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
     val watchQuickCardCount: Int = 6,
     val watchQuickShortcuts: List<com.example.core.wear.WatchQuickShortcut> =
@@ -612,6 +613,7 @@ class DockPreferences(private val context: Context) {
             autoConnectLinkPeer = prefs[KEY_AUTO_CONNECT_LINK_PEER] ?: true,
             linkHostServerEnabled = prefs[KEY_LINK_HOST_SERVER_ENABLED] ?: true,
             lastLinkedPeerKey = prefs[KEY_LAST_LINKED_PEER_KEY] ?: "",
+            pinnedHeaderDeviceKey = prefs[KEY_PINNED_HEADER_DEVICE_KEY] ?: "",
             savedDeviceProfiles = run {
                 val decoded = SavedDeviceProfileCodec.decodeList(prefs[KEY_SAVED_DEVICE_PROFILES] ?: "")
                 val legacyDev = DeviceStreamProfileCodec.decodeMap(prefs[KEY_DEVICE_STREAM_PROFILES] ?: "")
@@ -846,6 +848,10 @@ class DockPreferences(private val context: Context) {
 
     suspend fun setLastLinkedPeerKey(peerKey: String) {
         context.dockDataStore.edit { it[KEY_LAST_LINKED_PEER_KEY] = peerKey.trim() }
+    }
+
+    suspend fun setPinnedHeaderDeviceKey(deviceKey: String) {
+        context.dockDataStore.edit { it[KEY_PINNED_HEADER_DEVICE_KEY] = deviceKey.trim() }
     }
 
     suspend fun upsertSavedDeviceProfile(profile: SavedDeviceProfile) {
@@ -1597,6 +1603,7 @@ class DockPreferences(private val context: Context) {
         private val KEY_AUTO_CONNECT_LINK_PEER = booleanPreferencesKey("auto_connect_link_peer")
         private val KEY_LINK_HOST_SERVER_ENABLED = booleanPreferencesKey("link_host_server_enabled")
         private val KEY_LAST_LINKED_PEER_KEY = stringPreferencesKey("last_linked_peer_key")
+        private val KEY_PINNED_HEADER_DEVICE_KEY = stringPreferencesKey("pinned_header_device_key")
         private val KEY_SAVED_DEVICE_PROFILES = stringPreferencesKey("saved_device_profiles")
         private val KEY_WATCH_QUICK_CARD_COUNT = intPreferencesKey("watch_quick_card_count")
         private val KEY_WATCH_QUICK_SHORTCUTS = stringPreferencesKey("watch_quick_shortcuts")

@@ -635,18 +635,21 @@ fun HubScreen(
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                ClientRoutingPreference.entries.forEach { pref ->
+                                listOf(
+                                    ClientRoutingPreference.EMBEDDED to "Embedded",
+                                    ClientRoutingPreference.EXTERNAL_APP to "External"
+                                ).forEach { (pref, label) ->
+                                    val selected = if (pref == ClientRoutingPreference.EXTERNAL_APP) {
+                                        settings.moonlightRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
+                                    } else {
+                                        settings.moonlightRoutingPreference != ClientRoutingPreference.EXTERNAL_APP
+                                    }
                                     FilterChip(
-                                        selected = settings.moonlightRoutingPreference == pref,
+                                        selected = selected,
                                         onClick = { onSetMoonlightRoutingPreference(pref) },
                                         label = {
                                             Text(
-                                                text = when (pref) {
-                                                    ClientRoutingPreference.AUTO_PREFER_APP ->
-                                                        if (isMoonlightInstalled) "Auto (App)" else "Auto"
-                                                    ClientRoutingPreference.EMBEDDED -> "Embedded"
-                                                    ClientRoutingPreference.EXTERNAL_APP -> "External"
-                                                },
+                                                text = label,
                                                 style = MonoTextStyle,
                                                 maxLines = 1,
                                                 softWrap = false

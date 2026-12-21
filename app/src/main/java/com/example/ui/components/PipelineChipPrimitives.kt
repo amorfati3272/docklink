@@ -54,31 +54,63 @@ internal fun PipelineRoutingChips(
     autoLabel: String = "Auto",
     embeddedLabel: String = "Embedded",
     externalLabel: String = "External",
+    hasEmbedded: Boolean = true,
+    hasExternal: Boolean = true,
     chipModifier: Modifier = Modifier
 ) {
-    ClientRoutingPreference.entries.forEach { pref ->
-        val shortLabel = when (pref) {
-            ClientRoutingPreference.AUTO_PREFER_APP -> autoLabel
-            ClientRoutingPreference.EMBEDDED -> embeddedLabel
-            ClientRoutingPreference.EXTERNAL_APP -> externalLabel
-        }
-        FilterChip(
-            selected = selected == pref,
-            onClick = { onSelect(pref) },
-            label = {
-                Text(
-                    text = shortLabel,
-                    style = MonoTextStyle,
-                    maxLines = 1,
-                    softWrap = false
+    val showEmbedded = hasEmbedded
+    val showExternal = hasExternal
+    val effectiveSelected = when {
+        !showEmbedded && showExternal -> ClientRoutingPreference.EXTERNAL_APP
+        showEmbedded && !showExternal -> ClientRoutingPreference.EMBEDDED
+        selected == ClientRoutingPreference.EXTERNAL_APP -> ClientRoutingPreference.EXTERNAL_APP
+        else -> ClientRoutingPreference.EMBEDDED
+    }
+
+    if (showEmbedded || showExternal) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showEmbedded) {
+                FilterChip(
+                    selected = effectiveSelected == ClientRoutingPreference.EMBEDDED,
+                    onClick = { onSelect(ClientRoutingPreference.EMBEDDED) },
+                    label = {
+                        Text(
+                            text = embeddedLabel,
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = if (testTagPrefix != null) {
+                        chipModifier.testTag("${testTagPrefix}_${ClientRoutingPreference.EMBEDDED.id}")
+                    } else {
+                        chipModifier
+                    }
                 )
-            },
-            modifier = if (testTagPrefix != null) {
-                chipModifier.testTag("${testTagPrefix}_${pref.id}")
-            } else {
-                chipModifier
             }
-        )
+            if (showExternal) {
+                FilterChip(
+                    selected = effectiveSelected == ClientRoutingPreference.EXTERNAL_APP,
+                    onClick = { onSelect(ClientRoutingPreference.EXTERNAL_APP) },
+                    label = {
+                        Text(
+                            text = externalLabel,
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = if (testTagPrefix != null) {
+                        chipModifier.testTag("${testTagPrefix}_${ClientRoutingPreference.EXTERNAL_APP.id}")
+                    } else {
+                        chipModifier
+                    }
+                )
+            }
+        }
     }
 }
 
