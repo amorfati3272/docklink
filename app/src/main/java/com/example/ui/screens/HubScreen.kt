@@ -1,10 +1,13 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -86,19 +90,19 @@ import com.example.ui.components.ChipGroupSeparator
 import com.example.ui.components.DockMotion
 import com.example.ui.components.EmbeddedTailnetCard
 import com.example.ui.components.EmbeddedWireGuardCard
-import com.example.ui.components.HubAdbAdminCard
 import com.example.ui.components.HubClipboardShareCard
-import com.example.ui.components.HubExtraRemoteCard
 import com.example.ui.components.HubFileTransferCard
-import com.example.ui.components.HubMoonlightSettingsCard
 import com.example.ui.components.HubRemoteToolsCard
 import com.example.ui.components.HubSelfHostedShortcutsCard
+import com.example.ui.components.HubSettingsToggleButton
 import com.example.ui.components.HubSyncthingCard
-import com.example.ui.components.HubVncSettingsCard
 import com.example.ui.components.HubWakeOnLanCard
-import com.example.ui.components.HubWindowsRdpSettingsCard
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.QrCodeCard
+import com.example.ui.components.REMOTE_DESKTOP_SOLUTIONS
+import com.example.ui.components.RemoteDesktopSolutionsSection
+import com.example.ui.components.isRemoteDesktopModeEnabled
+import com.example.ui.components.shortRemoteSolutionLabel
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.components.TelemetryPill
@@ -107,6 +111,8 @@ import com.example.ui.icons.filled.Apps
 import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.Dns
 import com.example.ui.icons.filled.Download
+import com.example.ui.icons.filled.ExpandLess
+import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.FolderOpen
 import com.example.ui.icons.filled.Hub
 import com.example.ui.icons.filled.Lan
@@ -138,7 +144,7 @@ private enum class HubFilter(val label: String) {
  * 2. Remote Desktop (Moonlight, Windows RD, VNC)
  * 3. Files (Syncthing, SFTP, FTP, WebDAV)
  * 4. Services (Jellyfin, Immich, Home Assistant, Self-Hosted Presets, Tailscale Home Server, Custom Shortcuts)
- * 5. Administration (SSH, ADB, Shizuku)
+ * 5. Administration (SSH, Shizuku)
  * 6. Sharing (Web Hub, Clipboard, File Transfer)
  */
 @Composable
@@ -225,9 +231,19 @@ fun HubScreen(
     onOpenExtraRemoteExternalApp: (ExtraRemoteProtocol) -> Unit = {},
     onOpenExtraRemoteInStream: (ExtraRemoteProtocol) -> Unit = {},
     onToggleExtraProtocolDisabled: (ExtraRemoteProtocol) -> Unit = {},
+    onToggleRemoteAppDisabled: (com.example.core.model.RemoteMode) -> Unit = {},
     onRemoveExtraRemoteProtocol: (ExtraRemoteProtocol) -> Unit = {},
     onRestoreHiddenExtraRemoteProtocols: () -> Unit = {},
     onEmbedSteamBigPicture: () -> Unit = onOpenMoonlightInStream,
+    onOpenChromeRemoteAppOrBrowser: () -> Unit = {
+        onOpenBuiltInBrowser("https://remotedesktop.google.com/access", "Chrome Remote Desktop")
+    },
+    onOpenChromeRemoteInBrowser: () -> Unit = {
+        onOpenBuiltInBrowser("https://remotedesktop.google.com/access", "Chrome Remote Desktop")
+    },
+    onOpenChromeRemoteStore: () -> Unit = {
+        onOpenExternalUrl("https://play.google.com/store/apps/details?id=com.google.chromeremotedesktop", "Chrome Remote Desktop")
+    },
     adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
     connectedEndpoint: String? = null,
     shizukuStatus: ShizukuStatus = ShizukuStatus(),
@@ -244,6 +260,14 @@ fun HubScreen(
     val clipboard = LocalClipboardManager.current
 
     var activeFilter by rememberSaveable { mutableStateOf(HubFilter.ALL) }
+    var networkingExpanded by rememberSaveable { mutableStateOf(true) }
+    var remoteDesktopExpanded by rememberSaveable { mutableStateOf(false) }
+    var filesExpanded by rememberSaveable { mutableStateOf(false) }
+    var servicesExpanded by rememberSaveable { mutableStateOf(false) }
+    var adminExpanded by rememberSaveable { mutableStateOf(false) }
+    var sharingExpanded by rememberSaveable { mutableStateOf(true) }
+    var showWebHubDetails by rememberSaveable { mutableStateOf(false) }
+    var moonlightSettingsExpanded by rememberSaveable { mutableStateOf(false) }
     var showMoonlightPicker by remember { mutableStateOf(false) }
     var showSunshineDialog by remember { mutableStateOf(false) }
     var showAddShortcutDialog by remember { mutableStateOf(false) }
@@ -333,27 +357,19 @@ fun HubScreen(
     ) {
         // Unified Hub Header & Category Filter Chips
         item(key = "hub_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "HUB COMMAND",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Hub",
-                            style = MaterialTheme.typography.headlineSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = "Hub",
+                        style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         TelemetryPill(
                             label = "$readyCount/$totalCount ON",
@@ -367,16 +383,6 @@ fun HubScreen(
                                 Icons.Filled.Language,
                                 contentDescription = stringResource(R.string.action_open_builtin_browser),
                                 tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenWearPreview,
-                            modifier = Modifier.testTag("hub_header_wear_preview_button")
-                        ) {
-                            Icon(
-                                Icons.Filled.Watch,
-                                contentDescription = "Preview Watch UI",
-                                tint = MaterialTheme.colorScheme.secondary
                             )
                         }
                         IconButton(
@@ -404,26 +410,23 @@ fun HubScreen(
                             selected = activeFilter == filter,
                             onClick = { activeFilter = filter },
                             label = { Text(filter.label, maxLines = 1, softWrap = false) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("hub_filter_${filter.name.lowercase()}")
+                            modifier = Modifier.testTag("hub_filter_${filter.name.lowercase()}")
                         )
                     }
                     ChipGroupSeparator()
-                    FilledTonalButton(
+                    FilterChip(
+                        selected = readyCount > 0,
                         onClick = { onSetAllFeatureModulesEnabled(readyCount < totalCount) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("hub_addons_toggle_all_btn")
-                    ) {
-                        Text(
-                            text = if (readyCount > 0) "Disable Engines" else "Enable Engines",
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                        label = {
+                            Text(
+                                text = if (readyCount > 0) "Disable Engines" else "Enable Engines",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("hub_addons_toggle_all_btn")
+                    )
                 }
             }
         }
@@ -431,11 +434,15 @@ fun HubScreen(
         // 1. NETWORKING: Tailscale, WireGuard, Wake-on-LAN
         if (activeFilter == HubFilter.ALL || activeFilter == HubFilter.NETWORKING) {
             item(key = "hub_section_networking") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Networking",
-                        icon = Icons.Filled.Lan
-                    )
+                HubCollapsibleSection(
+                    title = "Networking",
+                    summary = "Tailscale · WireGuard · Wake-on-LAN",
+                    icon = Icons.Filled.Lan,
+                    expanded = networkingExpanded,
+                    alwaysExpanded = activeFilter == HubFilter.NETWORKING,
+                    onToggle = { networkingExpanded = !networkingExpanded },
+                    testTag = "hub_section_toggle_networking"
+                ) {
 
                     // Tailscale (Embedded Tailnet + App + Full Settings)
                     EmbeddedTailnetCard(
@@ -484,27 +491,79 @@ fun HubScreen(
             }
         }
 
-        // 2. REMOTE DESKTOP: Moonlight, RDP, VNC
+        // 2. REMOTE DESKTOP: Shared solution strip + enabled-only Moonlight-like config cards
         if (activeFilter == HubFilter.ALL || activeFilter == HubFilter.REMOTE_DESKTOP) {
             item(key = "hub_section_remote_desktop") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Remote Desktop",
-                        icon = Icons.Filled.Monitor
-                    )
-
-                    // Unified Moonlight Card (Embedded + App Picker + Enable/Remove + Routing)
+                val enabledRdModes = REMOTE_DESKTOP_SOLUTIONS.filter {
+                    isRemoteDesktopModeEnabled(it, featureModulesState, settings.extraRemoteConfig)
+                }
+                val rdSummary = if (enabledRdModes.isEmpty()) "All solutions off"
+                else enabledRdModes.joinToString(" · ") { shortRemoteSolutionLabel(it) }
+                HubCollapsibleSection(
+                    title = "Remote Desktop",
+                    summary = rdSummary,
+                    icon = Icons.Filled.Monitor,
+                    expanded = remoteDesktopExpanded,
+                    alwaysExpanded = activeFilter == HubFilter.REMOTE_DESKTOP,
+                    onToggle = { remoteDesktopExpanded = !remoteDesktopExpanded },
+                    testTag = "hub_section_toggle_remote_desktop"
+                ) {
                     val moonlightMod = featureModulesState.moonlight
                     val useEmbeddedMoonlight = settings.moonlightRoutingPreference == ClientRoutingPreference.EMBEDDED ||
                         (settings.moonlightRoutingPreference == ClientRoutingPreference.AUTO_PREFER_APP && !isMoonlightInstalled)
 
-                    MachinedCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                    RemoteDesktopSolutionsSection(
+                        featureModulesState = featureModulesState,
+                        sunshineHost = settings.sunshineHost,
+                        sunshinePort = settings.sunshinePort,
+                        moonlightVPlusConfig = settings.moonlightVPlusConfig,
+                        moonlightSessionState = moonlightSessionState,
+                        freeRdpRoutingPreference = settings.freeRdpRoutingPreference,
+                        freeRdpConfig = settings.freeRdpConfig,
+                        vncRoutingPreference = settings.vncRoutingPreference,
+                        vncConfig = settings.vncConfig,
+                        extraRemoteConfig = settings.extraRemoteConfig,
+                        extraRemoteState = extraRemoteState,
+                        rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                        nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                        steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                        fallbackLanIp = fallbackLan,
+                        fallbackTailnetIp = fallbackTn,
+                        fallbackWireGuardIp = fallbackWg,
+                        onToggleSolution = onToggleRemoteAppDisabled,
+                        onSetFeatureModuleEnabled = onSetFeatureModuleEnabled,
+                        onUpdateSunshineHost = { h -> onUpdateSunshineEndpoint(h, settings.sunshinePort) },
+                        onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
+                        onSetMoonlightSyncedBrightness = onSetMoonlightSyncedBrightness,
+                        onProbeMoonlightHost = onProbeMoonlightHost,
+                        onWakeMoonlightHost = onWakeMoonlightHost,
+                        onSetFreeRdpRoutingPreference = onSetFreeRdpRoutingPreference,
+                        onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                        onOpenRdpApp = onOpenRdpApp,
+                        onOpenRdpInStream = onOpenRdpInStream,
+                        onSetVncRoutingPreference = onSetVncRoutingPreference,
+                        onUpdateVncConfig = onUpdateVncConfig,
+                        onOpenVncApp = onOpenVncApp,
+                        onOpenVncInStream = onOpenVncInStream,
+                        onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                        onProbeOrConnectExtraRemote = onProbeOrConnectExtraRemote,
+                        onDisconnectDeskflowKvm = onDisconnectDeskflowKvm,
+                        onOpenExtraRemoteWebClient = onOpenExtraRemoteWebClient,
+                        onOpenExtraRemoteExternalApp = onOpenExtraRemoteExternalApp,
+                        onOpenExtraRemoteInStream = onOpenExtraRemoteInStream,
+                        onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                        onOpenChromeRemoteAppOrBrowser = onOpenChromeRemoteAppOrBrowser,
+                        onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
+                        onOpenChromeRemoteStore = onOpenChromeRemoteStore,
+                        onNotify = onNotify,
+                        moonlightHeaderSlot = { inlineSettings ->
+                            MachinedCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -576,9 +635,7 @@ fun HubScreen(
                                                 softWrap = false
                                             )
                                         },
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("hub_addon_moonlight_routing_${pref.id}")
+                                        modifier = Modifier.testTag("hub_addon_moonlight_routing_${pref.id}")
                                     )
                                 }
                             }
@@ -591,8 +648,11 @@ fun HubScreen(
                             }
 
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Button(
                                     onClick = {
@@ -604,7 +664,6 @@ fun HubScreen(
                                         contentColor = MaterialTheme.colorScheme.onPrimary
                                     ),
                                     modifier = Modifier
-                                        .weight(1f)
                                         .heightIn(min = 48.dp)
                                         .testTag("launch_shortcut_moonlight")
                                 ) {
@@ -662,6 +721,18 @@ fun HubScreen(
                                 ) {
                                     Icon(Icons.Filled.Apps, contentDescription = "Pick Moonlight app", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                 }
+                                HubSettingsToggleButton(
+                                    expanded = moonlightSettingsExpanded,
+                                    onClick = { moonlightSettingsExpanded = !moonlightSettingsExpanded },
+                                    testTag = "hub_moonlight_settings_expand_btn"
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = moonlightSettingsExpanded,
+                                enter = DockMotion.panelEnter,
+                                exit = DockMotion.panelExit
+                            ) {
+                                inlineSettings()
                             }
                         }
                     }
@@ -750,69 +821,7 @@ fun HubScreen(
                             }
                         }
                     }
-
-                    // Collapsible Moonlight Advanced Settings (ABR sliders, Spoof, Deadzone, Brightness, Hosts/WoL)
-                    HubMoonlightSettingsCard(
-                        sunshineHost = settings.sunshineHost,
-                        fallbackWireGuardIp = fallbackWg,
-                        vPlusConfig = settings.moonlightVPlusConfig,
-                        sessionState = moonlightSessionState,
-                        onUpdateSunshineHost = { h -> onUpdateSunshineEndpoint(h, settings.sunshinePort) },
-                        onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
-                        onSetSyncedBrightness = onSetMoonlightSyncedBrightness,
-                        onProbeHost = onProbeMoonlightHost,
-                        onWakeHost = onWakeMoonlightHost
-                    )
-
-                    // Extra Remote Protocols (Steam Link, RustDesk, Xpra, Selkies, NoMachine, Deskflow)
-                    HubExtraRemoteCard(
-                        moduleState = featureModulesState.extraRemote,
-                        config = settings.extraRemoteConfig,
-                        state = extraRemoteState,
-                        rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
-                        nomachineInstalled = uiState.installedStatus.nomachineInstalled,
-                        steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
-                        fallbackLanIp = fallbackLan,
-                        fallbackTailnetIp = fallbackTn,
-                        fallbackWireGuardIp = fallbackWg,
-                        onSetModuleEnabled = { enabled -> onSetFeatureModuleEnabled(DynamicModuleIds.FEATURE_EXTRA_REMOTE, enabled) },
-                        onUpdateConfig = onUpdateExtraRemoteConfig,
-                        onProbeOrConnect = onProbeOrConnectExtraRemote,
-                        onDisconnectDeskflow = onDisconnectDeskflowKvm,
-                        onOpenWebClient = onOpenExtraRemoteWebClient,
-                        onOpenExternalApp = onOpenExtraRemoteExternalApp,
-                        onEmbedSteamInStream = onEmbedSteamBigPicture,
-                        onOpenInStream = onOpenExtraRemoteInStream,
-                        onToggleProtocolDisabled = onToggleExtraProtocolDisabled,
-                        onRemoveProtocol = onRemoveExtraRemoteProtocol,
-                        onRestoreHiddenProtocols = onRestoreHiddenExtraRemoteProtocols,
-                        onNotify = onNotify
-                    )
-
-                    // Windows RD (Embedded FreeRDP + External RDP Apps)
-                    HubWindowsRdpSettingsCard(
-                        moduleState = featureModulesState.freerdp,
-                        routingPreference = settings.freeRdpRoutingPreference,
-                        rdpConfig = settings.freeRdpConfig,
-                        onSetRoutingPreference = onSetFreeRdpRoutingPreference,
-                        onSetModuleEnabled = { enabled -> onSetFeatureModuleEnabled(DynamicModuleIds.FEATURE_FREERDP, enabled) },
-                        onUpdateConfig = onUpdateFreeRdpConfig,
-                        onOpenRdpApp = {
-                            onOpenRdpApp(settings.freeRdpConfig.resolveEndpoint(fallbackLan, fallbackTn, fallbackWg))
-                        },
-                        onOpenInStream = onOpenRdpInStream
-                    )
-
-                    // VNC (Embedded RFB + External VNC Apps)
-                    HubVncSettingsCard(
-                        moduleState = featureModulesState.vnc,
-                        routingPreference = settings.vncRoutingPreference,
-                        vncConfig = settings.vncConfig,
-                        onSetRoutingPreference = onSetVncRoutingPreference,
-                        onSetModuleEnabled = { enabled -> onSetFeatureModuleEnabled(DynamicModuleIds.FEATURE_VNC, enabled) },
-                        onUpdateConfig = onUpdateVncConfig,
-                        onOpenVncApp = onOpenVncApp,
-                        onOpenInStream = onOpenVncInStream
+                        }
                     )
                 }
             }
@@ -821,11 +830,15 @@ fun HubScreen(
         // 3. FILES: Syncthing, SFTP, FTP, WebDAV
         if (activeFilter == HubFilter.ALL || activeFilter == HubFilter.FILES) {
             item(key = "hub_section_files") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Files",
-                        icon = Icons.Filled.FolderOpen
-                    )
+                HubCollapsibleSection(
+                    title = "Files",
+                    summary = "Syncthing · SFTP · FTP · WebDAV",
+                    icon = Icons.Filled.FolderOpen,
+                    expanded = filesExpanded,
+                    alwaysExpanded = activeFilter == HubFilter.FILES,
+                    onToggle = { filesExpanded = !filesExpanded },
+                    testTag = "hub_section_toggle_files"
+                ) {
 
                     HubSyncthingCard(
                         syncthingInstalled = uiState.installedStatus.syncthingInstalled,
@@ -874,11 +887,16 @@ fun HubScreen(
         // 4. SERVICES: Jellyfin, Immich, Home Assistant, Self-Hosted Presets & Custom Shortcuts
         if (activeFilter == HubFilter.ALL || activeFilter == HubFilter.SERVICES) {
             item(key = "hub_section_services") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Services",
-                        icon = Icons.Filled.Dns,
-                        trailing = {
+                HubCollapsibleSection(
+                    title = "Services",
+                    summary = if (custom.isNotEmpty()) "${custom.size} custom · Self-hosted · Home server" else "Self-hosted · Home server · Shortcuts",
+                    icon = Icons.Filled.Dns,
+                    expanded = servicesExpanded,
+                    alwaysExpanded = activeFilter == HubFilter.SERVICES,
+                    onToggle = { servicesExpanded = !servicesExpanded },
+                    testTag = "hub_section_toggle_services",
+                    trailing = if (activeFilter == HubFilter.SERVICES || servicesExpanded) {
+                        {
                             FilledTonalButton(
                                 onClick = { showAddShortcutDialog = true },
                                 modifier = Modifier
@@ -890,7 +908,8 @@ fun HubScreen(
                                 Text(stringResource(R.string.action_add_shortcut))
                             }
                         }
-                    )
+                    } else null
+                ) {
 
                     if (settings.homeServerFavorites.isNotEmpty()) {
                         HomeServerFavoritesCard(
@@ -902,6 +921,22 @@ fun HubScreen(
                         )
                     }
 
+                    val hiddenSelfHostedPresets = remember(featureModulesState, settings.extraRemoteConfig.disabledProtocols) {
+                        buildSet {
+                            if (!isRemoteDesktopModeEnabled(com.example.core.model.RemoteMode.MOONLIGHT, featureModulesState, settings.extraRemoteConfig)) {
+                                add("sunshine")
+                            }
+                            if (!isRemoteDesktopModeEnabled(com.example.core.model.RemoteMode.XPRA, featureModulesState, settings.extraRemoteConfig)) {
+                                add("xpra")
+                            }
+                            if (!isRemoteDesktopModeEnabled(com.example.core.model.RemoteMode.SELKIES, featureModulesState, settings.extraRemoteConfig)) {
+                                add("selkies")
+                            }
+                            if (!isRemoteDesktopModeEnabled(com.example.core.model.RemoteMode.NOMACHINE, featureModulesState, settings.extraRemoteConfig)) {
+                                add("nomachine_web")
+                            }
+                        }
+                    }
                     HubSelfHostedShortcutsCard(
                         altIps = settings.selfHostedAltIps,
                         fallbackLanIp = settings.sunshineHost,
@@ -910,6 +945,7 @@ fun HubScreen(
                         onUpdateAltIps = onUpdateSelfHostedAltIps,
                         onOpenUrl = { url, title -> onOpenBuiltInBrowser(url, title) },
                         onPinShortcut = { name, url -> onAddCustomShortcut(name, url, "") },
+                        hiddenPresetIds = hiddenSelfHostedPresets,
                         onNotify = onNotify
                     )
 
@@ -983,40 +1019,22 @@ fun HubScreen(
                             }
                         }
                     }
-
-                    // Built-in Browser Info Note
-                    MachinedCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = stringResource(R.string.hub_addons_browser_note),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            OutlinedButton(
-                                onClick = { onOpenBuiltInBrowser(defaultBrowserUrl, "Built-in Browser") },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("hub_services_open_browser_button")
-                            ) {
-                                Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.action_open_builtin_browser))
-                            }
-                        }
-                    }
                 }
             }
         }
 
-        // 5. ADMINISTRATION: SSH, ADB, Shizuku
+        // 5. ADMINISTRATION: SSH, Shizuku (ADB & Terminal live in Dock)
         if (activeFilter == HubFilter.ALL || activeFilter == HubFilter.ADMINISTRATION) {
             item(key = "hub_section_administration") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Administration",
-                        icon = Icons.Filled.Terminal
-                    )
+                HubCollapsibleSection(
+                    title = "Administration",
+                    summary = "SSH shell · Shizuku bridge",
+                    icon = Icons.Filled.Terminal,
+                    expanded = adminExpanded,
+                    alwaysExpanded = activeFilter == HubFilter.ADMINISTRATION,
+                    onToggle = { adminExpanded = !adminExpanded },
+                    testTag = "hub_section_toggle_administration"
+                ) {
 
                     // SSH Probe + URI + External SSH Launcher
                     HubRemoteToolsCard(
@@ -1038,17 +1056,6 @@ fun HubScreen(
                         testTagPrefix = "hub_admin_ssh"
                     )
 
-                    // Wireless ADB Shell & Target Control
-                    HubAdbAdminCard(
-                        adbState = adbState,
-                        connectedEndpoint = connectedEndpoint,
-                        adbShellOutput = uiState.adbShellOutput,
-                        onRunShellCommand = onRunAdbShellCommand,
-                        onPickApkForTarget = onPickApkForAdb,
-                        termuxInstalled = uiState.installedStatus.termuxInstalled,
-                        onOpenTermux = onOpenTermux
-                    )
-
                     // Local Shizuku Privileged Bridge
                     ShizukuStatusCard(
                         status = shizukuStatus,
@@ -1064,42 +1071,47 @@ fun HubScreen(
             item(key = "hub_section_sharing") {
                 val homeSnap = homeServerState.homeSnapshot
                 val pcOnline = homeSnap != null && homeServerState.homeError == null
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Sharing",
-                        icon = Icons.Filled.Hub,
-                        trailing = {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TelemetryPill(
-                                    label = when {
-                                        pcOnline -> "PC LIVE"
-                                        settings.homeServerUrl.isNotBlank() -> "PC SET"
-                                        else -> "PC OFF"
-                                    },
-                                    dotColor = when {
-                                        pcOnline -> MaterialTheme.colorScheme.secondary
-                                        settings.homeServerUrl.isNotBlank() -> MaterialTheme.colorScheme.tertiary
-                                        else -> MaterialTheme.colorScheme.outline
-                                    }
-                                )
-                                TelemetryPill(
-                                    label = if (isRunning) "$clientCount WEB" else "OFF",
-                                    dotColor = if (isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                                )
-                            }
+                val bridgeDetailsVisible = isRunning || showWebHubDetails
+                HubCollapsibleSection(
+                    title = "Sharing",
+                    summary = if (isRunning) "Web Hub live :$activePort · Clipboard · Share" else "Web Hub · Clipboard · File share",
+                    icon = Icons.Filled.Hub,
+                    expanded = sharingExpanded,
+                    alwaysExpanded = activeFilter == HubFilter.SHARING,
+                    onToggle = { sharingExpanded = !sharingExpanded },
+                    testTag = "hub_section_toggle_sharing",
+                    trailing = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TelemetryPill(
+                                label = when {
+                                    pcOnline -> "PC LIVE"
+                                    settings.homeServerUrl.isNotBlank() -> "PC SET"
+                                    else -> "PC OFF"
+                                },
+                                dotColor = when {
+                                    pcOnline -> MaterialTheme.colorScheme.secondary
+                                    settings.homeServerUrl.isNotBlank() -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.outline
+                                }
+                            )
+                            TelemetryPill(
+                                label = if (isRunning) "$clientCount WEB" else "OFF",
+                                dotColor = if (isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            )
                         }
-                    )
-
+                    }
+                ) {
                     // Unified Web Hub Bridge
                     MachinedCard(
                         borderColor = when {
                             isRunning && pcOnline -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)
                             isRunning -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
                             else -> MaterialTheme.colorScheme.outlineVariant
-                        }
+                        },
+                        modifier = Modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1114,14 +1126,28 @@ fun HubScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (settings.homeServerUrl.isNotBlank()) {
-                                        "Browser mouse, stream modes, clipboard & live Home PC telemetry/services over LAN or Tailscale."
+                                    text = if (isRunning) {
+                                        "$clientCount connected · LAN & Tailscale browser bridge"
                                     } else {
-                                        "Browser mouse, stream modes, clipboard & Wake-on-LAN synced with Home PC over LAN or Tailscale."
+                                        "Browser mouse, stream modes & Wake-on-LAN bridge"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            if (!isRunning) {
+                                IconButton(
+                                    onClick = { showWebHubDetails = !showWebHubDetails },
+                                    modifier = Modifier.testTag("hub_webhub_details_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showWebHubDetails) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = if (showWebHubDetails) "Hide links and PIN" else "Show links and PIN",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
 
@@ -1181,6 +1207,13 @@ fun HubScreen(
                                 Text("Watch", maxLines = 1)
                             }
                         }
+
+                        AnimatedVisibility(
+                            visible = bridgeDetailsVisible,
+                            enter = DockMotion.panelEnter,
+                            exit = DockMotion.panelExit
+                        ) {
+                            Column {
 
                         Spacer(Modifier.height(10.dp))
                         HubEndpointRow(
@@ -1317,14 +1350,8 @@ fun HubScreen(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Shared API: /api/home/* (Telemetry, Wake, Ping) · /api/clipboard · /api/shell",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            }
+                        }
                     }
 
                     // Clipboard Sync & Send Card
@@ -1343,6 +1370,108 @@ fun HubScreen(
                         onNotify = onNotify
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HubCollapsibleSection(
+    title: String,
+    summary: String,
+    icon: ImageVector,
+    expanded: Boolean,
+    alwaysExpanded: Boolean,
+    onToggle: () -> Unit,
+    testTag: String,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = DockMotion.sizeSpring)
+    ) {
+        if (alwaysExpanded) {
+            SectionHeader(
+                title = title,
+                icon = icon,
+                trailing = trailing
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        } else {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(onClick = onToggle)
+                    .testTag(testTag)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title.uppercase(),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (trailing != null) {
+                            trailing()
+                        }
+                        Icon(
+                            imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = DockMotion.panelEnter,
+                exit = DockMotion.panelExit
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
             }
         }
     }

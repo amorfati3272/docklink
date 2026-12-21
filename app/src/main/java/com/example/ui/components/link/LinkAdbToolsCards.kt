@@ -273,6 +273,7 @@ fun LinkAdbShellConsoleCard(
             termuxInstalled = termuxInstalled,
             onRunCommand = onRunShellCommand,
             onOpenTermux = onOpenTermux,
+            terminalContext = com.example.core.terminal.DockTerminalContext.LINK,
             compact = false,
             testTagPrefix = "adb_shell"
         )

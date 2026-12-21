@@ -31,9 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -483,26 +481,27 @@ fun GamepadCustomizeDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        TuneToggleRow(
-                            title = stringResource(R.string.gamepad_show_l3r3_title),
-                            description = stringResource(R.string.gamepad_show_l3r3_desc),
-                            checked = showL3R3,
-                            onCheckedChange = { showL3R3 = it },
-                            testTag = "gamepad_show_l3r3_switch"
-                        )
-                        TuneToggleRow(
-                            title = stringResource(R.string.gamepad_abxy_lock_title),
-                            description = stringResource(R.string.gamepad_abxy_lock_desc),
-                            checked = abxyHoldLock,
-                            onCheckedChange = { abxyHoldLock = it },
-                            testTag = "gamepad_abxy_hold_lock_switch"
-                        )
-                        TuneToggleRow(
-                            title = stringResource(R.string.gamepad_stick_click_title),
-                            description = stringResource(R.string.gamepad_stick_click_desc),
-                            checked = stickClickL3R3,
-                            onCheckedChange = { stickClickL3R3 = it },
-                            testTag = "gamepad_stick_click_l3r3_switch"
+                        SettingToggleChipFlow(
+                            items = listOf(
+                                ToggleChipSpec(
+                                    label = stringResource(R.string.gamepad_show_l3r3_title),
+                                    selected = showL3R3,
+                                    onToggle = { showL3R3 = it },
+                                    testTag = "gamepad_show_l3r3_switch"
+                                ),
+                                ToggleChipSpec(
+                                    label = stringResource(R.string.gamepad_abxy_lock_title),
+                                    selected = abxyHoldLock,
+                                    onToggle = { abxyHoldLock = it },
+                                    testTag = "gamepad_abxy_hold_lock_switch"
+                                ),
+                                ToggleChipSpec(
+                                    label = stringResource(R.string.gamepad_stick_click_title),
+                                    selected = stickClickL3R3,
+                                    onToggle = { stickClickL3R3 = it },
+                                    testTag = "gamepad_stick_click_l3r3_switch"
+                                )
+                            )
                         )
                     }
 
@@ -602,19 +601,21 @@ fun GamepadCustomizeDialog(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        TuneToggleRow(
-                            title = stringResource(R.string.gamepad_analog_triggers_title, selectedStyle.l2Label, selectedStyle.r2Label),
-                            description = stringResource(R.string.gamepad_analog_triggers_desc, selectedStyle.l2Label, selectedStyle.r2Label),
-                            checked = analogTriggers,
-                            onCheckedChange = { analogTriggers = it },
-                            testTag = "gamepad_analog_triggers_switch"
-                        )
-                        TuneToggleRow(
-                            title = stringResource(R.string.gamepad_digital_triggers_title, selectedStyle.l2Label, selectedStyle.r2Label),
-                            description = stringResource(R.string.gamepad_digital_triggers_desc),
-                            checked = digitalTriggerButtons,
-                            onCheckedChange = { digitalTriggerButtons = it },
-                            testTag = "gamepad_digital_triggers_switch"
+                        SettingToggleChipFlow(
+                            items = listOf(
+                                ToggleChipSpec(
+                                    label = stringResource(R.string.gamepad_analog_triggers_title, selectedStyle.l2Label, selectedStyle.r2Label),
+                                    selected = analogTriggers,
+                                    onToggle = { analogTriggers = it },
+                                    testTag = "gamepad_analog_triggers_switch"
+                                ),
+                                ToggleChipSpec(
+                                    label = stringResource(R.string.gamepad_digital_triggers_title, selectedStyle.l2Label, selectedStyle.r2Label),
+                                    selected = digitalTriggerButtons,
+                                    onToggle = { digitalTriggerButtons = it },
+                                    testTag = "gamepad_digital_triggers_switch"
+                                )
+                            )
                         )
                         if (analogTriggers) {
                             Text(
@@ -651,25 +652,23 @@ fun GamepadCustomizeDialog(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        TuneToggleRow(
-                            title = stringResource(R.string.gamepad_gyro_title),
-                            description = stringResource(R.string.gamepad_gyro_desc),
-                            checked = gyroEnabled,
-                            onCheckedChange = { gyroEnabled = it },
+                        SettingToggleChip(
+                            label = stringResource(R.string.gamepad_gyro_title),
+                            selected = gyroEnabled,
+                            onToggle = { gyroEnabled = it },
                             testTag = "gamepad_gyro_switch"
                         )
-                        Text(
-                            text = stringResource(R.string.gamepad_gyro_sensitivity_label, "%.1f".format(gyroSensitivity)),
-                            style = MonoTextStyle,
-                            color = if (gyroEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Slider(
-                            value = gyroSensitivity,
-                            onValueChange = { gyroSensitivity = it },
-                            valueRange = 0.5f..3.5f,
-                            enabled = gyroEnabled,
-                            modifier = Modifier.testTag("gamepad_gyro_sensitivity_slider")
-                        )
+                        if (gyroEnabled) {
+                            val gyroPresets = listOf(0.8f, 1.2f, 1.6f, 2.2f, 3.0f)
+                            SettingOptionChipStrip(
+                                title = stringResource(R.string.gamepad_gyro_sensitivity_label, "%.1f".format(gyroSensitivity)),
+                                options = gyroPresets,
+                                selected = gyroPresets.minByOrNull { kotlin.math.abs(it - gyroSensitivity) } ?: 1.6f,
+                                labelOf = { "${"%.1f".format(it)}x" },
+                                onSelect = { gyroSensitivity = it },
+                                testTagPrefix = "gamepad_gyro_sens"
+                            )
+                        }
                         Text(
                             text = stringResource(R.string.gamepad_gyro_target_title),
                             style = MaterialTheme.typography.labelLarge,
@@ -751,13 +750,14 @@ fun GamepadCustomizeDialog(
                                             )
                                         }
                                     }
-                                    Switch(
-                                        checked = dsuServerEnabled,
-                                        onCheckedChange = { enabled ->
+                                    SettingToggleChip(
+                                        label = if (dsuServerEnabled) "On" else "Off",
+                                        selected = dsuServerEnabled,
+                                        onToggle = { enabled ->
                                             dsuServerEnabled = enabled
                                             onSaveDsuServerEnabled(enabled)
                                         },
-                                        modifier = Modifier.testTag("gamepad_dsu_server_switch")
+                                        testTag = "gamepad_dsu_server_switch"
                                     )
                                 }
                                 val endpointText = "${dsuServerStatus.localIp.ifBlank { "127.0.0.1" }}:${dsuServerStatus.port}"
@@ -812,83 +812,59 @@ fun GamepadCustomizeDialog(
                     }
 
                     GamepadTuneSection.LOOK -> {
-                        Text(
-                            text = stringResource(R.string.gamepad_scale_label, (scale * 100).toInt()),
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Slider(
-                            value = scale,
-                            onValueChange = { scale = it },
-                            valueRange = 0.8f..1.25f,
-                            modifier = Modifier.testTag("gamepad_scale_slider")
+                        val scalePresets = listOf(0.8f, 0.9f, 1.0f, 1.1f, 1.25f)
+                        SettingOptionChipStrip(
+                            title = stringResource(R.string.gamepad_scale_label, (scale * 100).toInt()),
+                            options = scalePresets,
+                            selected = scalePresets.minByOrNull { kotlin.math.abs(it - scale) } ?: 1.0f,
+                            labelOf = { "${(it * 100).toInt()}%" },
+                            onSelect = { scale = it },
+                            testTagPrefix = "gamepad_scale"
                         )
 
-                        Text(
-                            text = stringResource(R.string.gamepad_opacity_label, (opacity * 100).toInt()),
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Slider(
-                            value = opacity,
-                            onValueChange = { opacity = it },
-                            valueRange = 0.4f..1.0f,
-                            modifier = Modifier.testTag("gamepad_opacity_slider")
+                        val opacityPresets = listOf(0.4f, 0.6f, 0.8f, 0.9f, 1.0f)
+                        SettingOptionChipStrip(
+                            title = stringResource(R.string.gamepad_opacity_label, (opacity * 100).toInt()),
+                            options = opacityPresets,
+                            selected = opacityPresets.minByOrNull { kotlin.math.abs(it - opacity) } ?: 1.0f,
+                            labelOf = { "${(it * 100).toInt()}%" },
+                            onSelect = { opacity = it },
+                            testTagPrefix = "gamepad_opacity"
                         )
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        TuneToggleRow(
-                            title = stringResource(R.string.gamepad_vibration_title),
-                            description = stringResource(R.string.gamepad_vibration_desc),
-                            checked = haptics,
-                            onCheckedChange = { haptics = it },
-                            testTag = "gamepad_haptics_switch"
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = stringResource(R.string.gamepad_vibration_intensity_label, (vibrationIntensity * 100).toInt()),
-                                style = MonoTextStyle,
-                                color = if (haptics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedButton(
-                                onClick = { onTestVibration(vibrationIntensity) },
-                                enabled = haptics,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("gamepad_vibration_test_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Vibration,
-                                    contentDescription = stringResource(R.string.gamepad_vibration_test),
-                                    modifier = Modifier.size(16.dp)
+                        SettingToggleChipFlow(
+                            items = listOf(
+                                ToggleChipSpec(
+                                    label = stringResource(R.string.gamepad_vibration_title),
+                                    selected = haptics,
+                                    onToggle = { haptics = it },
+                                    testTag = "gamepad_haptics_switch",
+                                    icon = Icons.Filled.Vibration
+                                ),
+                                ToggleChipSpec(
+                                    label = stringResource(R.string.gamepad_hide_readouts_title),
+                                    selected = !showReadouts,
+                                    onToggle = { showReadouts = !it },
+                                    testTag = "gamepad_hide_readouts_switch"
                                 )
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.gamepad_vibration_test), maxLines = 1, softWrap = false)
-                            }
+                            )
+                        )
+                        if (haptics) {
+                            val vibPresets = listOf(0.25f, 0.5f, 0.75f, 1.0f)
+                            SettingOptionChipStrip(
+                                title = stringResource(R.string.gamepad_vibration_intensity_label, (vibrationIntensity * 100).toInt()),
+                                options = vibPresets,
+                                selected = vibPresets.minByOrNull { kotlin.math.abs(it - vibrationIntensity) } ?: 0.75f,
+                                labelOf = { "${(it * 100).toInt()}%" },
+                                onSelect = {
+                                    vibrationIntensity = it
+                                    onTestVibration(it)
+                                },
+                                testTagPrefix = "gamepad_vib"
+                            )
                         }
-                        Slider(
-                            value = vibrationIntensity,
-                            onValueChange = { vibrationIntensity = it },
-                            valueRange = 0.2f..1.0f,
-                            enabled = haptics,
-                            modifier = Modifier.testTag("gamepad_vibration_intensity_slider")
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        TuneToggleRow(
-                            title = stringResource(R.string.gamepad_hide_readouts_title),
-                            description = stringResource(R.string.gamepad_hide_readouts_desc),
-                            checked = !showReadouts,
-                            onCheckedChange = { showReadouts = !it },
-                            testTag = "gamepad_hide_readouts_switch"
-                        )
                     }
 
                     GamepadTuneSection.MACROS -> {
@@ -1005,11 +981,11 @@ fun GamepadCustomizeDialog(
                                 )
                             }
                         }
-                        TuneToggleRow(
-                            title = stringResource(R.string.gamepad_macro_turbo_title),
-                            description = stringResource(R.string.gamepad_macro_turbo_desc),
-                            checked = macroTurbo,
-                            onCheckedChange = { macroTurbo = it },
+                        SettingToggleChip(
+                            label = stringResource(R.string.gamepad_macro_turbo_title),
+                            selected = macroTurbo,
+                            onToggle = { macroTurbo = it },
+                            icon = Icons.Filled.Bolt,
                             testTag = "new_macro_turbo_switch"
                         )
                         Button(
@@ -1104,35 +1080,3 @@ fun GamepadCustomizeDialog(
     )
 }
 
-@Composable
-private fun TuneToggleRow(
-    title: String,
-    description: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag)
-        )
-    }
-}

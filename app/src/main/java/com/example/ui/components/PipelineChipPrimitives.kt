@@ -3,14 +3,21 @@ package com.example.ui.components
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
@@ -29,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.modules.ClientRoutingPreference
@@ -252,3 +260,202 @@ fun ChipGroupSeparator(modifier: Modifier = Modifier) {
             .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     )
 }
+
+/**
+ * Data specification for a boolean toggle rendered as a compact Material 3 FilterChip.
+ */
+data class ToggleChipSpec(
+    val label: String,
+    val selected: Boolean,
+    val onToggle: (Boolean) -> Unit,
+    val testTag: String? = null,
+    val icon: ImageVector? = null,
+    val enabled: Boolean = true,
+    val destructive: Boolean = false
+)
+
+/**
+ * Single tactile boolean toggle chip with guaranteed 48.dp touch target and checkmark feedback.
+ */
+@Composable
+fun SettingToggleChip(
+    label: String,
+    selected: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String? = null,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+    monoStyle: Boolean = false
+) {
+    FilterChip(
+        selected = selected,
+        enabled = enabled,
+        onClick = { onToggle(!selected) },
+        leadingIcon = when {
+            icon != null -> {
+                {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            selected -> {
+                {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            else -> null
+        },
+        label = {
+            Text(
+                text = label,
+                style = if (monoStyle) MonoTextStyle else MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        colors = if (destructive) {
+            FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
+                selectedLeadingIconColor = MaterialTheme.colorScheme.onErrorContainer
+            )
+        } else {
+            FilterChipDefaults.filterChipColors()
+        },
+        modifier = modifier.then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+    )
+}
+
+/**
+ * Wrapping FlowRow of boolean toggle chips replacing stacked Switch rows across settings panels.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingToggleChipFlow(
+    items: List<ToggleChipSpec>,
+    modifier: Modifier = Modifier,
+    monoStyle: Boolean = false
+) {
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        items.forEach { spec ->
+            SettingToggleChip(
+                label = spec.label,
+                selected = spec.selected,
+                onToggle = spec.onToggle,
+                testTag = spec.testTag,
+                icon = spec.icon,
+                enabled = spec.enabled,
+                destructive = spec.destructive,
+                monoStyle = monoStyle
+            )
+        }
+    }
+}
+
+/**
+ * Labeled preset chip strip replacing discrete stepped sliders (MTU, Keepalive, Quality, Deadzone, etc.).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun <T> SettingOptionChipStrip(
+    title: String,
+    options: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    valueBadge: String? = null,
+    subtitle: String? = null,
+    testTagPrefix: String? = null,
+    optionTagOf: ((T) -> String)? = null,
+    wrap: Boolean = false,
+    monoLabels: Boolean = true
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (valueBadge != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = valueBadge,
+                    style = MonoTextStyle,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        val renderChips: @Composable () -> Unit = {
+            options.forEach { option ->
+                val tag = if (testTagPrefix != null) {
+                    val suffix = optionTagOf?.invoke(option) ?: option.toString()
+                    "${testTagPrefix}_$suffix"
+                } else null
+                FilterChip(
+                    selected = option == selected,
+                    onClick = { onSelect(option) },
+                    label = {
+                        Text(
+                            text = labelOf(option),
+                            style = if (monoLabels) MonoTextStyle else MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = if (tag != null) Modifier.testTag(tag) else Modifier
+                )
+            }
+        }
+        if (wrap) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                renderChips()
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                renderChips()
+            }
+        }
+    }
+}
+

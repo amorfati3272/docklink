@@ -30,9 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -83,6 +81,67 @@ private enum class HubMoonlightTab(val label: String) {
  * verbose feature switches, and full multi-host/Wake-on-LAN management that do not fit compact Stream chips.
  */
 @Composable
+fun HubMoonlightSettingsContent(
+    sunshineHost: String,
+    fallbackWireGuardIp: String = "",
+    vPlusConfig: MoonlightVPlusConfig,
+    sessionState: MoonlightSessionState,
+    onUpdateSunshineHost: (String) -> Unit,
+    onUpdateVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit,
+    onSetSyncedBrightness: (Int) -> Unit,
+    onProbeHost: (String) -> Unit,
+    onWakeHost: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var activeTab by rememberSaveable { mutableStateOf(HubMoonlightTab.VIDEO) }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            HubMoonlightTab.entries.forEach { tab ->
+                FilterChip(
+                    selected = activeTab == tab,
+                    onClick = { activeTab = tab },
+                    label = { Text(tab.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("hub_moonlight_tab_${tab.name.lowercase()}")
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        when (activeTab) {
+            HubMoonlightTab.VIDEO -> VideoAndBitrateTab(
+                vPlusConfig = vPlusConfig,
+                onUpdateVPlusConfig = onUpdateVPlusConfig
+            )
+            HubMoonlightTab.INPUT -> ControllerAndInputTab(
+                vPlusConfig = vPlusConfig,
+                onUpdateVPlusConfig = onUpdateVPlusConfig
+            )
+            HubMoonlightTab.AUDIO_BRIGHT -> BrightnessAndAudioTab(
+                vPlusConfig = vPlusConfig,
+                sessionState = sessionState,
+                onUpdateVPlusConfig = onUpdateVPlusConfig,
+                onSetSyncedBrightness = onSetSyncedBrightness
+            )
+            HubMoonlightTab.HOSTS_WOL -> HostsAndWolTab(
+                sunshineHost = sunshineHost,
+                fallbackWireGuardIp = fallbackWireGuardIp,
+                vPlusConfig = vPlusConfig,
+                sessionState = sessionState,
+                onUpdateSunshineHost = onUpdateSunshineHost,
+                onUpdateVPlusConfig = onUpdateVPlusConfig,
+                onProbeHost = onProbeHost,
+                onWakeHost = onWakeHost
+            )
+        }
+    }
+}
+
+@Composable
 fun HubMoonlightSettingsCard(
     sunshineHost: String,
     fallbackWireGuardIp: String = "",
@@ -96,7 +155,6 @@ fun HubMoonlightSettingsCard(
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var activeTab by rememberSaveable { mutableStateOf(HubMoonlightTab.VIDEO) }
 
     MachinedCard(
         borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f),
@@ -121,8 +179,9 @@ fun HubMoonlightSettingsCard(
                     )
                     Column {
                         Text(
-                            text = "Moonlight Advanced Settings",
-                            style = MaterialTheme.typography.titleMedium
+                            text = "Moonlight",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Text(
                             text = "ABR ${vPlusConfig.adaptiveFloorMbps.roundToInt()}–${vPlusConfig.adaptiveCeilingMbps.roundToInt()} Mbps · ${vPlusConfig.controllerSpoof.shortLabel} · DZ ${vPlusConfig.stickDeadzonePct}%",
@@ -133,15 +192,11 @@ fun HubMoonlightSettingsCard(
                         )
                     }
                 }
-                IconButton(
+                HubSettingsToggleButton(
+                    expanded = expanded,
                     onClick = { expanded = !expanded },
-                    modifier = Modifier.testTag("hub_moonlight_settings_expand_btn")
-                ) {
-                    Icon(
-                        imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (expanded) "Collapse Moonlight settings" else "Expand Moonlight settings"
-                    )
-                }
+                    testTag = "hub_moonlight_settings_expand_btn"
+                )
             }
 
             AnimatedVisibility(
@@ -149,54 +204,17 @@ fun HubMoonlightSettingsCard(
                 enter = DockMotion.panelEnter,
                 exit = DockMotion.panelExit
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HubMoonlightTab.entries.forEach { tab ->
-                            FilterChip(
-                                selected = activeTab == tab,
-                                onClick = { activeTab = tab },
-                                label = { Text(tab.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("hub_moonlight_tab_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    when (activeTab) {
-                        HubMoonlightTab.VIDEO -> VideoAndBitrateTab(
-                            vPlusConfig = vPlusConfig,
-                            onUpdateVPlusConfig = onUpdateVPlusConfig
-                        )
-                        HubMoonlightTab.INPUT -> ControllerAndInputTab(
-                            vPlusConfig = vPlusConfig,
-                            onUpdateVPlusConfig = onUpdateVPlusConfig
-                        )
-                        HubMoonlightTab.AUDIO_BRIGHT -> BrightnessAndAudioTab(
-                            vPlusConfig = vPlusConfig,
-                            sessionState = sessionState,
-                            onUpdateVPlusConfig = onUpdateVPlusConfig,
-                            onSetSyncedBrightness = onSetSyncedBrightness
-                        )
-                        HubMoonlightTab.HOSTS_WOL -> HostsAndWolTab(
-                            sunshineHost = sunshineHost,
-                            fallbackWireGuardIp = fallbackWireGuardIp,
-                            vPlusConfig = vPlusConfig,
-                            sessionState = sessionState,
-                            onUpdateSunshineHost = onUpdateSunshineHost,
-                            onUpdateVPlusConfig = onUpdateVPlusConfig,
-                            onProbeHost = onProbeHost,
-                            onWakeHost = onWakeHost
-                        )
-                    }
-                }
+                HubMoonlightSettingsContent(
+                    sunshineHost = sunshineHost,
+                    fallbackWireGuardIp = fallbackWireGuardIp,
+                    vPlusConfig = vPlusConfig,
+                    sessionState = sessionState,
+                    onUpdateSunshineHost = onUpdateSunshineHost,
+                    onUpdateVPlusConfig = onUpdateVPlusConfig,
+                    onSetSyncedBrightness = onSetSyncedBrightness,
+                    onProbeHost = onProbeHost,
+                    onWakeHost = onWakeHost
+                )
             }
         }
     }
@@ -207,52 +225,105 @@ private fun VideoAndBitrateTab(
     vPlusConfig: MoonlightVPlusConfig,
     onUpdateVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit
 ) {
+    val abrFloorPresets = listOf(2, 5, 10, 15, 25, 40, 60)
+    val abrCeilPresets = listOf(15, 25, 40, 60, 80, 100, 150)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingSwitchItem(
-            title = "Adaptive Bitrate (ABR)",
-            subtitle = "Dynamically scales stream bitrate between floor and ceiling based on packet loss and jitter.",
-            checked = vPlusConfig.adaptiveBitrate,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(adaptiveBitrate = v) } },
-            testTag = "hub_ml_abr_switch"
+        SettingToggleChipFlow(
+            items = listOf(
+                ToggleChipSpec(
+                    label = "Adaptive Bitrate (ABR)",
+                    selected = vPlusConfig.adaptiveBitrate,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(adaptiveBitrate = v) } },
+                    testTag = "hub_ml_abr_switch"
+                ),
+                ToggleChipSpec(
+                    label = "Low-Latency Decode",
+                    selected = vPlusConfig.lowLatencyDecode,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(lowLatencyDecode = v) } },
+                    testTag = "hub_ml_low_lat_decode"
+                ),
+                ToggleChipSpec(
+                    label = "Unlock FPS Cap",
+                    selected = vPlusConfig.unlockFps,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(unlockFps = v) } },
+                    testTag = "hub_ml_unlock_fps"
+                ),
+                ToggleChipSpec(
+                    label = "Full Color 0–255",
+                    selected = vPlusConfig.fullColorRange,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(fullColorRange = v) } },
+                    testTag = "hub_ml_full_range"
+                ),
+                ToggleChipSpec(
+                    label = "Optimize Game (SOPS)",
+                    selected = vPlusConfig.sopsEnabled,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(sopsEnabled = v) } },
+                    testTag = "hub_ml_sops"
+                ),
+                ToggleChipSpec(
+                    label = "Virtual Display (Apollo)",
+                    selected = vPlusConfig.virtualDisplayOnHost,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(virtualDisplayOnHost = v) } },
+                    testTag = "hub_ml_vdisplay"
+                ),
+                ToggleChipSpec(
+                    label = "HDR 10-bit",
+                    selected = vPlusConfig.hdrEnabled,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(hdrEnabled = v) } },
+                    testTag = "hub_ml_hdr"
+                ),
+                ToggleChipSpec(
+                    label = "YUV 4:4:4",
+                    selected = vPlusConfig.chroma444,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(chroma444 = v) } },
+                    testTag = "hub_ml_chroma444"
+                ),
+                ToggleChipSpec(
+                    label = "Stats HUD",
+                    selected = vPlusConfig.showStatsOverlay,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(showStatsOverlay = v) } },
+                    testTag = "hub_ml_stats_hud"
+                )
+            )
         )
 
-        SettingSliderItem(
-            title = "ABR Bitrate Floor",
-            valueLabel = "${vPlusConfig.adaptiveFloorMbps.roundToInt()} Mbps",
-            value = vPlusConfig.adaptiveFloorMbps,
-            valueRange = 1f..100f,
-            steps = 98,
-            enabled = vPlusConfig.adaptiveBitrate,
-            onValueChange = { raw ->
-                val floor = raw.roundToInt().coerceIn(1, 100).toFloat()
-                onUpdateVPlusConfig {
-                    it.copy(
-                        adaptiveFloorMbps = floor,
-                        adaptiveCeilingMbps = maxOf(it.adaptiveCeilingMbps, floor)
-                    )
-                }
-            },
-            testTag = "hub_ml_abr_floor_slider"
-        )
+        if (vPlusConfig.adaptiveBitrate) {
+            val floorNearest = abrFloorPresets.minByOrNull { kotlin.math.abs(it - vPlusConfig.adaptiveFloorMbps.roundToInt()) } ?: 5
+            SettingOptionChipStrip(
+                title = "ABR Bitrate Floor",
+                valueBadge = "${vPlusConfig.adaptiveFloorMbps.roundToInt()} Mbps",
+                options = abrFloorPresets,
+                selected = floorNearest,
+                labelOf = { "${it}M" },
+                onSelect = { floor ->
+                    onUpdateVPlusConfig {
+                        it.copy(
+                            adaptiveFloorMbps = floor.toFloat(),
+                            adaptiveCeilingMbps = maxOf(it.adaptiveCeilingMbps, floor.toFloat())
+                        )
+                    }
+                },
+                testTagPrefix = "hub_ml_abr_floor"
+            )
 
-        SettingSliderItem(
-            title = "ABR Bitrate Ceiling",
-            valueLabel = "${vPlusConfig.adaptiveCeilingMbps.roundToInt()} Mbps",
-            value = vPlusConfig.adaptiveCeilingMbps,
-            valueRange = 4f..150f,
-            steps = 145,
-            enabled = vPlusConfig.adaptiveBitrate,
-            onValueChange = { raw ->
-                val ceil = raw.roundToInt().coerceIn(4, 150).toFloat()
-                onUpdateVPlusConfig {
-                    it.copy(
-                        adaptiveCeilingMbps = ceil,
-                        adaptiveFloorMbps = minOf(it.adaptiveFloorMbps, ceil)
-                    )
-                }
-            },
-            testTag = "hub_ml_abr_ceil_slider"
-        )
+            val ceilNearest = abrCeilPresets.minByOrNull { kotlin.math.abs(it - vPlusConfig.adaptiveCeilingMbps.roundToInt()) } ?: 60
+            SettingOptionChipStrip(
+                title = "ABR Bitrate Ceiling",
+                valueBadge = "${vPlusConfig.adaptiveCeilingMbps.roundToInt()} Mbps",
+                options = abrCeilPresets,
+                selected = ceilNearest,
+                labelOf = { "${it}M" },
+                onSelect = { ceil ->
+                    onUpdateVPlusConfig {
+                        it.copy(
+                            adaptiveCeilingMbps = ceil.toFloat(),
+                            adaptiveFloorMbps = minOf(it.adaptiveFloorMbps, ceil.toFloat())
+                        )
+                    }
+                },
+                testTagPrefix = "hub_ml_abr_ceil"
+            )
+        }
 
         ChipSelectorRow(
             title = "Video Stretch Mode",
@@ -280,65 +351,6 @@ private fun VideoAndBitrateTab(
             tagFor = { "hub_ml_codec_${it.id}" },
             onSelect = { c -> onUpdateVPlusConfig { it.copy(preferredCodec = c) } }
         )
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-        SettingSwitchItem(
-            title = "Low-Latency MediaCodec Decode",
-            subtitle = "Use Android low-latency hardware decoder flags (Artemis/Noir parity).",
-            checked = vPlusConfig.lowLatencyDecode,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(lowLatencyDecode = v) } },
-            testTag = "hub_ml_low_lat_decode"
-        )
-        SettingSwitchItem(
-            title = "Unlock FPS Cap",
-            subtitle = "Disable decoder frame-pacing cap on high-refresh displays (90–144 Hz).",
-            checked = vPlusConfig.unlockFps,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(unlockFps = v) } },
-            testTag = "hub_ml_unlock_fps"
-        )
-        SettingSwitchItem(
-            title = "Full Color Range (0–255)",
-            subtitle = "Prevent crushed blacks or washed highlights when host outputs Full RGB.",
-            checked = vPlusConfig.fullColorRange,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(fullColorRange = v) } },
-            testTag = "hub_ml_full_range"
-        )
-        SettingSwitchItem(
-            title = "Optimize Game Settings (SOPS)",
-            subtitle = "Let Sunshine/Apollo match host resolution and display settings at launch.",
-            checked = vPlusConfig.sopsEnabled,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(sopsEnabled = v) } },
-            testTag = "hub_ml_sops"
-        )
-        SettingSwitchItem(
-            title = "Virtual Display on Host (Apollo)",
-            subtitle = "Create a headless host display sized cleanly to this device's resolution.",
-            checked = vPlusConfig.virtualDisplayOnHost,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(virtualDisplayOnHost = v) } },
-            testTag = "hub_ml_vdisplay"
-        )
-        SettingSwitchItem(
-            title = "HDR 10-bit Streaming",
-            subtitle = "Request 10-bit HEVC/AV1 HDR pipeline when host monitor supports HDR.",
-            checked = vPlusConfig.hdrEnabled,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(hdrEnabled = v) } },
-            testTag = "hub_ml_hdr"
-        )
-        SettingSwitchItem(
-            title = "YUV 4:4:4 Chroma",
-            subtitle = "Sharper desktop text and UI edges at the cost of extra decoder bandwidth.",
-            checked = vPlusConfig.chroma444,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(chroma444 = v) } },
-            testTag = "hub_ml_chroma444"
-        )
-        SettingSwitchItem(
-            title = "Stats HUD Overlay",
-            subtitle = "Show FPS, bitrate, packet drops, jitter, and RTT sparkline while streaming.",
-            checked = vPlusConfig.showStatsOverlay,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(showStatsOverlay = v) } },
-            testTag = "hub_ml_stats_hud"
-        )
     }
 }
 
@@ -347,6 +359,8 @@ private fun ControllerAndInputTab(
     vPlusConfig: MoonlightVPlusConfig,
     onUpdateVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit
 ) {
+    val deadzonePresets = listOf(0, 3, 5, 8, 10, 15, 20, 25)
+    val deadzoneNearest = deadzonePresets.minByOrNull { kotlin.math.abs(it - vPlusConfig.stickDeadzonePct) } ?: 5
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ChipSelectorRow(
             title = "Controller Spoof Profile (Host ViGEm)",
@@ -357,17 +371,14 @@ private fun ControllerAndInputTab(
             onSelect = { spoof -> onUpdateVPlusConfig { it.copy(controllerSpoof = spoof) } }
         )
 
-        SettingSliderItem(
+        SettingOptionChipStrip(
             title = "Analog Stick Deadzone",
-            valueLabel = "${vPlusConfig.stickDeadzonePct}%",
-            value = vPlusConfig.stickDeadzonePct.toFloat(),
-            valueRange = 0f..30f,
-            steps = 29,
-            onValueChange = { raw ->
-                val pct = raw.roundToInt().coerceIn(0, 30)
-                onUpdateVPlusConfig { it.copy(stickDeadzonePct = pct) }
-            },
-            testTag = "hub_ml_deadzone_slider"
+            valueBadge = "${vPlusConfig.stickDeadzonePct}%",
+            options = deadzonePresets,
+            selected = deadzoneNearest,
+            labelOf = { "$it%" },
+            onSelect = { pct -> onUpdateVPlusConfig { it.copy(stickDeadzonePct = pct) } },
+            testTagPrefix = "hub_ml_deadzone"
         )
 
         ChipSelectorRow(
@@ -390,47 +401,45 @@ private fun ControllerAndInputTab(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        SettingSwitchItem(
-            title = "Controller Rumble & Haptics",
-            subtitle = "Forward host game vibration feedback to this device's actuators.",
-            checked = vPlusConfig.rumbleEnabled,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(rumbleEnabled = v) } },
-            testTag = "hub_ml_rumble"
-        )
-        SettingSwitchItem(
-            title = "Gyro Aiming",
-            subtitle = "Translate device IMU motion into right-stick / mouse aiming deltas.",
-            checked = vPlusConfig.gyroAimEnabled,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(gyroAimEnabled = v) } },
-            testTag = "hub_ml_gyro"
-        )
-        SettingSwitchItem(
-            title = "Swap A/B & X/Y Face Buttons",
-            subtitle = "Use Nintendo face button positions when mapping Xbox/PlayStation controllers.",
-            checked = vPlusConfig.swapFaceButtons,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(swapFaceButtons = v) } },
-            testTag = "hub_ml_swap_abxy"
-        )
-        SettingSwitchItem(
-            title = "Invert Mouse Wheel Scroll",
-            subtitle = "Reverse vertical scroll direction in Trackpad and Direct Mouse modes.",
-            checked = vPlusConfig.invertScroll,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(invertScroll = v) } },
-            testTag = "hub_ml_invert_scroll"
-        )
-        SettingSwitchItem(
-            title = "Forward Volume Keys to Host",
-            subtitle = "Send hardware Volume Up/Down presses to the remote PC instead of local volume.",
-            checked = vPlusConfig.volumeKeysRemote,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(volumeKeysRemote = v) } },
-            testTag = "hub_ml_volume_remote"
-        )
-        SettingSwitchItem(
-            title = "Host ↔ Client Clipboard Sync",
-            subtitle = "Sync copied text automatically when launching or resuming a Moonlight session.",
-            checked = vPlusConfig.clipboardSync,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(clipboardSync = v) } },
-            testTag = "hub_ml_clipboard_sync"
+        SettingToggleChipFlow(
+            items = listOf(
+                ToggleChipSpec(
+                    label = "Rumble & Haptics",
+                    selected = vPlusConfig.rumbleEnabled,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(rumbleEnabled = v) } },
+                    testTag = "hub_ml_rumble"
+                ),
+                ToggleChipSpec(
+                    label = "Gyro Aiming",
+                    selected = vPlusConfig.gyroAimEnabled,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(gyroAimEnabled = v) } },
+                    testTag = "hub_ml_gyro"
+                ),
+                ToggleChipSpec(
+                    label = "Swap A/B & X/Y",
+                    selected = vPlusConfig.swapFaceButtons,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(swapFaceButtons = v) } },
+                    testTag = "hub_ml_swap_abxy"
+                ),
+                ToggleChipSpec(
+                    label = "Invert Scroll",
+                    selected = vPlusConfig.invertScroll,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(invertScroll = v) } },
+                    testTag = "hub_ml_invert_scroll"
+                ),
+                ToggleChipSpec(
+                    label = "Volume Keys → Host",
+                    selected = vPlusConfig.volumeKeysRemote,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(volumeKeysRemote = v) } },
+                    testTag = "hub_ml_volume_remote"
+                ),
+                ToggleChipSpec(
+                    label = "Clipboard Sync",
+                    selected = vPlusConfig.clipboardSync,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(clipboardSync = v) } },
+                    testTag = "hub_ml_clipboard_sync"
+                )
+            )
         )
     }
 }
@@ -443,6 +452,8 @@ private fun BrightnessAndAudioTab(
     onSetSyncedBrightness: (Int) -> Unit
 ) {
     val activePct = (sessionState.hostBrightnessPct ?: vPlusConfig.syncedBrightnessPct).coerceIn(1, 100)
+    val brightnessPresets = listOf(10, 25, 40, 55, 70, 85, 100)
+    val nearestBright = brightnessPresets.minByOrNull { kotlin.math.abs(it - activePct) } ?: 70
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ChipSelectorRow(
             title = "DDC/CI Host Monitor Brightness Sync",
@@ -453,16 +464,17 @@ private fun BrightnessAndAudioTab(
             onSelect = { m -> onUpdateVPlusConfig { it.copy(brightnessSyncMode = m) } }
         )
 
-        SettingSliderItem(
-            title = "Target Synced Brightness",
-            valueLabel = "$activePct%",
-            value = activePct.toFloat(),
-            valueRange = 1f..100f,
-            steps = 98,
-            enabled = vPlusConfig.brightnessSyncMode != MoonlightBrightnessSyncMode.OFF,
-            onValueChange = { raw -> onSetSyncedBrightness(raw.roundToInt().coerceIn(1, 100)) },
-            testTag = "hub_ml_brightness_slider"
-        )
+        if (vPlusConfig.brightnessSyncMode != MoonlightBrightnessSyncMode.OFF) {
+            SettingOptionChipStrip(
+                title = "Target Synced Brightness",
+                valueBadge = "$activePct%",
+                options = brightnessPresets,
+                selected = nearestBright,
+                labelOf = { "$it%" },
+                onSelect = onSetSyncedBrightness,
+                testTagPrefix = "hub_ml_brightness"
+            )
+        }
 
         if (sessionState.brightnessBridgeStatus.isNotBlank()) {
             Text(
@@ -501,40 +513,39 @@ private fun BrightnessAndAudioTab(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        SettingSwitchItem(
-            title = "Background Play",
-            subtitle = "Keep Moonlight audio & session foreground service active when switching apps.",
-            checked = vPlusConfig.backgroundPlay,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(backgroundPlay = v) } },
-            testTag = "hub_ml_bg_play"
-        )
-        SettingSwitchItem(
-            title = "Play Audio on Host PC",
-            subtitle = "Leave sound playing out of the Windows host speakers while streaming.",
-            checked = vPlusConfig.playAudioOnHost,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(playAudioOnHost = v) } },
-            testTag = "hub_ml_host_audio"
-        )
-        SettingSwitchItem(
-            title = "Mute Client Audio",
-            subtitle = "Use DockLink strictly as a remote display/gamepad without local audio.",
-            checked = vPlusConfig.muteClientAudio,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(muteClientAudio = v) } },
-            testTag = "hub_ml_mute_client"
-        )
-        SettingSwitchItem(
-            title = "Microphone Passthrough",
-            subtitle = "Forward Android microphone input to host virtual mic (Artemis/Apollo).",
-            checked = vPlusConfig.micPassthrough,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(micPassthrough = v) } },
-            testTag = "hub_ml_mic_pass"
-        )
-        SettingSwitchItem(
-            title = "Quit Remote App on Disconnect",
-            subtitle = "Automatically send /cancel to end the running Sunshine app when disconnecting.",
-            checked = vPlusConfig.quitOnDisconnect,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(quitOnDisconnect = v) } },
-            testTag = "hub_ml_quit_on_dc"
+        SettingToggleChipFlow(
+            items = listOf(
+                ToggleChipSpec(
+                    label = "Background Play",
+                    selected = vPlusConfig.backgroundPlay,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(backgroundPlay = v) } },
+                    testTag = "hub_ml_bg_play"
+                ),
+                ToggleChipSpec(
+                    label = "Audio on Host PC",
+                    selected = vPlusConfig.playAudioOnHost,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(playAudioOnHost = v) } },
+                    testTag = "hub_ml_host_audio"
+                ),
+                ToggleChipSpec(
+                    label = "Mute Client Audio",
+                    selected = vPlusConfig.muteClientAudio,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(muteClientAudio = v) } },
+                    testTag = "hub_ml_mute_client"
+                ),
+                ToggleChipSpec(
+                    label = "Mic Passthrough",
+                    selected = vPlusConfig.micPassthrough,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(micPassthrough = v) } },
+                    testTag = "hub_ml_mic_pass"
+                ),
+                ToggleChipSpec(
+                    label = "Quit App on Disconnect",
+                    selected = vPlusConfig.quitOnDisconnect,
+                    onToggle = { v -> onUpdateVPlusConfig { it.copy(quitOnDisconnect = v) } },
+                    testTag = "hub_ml_quit_on_dc"
+                )
+            )
         )
     }
 }
@@ -670,11 +681,10 @@ private fun HostsAndWolTab(
             )
         }
 
-        SettingSwitchItem(
-            title = "Auto-Wake on Stream Start",
-            subtitle = "Send a Wake-on-LAN UDP magic packet automatically before connecting.",
-            checked = vPlusConfig.wolEnabled,
-            onCheckedChange = { v -> onUpdateVPlusConfig { it.copy(wolEnabled = v) } },
+        SettingToggleChip(
+            label = "Auto-Wake (WoL) on Stream Start",
+            selected = vPlusConfig.wolEnabled,
+            onToggle = { v -> onUpdateVPlusConfig { it.copy(wolEnabled = v) } },
             testTag = "hub_ml_wol_switch"
         )
 
@@ -918,80 +928,10 @@ private fun <T> ChipSelectorRow(
                     selected = item == selected,
                     onClick = { onSelect(item) },
                     label = { Text(labelFor(item), style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag(tagFor(item))
+                    modifier = Modifier.testTag(tagFor(item))
                 )
             }
         }
     }
 }
 
-@Composable
-private fun SettingSliderItem(
-    title: String,
-    valueLabel: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    steps: Int,
-    onValueChange: (Float) -> Unit,
-    testTag: String,
-    enabled: Boolean = true
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = valueLabel,
-                style = MonoTextStyle,
-                color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Slider(
-            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-            onValueChange = onValueChange,
-            valueRange = valueRange,
-            steps = steps,
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth().testTag(testTag)
-        )
-    }
-}
-
-@Composable
-private fun SettingSwitchItem(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag)
-        )
-    }
-}

@@ -305,13 +305,6 @@ fun MoonlightSetupSection(
                             onClick = onInstallModule,
                             testTag = "moonlight_install_module_btn"
                         )
-                    } else {
-                        PipelineActionChip(
-                            label = "Embedded",
-                            icon = Icons.Filled.SportsEsports,
-                            onClick = { onSetRoutingPreference(ClientRoutingPreference.EMBEDDED) },
-                            testTag = "moonlight_switch_embedded_btn"
-                        )
                     }
                 } else if (!moduleState.isReady) {
                     PipelineActionChip(

@@ -593,8 +593,9 @@
     <string name="moonlight_feat_mic">Mic Pass</string>
     <string name="moonlight_feat_pip">PiP</string>
     <string name="moonlight_feat_ddc_brightness">DDC/CI Brightness</string>
-    <string name="control_gs_live">GS LIVE</string>
-    <string name="control_gs_ready">GS READY</string>
+    <string name="nav_remote_desktop">Remote</string>
+    <string name="control_gs_live">RS LIVE</string>
+    <string name="control_gs_ready">RS READY</string>
     <string name="control_gs_spoof_title">Controller Spoof (Sunshine / ViGEm)</string>
     <string name="control_gs_spoof_note">Host maps the requested controller type if supported by Sunshine / Apollo / ViGEmBus.</string>
     <string name="stream_mode_short_rdp">Windows RD</string>
@@ -628,4 +629,8 @@
     <string name="action_get_termux">Get Termux app</string>
     <string name="stream_run_command">Run command in terminal</string>
     <string name="stream_toggle_terminal">Terminal</string>
+    <string name="cd_link_deck_backdrop">Link deck network hub backdrop</string>
+    <string name="cd_control_deck_backdrop">Control deck haptic surface backdrop</string>
+    <string name="cd_terminal_deck_backdrop">Terminal deck signal console backdrop</string>
+    <string name="cd_dock_header_backdrop">DockLink ambient header backdrop</string>
 </resources>

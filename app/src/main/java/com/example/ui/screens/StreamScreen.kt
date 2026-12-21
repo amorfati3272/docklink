@@ -92,6 +92,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -143,6 +144,7 @@ import com.example.core.remotedesktop.ExtraRemoteConfig
 import com.example.core.remotedesktop.ExtraRemoteProtocol
 import com.example.core.remotedesktop.ExtraRemoteState
 import com.example.core.tailnet.EmbeddedTailnetState
+import com.example.core.terminal.DockTerminalContext
 import com.example.core.wireguard.EmbeddedWireGuardState
 import com.example.data.GamepadControlOffset
 import com.example.data.GamepadGenrePreset
@@ -150,6 +152,7 @@ import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
 import com.example.ui.DockUiState
+import com.example.ui.components.DockTerminalOverlay
 import com.example.ui.components.FullScreenVirtualController
 import com.example.ui.components.GameModeAppPickerCard
 import com.example.ui.components.GamepadCustomizeDialog
@@ -340,13 +343,17 @@ fun StreamScreen(
     onToggleRemoteAppDisabled: (RemoteMode) -> Unit = {},
     fallbackWireGuardIp: String = "",
     adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
-    onRunTerminalCommand: (String) -> Unit = {},
+    streamTerminalLines: List<String> = emptyList(),
+    onRunStreamTerminalCommand: (String) -> Unit = {},
+    onOpenTerminalInDock: (String) -> Unit = {},
     onOpenTermux: () -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isMoonlightMode = uiState.streamConfig.mode == RemoteMode.MOONLIGHT
+    var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
+    var pendingTerminalPrefill by remember { mutableStateOf<String?>(null) }
     var activeInput by remember { mutableStateOf(StreamInputMode.TOUCH) }
     val keyboardOpen = activeInput == StreamInputMode.KEYBOARD
     var fullScreenOverlay by remember { mutableStateOf(FullScreenStreamOverlay.TOUCH) }
@@ -609,51 +616,53 @@ fun StreamScreen(
     val isConnectedStreaming = streamTelemetry.isStreaming
     val showPipeline = !isConnectedStreaming && !keyboardOpen
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isWide = maxWidth >= 760.dp
+    Box(modifier = modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWide = maxWidth >= 760.dp
 
-        if (isWide) {
-            // Side-by-side Landscape / Tablet Dock Layout
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Column(
+            if (isWide) {
+                // Side-by-side Landscape / Tablet Dock Layout
+                Row(
                     modifier = Modifier
-                        .weight(1.25f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        StreamViewportCard(
-                            uiState = uiState,
-                            telemetry = streamTelemetry,
-                            connectedEndpoint = connectedEndpoint,
-                            resolutionLabelStyle = resolutionLabelStyle,
-                            targetScreenOn = targetScreenOn,
-                            autoRotateCamera = autoRotateCamera,
-                            manualRotationOffsetDeg = manualRotationOffsetDeg,
-                            onRotateCamera90 = ::rotateCamera90,
-                            onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
-                            onAttachSurface = onAttachSurface,
-                            onStartStream = onStartStream,
-                            onStopStream = onStopStream,
-                            onReconnectStream = onReconnectStream,
-                            onApplyLiveConfigChange = onApplyLiveConfigChange,
-                            onTogglePower = {
-                                targetScreenOn = !targetScreenOn
-                                onTogglePower(targetScreenOn)
-                            },
-                            onSendTouch = onSendTouch,
-                            showVirtualCursor = isConnectedStreaming && activeInput == StreamInputMode.TOUCHPAD,
-                            cursorX = virtualCursorX,
-                            cursorY = virtualCursorY,
-                            cursorHeld = virtualDragHeld,
-                            topBarHidden = topBarHidden,
-                            onToggleTopBarHidden = { topBarHidden = !topBarHidden },
-                            onEnterFullScreen = enterFullScreenOverlay,
+                    Column(
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            StreamViewportCard(
+                                uiState = uiState,
+                                telemetry = streamTelemetry,
+                                connectedEndpoint = connectedEndpoint,
+                                resolutionLabelStyle = resolutionLabelStyle,
+                                targetScreenOn = targetScreenOn,
+                                autoRotateCamera = autoRotateCamera,
+                                manualRotationOffsetDeg = manualRotationOffsetDeg,
+                                onRotateCamera90 = ::rotateCamera90,
+                                onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
+                                onAttachSurface = onAttachSurface,
+                                onStartStream = onStartStream,
+                                onStopStream = onStopStream,
+                                onReconnectStream = onReconnectStream,
+                                onApplyLiveConfigChange = onApplyLiveConfigChange,
+                                onTogglePower = {
+                                    targetScreenOn = !targetScreenOn
+                                    onTogglePower(targetScreenOn)
+                                },
+                                onSendTouch = onSendTouch,
+                                showVirtualCursor = isConnectedStreaming && activeInput == StreamInputMode.TOUCHPAD,
+                                cursorX = virtualCursorX,
+                                cursorY = virtualCursorY,
+                                cursorHeld = virtualDragHeld,
+                                topBarHidden = topBarHidden,
+                                onToggleTopBarHidden = { topBarHidden = !topBarHidden },
+                                onEnterFullScreen = enterFullScreenOverlay,
+                                onOpenTerminal = { showTerminalOverlay = true },
                             sunshineHost = sunshineHost,
                             fallbackWireGuardIp = fallbackWireGuardIp,
                             moonlightVPlusConfig = moonlightVPlusConfig,
@@ -945,10 +954,11 @@ fun StreamScreen(
                                     onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
                                     extraRemoteConfig = extraRemoteConfig,
                                     onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
-                                    adbState = adbState,
-                                    terminalOutput = uiState.adbShellOutput,
                                     termuxInstalled = uiState.installedStatus.termuxInstalled,
-                                    onRunTerminalCommand = onRunTerminalCommand,
+                                    onOpenTerminalInDock = { cmd ->
+                                        pendingTerminalPrefill = cmd
+                                        showTerminalOverlay = true
+                                    },
                                     onOpenTermux = onOpenTermux
                                 )
                                 AnimatedVisibility(
@@ -1012,6 +1022,7 @@ fun StreamScreen(
                             topBarHidden = topBarHidden,
                             onToggleTopBarHidden = { topBarHidden = !topBarHidden },
                             onEnterFullScreen = enterFullScreenOverlay,
+                            onOpenTerminal = { showTerminalOverlay = true },
                             fillViewportHeight = false,
                             sunshineHost = sunshineHost,
                             fallbackWireGuardIp = fallbackWireGuardIp,
@@ -1154,6 +1165,7 @@ fun StreamScreen(
                             topBarHidden = topBarHidden,
                             onToggleTopBarHidden = { topBarHidden = !topBarHidden },
                             onEnterFullScreen = enterFullScreenOverlay,
+                            onOpenTerminal = { showTerminalOverlay = true },
                             fillViewportHeight = false,
                             sunshineHost = sunshineHost,
                             fallbackWireGuardIp = fallbackWireGuardIp,
@@ -1344,10 +1356,11 @@ fun StreamScreen(
                                 onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
                                 extraRemoteConfig = extraRemoteConfig,
                                 onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
-                                adbState = adbState,
-                                terminalOutput = uiState.adbShellOutput,
                                 termuxInstalled = uiState.installedStatus.termuxInstalled,
-                                onRunTerminalCommand = onRunTerminalCommand,
+                                onOpenTerminalInDock = { cmd ->
+                                    pendingTerminalPrefill = cmd
+                                    showTerminalOverlay = true
+                                },
                                 onOpenTermux = onOpenTermux
                             )
                             AnimatedVisibility(
@@ -1373,6 +1386,29 @@ fun StreamScreen(
                     }
                 }
             }
+        }
+        }
+
+        if (showTerminalOverlay) {
+            val streamStatusLine = buildString {
+                append(uiState.streamConfig.mode.shortLabel)
+                append(" · ")
+                append(if (streamTelemetry.isStreaming) "LIVE (${streamTelemetry.transportLabel})" else "Standby")
+                append(" · ${uiState.streamConfig.width}×${uiState.streamConfig.height} @ ${uiState.streamConfig.maxFps}fps")
+            }
+            DockTerminalOverlay(
+                terminalContext = DockTerminalContext.STREAM,
+                adbState = adbState,
+                connectedEndpoint = connectedEndpoint,
+                statusSubtitle = streamStatusLine,
+                terminalLines = streamTerminalLines,
+                termuxInstalled = uiState.installedStatus.termuxInstalled,
+                prefillCommand = pendingTerminalPrefill,
+                onConsumePrefill = { pendingTerminalPrefill = null },
+                onRunCommand = onRunStreamTerminalCommand,
+                onOpenTermux = onOpenTermux,
+                onClose = { showTerminalOverlay = false }
+            )
         }
     }
 }

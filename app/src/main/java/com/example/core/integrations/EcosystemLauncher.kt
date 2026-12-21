@@ -28,6 +28,7 @@ class EcosystemLauncher(private val context: Context) {
         val tailscaleInstalled: Boolean,
         val wireguardInstalled: Boolean = false,
         val termuxInstalled: Boolean,
+        val termuxApps: List<InstalledAppOption> = emptyList(),
         val rdpInstalled: Boolean = false,
         val rdpPackage: String = PKG_WINDOWS_APP,
         val freeRdpInstalled: Boolean = false,
@@ -88,7 +89,14 @@ class EcosystemLauncher(private val context: Context) {
             PKG_JUICESSH to "JuiceSSH",
             PKG_RUSTDESK to "RustDesk",
             PKG_NOMACHINE to "NoMachine",
-            PKG_STEAM_LINK to "Steam Link"
+            PKG_STEAM_LINK to "Steam Link",
+            PKG_TERMUX to "Termux",
+            PKG_TERMUX_MONET to "Termux:Monet",
+            PKG_ZEROTERMUX to "ZeroTermux",
+            PKG_TERMUX_NIX to "Nix-on-Droid",
+            PKG_TERMUX_X11 to "Termux:X11",
+            PKG_TERMUX_WINDOW to "Termux:Float",
+            PKG_TERMUX_NIGHTLY to "Termux Nightly"
         )
         for ((pkg, fallbackLabel) in explicitKnown) {
             if (!byPackage.containsKey(pkg) && isPackageInstalled(pkg)) {
@@ -172,13 +180,44 @@ class EcosystemLauncher(private val context: Context) {
         }
         val syncthingInstalled = isPackageInstalled(resolvedSyncPkg)
 
+        val knownTermuxForks = listOf(
+            PKG_TERMUX,
+            PKG_TERMUX_MONET,
+            PKG_ZEROTERMUX,
+            PKG_TERMUX_NIX,
+            PKG_TERMUX_X11,
+            PKG_TERMUX_WINDOW,
+            PKG_TERMUX_NIGHTLY
+        )
+        val termuxAddonExclusions = setOf(
+            "com.termux.api",
+            "com.termux.boot",
+            "com.termux.styling",
+            "com.termux.widget",
+            "com.termux.tasker"
+        )
+        val termuxApps = installedApps
+            .filter { opt ->
+                val pkgLower = opt.packageName.lowercase()
+                if (pkgLower in termuxAddonExclusions) return@filter false
+                val matchesKnown = opt.packageName in knownTermuxForks
+                val matchesName = pkgLower.contains("termux") || opt.appName.contains("termux", ignoreCase = true)
+                (matchesKnown || matchesName) && context.packageManager.getLaunchIntentForPackage(opt.packageName) != null
+            }
+            .sortedWith(
+                compareByDescending<InstalledAppOption> { it.packageName == PKG_TERMUX }
+                    .thenBy { it.appName.lowercase() }
+            )
+        val anyTermuxInstalled = termuxApps.isNotEmpty() || isPackageInstalled(PKG_TERMUX)
+
         val resolvedSshPkg = when {
             isPackageInstalled(PKG_TERMUX) -> PKG_TERMUX
+            termuxApps.isNotEmpty() -> termuxApps.first().packageName
             isPackageInstalled(PKG_CONNECTBOT) -> PKG_CONNECTBOT
             isPackageInstalled(PKG_JUICESSH) -> PKG_JUICESSH
             else -> PKG_TERMUX
         }
-        val sshInstalled = isPackageInstalled(PKG_TERMUX) ||
+        val sshInstalled = anyTermuxInstalled ||
             isPackageInstalled(PKG_CONNECTBOT) ||
             isPackageInstalled(PKG_JUICESSH)
 
@@ -189,7 +228,8 @@ class EcosystemLauncher(private val context: Context) {
             installedApps = installedApps,
             tailscaleInstalled = isPackageInstalled(PKG_TAILSCALE),
             wireguardInstalled = isPackageInstalled(PKG_WIREGUARD),
-            termuxInstalled = isPackageInstalled(PKG_TERMUX),
+            termuxInstalled = anyTermuxInstalled,
+            termuxApps = termuxApps,
             rdpInstalled = rdpInstalled,
             rdpPackage = rdpPkg,
             freeRdpInstalled = freeRdpInstalled,
@@ -407,14 +447,34 @@ class EcosystemLauncher(private val context: Context) {
     fun openSteamLink(): Boolean =
         launchPackageOrFallback(PKG_STEAM_LINK, URL_STEAM_LINK_STORE)
 
-    fun openTermux(): Boolean =
-        launchPackageOrFallback(PKG_TERMUX, URL_TERMUX_FDROID)
+    fun openTermux(packageName: String? = null): Boolean {
+        val targetPkg = packageName?.trim().takeIf { !it.isNullOrBlank() }
+        if (targetPkg != null && isPackageInstalled(targetPkg)) {
+            return launchPackageOrFallback(targetPkg, URL_TERMUX_FDROID)
+        }
+        val fallbackInstalled = listOf(
+            PKG_TERMUX,
+            PKG_TERMUX_MONET,
+            PKG_ZEROTERMUX,
+            PKG_TERMUX_NIX,
+            PKG_TERMUX_X11,
+            PKG_TERMUX_WINDOW,
+            PKG_TERMUX_NIGHTLY
+        ).firstOrNull { isPackageInstalled(it) }
+        return launchPackageOrFallback(fallbackInstalled ?: PKG_TERMUX, URL_TERMUX_FDROID)
+    }
 
     companion object {
         const val PKG_MOONLIGHT = "com.limelight"
         const val PKG_TAILSCALE = "com.tailscale.ipn"
         const val PKG_WIREGUARD = "com.wireguard.android"
         const val PKG_TERMUX = "com.termux"
+        const val PKG_TERMUX_MONET = "com.termux.monet"
+        const val PKG_ZEROTERMUX = "com.zp.zerotermux"
+        const val PKG_TERMUX_NIX = "com.termux.nix"
+        const val PKG_TERMUX_X11 = "com.termux.x11"
+        const val PKG_TERMUX_WINDOW = "com.termux.window"
+        const val PKG_TERMUX_NIGHTLY = "com.termux.nightly"
         const val PKG_MICROSOFT_RD = "com.microsoft.rdc.androidx"
         const val PKG_WINDOWS_APP = "com.microsoft.windowsapp"
         const val PKG_AFREERDP = "com.freerdp.afreerdp"

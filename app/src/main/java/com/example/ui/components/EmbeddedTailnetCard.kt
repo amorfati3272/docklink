@@ -31,9 +31,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,7 +62,6 @@ import com.example.ui.icons.filled.Language
 import com.example.ui.icons.filled.PowerSettingsNew
 import com.example.ui.icons.filled.VpnLock
 import com.example.ui.theme.MonoTextStyle
-import kotlin.math.roundToInt
 
 /**
  * Hub card for Tailscale / Embedded Tailnet module management, inline full Tailnet settings
@@ -138,32 +135,20 @@ fun EmbeddedTailnetCard(
                     )
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TelemetryPill(
-                    label = when {
-                        tailnetState.isConnected -> "EMBEDDED"
-                        systemTailscaleIp != null -> "APP LIVE"
-                        preferInstalledApp -> "APP"
-                        moduleState.isReady -> "READY"
-                        else -> "DISABLED"
-                    },
-                    dotColor = when {
-                        tailnetState.isConnected || systemTailscaleIp != null -> MaterialTheme.colorScheme.secondary
-                        moduleState.isReady || preferInstalledApp -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.tertiary
-                    }
-                )
-                IconButton(
-                    onClick = { showSettingsPanel = !showSettingsPanel },
-                    modifier = Modifier.testTag("tailnet_config_btn")
-                ) {
-                    Icon(
-                        imageVector = if (showSettingsPanel) Icons.Filled.ExpandLess else Icons.Filled.Settings,
-                        contentDescription = stringResource(R.string.tailnet_configure_cd),
-                        tint = if (showSettingsPanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            TelemetryPill(
+                label = when {
+                    tailnetState.isConnected -> "EMBEDDED"
+                    systemTailscaleIp != null -> "APP LIVE"
+                    preferInstalledApp -> "APP"
+                    moduleState.isReady -> "READY"
+                    else -> "DISABLED"
+                },
+                dotColor = when {
+                    tailnetState.isConnected || systemTailscaleIp != null -> MaterialTheme.colorScheme.secondary
+                    moduleState.isReady || preferInstalledApp -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.tertiary
                 }
-            }
+            )
         }
 
         Spacer(Modifier.height(8.dp))
@@ -180,7 +165,7 @@ fun EmbeddedTailnetCard(
                 onSelect = onSetRoutingPreference,
                 testTagPrefix = "tailnet_routing",
                 autoLabel = if (tailscaleAppInstalled) "Auto (App)" else "Auto",
-                chipModifier = Modifier.heightIn(min = 48.dp)
+                chipModifier = Modifier
             )
         }
 
@@ -433,7 +418,7 @@ private fun InlineTailnetSettingsPanel(
                 selected = isOfficial,
                 onClick = { controlUrl = EmbeddedTailnetConfig.DEFAULT_CONTROL_URL },
                 label = { Text("Tailscale Cloud", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                modifier = Modifier.heightIn(min = 48.dp).testTag("tailnet_preset_cloud")
+                modifier = Modifier.testTag("tailnet_preset_cloud")
             )
             FilterChip(
                 selected = !isOfficial,
@@ -441,7 +426,7 @@ private fun InlineTailnetSettingsPanel(
                     if (isOfficial) controlUrl = EmbeddedTailnetConfig.DEFAULT_HEADSCALE_HINT
                 },
                 label = { Text("Headscale (Self-Hosted)", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                modifier = Modifier.heightIn(min = 48.dp).testTag("tailnet_preset_headscale")
+                modifier = Modifier.testTag("tailnet_preset_headscale")
             )
         }
 
@@ -510,52 +495,44 @@ private fun InlineTailnetSettingsPanel(
             )
         }
 
-        // WireGuard MTU slider
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("WireGuard MTU", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                Text("$mtu B", style = MonoTextStyle, color = MaterialTheme.colorScheme.primary)
-            }
-            Slider(
-                value = mtu.toFloat(),
-                onValueChange = { mtu = it.roundToInt().coerceIn(1100, 1500) },
-                valueRange = 1100f..1500f,
-                steps = 39,
-                modifier = Modifier.fillMaxWidth().testTag("tailnet_mtu_slider")
-            )
-        }
+        val mtuPresets = listOf(1200, 1280, 1360, 1420, 1500)
+        SettingOptionChipStrip(
+            title = "WireGuard MTU",
+            valueBadge = "$mtu B",
+            options = mtuPresets,
+            selected = mtuPresets.minByOrNull { kotlin.math.abs(it - mtu) } ?: 1280,
+            labelOf = { "$it" },
+            onSelect = { mtu = it },
+            testTagPrefix = "tailnet_mtu"
+        )
 
-        TailnetSwitchRow(
-            title = "Accept MagicDNS (*.ts.net)",
-            subtitle = "Resolve Tailnet node names remotely via the userspace SOCKS5 bridge.",
-            checked = acceptDns,
-            onCheckedChange = { acceptDns = it },
-            testTag = "tailnet_accept_dns_switch"
-        )
-        TailnetSwitchRow(
-            title = "Accept Subnet Routes",
-            subtitle = "Allow reaching advertised LAN subnets on remote Tailnet routers.",
-            checked = acceptRoutes,
-            onCheckedChange = { acceptRoutes = it },
-            testTag = "tailnet_accept_routes_switch"
-        )
-        TailnetSwitchRow(
-            title = "Bypass Proxy for Local LAN",
-            subtitle = "Connect directly to 192.168.x.x / 10.x.x.x / localhost targets without SOCKS5 overhead.",
-            checked = bypassLocalLan,
-            onCheckedChange = { bypassLocalLan = it },
-            testTag = "tailnet_bypass_lan_switch"
-        )
-        TailnetSwitchRow(
-            title = stringResource(R.string.tailnet_default_builtin_browser),
-            subtitle = "Route Home PC dashboards and *.ts.net portals through DockLink's proxied WebView.",
-            checked = useBuiltInBrowser,
-            onCheckedChange = { useBuiltInBrowser = it },
-            testTag = "tailnet_builtin_browser_switch"
+        SettingToggleChipFlow(
+            items = listOf(
+                ToggleChipSpec(
+                    label = "MagicDNS (*.ts.net)",
+                    selected = acceptDns,
+                    onToggle = { acceptDns = it },
+                    testTag = "tailnet_accept_dns_switch"
+                ),
+                ToggleChipSpec(
+                    label = "Subnet Routes",
+                    selected = acceptRoutes,
+                    onToggle = { acceptRoutes = it },
+                    testTag = "tailnet_accept_routes_switch"
+                ),
+                ToggleChipSpec(
+                    label = "Bypass Local LAN",
+                    selected = bypassLocalLan,
+                    onToggle = { bypassLocalLan = it },
+                    testTag = "tailnet_bypass_lan_switch"
+                ),
+                ToggleChipSpec(
+                    label = stringResource(R.string.tailnet_default_builtin_browser),
+                    selected = useBuiltInBrowser,
+                    onToggle = { useBuiltInBrowser = it },
+                    testTag = "tailnet_builtin_browser_switch"
+                )
+            )
         )
 
         // Diagnostics summary box
@@ -621,31 +598,3 @@ private fun InlineTailnetSettingsPanel(
     }
 }
 
-@Composable
-private fun TailnetSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag)
-        )
-    }
-}

@@ -105,11 +105,28 @@ data class SavedDeviceProfile(
     val stickClickL3R3Enabled: Boolean = false,
     val trackpadSensitivity: Float = 1.4f,
     val preferredLinkTransportId: String = "auto",
+    val isCustomNamed: Boolean = false,
     val lastSeenAtMs: Long = 0L,
-    val updatedAtMs: Long = 0L
+    val updatedAtMs: Long = 0L,
+    val isDockLinkPeer: Boolean = false,
+    val telemetryPermissionGranted: Boolean = true,
+    val webHubPort: Int = 8765,
+    val lastBatteryPercent: Int = -1,
+    val lastIsCharging: Boolean = false,
+    val lastBatteryTempC: Float? = null,
+    val lastNetworkType: String = "",
+    val lastWifiSpeedMbps: Int? = null,
+    val lastAndroidVersion: String = "",
+    val lastTelemetryAtMs: Long = 0L
 ) {
     val hasStreamProfile: Boolean
         get() = streamProfile != null || modeStreamProfiles.isNotEmpty()
+
+    val hasCachedTelemetry: Boolean
+        get() = lastTelemetryAtMs > 0L || lastBatteryPercent in 0..100 || lastNetworkType.isNotBlank()
+
+    fun effectiveDisplayName(): String =
+        if (!isCustomNamed && btName.isNotBlank()) btName else displayName
 
     fun endpointKeyOrNull(): String? =
         if (adbHost.isNotBlank() && adbPort in 1..65535) "$adbHost:$adbPort" else null
@@ -177,8 +194,19 @@ object SavedDeviceProfileCodec {
                 .put("stickClickL3R3Enabled", p.stickClickL3R3Enabled)
                 .put("trackpadSensitivity", p.trackpadSensitivity.toDouble())
                 .put("preferredLinkTransportId", p.preferredLinkTransportId)
+                .put("isCustomNamed", p.isCustomNamed)
                 .put("lastSeenAtMs", p.lastSeenAtMs)
                 .put("updatedAtMs", p.updatedAtMs)
+                .put("isDockLinkPeer", p.isDockLinkPeer)
+                .put("telemetryPermissionGranted", p.telemetryPermissionGranted)
+                .put("webHubPort", p.webHubPort)
+                .put("lastBatteryPercent", p.lastBatteryPercent)
+                .put("lastIsCharging", p.lastIsCharging)
+                .put("lastNetworkType", p.lastNetworkType)
+                .put("lastAndroidVersion", p.lastAndroidVersion)
+                .put("lastTelemetryAtMs", p.lastTelemetryAtMs)
+            p.lastBatteryTempC?.let { obj.put("lastBatteryTempC", it.toDouble()) }
+            p.lastWifiSpeedMbps?.let { obj.put("lastWifiSpeedMbps", it) }
             p.streamProfile?.let { sp ->
                 obj.put("streamProfileRaw", DeviceStreamProfileCodec.encodeMap(mapOf("default" to sp)))
             }
@@ -265,8 +293,23 @@ object SavedDeviceProfileCodec {
                             stickClickL3R3Enabled = obj.optBoolean("stickClickL3R3Enabled", false),
                             trackpadSensitivity = obj.optDouble("trackpadSensitivity", 1.4).toFloat().coerceIn(0.4f, 4.0f),
                             preferredLinkTransportId = obj.optString("preferredLinkTransportId", "auto"),
+                            isCustomNamed = obj.optBoolean("isCustomNamed", false),
                             lastSeenAtMs = obj.optLong("lastSeenAtMs", 0L),
-                            updatedAtMs = obj.optLong("updatedAtMs", 0L)
+                            updatedAtMs = obj.optLong("updatedAtMs", 0L),
+                            isDockLinkPeer = obj.optBoolean("isDockLinkPeer", false),
+                            telemetryPermissionGranted = obj.optBoolean("telemetryPermissionGranted", true),
+                            webHubPort = obj.optInt("webHubPort", 8765).coerceIn(1024, 65535),
+                            lastBatteryPercent = obj.optInt("lastBatteryPercent", -1).coerceIn(-1, 100),
+                            lastIsCharging = obj.optBoolean("lastIsCharging", false),
+                            lastBatteryTempC = if (obj.has("lastBatteryTempC") && !obj.isNull("lastBatteryTempC")) {
+                                obj.optDouble("lastBatteryTempC", -1.0).toFloat().takeIf { it > 0f && it < 120f }
+                            } else null,
+                            lastNetworkType = obj.optString("lastNetworkType", ""),
+                            lastWifiSpeedMbps = if (obj.has("lastWifiSpeedMbps") && !obj.isNull("lastWifiSpeedMbps")) {
+                                obj.optInt("lastWifiSpeedMbps", -1).takeIf { it > 0 }
+                            } else null,
+                            lastAndroidVersion = obj.optString("lastAndroidVersion", ""),
+                            lastTelemetryAtMs = obj.optLong("lastTelemetryAtMs", 0L)
                         )
                     )
                 }

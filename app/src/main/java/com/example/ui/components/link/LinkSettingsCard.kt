@@ -32,7 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,6 +56,8 @@ import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.SavedDeviceProfile
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SettingToggleChipFlow
+import com.example.ui.components.ToggleChipSpec
 import com.example.ui.components.iconVector
 import com.example.ui.theme.MonoTextStyle
 
@@ -89,34 +90,37 @@ fun LinkSettingsCard(
         )
         Spacer(Modifier.height(10.dp))
 
-        // Auto-Connect Switch
-        LinkSettingsSwitchRow(
-            title = stringResource(R.string.link_auto_connect_title),
-            subtitle = stringResource(R.string.link_auto_connect_desc),
-            checked = autoConnectEnabled,
-            onCheckedChange = onSetAutoConnect,
-            testTag = "settings_link_auto_connect_switch"
-        )
-
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(Modifier.height(10.dp))
-
-        // Accept Incoming Link Control Switch
         val listenInfo = buildList {
             avail.localLanIp?.let { add("LAN $it:$LINK_TCP_PORT") }
             avail.localTailscaleIp?.let { add("Tailscale $it:$LINK_TCP_PORT") }
         }.joinToString(" • ")
 
-        LinkSettingsSwitchRow(
-            title = stringResource(R.string.link_allow_incoming_title),
-            subtitle = listenInfo.ifBlank { stringResource(R.string.link_allow_incoming_desc) },
-            checked = transportState.hostServerRunning,
-            onCheckedChange = onToggleHostServer,
-            testTag = "settings_link_host_server_switch"
+        SettingToggleChipFlow(
+            items = listOf(
+                ToggleChipSpec(
+                    label = stringResource(R.string.link_auto_connect_title),
+                    selected = autoConnectEnabled,
+                    onToggle = onSetAutoConnect,
+                    testTag = "settings_link_auto_connect_switch"
+                ),
+                ToggleChipSpec(
+                    label = stringResource(R.string.link_allow_incoming_title),
+                    selected = transportState.hostServerRunning,
+                    onToggle = onToggleHostServer,
+                    testTag = "settings_link_host_server_switch"
+                )
+            )
         )
+        if (listenInfo.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = listenInfo,
+                style = MonoTextStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(10.dp))
 
@@ -464,32 +468,3 @@ fun LinkSettingsCard(
     }
 }
 
-@Composable
-private fun LinkSettingsSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag)
-        )
-    }
-}

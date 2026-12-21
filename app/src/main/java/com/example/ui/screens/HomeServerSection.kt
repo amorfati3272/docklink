@@ -48,7 +48,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -73,6 +72,7 @@ import com.example.data.DockSettings
 import com.example.ui.HomeServerUiState
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SettingToggleChip
 import com.example.ui.components.TelemetryPill
 import com.example.ui.theme.MonoTextStyle
 import java.text.SimpleDateFormat
@@ -372,18 +372,12 @@ fun HomeServerDashboardSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("PC & Online Services", style = MaterialTheme.typography.titleSmall)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Hide inactive",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Switch(
-                            checked = settings.homeServerHideInactive,
-                            onCheckedChange = onSetHideInactive,
-                            modifier = Modifier.testTag("home_hide_inactive_switch")
-                        )
-                    }
+                    SettingToggleChip(
+                        label = "Hide inactive",
+                        selected = settings.homeServerHideInactive,
+                        onToggle = onSetHideInactive,
+                        testTag = "home_hide_inactive_switch"
+                    )
                 }
 
                 if (coreServices.isNotEmpty()) {

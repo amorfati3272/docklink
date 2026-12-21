@@ -146,15 +146,14 @@ fun HubSyncthingCard(
                 autoLabel = ClientRoutingPreference.AUTO_PREFER_APP.label,
                 embeddedLabel = ClientRoutingPreference.EMBEDDED.label,
                 externalLabel = ClientRoutingPreference.EXTERNAL_APP.label,
-                chipModifier = Modifier.heightIn(min = 48.dp)
+                chipModifier = Modifier
             )
             ChipGroupSeparator()
             SyncthingRoute.entries.forEach { route ->
                 FilterChip(
                     selected = config.route == route,
                     onClick = { onUpdateConfig { it.copy(route = route) } },
-                    label = { Text(route.label, style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    label = { Text(route.label, style = MaterialTheme.typography.labelSmall) }
                 )
             }
         }
@@ -198,10 +197,11 @@ fun HubSyncthingCard(
                 Spacer(Modifier.width(4.dp))
                 Text(if (syncthingInstalled) "App" else "Get App")
             }
-            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(Icons.Filled.Settings, null, Modifier.size(16.dp))
-                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(16.dp))
-            }
+            HubSettingsToggleButton(
+                expanded = expanded,
+                onClick = { expanded = !expanded },
+                testTag = "hub_syncthing_settings_btn"
+            )
         }
 
         if (state.folders.isNotEmpty()) {
@@ -274,7 +274,12 @@ fun HubSyncthingCard(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
-                CompactSwitchRow("Use HTTPS", config.useHttps) { v -> onUpdateConfig { it.copy(useHttps = v) } }
+                SettingToggleChip(
+                    label = "Use HTTPS",
+                    selected = config.useHttps,
+                    onToggle = { v -> onUpdateConfig { it.copy(useHttps = v) } },
+                    testTag = "hub_syncthing_https_chip"
+                )
             }
         }
     }

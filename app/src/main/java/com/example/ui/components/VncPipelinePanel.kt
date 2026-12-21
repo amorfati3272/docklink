@@ -222,13 +222,6 @@ fun VncSetupSection(
                             onClick = onEnableModule,
                             testTag = "vnc_enable_module_btn"
                         )
-                    } else {
-                        PipelineActionChip(
-                            label = "Embedded",
-                            icon = Icons.Filled.Monitor,
-                            onClick = { onSetRoutingPreference(ClientRoutingPreference.EMBEDDED) },
-                            testTag = "vnc_switch_embedded_btn"
-                        )
                     }
                 } else if (!moduleState.isReady) {
                     PipelineActionChip(

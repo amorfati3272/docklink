@@ -68,6 +68,21 @@ enum class AppAccentPreset(val id: String, val label: String) {
     }
 }
 
+enum class DeckHeroBannerStyle(val id: String, val label: String, val description: String) {
+    STUDIO_DEFAULT("studio_default", "Per-Deck Studio", "Unique studio backdrop per deck"),
+    THEME_GRADIENT("theme_gradient", "Theme Gradient", "Smooth tint from your active accent"),
+    STUDIO_LINK("studio_link", "Network Hub", "Network topology artwork on all decks"),
+    STUDIO_CONTROL("studio_control", "Precision Pad", "Tactile grid artwork on all decks"),
+    STUDIO_STREAM("studio_stream", "Broadcast Deck", "Circuit console artwork on all decks"),
+    STUDIO_TERMINAL("studio_terminal", "Signal Console", "Amber bus artwork on all decks"),
+    MINIMAL("minimal", "Clean Solid", "Minimal flat cards with no backdrop");
+
+    companion object {
+        fun fromId(id: String?): DeckHeroBannerStyle =
+            entries.firstOrNull { it.id == id } ?: STUDIO_DEFAULT
+    }
+}
+
 enum class VolumeKeyClickMode(val id: String, val label: String) {
     UP_LEFT_DOWN_RIGHT("up_left", "Vol+ Left, Vol− Right"),
     UP_RIGHT_DOWN_LEFT("up_right", "Vol+ Right, Vol− Left"),
@@ -314,6 +329,70 @@ enum class GamepadGyroTarget(
     }
 }
 
+enum class StreamDeckModeScope(val id: String, val label: String) {
+    ALL("all", "All Modes"),
+    ADB_MODES("adb", "ADB Modes"),
+    REMOTE_DESKTOP("remote", "Remote Desktop");
+
+    companion object {
+        fun fromId(id: String?): StreamDeckModeScope =
+            entries.firstOrNull { it.id == id } ?: ALL
+    }
+}
+
+enum class ControlDeckTransportScope(val id: String, val label: String, val shortBadge: String) {
+    ALL("all", "All Modes", "ALL"),
+    BT_CONTROL("bt", "BT Control", "BT HID"),
+    ADB_CONTROL("adb", "ADB Control", "ADB"),
+    MOONLIGHT_CONTROL("moonlight", "Remote Desktop Control", "RS");
+
+    companion object {
+        fun fromId(id: String?): ControlDeckTransportScope =
+            entries.firstOrNull { it.id == id } ?: ALL
+    }
+}
+
+enum class TermuxDeckModeScope(val id: String, val label: String) {
+    ALL("all", "All Modes"),
+    EMBEDDED_ONLY("embedded", "Embedded"),
+    EXTERNAL_AND_FORKS("external", "External & Forks");
+
+    companion object {
+        fun fromId(id: String?): TermuxDeckModeScope =
+            entries.firstOrNull { it.id == id } ?: ALL
+    }
+}
+
+enum class DockDeckId(val id: String, val label: String) {
+    LINK("link", "Link Deck"),
+    CONTROL("control", "Control Deck"),
+    STREAM("stream", "Stream Deck"),
+    TERMINAL("terminal", "Terminal Deck");
+
+    companion object {
+        val DEFAULT_ORDER: List<DockDeckId> = listOf(LINK, CONTROL, STREAM, TERMINAL)
+
+        fun fromId(id: String?): DockDeckId? =
+            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) }
+
+        fun normalizeOrder(raw: List<DockDeckId>): List<DockDeckId> {
+            val seen = LinkedHashSet<DockDeckId>()
+            raw.forEach { seen.add(it) }
+            DEFAULT_ORDER.forEach { seen.add(it) }
+            return seen.toList()
+        }
+
+        fun deserializeOrder(raw: String?): List<DockDeckId> {
+            if (raw.isNullOrBlank()) return DEFAULT_ORDER
+            val parsed = raw.split(',').mapNotNull { fromId(it) }
+            return normalizeOrder(parsed)
+        }
+
+        fun serializeOrder(order: List<DockDeckId>): String =
+            normalizeOrder(order).joinToString(",") { it.id }
+    }
+}
+
 data class DockSettings(
     val webHubPort: Int = 8765,
     val webHubPin: String = "",
@@ -420,7 +499,22 @@ data class DockSettings(
     val remoteToolsConfig: com.example.core.remotetools.RemoteToolsConfig = com.example.core.remotetools.RemoteToolsConfig(),
     val extraRemoteConfig: com.example.core.remotedesktop.ExtraRemoteConfig = com.example.core.remotedesktop.ExtraRemoteConfig(),
     val batteryPowerMode: BatteryPowerMode = BatteryPowerMode.BALANCED,
-    val pausePollingInBackground: Boolean = true
+    val pausePollingInBackground: Boolean = true,
+    val streamDeckModeScope: StreamDeckModeScope = StreamDeckModeScope.ALL,
+    val controlDeckTransportScope: ControlDeckTransportScope = ControlDeckTransportScope.BT_CONTROL,
+    val includeTermuxModesInSwitch: Boolean = true,
+    val termuxDeckModeScope: TermuxDeckModeScope = TermuxDeckModeScope.ALL,
+    val selectedTerminalModeId: String = "embedded",
+    val showStreamDeck: Boolean = true,
+    val showControlDeck: Boolean = true,
+    val showLinkDeck: Boolean = true,
+    val showTerminalDeck: Boolean = true,
+    val dockDeckOrder: List<DockDeckId> = DockDeckId.DEFAULT_ORDER,
+    val deckHeroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
+    val shareTelemetryWithPeers: Boolean = true,
+    val backgroundTelemetryEnabled: Boolean = true,
+    val revokedTelemetryPeerIds: Set<String> = emptySet(),
+    val cachedPeerTelemetryRaw: String = ""
 )
 
 class DockPreferences(private val context: Context) {
@@ -554,7 +648,24 @@ class DockPreferences(private val context: Context) {
             remoteToolsConfig = decodeRemoteToolsConfig(prefs[KEY_REMOTE_TOOLS_CONFIG] ?: ""),
             extraRemoteConfig = decodeExtraRemoteConfig(prefs[KEY_EXTRA_REMOTE_CONFIG] ?: ""),
             batteryPowerMode = BatteryPowerMode.fromId(prefs[KEY_BATTERY_POWER_MODE]),
-            pausePollingInBackground = prefs[KEY_PAUSE_POLLING_IN_BG] ?: true
+            pausePollingInBackground = prefs[KEY_PAUSE_POLLING_IN_BG] ?: true,
+            streamDeckModeScope = StreamDeckModeScope.fromId(prefs[KEY_STREAM_DECK_MODE_SCOPE]),
+            controlDeckTransportScope = ControlDeckTransportScope.fromId(prefs[KEY_CONTROL_DECK_TRANSPORT_SCOPE]),
+            includeTermuxModesInSwitch = prefs[KEY_INCLUDE_TERMUX_MODES_IN_SWITCH] ?: true,
+            termuxDeckModeScope = TermuxDeckModeScope.fromId(prefs[KEY_TERMUX_DECK_MODE_SCOPE]),
+            selectedTerminalModeId = prefs[KEY_SELECTED_TERMINAL_MODE_ID] ?: "embedded",
+            showStreamDeck = prefs[KEY_SHOW_STREAM_DECK] ?: true,
+            showControlDeck = prefs[KEY_SHOW_CONTROL_DECK] ?: true,
+            showLinkDeck = prefs[KEY_SHOW_LINK_DECK] ?: true,
+            showTerminalDeck = prefs[KEY_SHOW_TERMINAL_DECK] ?: true,
+            dockDeckOrder = DockDeckId.deserializeOrder(prefs[KEY_DOCK_DECK_ORDER]),
+            deckHeroBannerStyle = DeckHeroBannerStyle.fromId(prefs[KEY_DECK_HERO_BANNER_STYLE]),
+            shareTelemetryWithPeers = prefs[KEY_SHARE_TELEMETRY_WITH_PEERS] ?: true,
+            backgroundTelemetryEnabled = prefs[KEY_BACKGROUND_TELEMETRY_ENABLED] ?: true,
+            revokedTelemetryPeerIds = prefs[KEY_REVOKED_TELEMETRY_PEERS]
+                ?.split('\n')?.map { it.trim() }?.filter { it.isNotBlank() }?.toSet()
+                ?: emptySet(),
+            cachedPeerTelemetryRaw = prefs[KEY_CACHED_PEER_TELEMETRY] ?: ""
         )
     }
 
@@ -1240,6 +1351,7 @@ class DockPreferences(private val context: Context) {
                 com.example.core.wear.WatchQuickShortcut.DEFAULT_NINE
             )
             prefs[KEY_GLOBALLY_HIDDEN_MODE_IDS] = ""
+            prefs[KEY_DOCK_DECK_ORDER] = DockDeckId.serializeOrder(DockDeckId.DEFAULT_ORDER)
         }
     }
 
@@ -1334,6 +1446,68 @@ class DockPreferences(private val context: Context) {
 
     suspend fun setPausePollingInBackground(enabled: Boolean) {
         context.dockDataStore.edit { it[KEY_PAUSE_POLLING_IN_BG] = enabled }
+    }
+
+    suspend fun setStreamDeckModeScope(scope: StreamDeckModeScope) {
+        context.dockDataStore.edit { it[KEY_STREAM_DECK_MODE_SCOPE] = scope.id }
+    }
+
+    suspend fun setControlDeckTransportScope(scope: ControlDeckTransportScope) {
+        context.dockDataStore.edit { it[KEY_CONTROL_DECK_TRANSPORT_SCOPE] = scope.id }
+    }
+
+    suspend fun setIncludeTermuxModesInSwitch(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_INCLUDE_TERMUX_MODES_IN_SWITCH] = enabled }
+    }
+
+    suspend fun setTermuxDeckModeScope(scope: TermuxDeckModeScope) {
+        context.dockDataStore.edit { it[KEY_TERMUX_DECK_MODE_SCOPE] = scope.id }
+    }
+
+    suspend fun setSelectedTerminalModeId(modeId: String) {
+        context.dockDataStore.edit { it[KEY_SELECTED_TERMINAL_MODE_ID] = modeId.trim().ifBlank { "embedded" } }
+    }
+
+    suspend fun setShowStreamDeck(visible: Boolean) {
+        context.dockDataStore.edit { it[KEY_SHOW_STREAM_DECK] = visible }
+    }
+
+    suspend fun setShowControlDeck(visible: Boolean) {
+        context.dockDataStore.edit { it[KEY_SHOW_CONTROL_DECK] = visible }
+    }
+
+    suspend fun setShowLinkDeck(visible: Boolean) {
+        context.dockDataStore.edit { it[KEY_SHOW_LINK_DECK] = visible }
+    }
+
+    suspend fun setShowTerminalDeck(visible: Boolean) {
+        context.dockDataStore.edit { it[KEY_SHOW_TERMINAL_DECK] = visible }
+    }
+
+    suspend fun setDockDeckOrder(order: List<DockDeckId>) {
+        context.dockDataStore.edit { it[KEY_DOCK_DECK_ORDER] = DockDeckId.serializeOrder(order) }
+    }
+
+    suspend fun setDeckHeroBannerStyle(style: DeckHeroBannerStyle) {
+        context.dockDataStore.edit { it[KEY_DECK_HERO_BANNER_STYLE] = style.id }
+    }
+
+    suspend fun setShareTelemetryWithPeers(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_SHARE_TELEMETRY_WITH_PEERS] = enabled }
+    }
+
+    suspend fun setBackgroundTelemetryEnabled(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_BACKGROUND_TELEMETRY_ENABLED] = enabled }
+    }
+
+    suspend fun setRevokedTelemetryPeerIds(ids: Set<String>) {
+        context.dockDataStore.edit {
+            it[KEY_REVOKED_TELEMETRY_PEERS] = ids.map { id -> id.trim() }.filter { id -> id.isNotBlank() }.joinToString("\n")
+        }
+    }
+
+    suspend fun setCachedPeerTelemetryRaw(raw: String) {
+        context.dockDataStore.edit { it[KEY_CACHED_PEER_TELEMETRY] = raw }
     }
 
     private fun generateRandomPin(): String {
@@ -1447,6 +1621,21 @@ class DockPreferences(private val context: Context) {
         private val KEY_EXTRA_REMOTE_CONFIG = stringPreferencesKey("extra_remote_config")
         private val KEY_BATTERY_POWER_MODE = stringPreferencesKey("battery_power_mode")
         private val KEY_PAUSE_POLLING_IN_BG = booleanPreferencesKey("pause_polling_in_background")
+        private val KEY_STREAM_DECK_MODE_SCOPE = stringPreferencesKey("stream_deck_mode_scope")
+        private val KEY_CONTROL_DECK_TRANSPORT_SCOPE = stringPreferencesKey("control_deck_transport_scope")
+        private val KEY_INCLUDE_TERMUX_MODES_IN_SWITCH = booleanPreferencesKey("include_termux_modes_in_switch")
+        private val KEY_TERMUX_DECK_MODE_SCOPE = stringPreferencesKey("termux_deck_mode_scope")
+        private val KEY_SELECTED_TERMINAL_MODE_ID = stringPreferencesKey("selected_terminal_mode_id")
+        private val KEY_SHOW_STREAM_DECK = booleanPreferencesKey("show_stream_deck")
+        private val KEY_SHOW_CONTROL_DECK = booleanPreferencesKey("show_control_deck")
+        private val KEY_SHOW_LINK_DECK = booleanPreferencesKey("show_link_deck")
+        private val KEY_SHOW_TERMINAL_DECK = booleanPreferencesKey("show_terminal_deck")
+        private val KEY_DOCK_DECK_ORDER = stringPreferencesKey("dock_deck_order")
+        private val KEY_DECK_HERO_BANNER_STYLE = stringPreferencesKey("deck_hero_banner_style")
+        private val KEY_SHARE_TELEMETRY_WITH_PEERS = booleanPreferencesKey("share_telemetry_with_peers")
+        private val KEY_BACKGROUND_TELEMETRY_ENABLED = booleanPreferencesKey("background_telemetry_enabled")
+        private val KEY_REVOKED_TELEMETRY_PEERS = stringPreferencesKey("revoked_telemetry_peers")
+        private val KEY_CACHED_PEER_TELEMETRY = stringPreferencesKey("cached_peer_telemetry")
 
         private fun encodeTailnetConfig(cfg: EmbeddedTailnetConfig): String = JSONObject().apply {
             put("controlUrl", cfg.controlUrl)
@@ -1892,6 +2081,12 @@ class DockPreferences(private val context: Context) {
             put("steamAudioChannels", cfg.steamAudioChannels.id)
             put("steamMicPassthrough", cfg.steamMicPassthrough)
             put("steamTouchControls", cfg.steamTouchControls)
+            put("chromeRemoteRouting", cfg.chromeRemoteRouting.id)
+            put("chromeRemoteWebUrl", cfg.chromeRemoteWebUrl)
+            put("chromeRemotePin", cfg.chromeRemotePin)
+            put("chromeRemoteClipboardSync", cfg.chromeRemoteClipboardSync)
+            put("chromeRemoteFullScreen", cfg.chromeRemoteFullScreen)
+            put("chromeRemoteAudio", cfg.chromeRemoteAudio)
             put("disabledProtocols", org.json.JSONArray(cfg.disabledProtocols.toList()))
             put("hiddenProtocols", org.json.JSONArray(cfg.hiddenProtocols.toList()))
         }.toString()
@@ -1900,13 +2095,17 @@ class DockPreferences(private val context: Context) {
             if (raw.isBlank()) return com.example.core.remotedesktop.ExtraRemoteConfig()
             return runCatching {
                 val o = JSONObject(raw)
-                val disabledArr = o.optJSONArray("disabledProtocols")
-                val disabledSet = buildSet {
-                    if (disabledArr != null) {
-                        for (i in 0 until disabledArr.length()) {
-                            disabledArr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                val disabledSet = if (o.has("disabledProtocols")) {
+                    val disabledArr = o.optJSONArray("disabledProtocols")
+                    buildSet {
+                        if (disabledArr != null) {
+                            for (i in 0 until disabledArr.length()) {
+                                disabledArr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                            }
                         }
                     }
+                } else {
+                    com.example.core.remotedesktop.ExtraRemoteConfig.DEFAULT_DISABLED_PROTOCOLS
                 }
                 val hiddenArr = o.optJSONArray("hiddenProtocols")
                 val hiddenSet = buildSet {
@@ -1954,6 +2153,13 @@ class DockPreferences(private val context: Context) {
                     steamAudioChannels = com.example.core.remotedesktop.SteamAudioChannels.fromId(o.optString("steamAudioChannels")),
                     steamMicPassthrough = o.optBoolean("steamMicPassthrough", false),
                     steamTouchControls = o.optBoolean("steamTouchControls", true),
+                    chromeRemoteRouting = com.example.core.modules.ClientRoutingPreference.fromId(o.optString("chromeRemoteRouting")),
+                    chromeRemoteWebUrl = o.optString("chromeRemoteWebUrl", "https://remotedesktop.google.com/access")
+                        .ifBlank { "https://remotedesktop.google.com/access" },
+                    chromeRemotePin = o.optString("chromeRemotePin", ""),
+                    chromeRemoteClipboardSync = o.optBoolean("chromeRemoteClipboardSync", true),
+                    chromeRemoteFullScreen = o.optBoolean("chromeRemoteFullScreen", true),
+                    chromeRemoteAudio = o.optBoolean("chromeRemoteAudio", true),
                     disabledProtocols = disabledSet,
                     hiddenProtocols = hiddenSet
                 )

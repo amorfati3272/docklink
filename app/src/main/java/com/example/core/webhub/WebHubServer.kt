@@ -42,7 +42,10 @@ import java.util.concurrent.atomic.AtomicInteger
 class WebHubServer(
     private val statusProvider: () -> HubStatusSnapshot,
     private val actionHandler: HubActionHandler,
-    private val allowRemoteAdbShellProvider: () -> Boolean = { false }
+    private val allowRemoteAdbShellProvider: () -> Boolean = { false },
+    private val shareTelemetryProvider: () -> Boolean = { true },
+    private val isTelemetryRequesterAllowed: (requesterId: String, clientIp: String) -> Boolean = { _, _ -> true },
+    private val localTelemetryProvider: () -> JSONObject? = { null }
 ) {
     data class HomeAppSummary(
         val title: String,
@@ -430,6 +433,32 @@ class WebHubServer(
 
                 method == "GET" && path == "/api/status" -> {
                     writeJson(socket, "200 OK", buildStatusJson())
+                }
+
+                method == "GET" && path == "/api/telemetry" -> {
+                    val requesterId = queryString.split('&')
+                        .firstOrNull { it.startsWith("requesterId=") }
+                        ?.substringAfter("requesterId=", "")
+                        ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+                        ?.trim()
+                        .orEmpty()
+                    if (!shareTelemetryProvider()) {
+                        writeJson(
+                            socket,
+                            "403 Forbidden",
+                            JSONObject().put("error", "Telemetry sharing is disabled in DockLink Settings.")
+                        )
+                    } else if (!isTelemetryRequesterAllowed(requesterId, clientIp)) {
+                        writeJson(
+                            socket,
+                            "403 Forbidden",
+                            JSONObject().put("error", "Telemetry permission revoked for this device.")
+                        )
+                    } else {
+                        val payload = localTelemetryProvider()
+                            ?: JSONObject().put("error", "Local telemetry unavailable")
+                        writeJson(socket, "200 OK", payload)
+                    }
                 }
 
                 method == "GET" && path == "/api/events" -> {
@@ -911,6 +940,7 @@ class WebHubServer(
             "/watch" to setOf("GET"),
             "/api/auth/session" to setOf("POST"),
             "/api/status" to setOf("GET"),
+            "/api/telemetry" to setOf("GET"),
             "/api/events" to setOf("GET"),
             "/api/clipboard" to setOf("GET", "POST"),
             "/api/watch/sync" to setOf("GET"),

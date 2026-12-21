@@ -39,7 +39,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -429,47 +428,27 @@ fun SensorLabPanel(
                     }
                 }
 
-                // Impulse Threshold Slider
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Impulse Threshold", style = MaterialTheme.typography.labelMedium)
-                        Text(
-                            text = String.format(Locale.US, "%.2f m/s²", thresholdMs2),
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                    Slider(
-                        value = thresholdMs2,
-                        onValueChange = onThresholdChange,
-                        valueRange = 1.0f..6.0f,
-                        modifier = Modifier.testTag("sensor_lab_threshold_slider")
-                    )
-                }
+                val thresholdPresets = listOf(1.5f, 2.2f, 3.0f, 4.0f, 5.5f)
+                SettingOptionChipStrip(
+                    title = "Impulse Threshold",
+                    valueBadge = String.format(Locale.US, "%.2f m/s²", thresholdMs2),
+                    options = thresholdPresets,
+                    selected = thresholdPresets.minByOrNull { kotlin.math.abs(it - thresholdMs2) } ?: 2.2f,
+                    labelOf = { String.format(Locale.US, "%.1f", it) },
+                    onSelect = onThresholdChange,
+                    testTagPrefix = "sensor_lab_threshold"
+                )
 
-                // Gyro Motion Gate Slider
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Gyro Motion Gate (rejects aiming swings)", style = MaterialTheme.typography.labelMedium)
-                        Text(
-                            text = String.format(Locale.US, "%.1f rad/s", maxGyroGate),
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
-                    Slider(
-                        value = maxGyroGate,
-                        onValueChange = onGyroGateChange,
-                        valueRange = 1.0f..8.0f,
-                        modifier = Modifier.testTag("sensor_lab_gyro_gate_slider")
-                    )
-                }
+                val gyroGatePresets = listOf(1.5f, 3.0f, 4.5f, 6.0f, 8.0f)
+                SettingOptionChipStrip(
+                    title = "Gyro Motion Gate",
+                    valueBadge = String.format(Locale.US, "%.1f rad/s", maxGyroGate),
+                    options = gyroGatePresets,
+                    selected = gyroGatePresets.minByOrNull { kotlin.math.abs(it - maxGyroGate) } ?: 3.0f,
+                    labelOf = { String.format(Locale.US, "%.1f", it) },
+                    onSelect = onGyroGateChange,
+                    testTagPrefix = "sensor_lab_gyro_gate"
+                )
             }
         }
 

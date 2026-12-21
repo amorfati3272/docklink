@@ -3,13 +3,14 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -65,18 +66,24 @@ fun HubSelfHostedShortcutsCard(
     onUpdateAltIps: ((SelfHostedAltIpsConfig) -> SelfHostedAltIpsConfig) -> Unit,
     onOpenUrl: (url: String, title: String) -> Unit,
     onPinShortcut: (name: String, url: String) -> Unit,
+    hiddenPresetIds: Set<String> = emptySet(),
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var showAltIpEditor by rememberSaveable { mutableStateOf(false) }
     var selectedCategory by rememberSaveable { mutableStateOf(SelfHostedCategory.ALL.id) }
     val activeCategory = SelfHostedCategory.entries.firstOrNull { it.id == selectedCategory } ?: SelfHostedCategory.ALL
 
     val resolvedHost = altIps.resolveHost(fallbackLanIp, fallbackTailnetIp, fallbackWireGuardIp).ifBlank { "192.168.1.100" }
-    val filteredPresets = remember(activeCategory) {
-        if (activeCategory == SelfHostedCategory.ALL) SelfHostedPresets.CATALOG
-        else SelfHostedPresets.CATALOG.filter { it.category == activeCategory }
+    val visibleCatalog = remember(hiddenPresetIds) {
+        if (hiddenPresetIds.isEmpty()) SelfHostedPresets.CATALOG
+        else SelfHostedPresets.CATALOG.filterNot { it.id in hiddenPresetIds }
+    }
+    val filteredPresets = remember(activeCategory, visibleCatalog) {
+        if (activeCategory == SelfHostedCategory.ALL) visibleCatalog
+        else visibleCatalog.filter { it.category == activeCategory }
     }
 
     MachinedCard(
@@ -84,7 +91,11 @@ fun HubSelfHostedShortcutsCard(
         modifier = modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable { expanded = !expanded }
+                .testTag("hub_selfhosted_toggle_btn"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -97,7 +108,7 @@ fun HubSelfHostedShortcutsCard(
                 Column {
                     Text("Self-Hosted Shortcuts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "${altIps.route.label}: $resolvedHost · ${SelfHostedPresets.CATALOG.size} presets",
+                        "${altIps.route.label}: $resolvedHost · ${visibleCatalog.size} presets",
                         style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -105,94 +116,112 @@ fun HubSelfHostedShortcutsCard(
                     )
                 }
             }
-            TextButton(
-                onClick = { showAltIpEditor = !showAltIpEditor },
-                modifier = Modifier.heightIn(min = 48.dp).testTag("hub_selfhosted_edit_ips_btn")
-            ) {
-                Icon(Icons.Filled.Settings, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("IPs")
-                Icon(if (showAltIpEditor) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(16.dp))
-            }
+            Icon(
+                imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = if (expanded) "Collapse self-hosted shortcuts" else "Expand self-hosted shortcuts",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
-        // Route switcher chips: Auto / LAN / Tailnet / WireGuard
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+        AnimatedVisibility(
+            visible = expanded,
+            enter = DockMotion.panelEnter,
+            exit = DockMotion.panelExit
         ) {
-            SelfHostedRoute.entries.forEach { route ->
-                val ipLabel = when (route) {
-                    SelfHostedRoute.AUTO -> "Auto"
-                    SelfHostedRoute.LAN -> altIps.lanIp.ifBlank { fallbackLanIp }.let { if (it.isNotBlank()) "LAN" else "LAN" }
-                    SelfHostedRoute.TAILNET -> "Tailnet"
-                    SelfHostedRoute.WIREGUARD -> "WireGuard"
-                }
-                FilterChip(
-                    selected = altIps.route == route,
-                    onClick = { onUpdateAltIps { it.copy(route = route) } },
-                    leadingIcon = when (route) {
-                        SelfHostedRoute.LAN -> { { Icon(Icons.Filled.Lan, null, Modifier.size(14.dp)) } }
-                        SelfHostedRoute.TAILNET, SelfHostedRoute.WIREGUARD -> {
-                            { Icon(Icons.Filled.VpnLock, null, Modifier.size(14.dp)) }
-                        }
-                        SelfHostedRoute.AUTO -> null
-                    },
-                    label = { Text(ipLabel, style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-            }
-        }
-
-        AnimatedVisibility(visible = showAltIpEditor) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                OutlinedTextField(
-                    value = altIps.lanIp,
-                    onValueChange = { v -> onUpdateAltIps { it.copy(lanIp = v) } },
-                    label = { Text("LAN IP (fallback: ${fallbackLanIp.ifBlank { "192.168.1.100" }})") },
-                    singleLine = true,
-                    textStyle = MonoTextStyle,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
-                        value = altIps.tailnetIp,
-                        onValueChange = { v -> onUpdateAltIps { it.copy(tailnetIp = v) } },
-                        label = { Text("Tailnet IP") },
-                        singleLine = true,
-                        textStyle = MonoTextStyle,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = altIps.wireguardIp,
-                        onValueChange = { v -> onUpdateAltIps { it.copy(wireguardIp = v) } },
-                        label = { Text("WireGuard IP") },
-                        singleLine = true,
-                        textStyle = MonoTextStyle,
-                        modifier = Modifier.weight(1f)
-                    )
+                Spacer(Modifier.height(2.dp))
+
+                // Route switcher chips: Auto / LAN / Tailnet / WireGuard + IPs toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SelfHostedRoute.entries.forEach { route ->
+                            val ipLabel = when (route) {
+                                SelfHostedRoute.AUTO -> "Auto"
+                                SelfHostedRoute.LAN -> "LAN"
+                                SelfHostedRoute.TAILNET -> "Tailnet"
+                                SelfHostedRoute.WIREGUARD -> "WireGuard"
+                            }
+                            FilterChip(
+                                selected = altIps.route == route,
+                                onClick = { onUpdateAltIps { it.copy(route = route) } },
+                                leadingIcon = when (route) {
+                                    SelfHostedRoute.LAN -> { { Icon(Icons.Filled.Lan, null, Modifier.size(14.dp)) } }
+                                    SelfHostedRoute.TAILNET, SelfHostedRoute.WIREGUARD -> {
+                                        { Icon(Icons.Filled.VpnLock, null, Modifier.size(14.dp)) }
+                                    }
+                                    SelfHostedRoute.AUTO -> null
+                                },
+                                label = { Text(ipLabel, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { showAltIpEditor = !showAltIpEditor },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("hub_selfhosted_edit_ips_btn")
+                    ) {
+                        Icon(Icons.Filled.Settings, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("IPs")
+                    }
                 }
-            }
-        }
 
-        // Category chips
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            SelfHostedCategory.entries.forEach { cat ->
-                FilterChip(
-                    selected = activeCategory == cat,
-                    onClick = { selectedCategory = cat.id },
-                    label = { Text(cat.label, style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-            }
-        }
+                AnimatedVisibility(visible = showAltIpEditor) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        OutlinedTextField(
+                            value = altIps.lanIp,
+                            onValueChange = { v -> onUpdateAltIps { it.copy(lanIp = v) } },
+                            label = { Text("LAN IP (fallback: ${fallbackLanIp.ifBlank { "192.168.1.100" }})") },
+                            singleLine = true,
+                            textStyle = MonoTextStyle,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = altIps.tailnetIp,
+                                onValueChange = { v -> onUpdateAltIps { it.copy(tailnetIp = v) } },
+                                label = { Text("Tailnet IP") },
+                                singleLine = true,
+                                textStyle = MonoTextStyle,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = altIps.wireguardIp,
+                                onValueChange = { v -> onUpdateAltIps { it.copy(wireguardIp = v) } },
+                                label = { Text("WireGuard IP") },
+                                singleLine = true,
+                                textStyle = MonoTextStyle,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Category chips
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SelfHostedCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = activeCategory == cat,
+                            onClick = { selectedCategory = cat.id },
+                            label = { Text(cat.label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             filteredPresets.chunked(2).forEach { pair ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -248,6 +277,8 @@ fun HubSelfHostedShortcutsCard(
                     if (pair.size == 1) {
                         Spacer(Modifier.weight(1f))
                     }
+                }
+            }
                 }
             }
         }

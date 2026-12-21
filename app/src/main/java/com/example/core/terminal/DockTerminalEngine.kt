@@ -204,14 +204,41 @@ object DockCommandBuilder {
                     if (bitrateArg != null) add("--bitrate=$bitrateArg")
                     if (effectiveCodec != null) add("--codec=$effectiveCodec")
                     add("--pacing=${moonlightVPlusConfig.framePacing.id}")
+                    if (moonlightVPlusConfig.hostRoute != com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL) {
+                        add("--route=${moonlightVPlusConfig.hostRoute.id}")
+                    }
+                    if (moonlightVPlusConfig.videoStretchMode != com.example.core.moonlight.MoonlightVideoStretchMode.FIT) {
+                        add("--stretch=${moonlightVPlusConfig.videoStretchMode.id}")
+                    }
                     if (moonlightVPlusConfig.hdrEnabled) add("--hdr")
                     if (moonlightVPlusConfig.chroma444) add("--444")
+                    if (moonlightVPlusConfig.fullColorRange) add("--full-range")
+                    if (moonlightVPlusConfig.unlockFps) add("--unlock-fps")
+                    if (moonlightVPlusConfig.lowLatencyDecode) add("--low-lat-decode")
                     if (moonlightVPlusConfig.virtualDisplayOnHost) add("--vdisplay")
+                    if (moonlightVPlusConfig.sopsEnabled) add("--sops")
+                    if (moonlightVPlusConfig.adaptiveBitrate) add("--abr")
+                    if (moonlightVPlusConfig.backgroundPlay) add("--bg-play")
+                    if (moonlightVPlusConfig.clipboardSync) add("--clipboard")
                     if (moonlightVPlusConfig.audioChannels != MoonlightAudioChannels.STEREO) {
                         add("--audio=${moonlightVPlusConfig.audioChannels.id}")
                     }
+                    add("--audio-rate=${moonlightVPlusConfig.audioBitrate.id}")
+                    add("--audio-buf=${moonlightVPlusConfig.audioLatency.id}")
+                    if (moonlightVPlusConfig.muteClientAudio) add("--mute-client")
                     if (moonlightVPlusConfig.playAudioOnHost) add("--host-audio")
                     if (moonlightVPlusConfig.micPassthrough) add("--mic")
+                    if (moonlightVPlusConfig.touchMode != com.example.core.moonlight.MoonlightTouchMode.NATIVE_MULTITOUCH) {
+                        add("--touch=${moonlightVPlusConfig.touchMode.id}")
+                    }
+                    if (moonlightVPlusConfig.controllerSpoof != com.example.core.moonlight.MoonlightControllerSpoof.AUTO) {
+                        add("--pad=${moonlightVPlusConfig.controllerSpoof.queryValue}")
+                    }
+                    if (moonlightVPlusConfig.rumbleEnabled) add("--rumble")
+                    if (moonlightVPlusConfig.gyroAimEnabled) add("--gyro")
+                    if (moonlightVPlusConfig.brightnessSyncMode != com.example.core.moonlight.MoonlightBrightnessSyncMode.OFF) {
+                        add("--ddc=${moonlightVPlusConfig.brightnessSyncMode.id}:${moonlightVPlusConfig.syncedBrightnessPct}%")
+                    }
                     if (moonlightVPlusConfig.showStatsOverlay) add("--perf-hud")
                 }.joinToString(" ")
             }
@@ -232,6 +259,9 @@ object DockCommandBuilder {
                     if (config.maxFps > 0) add("--fps=${config.maxFps}")
                     if (bitrateArg != null) add("--bitrate=$bitrateArg")
                     add("--codec=$resolvedCodec")
+                    if (extraRemoteConfig.route != com.example.core.remotedesktop.ExtraRemoteRoute.AUTO) {
+                        add("--route=${extraRemoteConfig.route.id}")
+                    }
                     if (extraRemoteConfig.steamHardwareDecode) add("--hw-decode")
                     if (extraRemoteConfig.steamLowLatencyNetwork) add("--low-latency")
                     if (extraRemoteConfig.steamMatchDisplayResolution) add("--match-display")
@@ -245,6 +275,8 @@ object DockCommandBuilder {
                     }
                     if (extraRemoteConfig.steamAudioChannels == SteamAudioChannels.SURROUND_51) {
                         add("--audio=5.1")
+                    } else {
+                        add("--audio=stereo")
                     }
                     if (extraRemoteConfig.steamHostAudio) add("--host-audio")
                     if (extraRemoteConfig.steamMicPassthrough) add("--mic")
@@ -252,11 +284,16 @@ object DockCommandBuilder {
                 }.joinToString(" ")
             }
 
-            RemoteMode.RDP -> freeRdpConfig.buildFreeRdpCommand(
-                fallbackLan = fallbackLan.ifBlank { sunshineHost },
-                fallbackTailnet = fallbackTailnet,
-                fallbackWg = fallbackWg
-            )
+            RemoteMode.RDP -> {
+                val base = freeRdpConfig.buildFreeRdpCommand(
+                    fallbackLan = fallbackLan.ifBlank { sunshineHost },
+                    fallbackTailnet = fallbackTailnet,
+                    fallbackWg = fallbackWg
+                )
+                if (freeRdpConfig.hostRoute != com.example.core.rdp.RdpHostRoute.AUTO) {
+                    "$base --route=${freeRdpConfig.hostRoute.id}"
+                } else base
+            }
 
             RemoteMode.VNC -> {
                 val host = vncConfig.resolveEndpoint(
@@ -271,11 +308,18 @@ object DockCommandBuilder {
                     add("--encoding=${vncConfig.encoding.id}")
                     add("--bpp=${vncConfig.colorDepth.bpp}")
                     add("--scale=${vncConfig.scaleMode.id}")
+                    add("--input=${vncConfig.inputMode.id}")
                     add("--quality=${vncConfig.jpegQuality}")
+                    add("--compress=${vncConfig.compressionLevel}")
+                    if (vncConfig.hostRoute != com.example.core.vnc.VncHostRoute.AUTO) {
+                        add("--route=${vncConfig.hostRoute.id}")
+                    }
                     if (vncConfig.viewOnly) add("--view-only")
                     if (vncConfig.sharedSession) add("--shared")
                     if (vncConfig.useTls) add("--tls")
                     if (vncConfig.clipboardSync) add("--clipboard")
+                    if (vncConfig.showRemoteCursor) add("--remote-cursor")
+                    if (vncConfig.lowLatencyNoDelay) add("--nodelay")
                 }.joinToString(" ")
             }
 
@@ -293,6 +337,9 @@ object DockCommandBuilder {
                 buildList {
                     add("rustdesk --connect $target")
                     add("--port=${extraRemoteConfig.rustdeskPort.coerceIn(1, 65535)}")
+                    if (extraRemoteConfig.route != com.example.core.remotedesktop.ExtraRemoteRoute.AUTO) {
+                        add("--route=${extraRemoteConfig.route.id}")
+                    }
                     if (extraRemoteConfig.rustdeskRelayHost.isNotBlank()) {
                         add("--relay=${extraRemoteConfig.rustdeskRelayHost.trim()}")
                     }
@@ -309,6 +356,9 @@ object DockCommandBuilder {
                 buildList {
                     add("xpra attach $scheme://$host:${extraRemoteConfig.xpraPort.coerceIn(1, 65535)}/")
                     if (extraRemoteConfig.xpraDisplay.isNotBlank()) add("--display=${extraRemoteConfig.xpraDisplay.trim()}")
+                    if (extraRemoteConfig.route != com.example.core.remotedesktop.ExtraRemoteRoute.AUTO) {
+                        add("--route=${extraRemoteConfig.route.id}")
+                    }
                     add("--sound=${if (extraRemoteConfig.xpraSound) "on" else "off"}")
                     add("--clipboard=${if (extraRemoteConfig.xpraClipboard) "on" else "off"}")
                 }.joinToString(" ")
@@ -321,7 +371,12 @@ object DockCommandBuilder {
                     fallbackTailnet = fallbackTailnet,
                     fallbackWg = fallbackWg
                 ) ?: "http://192.168.1.100:${extraRemoteConfig.selkiesPort.coerceIn(1, 65535)}/"
-                "selkies-webrtc --url=$url"
+                buildList {
+                    add("selkies-webrtc --url=$url")
+                    if (extraRemoteConfig.route != com.example.core.remotedesktop.ExtraRemoteRoute.AUTO) {
+                        add("--route=${extraRemoteConfig.route.id}")
+                    }
+                }.joinToString(" ")
             }
 
             RemoteMode.NOMACHINE -> {
@@ -330,7 +385,12 @@ object DockCommandBuilder {
                     fallbackTailnet = fallbackTailnet,
                     fallbackWg = fallbackWg
                 ).ifBlank { "192.168.1.100" }
-                "nxplayer --host=$host --port=${extraRemoteConfig.nomachinePort.coerceIn(1, 65535)} --web-port=${extraRemoteConfig.nomachineWebPort.coerceIn(1, 65535)}"
+                buildList {
+                    add("nxplayer --host=$host --port=${extraRemoteConfig.nomachinePort.coerceIn(1, 65535)} --web-port=${extraRemoteConfig.nomachineWebPort.coerceIn(1, 65535)}")
+                    if (extraRemoteConfig.route != com.example.core.remotedesktop.ExtraRemoteRoute.AUTO) {
+                        add("--route=${extraRemoteConfig.route.id}")
+                    }
+                }.joinToString(" ")
             }
 
             RemoteMode.DESKFLOW -> {
@@ -343,6 +403,9 @@ object DockCommandBuilder {
                 buildList {
                     add("deskflow-core client $host:${extraRemoteConfig.deskflowPort.coerceIn(1, 65535)}")
                     add("--name=$screen")
+                    if (extraRemoteConfig.route != com.example.core.remotedesktop.ExtraRemoteRoute.AUTO) {
+                        add("--route=${extraRemoteConfig.route.id}")
+                    }
                     if (extraRemoteConfig.deskflowUseTls) add("--tls")
                 }.joinToString(" ")
             }
@@ -351,10 +414,53 @@ object DockCommandBuilder {
 }
 
 /**
+ * Identifies which tab/subsystem owns a terminal session so prompts, quick chips,
+ * `status`, `help`, and native commands stay directly compatible with that screen.
+ */
+enum class DockTerminalContext(
+    val id: String,
+    val badge: String,
+    val eyebrow: String,
+    val title: String,
+    val placeholder: String
+) {
+    DOCK(
+        id = "dock",
+        badge = "dock",
+        eyebrow = "DOCK TERMINAL",
+        title = "Dock, Packages & Wireless ADB",
+        placeholder = "devices · pkg list · mode dock · adb shell..."
+    ),
+    STREAM(
+        id = "stream",
+        badge = "stream",
+        eyebrow = "STREAM TERMINAL",
+        title = "Stream Pipeline & Video CLI",
+        placeholder = "stream start|stop|fps 60|res 1920x1080 · moonlight..."
+    ),
+    CONTROL(
+        id = "control",
+        badge = "control",
+        eyebrow = "CONTROL TERMINAL",
+        title = "Input, BT HID & Remote Keys",
+        placeholder = "hid status · key home|back|play · type <text>..."
+    ),
+    LINK(
+        id = "link",
+        badge = "link",
+        eyebrow = "LINK TERMINAL",
+        title = "Device Link & Target Diagnostics",
+        placeholder = "link status · vol 10 · bright 80 · battery..."
+    )
+}
+
+/**
  * Callback bridge allowing [DockTerminalInterpreter] to inspect state,
- * mutate stream/protocol configs, manage mode packages, and run ADB commands.
+ * mutate stream/protocol configs, manage mode packages, dispatch Control/Link actions,
+ * and run Wireless ADB commands.
  */
 interface DockTerminalBridge {
+    val context: DockTerminalContext get() = DockTerminalContext.DOCK
     val activeMode: RemoteMode
     val streamConfig: StreamConfig
     val adbConnectedEndpoint: String?
@@ -362,6 +468,34 @@ interface DockTerminalBridge {
     val hiddenModeIds: Set<String>
     val disabledModeIds: Set<String>
     val activeNetworkSummary: String
+
+    // Dock context
+    val savedDevicesSummary: List<String> get() = emptyList()
+    fun resetTargetDisplay() {}
+
+    // Stream context
+    val isStreaming: Boolean get() = false
+    val streamTransportLabel: String get() = ""
+    fun stopActiveStream() {}
+
+    // Control context
+    val controlTransportSummary: String get() = "BT HID / ADB"
+    val hidHostSummary: String get() = "offline"
+    fun sendControlKey(keyCode: Int) {}
+    fun sendControlText(text: String) {}
+    fun sendControlMediaAction(action: String) {}
+    fun releaseAllControlInputs() {}
+
+    // Link context
+    val linkPeerSummary: String get() = "offline"
+    val linkBatterySummary: String get() = "unknown"
+    val linkVolumeSummary: String get() = "unknown"
+    val linkBrightnessSummary: String get() = "unknown"
+    fun linkSetVolume(level: Int) {}
+    fun linkSetBrightness(pct: Int) {}
+    fun linkMediaAction(action: String) {}
+    fun linkToggleFindDevice() {}
+    fun linkRefreshAll() {}
 
     fun appendLine(line: String)
     fun clearOutput()
@@ -413,6 +547,24 @@ object DockTerminalInterpreter {
         when {
             cmd == "help" || cmd == "?" -> printHelp(bridge)
             cmd == "status" || cmd == "info" -> printStatus(bridge)
+            cmd == "devices" || cmd == "targets" -> handleDevices(bridge)
+            cmd == "reset-display" -> {
+                bridge.resetTargetDisplay()
+                bridge.appendLine("[ok] Requested target display recovery / reset.")
+            }
+            cmd == "stream" -> handleStreamCommand(args, bridge)
+            cmd == "hid" || cmd == "control" -> handleControlCommand(args, bridge)
+            cmd == "key" || cmd == "keyevent" -> handleKeyCommand(args, bridge)
+            cmd == "type" || cmd == "text" -> handleTypeCommand(args, bridge)
+            cmd == "input" -> handleInputCommand(args, trimmed, bridge)
+            cmd == "link" -> handleLinkCommand(args, bridge)
+            cmd == "vol" || cmd == "volume" -> handleVolumeCommand(args, bridge)
+            cmd == "bright" || cmd == "brightness" -> handleBrightnessCommand(args, bridge)
+            cmd == "media" -> handleMediaCommand(args, bridge)
+            cmd == "find" -> {
+                bridge.linkToggleFindDevice()
+                bridge.appendLine("[ok] Toggled Find My Device ring on linked target.")
+            }
             cmd == "pkg" || cmd == "dockpkg" || cmd == "apt" -> handlePkg(args, bridge)
             cmd == "mode" || cmd == "use" -> handleModeSwitch(args, bridge)
             cmd == "termux" -> handleTermux(bridge)
@@ -448,22 +600,42 @@ object DockTerminalInterpreter {
                 if (bridge.adbConnectedEndpoint != null) {
                     runAdbForward(trimmed, bridge)
                 } else {
-                    bridge.appendLine("error: unknown command '$cmd'. Type 'help' or 'pkg list' (connect Wireless ADB for shell passthrough).")
+                    bridge.appendLine("error: unknown command '$cmd'. Type 'help' (connect Wireless ADB for shell passthrough).")
                 }
             }
         }
     }
 
     private fun printHelp(bridge: DockTerminalBridge) {
-        bridge.appendLine("DockLink Terminal · Built-in Mode CLI & Wireless ADB")
-        bridge.appendLine("  pkg list | install <pkg> | remove <pkg> | disable <pkg> | enable <pkg> | restore-all")
-        bridge.appendLine("  mode <name>           Switch active stream mode (e.g. mode moonlight)")
-        bridge.appendLine("  scrcpy [flags]        Apply flags & launch Android scrcpy mode")
-        bridge.appendLine("  moonlight [flags]     Configure & launch Moonlight / Sunshine")
-        bridge.appendLine("  steamlink [flags]     Configure & launch Steam Link (--embed for Big Picture)")
-        bridge.appendLine("  xfreerdp | vncviewer | crd | rustdesk | xpra | selkies | nxplayer | deskflow")
-        bridge.appendLine("  adb shell <cmd>       Run command on connected Wireless ADB target")
-        bridge.appendLine("  status | termux | clear")
+        when (bridge.context) {
+            DockTerminalContext.DOCK -> {
+                bridge.appendLine("Dock Terminal · Targets, Mode Packages & Wireless ADB")
+                bridge.appendLine("  devices | status | reset-display")
+                bridge.appendLine("  pkg list | install <pkg> | remove <pkg> | disable <pkg> | restore-all")
+                bridge.appendLine("  mode <name>           Switch active deck mode (e.g. mode moonlight)")
+                bridge.appendLine("  adb shell <cmd>       Run shell command on connected ADB target")
+            }
+            DockTerminalContext.STREAM -> {
+                bridge.appendLine("Stream Terminal · Live Pipeline Tuning & Mode CLIs")
+                bridge.appendLine("  stream status | start | stop | fps <n> | bitrate <M> | res <WxH> | codec <h264|hevc|av1|auto>")
+                bridge.appendLine("  scrcpy [flags] | moonlight [flags] | steamlink [flags] | xfreerdp | vncviewer | rustdesk")
+                bridge.appendLine("  mode <name> | pkg list | status")
+            }
+            DockTerminalContext.CONTROL -> {
+                bridge.appendLine("Control Terminal · BT HID, GameStream & Remote Input")
+                bridge.appendLine("  hid status | hid release")
+                bridge.appendLine("  key <home|back|enter|esc|power|play|next|prev|volup|voldown|mute|code>")
+                bridge.appendLine("  type <text>           Type text via active BT HID or ADB target")
+                bridge.appendLine("  media <play|next|prev|volup|voldown|mute>")
+            }
+            DockTerminalContext.LINK -> {
+                bridge.appendLine("Link Terminal · Connected Device Controls & Diagnostics")
+                bridge.appendLine("  link status | link refresh")
+                bridge.appendLine("  vol <0-15> | bright <0-100> | media <play|pause|next|prev> | find")
+                bridge.appendLine("  wm size | wm density | dumpsys battery | pm list packages -3")
+            }
+        }
+        bridge.appendLine("  termux | clear")
     }
 
     private fun printStatus(bridge: DockTerminalBridge) {
@@ -471,10 +643,252 @@ object DockTerminalInterpreter {
         val hiddenCount = bridge.hiddenModeIds.size
         val disabledCount = bridge.disabledModeIds.size
         val activeCount = DockPackageRegistry.packages.size - hiddenCount
-        bridge.appendLine("[ok] Active mode: ${bridge.activeMode.title} (${DockPackageRegistry.forMode(bridge.activeMode).pkgName})")
-        bridge.appendLine("     Display: ${cfg.width}x${cfg.height} @ ${StreamConfig.formatFpsLabel(cfg.maxFps)} · ${StreamConfig.formatBitrateLabel(cfg.bitrateMbps)} · ${cfg.videoCodec.label}")
-        bridge.appendLine("     ADB: ${bridge.adbConnectedEndpoint ?: "offline"} · Net: ${bridge.activeNetworkSummary}")
-        bridge.appendLine("     Packages: $activeCount/${DockPackageRegistry.packages.size} installed ($disabledCount disabled, $hiddenCount removed)")
+        when (bridge.context) {
+            DockTerminalContext.DOCK -> {
+                bridge.appendLine("[ok] Dock Deck · Active mode: ${bridge.activeMode.title} (${DockPackageRegistry.forMode(bridge.activeMode).pkgName})")
+                bridge.appendLine("     Wireless ADB: ${bridge.adbConnectedEndpoint ?: "offline"} · Saved targets: ${bridge.savedDevicesSummary.size}")
+                bridge.appendLine("     Net: ${bridge.activeNetworkSummary} · Packages: $activeCount/${DockPackageRegistry.packages.size} ($disabledCount off, $hiddenCount hidden)")
+            }
+            DockTerminalContext.STREAM -> {
+                bridge.appendLine("[ok] Stream Pipeline · ${bridge.activeMode.title} (${if (bridge.isStreaming) "LIVE" else "STANDBY"})")
+                bridge.appendLine("     Video: ${cfg.width}x${cfg.height} @ ${StreamConfig.formatFpsLabel(cfg.maxFps)} · ${StreamConfig.formatBitrateLabel(cfg.bitrateMbps)} · ${cfg.videoCodec.label}")
+                bridge.appendLine("     Route: ${bridge.streamTransportLabel.ifBlank { bridge.activeNetworkSummary }} · ADB: ${bridge.adbConnectedEndpoint ?: "offline"}")
+            }
+            DockTerminalContext.CONTROL -> {
+                bridge.appendLine("[ok] Control Input · Transport: ${bridge.controlTransportSummary}")
+                bridge.appendLine("     BT HID Host: ${bridge.hidHostSummary}")
+                bridge.appendLine("     Wireless ADB: ${bridge.adbConnectedEndpoint ?: "offline"}")
+            }
+            DockTerminalContext.LINK -> {
+                bridge.appendLine("[ok] Device Link · Peer: ${bridge.linkPeerSummary}")
+                bridge.appendLine("     Battery: ${bridge.linkBatterySummary} · Media Vol: ${bridge.linkVolumeSummary} · Brightness: ${bridge.linkBrightnessSummary}")
+                bridge.appendLine("     Wireless ADB: ${bridge.adbConnectedEndpoint ?: "offline"}")
+            }
+        }
+    }
+
+    private fun handleDevices(bridge: DockTerminalBridge) {
+        val list = bridge.savedDevicesSummary
+        bridge.appendLine("Wireless ADB active: ${bridge.adbConnectedEndpoint ?: "none"}")
+        if (list.isEmpty()) {
+            bridge.appendLine("Saved targets: none (tap Pair or Add IP in Dock)")
+        } else {
+            bridge.appendLine("Saved targets (${list.size}):")
+            list.forEachIndexed { idx, summary ->
+                bridge.appendLine("  ${idx + 1}. $summary")
+            }
+        }
+    }
+
+    private fun handleStreamCommand(args: List<String>, bridge: DockTerminalBridge) {
+        val sub = args.firstOrNull()?.lowercase() ?: "status"
+        val value = args.getOrNull(1)
+        when (sub) {
+            "status", "info" -> {
+                val cfg = bridge.streamConfig
+                bridge.appendLine("[ok] Stream: ${bridge.activeMode.title} · ${if (bridge.isStreaming) "LIVE" else "IDLE"}")
+                bridge.appendLine("     ${cfg.width}x${cfg.height} @ ${StreamConfig.formatFpsLabel(cfg.maxFps)} · ${StreamConfig.formatBitrateLabel(cfg.bitrateMbps)} · ${cfg.videoCodec.label}")
+            }
+            "start", "run", "connect" -> {
+                bridge.startActiveStream()
+                bridge.appendLine("[ok] Starting ${bridge.activeMode.title} stream...")
+            }
+            "stop", "disconnect" -> {
+                bridge.stopActiveStream()
+                bridge.appendLine("[ok] Stopped active stream.")
+            }
+            "fps" -> {
+                val fps = value?.toIntOrNull()
+                if (fps == null || fps < 0 || fps > 240) {
+                    bridge.appendLine("usage: stream fps <0|30|60|90|120>")
+                } else {
+                    bridge.updateStreamConfig { it.copy(maxFps = fps) }
+                    bridge.appendLine("[ok] Stream FPS -> ${StreamConfig.formatFpsLabel(fps)}")
+                }
+            }
+            "bitrate", "mbps" -> {
+                val mbps = value?.let(::parseBitrateMbps)
+                if (mbps == null) {
+                    bridge.appendLine("usage: stream bitrate <4M|12M|20M|40M>")
+                } else {
+                    bridge.updateStreamConfig { it.copy(bitrateMbps = mbps) }
+                    bridge.appendLine("[ok] Stream bitrate -> ${StreamConfig.formatBitrateLabel(mbps)}")
+                }
+            }
+            "res", "size" -> {
+                val parsed = value?.let(::parseWxH)
+                if (parsed == null) {
+                    bridge.appendLine("usage: stream res <WIDTHxHEIGHT> (e.g. stream res 1920x1080)")
+                } else {
+                    bridge.updateStreamConfig { it.copy(width = parsed.first, height = parsed.second, isCustomResolution = true) }
+                    bridge.appendLine("[ok] Stream resolution -> ${parsed.first}x${parsed.second}")
+                }
+            }
+            "codec" -> {
+                val codec = value?.let(::parseCodec)
+                if (codec == null) {
+                    bridge.appendLine("usage: stream codec <auto|h264|hevc|av1>")
+                } else {
+                    bridge.updateStreamConfig { it.copy(videoCodec = codec) }
+                    bridge.appendLine("[ok] Stream codec -> ${codec.label}")
+                }
+            }
+            else -> bridge.appendLine("usage: stream [status | start | stop | fps <n> | bitrate <M> | res <WxH> | codec <c>]")
+        }
+    }
+
+    private fun handleControlCommand(args: List<String>, bridge: DockTerminalBridge) {
+        val sub = args.firstOrNull()?.lowercase() ?: "status"
+        when (sub) {
+            "status", "info" -> {
+                bridge.appendLine("[ok] Control Transport: ${bridge.controlTransportSummary}")
+                bridge.appendLine("     BT HID Host: ${bridge.hidHostSummary}")
+                bridge.appendLine("     Wireless ADB: ${bridge.adbConnectedEndpoint ?: "offline"}")
+            }
+            "release", "reset" -> {
+                bridge.releaseAllControlInputs()
+                bridge.appendLine("[ok] Released all pressed HID keys, buttons, and axes.")
+            }
+            else -> bridge.appendLine("usage: hid [status | release]")
+        }
+    }
+
+    private fun handleKeyCommand(args: List<String>, bridge: DockTerminalBridge) {
+        val raw = args.firstOrNull()?.lowercase()
+        if (raw.isNullOrBlank()) {
+            bridge.appendLine("usage: key <home|back|enter|esc|power|play|next|prev|volup|voldown|mute|up|down|left|right|keycode>")
+            return
+        }
+        val mediaAlias = when (raw) {
+            "play", "pause", "playpause", "play_pause" -> "play_pause"
+            "next" -> "next"
+            "prev", "previous" -> "prev"
+            "volup", "vol+" -> "vol_up"
+            "voldown", "vol-" -> "vol_down"
+            "mute" -> "mute"
+            else -> null
+        }
+        if (mediaAlias != null) {
+            bridge.sendControlMediaAction(mediaAlias)
+            bridge.appendLine("[ok] Sent media key -> $mediaAlias")
+            return
+        }
+        val keyCode = raw.toIntOrNull() ?: when (raw) {
+            "home" -> 3
+            "back" -> 4
+            "up" -> 19
+            "down" -> 20
+            "left" -> 21
+            "right" -> 22
+            "center", "ok" -> 23
+            "power" -> 26
+            "enter", "return" -> 66
+            "del", "backspace" -> 67
+            "menu" -> 82
+            "esc", "escape" -> 111
+            "recents", "apps" -> 187
+            else -> null
+        }
+        if (keyCode == null) {
+            bridge.appendLine("error: unknown key '$raw'. Try home, back, enter, power, play, volup, or an Android keycode.")
+            return
+        }
+        bridge.sendControlKey(keyCode)
+        bridge.appendLine("[ok] Dispatched key '$raw' (code $keyCode)")
+    }
+
+    private fun handleTypeCommand(args: List<String>, bridge: DockTerminalBridge) {
+        val text = args.joinToString(" ")
+        if (text.isBlank()) {
+            bridge.appendLine("usage: type <text to send>")
+            return
+        }
+        bridge.sendControlText(text)
+        bridge.appendLine("[ok] Sent text (${text.length} chars)")
+    }
+
+    private suspend fun handleInputCommand(args: List<String>, raw: String, bridge: DockTerminalBridge) {
+        val sub = args.firstOrNull()?.lowercase()
+        if (bridge.context == DockTerminalContext.CONTROL && bridge.adbConnectedEndpoint == null) {
+            when (sub) {
+                "keyevent" -> handleKeyCommand(args.drop(1), bridge)
+                "text" -> handleTypeCommand(args.drop(1), bridge)
+                else -> bridge.appendLine("note: Connect Wireless ADB for raw 'input $sub', or use 'key' / 'type' over BT HID.")
+            }
+        } else if (bridge.adbConnectedEndpoint != null) {
+            runAdbForward(raw, bridge)
+        } else {
+            when (sub) {
+                "keyevent" -> handleKeyCommand(args.drop(1), bridge)
+                "text" -> handleTypeCommand(args.drop(1), bridge)
+                else -> bridge.appendLine("error: Wireless ADB offline. Connect a target or use 'key' / 'type'.")
+            }
+        }
+    }
+
+    private fun handleLinkCommand(args: List<String>, bridge: DockTerminalBridge) {
+        val sub = args.firstOrNull()?.lowercase() ?: "status"
+        when (sub) {
+            "status", "info" -> {
+                bridge.appendLine("[ok] Link Peer: ${bridge.linkPeerSummary}")
+                bridge.appendLine("     Battery: ${bridge.linkBatterySummary}")
+                bridge.appendLine("     Media Vol: ${bridge.linkVolumeSummary} · Brightness: ${bridge.linkBrightnessSummary}")
+            }
+            "refresh", "sync" -> {
+                bridge.linkRefreshAll()
+                bridge.appendLine("[ok] Refreshed Link sound, display & power telemetry.")
+            }
+            else -> bridge.appendLine("usage: link [status | refresh]")
+        }
+    }
+
+    private fun handleVolumeCommand(args: List<String>, bridge: DockTerminalBridge) {
+        val level = args.firstOrNull()?.toIntOrNull()
+        if (level == null || level !in 0..15) {
+            bridge.appendLine("usage: vol <0-15> (current: ${bridge.linkVolumeSummary})")
+            return
+        }
+        bridge.linkSetVolume(level)
+        bridge.appendLine("[ok] Set linked media volume -> $level/15")
+    }
+
+    private fun handleBrightnessCommand(args: List<String>, bridge: DockTerminalBridge) {
+        val pct = args.firstOrNull()?.removeSuffix("%")?.toIntOrNull()
+        if (pct == null || pct !in 0..100) {
+            bridge.appendLine("usage: bright <0-100> (current: ${bridge.linkBrightnessSummary})")
+            return
+        }
+        bridge.linkSetBrightness(pct)
+        bridge.appendLine("[ok] Set linked screen brightness -> $pct%")
+    }
+
+    private fun handleMediaCommand(args: List<String>, bridge: DockTerminalBridge) {
+        val action = args.firstOrNull()?.lowercase()
+        if (action.isNullOrBlank()) {
+            bridge.appendLine("usage: media <play|pause|next|prev|volup|voldown|mute>")
+            return
+        }
+        if (bridge.context == DockTerminalContext.CONTROL) {
+            val mapped = when (action) {
+                "play", "pause", "toggle" -> "play_pause"
+                "next" -> "next"
+                "prev", "previous" -> "prev"
+                "volup", "vol+" -> "vol_up"
+                "voldown", "vol-" -> "vol_down"
+                "mute" -> "mute"
+                else -> action
+            }
+            bridge.sendControlMediaAction(mapped)
+            bridge.appendLine("[ok] Dispatched Control media -> $mapped")
+        } else {
+            val mapped = when (action) {
+                "play", "pause", "toggle" -> "play_pause"
+                "prev", "previous" -> "previous"
+                else -> action
+            }
+            bridge.linkMediaAction(mapped)
+            bridge.appendLine("[ok] Sent Link media action -> $mapped")
+        }
     }
 
     private fun handlePkg(args: List<String>, bridge: DockTerminalBridge) {

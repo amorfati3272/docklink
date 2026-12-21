@@ -26,6 +26,7 @@ import java.util.Locale
 class DeviceProfileCoordinator(
     private val preferences: DockPreferences,
     private val repository: DockRepository,
+    private val bondedBtHostsProvider: () -> List<Pair<String, String>> = { emptyList() },
     private val logEvent: (category: String, message: String) -> Unit
 ) {
     private val _activeAdbProfileId = MutableStateFlow<String?>(null)
@@ -36,6 +37,33 @@ class DeviceProfileCoordinator(
 
     private val _activeLinkProfileId = MutableStateFlow<String?>(null)
     val activeLinkProfileId: StateFlow<String?> = _activeLinkProfileId.asStateFlow()
+
+    private fun resolveMatchedBtHost(vararg hints: String): Pair<String, String>? {
+        val bonded = bondedBtHostsProvider().filter { (btName, mac) ->
+            btName.isNotBlank() && !btName.equals(mac, ignoreCase = true)
+        }
+        if (bonded.isEmpty()) return null
+        val normalizedHints = hints
+            .map { DeviceProfileMatcher.normalizeDeviceName(it) }
+            .filter { it.length >= 2 && it != "android device" && it != "wi fi adb" }
+            .distinct()
+        if (normalizedHints.isEmpty()) return null
+
+        bonded.firstOrNull { (btName, _) ->
+            val normBt = DeviceProfileMatcher.normalizeDeviceName(btName)
+            normBt.isNotBlank() && normalizedHints.any { it == normBt }
+        }?.let { return it }
+
+        val longHints = normalizedHints.filter { it.length >= 4 }
+        if (longHints.isNotEmpty()) {
+            val matches = bonded.filter { (btName, _) ->
+                val normBt = DeviceProfileMatcher.normalizeDeviceName(btName)
+                normBt.length >= 4 && longHints.any { hint -> normBt.contains(hint) || hint.contains(normBt) }
+            }
+            if (matches.size == 1) return matches.first()
+        }
+        return null
+    }
 
     suspend fun onAdbDeviceConnected(
         device: TargetDeviceEntity,
@@ -68,7 +96,21 @@ class DeviceProfileCoordinator(
             host = device.host,
             port = device.adbPort
         )
+        val btMatch = resolveMatchedBtHost(
+            matched?.btName.orEmpty(),
+            device.name,
+            cleanModel
+        )
+        val resolvedBtName = matched?.btName?.takeIf { it.isNotBlank() }
+            ?: btMatch?.first.orEmpty()
+        val resolvedBtMac = matched?.btMacAddress?.takeIf { it.isNotBlank() }
+            ?: btMatch?.second.orEmpty()
+
         val resolvedName = when {
+            matched?.isCustomNamed == true && matched.displayName.isNotBlank() ->
+                matched.displayName
+            resolvedBtName.isNotBlank() ->
+                resolvedBtName
             matched != null && matched.displayName.isNotBlank() && matched.displayName != device.host ->
                 matched.displayName
             device.name.isNotBlank() && device.name != device.host ->
@@ -105,6 +147,8 @@ class DeviceProfileCoordinator(
             adbPort = device.adbPort,
             scrcpyPort = device.scrcpyPort,
             adbTargetId = if (device.id > 0L) device.id else (matched?.adbTargetId ?: 0L),
+            btMacAddress = resolvedBtMac,
+            btName = resolvedBtName,
             tailscaleHost = if (device.isTailscale) device.host else (matched?.tailscaleHost.orEmpty()),
             legacyEndpointKeys = (matched?.legacyEndpointKeys ?: emptySet()) + epKey,
             streamProfile = matched?.streamProfile ?: legacyStream,
@@ -113,6 +157,9 @@ class DeviceProfileCoordinator(
         )
 
         preferences.upsertSavedDeviceProfile(updated)
+        if (device.id > 0L && resolvedName.isNotBlank() && resolvedName != device.name && matched?.isCustomNamed != true) {
+            runCatching { repository.renameDevice(device.id, resolvedName) }
+        }
         _activeAdbProfileId.value = updated.profileId
 
         // Keep legacy device stream profile synced to the new endpoint key if IP/port rotated
@@ -178,8 +225,26 @@ class DeviceProfileCoordinator(
             host = device.host,
             port = device.adbPort
         )
-        val resolvedName = device.name.trim().ifBlank {
-            matched?.displayName?.takeIf { it.isNotBlank() } ?: device.host
+        val btMatch = resolveMatchedBtHost(
+            matched?.btName.orEmpty(),
+            device.name,
+            matched?.hardwareModel.orEmpty()
+        )
+        val resolvedBtName = matched?.btName?.takeIf { it.isNotBlank() }
+            ?: btMatch?.first.orEmpty()
+        val resolvedBtMac = matched?.btMacAddress?.takeIf { it.isNotBlank() }
+            ?: btMatch?.second.orEmpty()
+        val rawDeviceName = device.name.trim()
+        val isGenericOrIpName = rawDeviceName.isBlank() ||
+            rawDeviceName == device.host ||
+            rawDeviceName.startsWith("adb-", ignoreCase = true) ||
+            rawDeviceName.equals("Wi-Fi ADB", ignoreCase = true)
+        val resolvedName = when {
+            matched?.isCustomNamed == true && matched.displayName.isNotBlank() -> matched.displayName
+            resolvedBtName.isNotBlank() && (matched?.isCustomNamed != true) -> resolvedBtName
+            rawDeviceName.isNotBlank() && !isGenericOrIpName -> rawDeviceName
+            matched != null && matched.displayName.isNotBlank() -> matched.displayName
+            else -> rawDeviceName.ifBlank { device.host }
         }
         val inferredRole = DeviceRole.infer(
             name = resolvedName,
@@ -201,11 +266,16 @@ class DeviceProfileCoordinator(
             adbPort = device.adbPort,
             scrcpyPort = device.scrcpyPort,
             adbTargetId = if (device.id > 0L) device.id else (matched?.adbTargetId ?: 0L),
+            btMacAddress = resolvedBtMac,
+            btName = resolvedBtName,
             tailscaleHost = if (device.isTailscale) device.host else (matched?.tailscaleHost.orEmpty()),
             legacyEndpointKeys = (matched?.legacyEndpointKeys ?: emptySet()) + epKey,
             lastSeenAtMs = maxOf(matched?.lastSeenAtMs ?: 0L, System.currentTimeMillis())
         )
         preferences.upsertSavedDeviceProfile(updated)
+        if (device.id > 0L && resolvedName != device.name && matched?.isCustomNamed != true) {
+            runCatching { repository.renameDevice(device.id, resolvedName) }
+        }
         return updated
     }
 
@@ -214,7 +284,9 @@ class DeviceProfileCoordinator(
         if (clean.isBlank() || adbTargetId <= 0L) return
         val matched = preferences.settingsFlow.first().savedDeviceProfiles
             .firstOrNull { it.adbTargetId == adbTargetId } ?: return
-        preferences.updateSavedDeviceProfile(matched.profileId) { it.copy(displayName = clean) }
+        preferences.updateSavedDeviceProfile(matched.profileId) {
+            it.copy(displayName = clean, isCustomNamed = true)
+        }
     }
 
     suspend fun onAdbTargetDeleted(adbTargetId: Long) {
@@ -247,7 +319,13 @@ class DeviceProfileCoordinator(
         )
         val now = System.currentTimeMillis()
         val profileId = matched?.profileId ?: DeviceProfileMatcher.makeBtProfileId(cleanMac)
-        val resolvedName = matched?.displayName?.takeIf { it.isNotBlank() } ?: cleanName
+        val hasRealBtName = cleanName.isNotBlank() && !cleanName.equals(cleanMac, ignoreCase = true)
+        val resolvedName = when {
+            matched?.isCustomNamed == true && matched.displayName.isNotBlank() -> matched.displayName
+            hasRealBtName -> cleanName
+            matched?.displayName?.isNotBlank() == true -> matched.displayName
+            else -> cleanName
+        }
         val role = if (matched != null && matched.role != DeviceRole.OTHER) {
             matched.role
         } else {
@@ -262,7 +340,7 @@ class DeviceProfileCoordinator(
             matched.copy(
                 displayName = resolvedName,
                 btMacAddress = cleanMac.ifBlank { matched.btMacAddress },
-                btName = cleanName.ifBlank { matched.btName },
+                btName = if (hasRealBtName) cleanName else matched.btName,
                 role = role,
                 hasControllerProfile = matched.hasControllerProfile || true,
                 hidProfileId = if (matched.hasControllerProfile) matched.hidProfileId else currentSettings.gamepadHidProfile.id,
@@ -306,6 +384,9 @@ class DeviceProfileCoordinator(
         }
 
         preferences.upsertSavedDeviceProfile(updated)
+        if (matched != null && matched.adbTargetId > 0L && hasRealBtName && !matched.isCustomNamed) {
+            runCatching { repository.renameDevice(matched.adbTargetId, resolvedName) }
+        }
         _activeHidProfileId.value = updated.profileId
         val hidLabel = HidControllerProfile.fromId(updated.hidProfileId).shortLabel
         logEvent(
@@ -368,14 +449,30 @@ class DeviceProfileCoordinator(
         )
         val isWearTransport = peer.transport == LinkTransportType.WEAR_DATA_LAYER
         val hostPart = peer.address.substringBefore(":").trim()
-        val resolvedName = matched?.displayName?.takeIf { it.isNotBlank() }
-            ?: peer.name.ifBlank { remoteModel.ifBlank { hostPart.ifBlank { "Linked Device" } } }
+        val btMatch = resolveMatchedBtHost(
+            matched?.btName.orEmpty(),
+            peer.name,
+            remoteModel
+        )
+        val resolvedBtName = when {
+            peer.transport == LinkTransportType.BT_RFCOMM && peer.name.isNotBlank() -> peer.name
+            isWearTransport && peer.name.isNotBlank() && matched?.btName.isNullOrBlank() -> peer.name
+            !matched?.btName.isNullOrBlank() -> matched?.btName.orEmpty()
+            btMatch != null -> btMatch.first
+            else -> ""
+        }
+        val resolvedName = when {
+            matched?.isCustomNamed == true && matched.displayName.isNotBlank() -> matched.displayName
+            resolvedBtName.isNotBlank() -> resolvedBtName
+            matched?.displayName?.isNotBlank() == true -> matched.displayName
+            else -> peer.name.ifBlank { remoteModel.ifBlank { hostPart.ifBlank { "Linked Device" } } }
+        }
         val profileId = matched?.profileId ?: DeviceProfileMatcher.makeLinkProfileId(
             transportId = peer.transport.id,
             peerKey = remoteHardwareId.ifBlank { hostPart.ifBlank { resolvedName } }
         )
         val inferredRole = DeviceRole.infer(
-            name = peer.name.ifBlank { resolvedName },
+            name = resolvedBtName.ifBlank { peer.name.ifBlank { resolvedName } },
             model = remoteModel,
             isWear = isWearTransport
         )
@@ -383,11 +480,6 @@ class DeviceProfileCoordinator(
             isWearTransport -> DeviceRole.WATCH
             matched != null && matched.role != DeviceRole.OTHER -> matched.role
             else -> inferredRole
-        }
-        val resolvedBtName = when {
-            peer.transport == LinkTransportType.BT_RFCOMM && peer.name.isNotBlank() -> peer.name
-            isWearTransport && peer.name.isNotBlank() && matched?.btName.isNullOrBlank() -> peer.name
-            else -> matched?.btName.orEmpty()
         }
         val resolvedModel = when {
             remoteModel.isNotBlank() -> remoteModel
@@ -405,7 +497,12 @@ class DeviceProfileCoordinator(
             hardwareId = remoteHardwareId.ifBlank { matched?.hardwareId.orEmpty() },
             role = role,
             tailscaleHost = if (peer.transport == LinkTransportType.TAILSCALE) hostPart else (matched?.tailscaleHost.orEmpty()),
-            btMacAddress = if (peer.transport == LinkTransportType.BT_RFCOMM) peer.address.uppercase(Locale.US) else (matched?.btMacAddress.orEmpty()),
+            btMacAddress = when {
+                peer.transport == LinkTransportType.BT_RFCOMM -> peer.address.uppercase(Locale.US)
+                !matched?.btMacAddress.isNullOrBlank() -> matched?.btMacAddress.orEmpty()
+                btMatch != null -> btMatch.second.uppercase(Locale.US)
+                else -> ""
+            },
             btName = resolvedBtName,
             mdnsServiceName = if (peer.transport == LinkTransportType.WIFI_MDNS) peer.name else (matched?.mdnsServiceName.orEmpty()),
             nearbyName = if (peer.transport == LinkTransportType.NEARBY) peer.name else (matched?.nearbyName.orEmpty()),
@@ -415,6 +512,9 @@ class DeviceProfileCoordinator(
             lastSeenAtMs = now
         )
         preferences.upsertSavedDeviceProfile(updated)
+        if (matched != null && matched.adbTargetId > 0L && resolvedBtName.isNotBlank() && !matched.isCustomNamed) {
+            runCatching { repository.renameDevice(matched.adbTargetId, resolvedName) }
+        }
         if (setAsActiveLinkProfile) {
             _activeLinkProfileId.value = updated.profileId
         }
@@ -430,7 +530,9 @@ class DeviceProfileCoordinator(
         val clean = newName.trim().take(32)
         if (clean.isBlank()) return
         val current = preferences.settingsFlow.first().savedDeviceProfiles.firstOrNull { it.profileId == profileId }
-        preferences.updateSavedDeviceProfile(profileId) { it.copy(displayName = clean) }
+        preferences.updateSavedDeviceProfile(profileId) {
+            it.copy(displayName = clean, isCustomNamed = true)
+        }
         if (current != null && current.adbTargetId > 0L) {
             repository.renameDevice(current.adbTargetId, clean)
         }

@@ -51,10 +51,15 @@ class WebHubBridgeDelegate(
     private val onRefreshHomePc: () -> Unit = {},
     private val onWakeHomePc: () -> Unit = {},
     private val onPingHomePeer: (peerIp: String, peerName: String) -> Unit = { _, _ -> },
+    private val localTelemetryJsonProvider: () -> org.json.JSONObject? = { null },
+    private val isTelemetryRequesterAllowed: (requesterId: String, clientIp: String) -> Boolean = { _, _ -> true },
     private val logEvent: (category: String, message: String) -> Unit,
     private val showBanner: (String) -> Unit
 ) {
     private val webHubServer = WebHubServer(
+        shareTelemetryProvider = { settingsProvider().shareTelemetryWithPeers },
+        isTelemetryRequesterAllowed = isTelemetryRequesterAllowed,
+        localTelemetryProvider = localTelemetryJsonProvider,
         statusProvider = {
             val ui = uiStateProvider()
             val curSettings = settingsProvider()

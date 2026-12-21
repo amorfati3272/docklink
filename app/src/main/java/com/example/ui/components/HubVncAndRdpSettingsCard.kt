@@ -22,8 +22,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,7 +54,6 @@ import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.Monitor
 import com.example.ui.theme.MonoTextStyle
-import kotlin.math.roundToInt
 
 /**
  * Hub Add-ons settings card for **Embedded VNC** with disable/enable control, routing,
@@ -138,23 +135,27 @@ fun HubVncSettingsCard(
                 autoLabel = ClientRoutingPreference.AUTO_PREFER_APP.label,
                 embeddedLabel = ClientRoutingPreference.EMBEDDED.label,
                 externalLabel = ClientRoutingPreference.EXTERNAL_APP.label,
-                chipModifier = Modifier.heightIn(min = 48.dp)
+                chipModifier = Modifier
             )
-            ChipGroupSeparator()
-            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(Icons.Filled.Settings, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Settings")
-                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(16.dp))
-            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             if (onOpenInStream != null) {
-                TextButton(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_vnc_open_stream_btn")) {
-                    Text("Stream")
+                OutlinedButton(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_vnc_open_stream_btn")) {
+                    Text("Stream", maxLines = 1)
                 }
             }
-            TextButton(onClick = onOpenVncApp, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Open App")
+            OutlinedButton(onClick = onOpenVncApp, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Open App", maxLines = 1)
             }
+            HubSettingsToggleButton(
+                expanded = expanded,
+                onClick = { expanded = !expanded },
+                testTag = "hub_vnc_settings_btn"
+            )
         }
 
         AnimatedVisibility(visible = expanded) {
@@ -193,34 +194,34 @@ fun HubVncSettingsCard(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text(
-                    "Tight Compression: ${vncConfig.compressionLevel}/9",
-                    style = MaterialTheme.typography.labelMedium
+                SettingOptionChipStrip(
+                    title = "Tight Compression",
+                    valueBadge = "${vncConfig.compressionLevel}/9",
+                    options = listOf(0, 2, 4, 6, 8, 9),
+                    selected = listOf(0, 2, 4, 6, 8, 9).minByOrNull { kotlin.math.abs(it - vncConfig.compressionLevel) } ?: 6,
+                    labelOf = { "$it" },
+                    onSelect = { lvl -> onUpdateConfig { it.copy(compressionLevel = lvl) } }
                 )
-                Slider(
-                    value = vncConfig.compressionLevel.toFloat(),
-                    onValueChange = { v -> onUpdateConfig { it.copy(compressionLevel = v.roundToInt()) } },
-                    valueRange = 0f..9f,
-                    steps = 8
+                SettingOptionChipStrip(
+                    title = "JPEG Quality",
+                    valueBadge = "${vncConfig.jpegQuality}/9",
+                    options = listOf(1, 3, 5, 7, 8, 9),
+                    selected = listOf(1, 3, 5, 7, 8, 9).minByOrNull { kotlin.math.abs(it - vncConfig.jpegQuality) } ?: 7,
+                    labelOf = { "$it" },
+                    onSelect = { q -> onUpdateConfig { it.copy(jpegQuality = q) } }
                 )
-                Text(
-                    "JPEG Quality: ${vncConfig.jpegQuality}/9",
-                    style = MaterialTheme.typography.labelMedium
+                SettingToggleChipFlow(
+                    items = listOf(
+                        ToggleChipSpec("TLS / VeNCrypt", vncConfig.useTls, { v -> onUpdateConfig { it.copy(useTls = v) } }),
+                        ToggleChipSpec("Shared Session", vncConfig.sharedSession, { v -> onUpdateConfig { it.copy(sharedSession = v) } }),
+                        ToggleChipSpec("Clipboard Sync", vncConfig.clipboardSync, { v -> onUpdateConfig { it.copy(clipboardSync = v) } }),
+                        ToggleChipSpec("Remote Cursor", vncConfig.showRemoteCursor, { v -> onUpdateConfig { it.copy(showRemoteCursor = v) } }),
+                        ToggleChipSpec("Ignore Bell", vncConfig.ignoreBell, { v -> onUpdateConfig { it.copy(ignoreBell = v) } }),
+                        ToggleChipSpec("Keep Awake", vncConfig.keepScreenAwake, { v -> onUpdateConfig { it.copy(keepScreenAwake = v) } }),
+                        ToggleChipSpec("Auto-Reconnect", vncConfig.autoReconnect, { v -> onUpdateConfig { it.copy(autoReconnect = v) } }),
+                        ToggleChipSpec("TCP NoDelay", vncConfig.lowLatencyNoDelay, { v -> onUpdateConfig { it.copy(lowLatencyNoDelay = v) } })
+                    )
                 )
-                Slider(
-                    value = vncConfig.jpegQuality.toFloat(),
-                    onValueChange = { v -> onUpdateConfig { it.copy(jpegQuality = v.roundToInt()) } },
-                    valueRange = 0f..9f,
-                    steps = 8
-                )
-                CompactSwitchRow("Use TLS / VeNCrypt", vncConfig.useTls) { v -> onUpdateConfig { it.copy(useTls = v) } }
-                CompactSwitchRow("Shared Session", vncConfig.sharedSession) { v -> onUpdateConfig { it.copy(sharedSession = v) } }
-                CompactSwitchRow("Clipboard Sync", vncConfig.clipboardSync) { v -> onUpdateConfig { it.copy(clipboardSync = v) } }
-                CompactSwitchRow("Show Remote Cursor", vncConfig.showRemoteCursor) { v -> onUpdateConfig { it.copy(showRemoteCursor = v) } }
-                CompactSwitchRow("Ignore Server Bell", vncConfig.ignoreBell) { v -> onUpdateConfig { it.copy(ignoreBell = v) } }
-                CompactSwitchRow("Keep Screen Awake", vncConfig.keepScreenAwake) { v -> onUpdateConfig { it.copy(keepScreenAwake = v) } }
-                CompactSwitchRow("Auto-Reconnect", vncConfig.autoReconnect) { v -> onUpdateConfig { it.copy(autoReconnect = v) } }
-                CompactSwitchRow("TCP NoDelay (Low Latency)", vncConfig.lowLatencyNoDelay) { v -> onUpdateConfig { it.copy(lowLatencyNoDelay = v) } }
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -230,8 +231,7 @@ fun HubVncSettingsCard(
                         FilterChip(
                             selected = vncConfig.encoding == enc,
                             onClick = { onUpdateConfig { it.copy(encoding = enc) } },
-                            label = { Text(enc.label, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            label = { Text(enc.label, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                     ChipGroupSeparator()
@@ -239,8 +239,7 @@ fun HubVncSettingsCard(
                         FilterChip(
                             selected = vncConfig.colorDepth == depth,
                             onClick = { onUpdateConfig { it.copy(colorDepth = depth) } },
-                            label = { Text(depth.label, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            label = { Text(depth.label, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                     ChipGroupSeparator()
@@ -248,8 +247,7 @@ fun HubVncSettingsCard(
                         FilterChip(
                             selected = vncConfig.scaleMode == sm,
                             onClick = { onUpdateConfig { it.copy(scaleMode = sm) } },
-                            label = { Text(sm.label, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            label = { Text(sm.label, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                     ChipGroupSeparator()
@@ -257,8 +255,7 @@ fun HubVncSettingsCard(
                         FilterChip(
                             selected = vncConfig.inputMode == im,
                             onClick = { onUpdateConfig { it.copy(inputMode = im) } },
-                            label = { Text(im.label, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            label = { Text(im.label, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                 }
@@ -345,23 +342,27 @@ fun HubWindowsRdpSettingsCard(
                 selected = routingPreference,
                 onSelect = onSetRoutingPreference,
                 embeddedLabel = "FreeRDP",
-                chipModifier = Modifier.heightIn(min = 48.dp)
+                chipModifier = Modifier
             )
-            ChipGroupSeparator()
-            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(Icons.Filled.Settings, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Settings")
-                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(16.dp))
-            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             if (onOpenInStream != null) {
-                TextButton(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_rdp_open_stream_btn")) {
-                    Text("Stream")
+                OutlinedButton(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_rdp_open_stream_btn")) {
+                    Text("Stream", maxLines = 1)
                 }
             }
-            TextButton(onClick = onOpenRdpApp, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Open App")
+            OutlinedButton(onClick = onOpenRdpApp, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Open App", maxLines = 1)
             }
+            HubSettingsToggleButton(
+                expanded = expanded,
+                onClick = { expanded = !expanded },
+                testTag = "hub_rdp_settings_btn"
+            )
         }
 
         AnimatedVisibility(visible = expanded) {
@@ -416,8 +417,7 @@ fun HubWindowsRdpSettingsCard(
                         FilterChip(
                             selected = rdpConfig.securityMode == sec,
                             onClick = { onUpdateConfig { it.copy(securityMode = sec) } },
-                            label = { Text(sec.label, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            label = { Text(sec.label, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                     ChipGroupSeparator()
@@ -425,8 +425,7 @@ fun HubWindowsRdpSettingsCard(
                         FilterChip(
                             selected = rdpConfig.colorDepth == d,
                             onClick = { onUpdateConfig { it.copy(colorDepth = d) } },
-                            label = { Text(d.label, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            label = { Text(d.label, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                     ChipGroupSeparator()
@@ -434,43 +433,34 @@ fun HubWindowsRdpSettingsCard(
                         FilterChip(
                             selected = rdpConfig.audioMode == a,
                             onClick = { onUpdateConfig { it.copy(audioMode = a) } },
-                            label = { Text(a.label, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            label = { Text(a.label, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                 }
-                Text("Keepalive: ${rdpConfig.keepAliveSec}s", style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = rdpConfig.keepAliveSec.toFloat(),
-                    onValueChange = { v -> onUpdateConfig { it.copy(keepAliveSec = v.roundToInt()) } },
-                    valueRange = 0f..120f
+                val keepAlivePresets = listOf(0, 15, 30, 60, 90, 120)
+                SettingOptionChipStrip(
+                    title = "Keepalive",
+                    valueBadge = if (rdpConfig.keepAliveSec == 0) "Off" else "${rdpConfig.keepAliveSec}s",
+                    options = keepAlivePresets,
+                    selected = keepAlivePresets.minByOrNull { kotlin.math.abs(it - rdpConfig.keepAliveSec) } ?: 30,
+                    labelOf = { if (it == 0) "Off" else "${it}s" },
+                    onSelect = { sec -> onUpdateConfig { it.copy(keepAliveSec = sec) } }
                 )
-                CompactSwitchRow("GFX / RemoteFX (AVC444)", rdpConfig.gfxRemoteFx) { v -> onUpdateConfig { it.copy(gfxRemoteFx = v) } }
-                CompactSwitchRow("Dynamic Display Resize", rdpConfig.dynamicResize) { v -> onUpdateConfig { it.copy(dynamicResize = v) } }
-                CompactSwitchRow("Clipboard Redirect", rdpConfig.clipboardSync) { v -> onUpdateConfig { it.copy(clipboardSync = v) } }
-                CompactSwitchRow("Drive Redirect (+home-drive)", rdpConfig.driveRedirect) { v -> onUpdateConfig { it.copy(driveRedirect = v) } }
-                CompactSwitchRow("Microphone Redirect", rdpConfig.micRedirect) { v -> onUpdateConfig { it.copy(micRedirect = v) } }
-                CompactSwitchRow("Multi-Monitor", rdpConfig.multiMonitor) { v -> onUpdateConfig { it.copy(multiMonitor = v) } }
-                CompactSwitchRow("Font Smoothing (ClearType)", rdpConfig.fontSmoothing) { v -> onUpdateConfig { it.copy(fontSmoothing = v) } }
-                CompactSwitchRow("Ignore Certificate Errors", rdpConfig.ignoreCertErrors) { v -> onUpdateConfig { it.copy(ignoreCertErrors = v) } }
-                CompactSwitchRow("RDP Compression", rdpConfig.compression) { v -> onUpdateConfig { it.copy(compression = v) } }
+                SettingToggleChipFlow(
+                    items = listOf(
+                        ToggleChipSpec("GFX / AVC444", rdpConfig.gfxRemoteFx, { v -> onUpdateConfig { it.copy(gfxRemoteFx = v) } }),
+                        ToggleChipSpec("Dynamic Resize", rdpConfig.dynamicResize, { v -> onUpdateConfig { it.copy(dynamicResize = v) } }),
+                        ToggleChipSpec("Clipboard", rdpConfig.clipboardSync, { v -> onUpdateConfig { it.copy(clipboardSync = v) } }),
+                        ToggleChipSpec("Drive Redirect", rdpConfig.driveRedirect, { v -> onUpdateConfig { it.copy(driveRedirect = v) } }),
+                        ToggleChipSpec("Mic Redirect", rdpConfig.micRedirect, { v -> onUpdateConfig { it.copy(micRedirect = v) } }),
+                        ToggleChipSpec("Multi-Monitor", rdpConfig.multiMonitor, { v -> onUpdateConfig { it.copy(multiMonitor = v) } }),
+                        ToggleChipSpec("ClearType", rdpConfig.fontSmoothing, { v -> onUpdateConfig { it.copy(fontSmoothing = v) } }),
+                        ToggleChipSpec("Ignore Cert", rdpConfig.ignoreCertErrors, { v -> onUpdateConfig { it.copy(ignoreCertErrors = v) } }),
+                        ToggleChipSpec("Compression", rdpConfig.compression, { v -> onUpdateConfig { it.copy(compression = v) } })
+                    )
+                )
             }
         }
     }
 }
 
-@Composable
-internal fun CompactSwitchRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}

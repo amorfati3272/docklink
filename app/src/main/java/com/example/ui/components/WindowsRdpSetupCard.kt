@@ -204,13 +204,6 @@ fun WindowsRdpSetupCard(
                             onClick = onEnableModule,
                             testTag = "rdp_enable_freerdp_btn"
                         )
-                    } else {
-                        PipelineActionChip(
-                            label = "Embedded",
-                            icon = Icons.Filled.Computer,
-                            onClick = { onSetRoutingPreference(ClientRoutingPreference.EMBEDDED) },
-                            testTag = "rdp_switch_embedded_btn"
-                        )
                     }
                 } else if (!moduleState.isReady) {
                     PipelineActionChip(

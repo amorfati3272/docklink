@@ -181,8 +181,7 @@ fun HubWakeOnLanCard(
                     hostsWithMac.forEach { profile ->
                         AssistChip(
                             onClick = { onWakeMac(profile.macAddress) },
-                            label = { Text("Wake ${profile.name}", style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            label = { Text("Wake ${profile.name}", style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                 }
@@ -191,83 +190,6 @@ fun HubWakeOnLanCard(
     }
 }
 
-/**
- * Administration -> ADB Shell & Target Control card.
- */
-@Composable
-fun HubAdbAdminCard(
-    adbState: AdbConnectionState,
-    connectedEndpoint: String?,
-    adbShellOutput: List<String>,
-    onRunShellCommand: (String) -> Unit,
-    onPickApkForTarget: () -> Unit,
-    modifier: Modifier = Modifier,
-    termuxInstalled: Boolean = false,
-    onOpenTermux: () -> Unit = {}
-) {
-    val isConnected = adbState == AdbConnectionState.CONNECTED
-
-    MachinedCard(
-        borderColor = if (isConnected) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-        else MaterialTheme.colorScheme.outlineVariant,
-        modifier = modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Terminal,
-                        contentDescription = null,
-                        tint = if (isConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "DockLink Terminal & ADB",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (isConnected && !connectedEndpoint.isNullOrBlank()) {
-                                "ADB Live · $connectedEndpoint · Mode CLI & pkg"
-                            } else {
-                                "Mode CLI & pkg ready · Connect ADB for shell"
-                            },
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                TelemetryPill(
-                    label = if (isConnected) "ADB LIVE" else "CLI READY",
-                    dotColor = if (isConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                )
-            }
-
-            DockTerminalConsoleBody(
-                adbState = adbState,
-                connectedEndpoint = connectedEndpoint,
-                terminalLines = adbShellOutput,
-                termuxInstalled = termuxInstalled,
-                onRunCommand = onRunShellCommand,
-                onOpenTermux = onOpenTermux,
-                compact = false,
-                onPickApkForTarget = onPickApkForTarget,
-                testTagPrefix = "hub_adb_shell"
-            )
-        }
-    }
-}
 
 /**
  * Sharing -> Clipboard Sync & Remote Text Bridge card.
@@ -446,9 +368,9 @@ fun HubFileTransferCard(
                     modifier = Modifier.size(22.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("File & APK Transfer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("File Transfer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "Android Share Sheet (Quick Share / Nearby), ADB .APK push, or SFTP/Syncthing",
+                        text = "Android Share Sheet (Quick Share / Nearby) or jump to Syncthing / SFTP / WebDAV",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -472,17 +394,6 @@ fun HubFileTransferCard(
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Share File", maxLines = 1)
-                }
-                FilledTonalButton(
-                    onClick = onPickApkForAdb,
-                    enabled = adbConnected,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("hub_transfer_push_apk_button")
-                ) {
-                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (adbConnected) "Push .APK (ADB)" else "ADB Offline", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onOpenFilesCategory,

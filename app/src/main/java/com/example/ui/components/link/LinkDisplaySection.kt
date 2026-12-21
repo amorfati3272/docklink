@@ -42,7 +42,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,6 +65,10 @@ import com.example.core.link.DisplayControlState
 import com.example.core.link.ForcedOrientation
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SettingOptionChipStrip
+import com.example.ui.components.SettingToggleChip
+import com.example.ui.components.SettingToggleChipFlow
+import com.example.ui.components.ToggleChipSpec
 import com.example.ui.theme.MonoTextStyle
 import kotlin.math.roundToInt
 
@@ -175,15 +178,25 @@ fun LinkDisplaySection(
                     .testTag("link_brightness_slider")
             )
 
-            DisplayToggleRow(
-                title = stringResource(R.string.link_auto_brightness),
-                subtitle = stringResource(R.string.link_auto_brightness_desc),
-                checked = state.autoBrightness,
-                onCheckedChange = onSetAutoBrightness,
-                testTag = "link_auto_brightness_switch"
+            SettingToggleChipFlow(
+                items = listOf(
+                    ToggleChipSpec(
+                        label = stringResource(R.string.link_auto_brightness),
+                        selected = state.autoBrightness,
+                        onToggle = onSetAutoBrightness,
+                        testTag = "link_auto_brightness_switch",
+                        icon = Icons.Filled.BrightnessAuto
+                    ),
+                    ToggleChipSpec(
+                        label = stringResource(R.string.link_keep_awake),
+                        selected = state.keepScreenAwake,
+                        onToggle = onSetKeepScreenAwake,
+                        testTag = "link_keep_awake_switch"
+                    )
+                )
             )
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -223,15 +236,6 @@ fun LinkDisplaySection(
                     )
                 }
             }
-
-            Spacer(Modifier.height(8.dp))
-            DisplayToggleRow(
-                title = stringResource(R.string.link_keep_awake),
-                subtitle = stringResource(R.string.link_keep_awake_desc),
-                checked = state.keepScreenAwake,
-                onCheckedChange = onSetKeepScreenAwake,
-                testTag = "link_keep_awake_switch"
-            )
         }
 
         // 2. Screen Timeout & Orientation
@@ -264,63 +268,34 @@ fun LinkDisplaySection(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-            DisplayToggleRow(
-                title = stringResource(R.string.link_auto_rotation),
-                subtitle = stringResource(R.string.link_auto_rotation_desc),
-                checked = state.autoRotation,
-                onCheckedChange = onSetAutoRotation,
-                testTag = "link_auto_rotation_switch"
-            )
-
             Spacer(Modifier.height(10.dp))
             Text(
                 text = stringResource(R.string.link_forced_orientation),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(6.dp))
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    ForcedOrientation.entries.forEach { orient ->
-                        val selected = !state.autoRotation && state.forcedOrientation == orient
-                        Surface(
-                            onClick = { onSetForcedOrientation(orient) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer
-                            else Color.Transparent,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("link_orient_${orient.rotationValue}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = orient.shortLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                SettingToggleChip(
+                    label = stringResource(R.string.link_auto_rotation),
+                    selected = state.autoRotation,
+                    onToggle = onSetAutoRotation,
+                    icon = if (state.autoRotation) Icons.Filled.ScreenRotation else Icons.Filled.ScreenLockRotation,
+                    testTag = "link_auto_rotation_switch"
+                )
+                ForcedOrientation.entries.forEach { orient ->
+                    val selected = !state.autoRotation && state.forcedOrientation == orient
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSetForcedOrientation(orient) },
+                        label = { Text(orient.shortLabel, maxLines = 1, softWrap = false) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_orient_${orient.rotationValue}")
+                    )
                 }
             }
         }
@@ -344,113 +319,69 @@ fun LinkDisplaySection(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(6.dp))
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    DarkModeState.entries.forEach { mode ->
-                        val selected = state.darkMode == mode
-                        Surface(
-                            onClick = { onSetDarkMode(mode) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer
-                            else Color.Transparent,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("link_dark_mode_${mode.cmdArg}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = mode.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            DisplayToggleRow(
-                title = stringResource(R.string.link_night_light),
-                subtitle = stringResource(R.string.link_night_light_desc),
-                checked = state.nightLightEnabled,
-                onCheckedChange = onSetNightLight,
-                testTag = "link_night_light_switch"
-            )
-
-            DisplayToggleRow(
-                title = stringResource(R.string.link_extra_dim),
-                subtitle = stringResource(R.string.link_extra_dim_desc),
-                checked = state.extraDimEnabled,
-                onCheckedChange = { onSetExtraDim(it, null) },
-                testTag = "link_extra_dim_switch"
-            )
-
-            if (state.extraDimEnabled) {
-                var localDim by remember(state.extraDimIntensity) { mutableFloatStateOf(state.extraDimIntensity.toFloat()) }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.link_extra_dim_intensity),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                DarkModeState.entries.forEach { mode ->
+                    FilterChip(
+                        selected = state.darkMode == mode,
+                        onClick = { onSetDarkMode(mode) },
+                        label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_dark_mode_${mode.cmdArg}")
                     )
-                    Text("${localDim.roundToInt()}%", style = MonoTextStyle)
                 }
-                Slider(
-                    value = localDim,
-                    onValueChange = { localDim = it },
-                    onValueChangeFinished = { onSetExtraDim(true, localDim.roundToInt()) },
-                    valueRange = 10f..100f,
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
 
-            if (state.aodSupported) {
-                DisplayToggleRow(
-                    title = stringResource(R.string.link_aod),
-                    subtitle = stringResource(R.string.link_aod_desc),
-                    checked = state.aodEnabled,
-                    onCheckedChange = onSetAlwaysOnDisplay,
-                    testTag = "link_aod_switch"
-                )
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.link_aod), style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = stringResource(R.string.link_aod_unsupported),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+            Spacer(Modifier.height(8.dp))
+            SettingToggleChipFlow(
+                items = buildList {
+                    add(
+                        ToggleChipSpec(
+                            label = stringResource(R.string.link_night_light),
+                            selected = state.nightLightEnabled,
+                            onToggle = onSetNightLight,
+                            testTag = "link_night_light_switch",
+                            icon = Icons.Filled.NightlightRound
+                        )
+                    )
+                    add(
+                        ToggleChipSpec(
+                            label = stringResource(R.string.link_extra_dim),
+                            selected = state.extraDimEnabled,
+                            onToggle = { onSetExtraDim(it, null) },
+                            testTag = "link_extra_dim_switch",
+                            icon = Icons.Filled.BrightnessLow
+                        )
+                    )
+                    if (state.aodSupported) {
+                        add(
+                            ToggleChipSpec(
+                                label = stringResource(R.string.link_aod),
+                                selected = state.aodEnabled,
+                                onToggle = onSetAlwaysOnDisplay,
+                                testTag = "link_aod_switch",
+                                icon = Icons.Filled.Bedtime
+                            )
                         )
                     }
                 }
+            )
+
+            if (state.extraDimEnabled) {
+                Spacer(Modifier.height(6.dp))
+                val dimPresets = listOf(20, 40, 60, 80, 100)
+                SettingOptionChipStrip(
+                    title = stringResource(R.string.link_extra_dim_intensity),
+                    valueBadge = "${state.extraDimIntensity}%",
+                    options = dimPresets,
+                    selected = dimPresets.minByOrNull { kotlin.math.abs(it - state.extraDimIntensity) } ?: 60,
+                    labelOf = { "$it%" },
+                    onSelect = { pct -> onSetExtraDim(true, pct) }
+                )
             }
         }
 
@@ -627,33 +558,6 @@ fun LinkDisplaySection(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun DisplayToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag)
-        )
     }
 }
 

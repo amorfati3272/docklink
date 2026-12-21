@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import com.example.ui.icons.filled.Dashboard
+import com.example.ui.icons.filled.DesktopWindows
 import com.example.ui.icons.filled.Hub
 import com.example.ui.icons.filled.Link
 import com.example.ui.icons.filled.LiveTv
@@ -66,6 +67,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -82,6 +84,7 @@ import com.example.core.model.RemoteMode
 import com.example.core.modules.DynamicModuleIds
 import com.example.core.moonlight.MoonlightBrightnessSyncMode
 import com.example.core.remotedesktop.ExtraRemoteProtocol
+import com.example.core.terminal.DockTerminalContext
 import com.example.data.AppThemeMode
 import com.example.ui.DockViewModel
 import com.example.ui.components.BrowserBookmark
@@ -91,6 +94,8 @@ import com.example.ui.components.rememberIsWearOs
 import com.example.ui.screens.ControlScreen
 import com.example.ui.screens.DockScreen
 import com.example.ui.screens.HubScreen
+import com.example.ui.components.REMOTE_DESKTOP_SOLUTIONS
+import com.example.ui.components.isRemoteDesktopModeEnabled
 import com.example.ui.screens.LinkScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StreamScreen
@@ -477,8 +482,19 @@ private fun DockLinkApp(
     val hasSavedDeviceProfile = (activeDeviceKey != null && activeDeviceKey in settings.deviceStreamProfiles) ||
         (matchedActiveAdbProfile?.streamProfile != null) ||
         (matchedActiveAdbProfile?.hiddenModeIds?.isNotEmpty() == true)
-    val effectiveHiddenModeIds = remember(settings.globallyHiddenModeIds, matchedActiveAdbProfile) {
-        settings.globallyHiddenModeIds + (matchedActiveAdbProfile?.hiddenModeIds ?: emptySet())
+    val enabledRemoteDesktopModes = remember(featureModulesState, settings.extraRemoteConfig.disabledProtocols) {
+        REMOTE_DESKTOP_SOLUTIONS.filter {
+            isRemoteDesktopModeEnabled(it, featureModulesState, settings.extraRemoteConfig)
+        }
+    }
+    val disabledRemoteModeIds = remember(featureModulesState, settings.extraRemoteConfig.disabledProtocols) {
+        REMOTE_DESKTOP_SOLUTIONS
+            .filterNot { isRemoteDesktopModeEnabled(it, featureModulesState, settings.extraRemoteConfig) }
+            .map { it.id }
+            .toSet()
+    }
+    val effectiveHiddenModeIds = remember(settings.globallyHiddenModeIds, matchedActiveAdbProfile, disabledRemoteModeIds) {
+        settings.globallyHiddenModeIds + (matchedActiveAdbProfile?.hiddenModeIds ?: emptySet()) + disabledRemoteModeIds
     }
     val pinnedPackagesForActiveDevice = remember(settings.pinnedRemoteApps, activeDeviceKey) {
         if (activeDeviceKey == null) emptySet()
@@ -610,6 +626,8 @@ private fun DockLinkApp(
     var isStreamFullScreen by remember { mutableStateOf(false) }
     var pendingAutoStartStream by remember { mutableStateOf(false) }
     var pendingControlMode by remember { mutableStateOf<String?>(null) }
+    var openDockTerminalNonce by remember { mutableStateOf(0) }
+    var pendingDockTerminalCommand by remember { mutableStateOf<String?>(null) }
     val hideChrome = isControlFullScreen || isStreamFullScreen || currentRoute == ROUTE_SETTINGS
     LaunchedEffect(initialWearSurface, shortcutNonce, isWearOs) {
         if (!isWearOs && !initialWearSurface.isNullOrBlank()) {
@@ -782,7 +800,14 @@ private fun DockLinkApp(
                                         contentDescription = stringResource(dest.labelRes)
                                     )
                                 },
-                                label = { Text(stringResource(dest.labelRes)) },
+                                label = {
+                                    Text(
+                                        text = stringResource(dest.labelRes),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.primary,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -815,7 +840,14 @@ private fun DockLinkApp(
                                         contentDescription = stringResource(dest.labelRes)
                                     )
                                 },
-                                label = { Text(stringResource(dest.labelRes)) },
+                                label = {
+                                    Text(
+                                        text = stringResource(dest.labelRes),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_rail_${dest.route}")
                             )
                         }
@@ -898,7 +930,60 @@ private fun DockLinkApp(
                                     navController.navigate(ROUTE_SETTINGS) {
                                         launchSingleTop = true
                                     }
-                                }
+                                },
+                                hiddenModeIds = effectiveHiddenModeIds,
+                                openTerminalNonce = openDockTerminalNonce,
+                                pendingTerminalCommand = pendingDockTerminalCommand,
+                                onConsumePendingTerminalCommand = { pendingDockTerminalCommand = null },
+                                onRunTerminalCommand = { cmd -> viewModel.runTerminalCommand(DockTerminalContext.DOCK, cmd) },
+                                onRunTerminalCommandForContext = viewModel::runTerminalCommand,
+                                onPickApkForAdb = {
+                                    apkPickerLauncher.launch(
+                                        arrayOf("application/vnd.android.package-archive", "application/octet-stream")
+                                    )
+                                },
+                                onOpenTermux = viewModel::openExternalTermux,
+                                onOpenTermuxPackage = viewModel::openExternalTermuxPackage,
+                                streamDeckModeScope = settings.streamDeckModeScope,
+                                onSelectStreamDeckModeScope = viewModel::setStreamDeckModeScope,
+                                controlDeckTransportScope = settings.controlDeckTransportScope,
+                                onSelectControlDeckTransportScope = viewModel::setControlDeckTransportScope,
+                                termuxDeckModeScope = settings.termuxDeckModeScope,
+                                onSelectTermuxDeckModeScope = viewModel::setTermuxDeckModeScope,
+                                selectedTerminalModeId = settings.selectedTerminalModeId,
+                                onSelectTerminalMode = viewModel::setSelectedTerminalModeId,
+                                linkTransportState = linkTransportState,
+                                linkDeviceState = deviceLinkState,
+                                bondedBtHosts = hidState.bondedHosts,
+                                onCycleLinkTransport = {
+                                    val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                                    viewModel.deviceLink.cycleTransport()
+                                    viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+                                },
+                                onSelectLinkTransport = { mode ->
+                                    val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                                    viewModel.deviceLink.selectTransport(mode)
+                                    viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+                                },
+                                onConnectLinkPeer = viewModel.deviceLink::connectPeer,
+                                onScanLinkPeers = {
+                                    val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                                    viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+                                },
+                                onOpenLink = { navigateTo(DockDestination.LINK.route) },
+                                showStreamDeck = settings.showStreamDeck,
+                                showControlDeck = settings.showControlDeck,
+                                showLinkDeck = settings.showLinkDeck,
+                                showTerminalDeck = settings.showTerminalDeck,
+                                onSetShowStreamDeck = viewModel::setShowStreamDeck,
+                                onSetShowControlDeck = viewModel::setShowControlDeck,
+                                onSetShowLinkDeck = viewModel::setShowLinkDeck,
+                                onSetShowTerminalDeck = viewModel::setShowTerminalDeck,
+                                deckOrder = settings.dockDeckOrder,
+                                onMoveDeckOrder = viewModel::moveDockDeck,
+                                heroBannerStyle = settings.deckHeroBannerStyle,
+                                onRefreshFleetTelemetry = { viewModel.refreshAllPeerTelemetry(silent = false) },
+                                onTogglePeerTelemetryPermission = viewModel::setPeerTelemetryPermission
                             )
                         }
 
@@ -981,7 +1066,7 @@ private fun DockLinkApp(
                                 onLoadRunningServices = viewModel.deviceLink::loadRunningServices,
                                 isInstallingSelf = uiState.isInstallingSelf,
                                 wearInstallStatus = uiState.wearInstallStatus,
-                                adbShellOutput = uiState.adbShellOutput,
+                                adbShellOutput = uiState.terminalOutputByContext[DockTerminalContext.LINK] ?: uiState.adbShellOutput,
                                 onInstallSelfToTarget = viewModel::installSelfOnConnectedTarget,
                                 onDownloadAndInstallWearApk = viewModel::downloadAndInstallLatestWearApk,
                                 onOpenWatchPlayStore = viewModel::openWatchPlayStore,
@@ -992,9 +1077,19 @@ private fun DockLinkApp(
                                         arrayOf("application/vnd.android.package-archive", "application/octet-stream")
                                     )
                                 },
-                                onRunShellCommand = viewModel::runAdbShellCommand,
+                                onRunShellCommand = { cmd -> viewModel.runTerminalCommand(DockTerminalContext.LINK, cmd) },
                                 termuxInstalled = uiState.installedStatus.termuxInstalled,
-                                onOpenTermux = viewModel::openExternalTermux
+                                onOpenTermux = viewModel::openExternalTermux,
+                                localDeviceTelemetry = uiState.localDeviceTelemetry,
+                                peerTelemetryList = uiState.peerTelemetryMap.values.toList(),
+                                shareTelemetryEnabled = settings.shareTelemetryWithPeers,
+                                backgroundTelemetryEnabled = settings.backgroundTelemetryEnabled,
+                                isRefreshingFleetTelemetry = uiState.isRefreshingPeerTelemetry,
+                                onRefreshFleetTelemetry = { viewModel.refreshAllPeerTelemetry(silent = false) },
+                                onSetShareTelemetryEnabled = viewModel::setShareTelemetryWithPeers,
+                                onSetBackgroundTelemetryEnabled = viewModel::setBackgroundTelemetryEnabled,
+                                onTogglePeerTelemetryPermission = viewModel::setPeerTelemetryPermission,
+                                onSavePeerAsProfile = viewModel::saveDockLinkPeerAsProfile
                             )
                         }
 
@@ -1062,6 +1157,17 @@ private fun DockLinkApp(
                                 powerBudgetState = powerBudgetState,
                                 onSetBatteryPowerMode = viewModel::setBatteryPowerMode,
                                 onSetPausePollingInBackground = viewModel::setPausePollingInBackground,
+                                onSetStreamDeckModeScope = viewModel::setStreamDeckModeScope,
+                                onSetControlDeckTransportScope = viewModel::setControlDeckTransportScope,
+                                onSetTermuxDeckModeScope = viewModel::setTermuxDeckModeScope,
+                                onSetShowStreamDeck = viewModel::setShowStreamDeck,
+                                onSetShowControlDeck = viewModel::setShowControlDeck,
+                                onSetShowLinkDeck = viewModel::setShowLinkDeck,
+                                onSetShowTerminalDeck = viewModel::setShowTerminalDeck,
+                                onMoveDeckOrder = viewModel::moveDockDeck,
+                                onSetDeckHeroBannerStyle = viewModel::setDeckHeroBannerStyle,
+                                onSetShareTelemetryWithPeers = viewModel::setShareTelemetryWithPeers,
+                                onSetBackgroundTelemetryEnabled = viewModel::setBackgroundTelemetryEnabled,
                                 onOpenExternalUrl = viewModel::openInBuiltInBrowser,
                                 onNavigateBack = { navController.popBackStack() }
                             )
@@ -1151,6 +1257,9 @@ private fun DockLinkApp(
                                 sunshineHost = settings.sunshineHost,
                                 onUpdateMoonlightVPlusConfig = viewModel::updateMoonlightVPlusConfig,
                                 onDispatchGameStreamInput = viewModel::dispatchGameStreamInput,
+                                enabledRemoteDesktopModes = enabledRemoteDesktopModes,
+                                onDispatchRemoteDesktopInput = viewModel::dispatchRemoteDesktopInput,
+                                onOpenRemoteDesktopTab = { navigateTo(DockDestination.WEB_HUB.route) },
                                 onResetGamepadCustomization = viewModel::resetGamepadCustomization,
                                 onExecuteMediaMacro = viewModel::executeMediaMacro,
                                 onAddMediaMacro = viewModel::addMediaMacro,
@@ -1167,7 +1276,11 @@ private fun DockLinkApp(
                                 onFullScreenChanged = { fullScreen, landscape ->
                                     isControlFullScreen = fullScreen
                                     onFullScreenLandscapeChanged(fullScreen, landscape)
-                                }
+                                },
+                                terminalLines = uiState.terminalOutputByContext[DockTerminalContext.CONTROL].orEmpty(),
+                                termuxInstalled = uiState.installedStatus.termuxInstalled,
+                                onRunTerminalCommand = { cmd -> viewModel.runTerminalCommand(DockTerminalContext.CONTROL, cmd) },
+                                onOpenTermux = viewModel::openExternalTermux
                             )
                         }
 
@@ -1342,7 +1455,13 @@ private fun DockLinkApp(
                                 onToggleRemoteAppDisabled = viewModel::toggleRemoteAppDisabled,
                                 fallbackWireGuardIp = settings.wireguardConfig.peerIp.ifBlank { settings.selfHostedAltIps.wireguardIp },
                                 adbState = adbState,
-                                onRunTerminalCommand = viewModel::runAdbShellCommand,
+                                streamTerminalLines = uiState.terminalOutputByContext[DockTerminalContext.STREAM].orEmpty(),
+                                onRunStreamTerminalCommand = { cmd -> viewModel.runTerminalCommand(DockTerminalContext.STREAM, cmd) },
+                                onOpenTerminalInDock = { cmd ->
+                                    pendingDockTerminalCommand = cmd
+                                    openDockTerminalNonce += 1
+                                    navigateTo(DockDestination.DOCK.route)
+                                },
                                 onOpenTermux = viewModel::openExternalTermux,
                                 onNotify = viewModel::showBanner
                             )
@@ -1465,12 +1584,16 @@ private fun DockLinkApp(
                                     navigateTo(DockDestination.STREAM.route)
                                 },
                                 onToggleExtraProtocolDisabled = viewModel::toggleExtraProtocolDisabled,
+                                onToggleRemoteAppDisabled = viewModel::toggleRemoteAppDisabled,
                                 onRemoveExtraRemoteProtocol = viewModel::removeExtraRemoteProtocol,
                                 onRestoreHiddenExtraRemoteProtocols = viewModel::restoreHiddenExtraRemoteProtocols,
                                 onEmbedSteamBigPicture = {
                                     viewModel.launchSteamBigPictureEmbedded()
                                     navigateTo(DockDestination.STREAM.route)
                                 },
+                                onOpenChromeRemoteAppOrBrowser = viewModel::launchChromeRemoteAppOrBrowser,
+                                onOpenChromeRemoteInBrowser = viewModel::openChromeRemoteInBrowser,
+                                onOpenChromeRemoteStore = viewModel::openChromeRemoteStore,
                                 adbState = adbState,
                                 connectedEndpoint = connectedEndpoint,
                                 shizukuStatus = shizukuStatus,

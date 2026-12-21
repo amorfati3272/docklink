@@ -24,7 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,7 +53,6 @@ import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.PowerSettingsNew
 import com.example.ui.icons.filled.Security
 import com.example.ui.theme.MonoTextStyle
-import kotlin.math.roundToInt
 
 /**
  * Hub card for **WireGuard / Userspace Bridge** matching EmbeddedTailnetCard.
@@ -152,7 +150,7 @@ fun EmbeddedWireGuardCard(
                 autoLabel = ClientRoutingPreference.AUTO_PREFER_APP.label,
                 embeddedLabel = ClientRoutingPreference.EMBEDDED.label,
                 externalLabel = ClientRoutingPreference.EXTERNAL_APP.label,
-                chipModifier = Modifier.heightIn(min = 48.dp)
+                chipModifier = Modifier
             )
         }
 
@@ -190,12 +188,11 @@ fun EmbeddedWireGuardCard(
                 Spacer(Modifier.width(4.dp))
                 Text(if (wireguardAppInstalled) "WireGuard App" else "Get WireGuard")
             }
-            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(Icons.Filled.Settings, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Settings")
-                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(16.dp))
-            }
+            HubSettingsToggleButton(
+                expanded = expanded,
+                onClick = { expanded = !expanded },
+                testTag = "hub_wireguard_settings_btn"
+            )
         }
 
         if (state.error != null) {
@@ -310,24 +307,38 @@ fun EmbeddedWireGuardCard(
                         modifier = Modifier.weight(1.1f)
                     )
                 }
-                Text("Persistent Keepalive: ${config.persistentKeepaliveSec}s", style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = config.persistentKeepaliveSec.toFloat(),
-                    onValueChange = { v -> onUpdateConfig(config.copy(persistentKeepaliveSec = v.roundToInt()), false) },
-                    valueRange = 0f..120f
+                val keepAlivePresets = listOf(0, 15, 25, 45, 60, 120)
+                SettingOptionChipStrip(
+                    title = "Persistent Keepalive",
+                    valueBadge = if (config.persistentKeepaliveSec == 0) "Off" else "${config.persistentKeepaliveSec}s",
+                    options = keepAlivePresets,
+                    selected = keepAlivePresets.minByOrNull { kotlin.math.abs(it - config.persistentKeepaliveSec) } ?: 25,
+                    labelOf = { if (it == 0) "Off" else "${it}s" },
+                    onSelect = { sec -> onUpdateConfig(config.copy(persistentKeepaliveSec = sec), false) }
                 )
-                Text("MTU: ${config.mtu}", style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = config.mtu.toFloat(),
-                    onValueChange = { v -> onUpdateConfig(config.copy(mtu = v.roundToInt()), false) },
-                    valueRange = 1100f..1500f
+                val mtuPresets = listOf(1200, 1280, 1360, 1420, 1500)
+                SettingOptionChipStrip(
+                    title = "MTU",
+                    valueBadge = "${config.mtu} B",
+                    options = mtuPresets,
+                    selected = mtuPresets.minByOrNull { kotlin.math.abs(it - config.mtu) } ?: 1280,
+                    labelOf = { "$it" },
+                    onSelect = { m -> onUpdateConfig(config.copy(mtu = m), false) }
                 )
-                CompactSwitchRow("Bypass Local LAN Subnets", config.bypassLocalLan) { v ->
-                    onUpdateConfig(config.copy(bypassLocalLan = v), false)
-                }
-                CompactSwitchRow("Open WireGuard Links in Built-in Browser", config.useBuiltInBrowserForWg) { v ->
-                    onUpdateConfig(config.copy(useBuiltInBrowserForWg = v), false)
-                }
+                SettingToggleChipFlow(
+                    items = listOf(
+                        ToggleChipSpec(
+                            label = "Bypass Local LAN",
+                            selected = config.bypassLocalLan,
+                            onToggle = { v -> onUpdateConfig(config.copy(bypassLocalLan = v), false) }
+                        ),
+                        ToggleChipSpec(
+                            label = "Built-in Browser for WG Links",
+                            selected = config.useBuiltInBrowserForWg,
+                            onToggle = { v -> onUpdateConfig(config.copy(useBuiltInBrowserForWg = v), false) }
+                        )
+                    )
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

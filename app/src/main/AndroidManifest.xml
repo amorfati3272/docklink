@@ -56,6 +56,12 @@
         <package android:name="com.limelight.root" />
         <package android:name="com.tailscale.ipn" />
         <package android:name="com.termux" />
+        <package android:name="com.termux.monet" />
+        <package android:name="com.zp.zerotermux" />
+        <package android:name="com.termux.nix" />
+        <package android:name="com.termux.x11" />
+        <package android:name="com.termux.window" />
+        <package android:name="com.termux.nightly" />
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.microsoft.rdc.androidx" />
         <package android:name="com.microsoft.windowsapp" />

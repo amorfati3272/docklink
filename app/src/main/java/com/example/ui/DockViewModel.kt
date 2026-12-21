@@ -19,6 +19,7 @@ import com.example.core.hid.HidControllerProfile
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.integrations.HomeServerClient
 import com.example.core.integrations.WakeOnLanClient
+import com.example.core.link.transports.LinkTransportType
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.AspectRatioOption
 import com.example.core.model.CustomDockMode
@@ -86,6 +87,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 data class DockUiState(
@@ -104,7 +106,21 @@ data class DockUiState(
     ),
     val adbKeyFingerprint: String = "",
     val adbShellOutput: List<String> = listOf(
-        "DockLink Terminal ready (mode CLI · pkg packages · Wireless ADB). Type 'help' or 'pkg list'."
+        "Dock Terminal ready (devices · pkg packages · Wireless ADB). Type 'help' or 'devices'."
+    ),
+    val terminalOutputByContext: Map<com.example.core.terminal.DockTerminalContext, List<String>> = mapOf(
+        com.example.core.terminal.DockTerminalContext.DOCK to listOf(
+            "Dock Terminal ready (devices · pkg packages · Wireless ADB). Type 'help' or 'devices'."
+        ),
+        com.example.core.terminal.DockTerminalContext.STREAM to listOf(
+            "Stream Terminal ready (stream start|stop|fps|res|codec · scrcpy · moonlight). Type 'help'."
+        ),
+        com.example.core.terminal.DockTerminalContext.CONTROL to listOf(
+            "Control Terminal ready (hid status · key home|back|play · type <text>). Type 'help'."
+        ),
+        com.example.core.terminal.DockTerminalContext.LINK to listOf(
+            "Link Terminal ready (link status · vol <0-15> · bright <0-100> · find · ADB). Type 'help'."
+        )
     ),
     val isPairing: Boolean = false,
     val pairingStatusMessage: String? = null,
@@ -118,7 +134,11 @@ data class DockUiState(
     val preConnectDisplaySnapshot: TargetDisplaySnapshot? = null,
     val isResettingDisplay: Boolean = false,
     val activeCustomModeId: String? = null,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val localDeviceTelemetry: com.example.core.link.PeerDeviceTelemetry? = null,
+    val peerTelemetryMap: Map<String, com.example.core.link.PeerDeviceTelemetry> = emptyMap(),
+    val isRefreshingPeerTelemetry: Boolean = false,
+    val lastFleetTelemetryRefreshMs: Long = 0L
 )
 
 data class AppearanceSettings(
@@ -249,6 +269,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val profileCoordinator: DeviceProfileCoordinator = DeviceProfileCoordinator(
         preferences = preferences,
         repository = repository,
+        bondedBtHostsProvider = {
+            val hidHosts = bluetoothHidController.state.value.bondedHosts.map { it.name to it.address }
+            val rfcommHosts = app.linkTransportRouter.state.value.discoveredPeers
+                .filter { it.transport == LinkTransportType.BT_RFCOMM }
+                .map { it.name to it.address }
+            (hidHosts + rfcommHosts).distinctBy { it.second.uppercase(Locale.US) }
+        },
         logEvent = ::logEvent
     )
 
@@ -272,6 +299,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         showBanner = ::showBanner
     )
 
+    private val localTelemetryCollector = com.example.core.link.LocalTelemetryCollector(app)
+    private val peerTelemetryPoller = com.example.core.link.DockLinkPeerTelemetryPoller()
+
     private val webHubBridge: WebHubBridgeDelegate = WebHubBridgeDelegate(
         app = app,
         scope = viewModelScope,
@@ -294,6 +324,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         onRefreshHomePc = { homeServer.refreshHomeServerHome() },
         onWakeHomePc = { homeServer.wakeHomePc() },
         onPingHomePeer = { ip, name -> homeServer.pingHomeServerPeerByIp(ip, name) },
+        localTelemetryJsonProvider = { collectAndStoreLocalTelemetry().toJson() },
+        isTelemetryRequesterAllowed = { requesterId, clientIp -> isTelemetryRequesterAllowed(requesterId, clientIp) },
         logEvent = ::logEvent,
         showBanner = ::showBanner
     )
@@ -527,6 +559,26 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 if (!powerBudgetManager.current().shouldPausePolling) {
                     val snap = networkInspector.readSnapshot()
                     _uiState.update { it.copy(networkSnapshot = snap) }
+                }
+            }
+        }
+
+        // Small-info DockLink telemetry: restore cache, refresh on first open, and poll every 5 minutes
+        viewModelScope.launch(Dispatchers.IO) {
+            val cached = com.example.core.link.PeerDeviceTelemetry.decodeMap(
+                settings.value.cachedPeerTelemetryRaw
+            )
+            if (cached.isNotEmpty()) {
+                _uiState.update { it.copy(peerTelemetryMap = cached) }
+            }
+            collectAndStoreLocalTelemetry()
+            delay(1_200L)
+            refreshAllPeerTelemetry(silent = true)
+            while (isActive) {
+                delay(com.example.core.link.DOCKLINK_TELEMETRY_INTERVAL_MS)
+                if (settings.value.backgroundTelemetryEnabled) {
+                    collectAndStoreLocalTelemetry()
+                    refreshAllPeerTelemetry(silent = true)
                 }
             }
         }
@@ -967,9 +1019,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             )
             val id = repository.saveDevice(entity)
             val saved = entity.copy(id = id)
-            profileCoordinator.onAdbTargetSaved(saved)
-            _uiState.update { it.copy(selectedDevice = saved) }
-            logEvent("ADB", "Saved device $cleanName ($cleanHost:$adbPort)")
+            val coordinated = profileCoordinator.onAdbTargetSaved(saved)
+            val finalEntity = saved.copy(name = coordinated.displayName)
+            _uiState.update { it.copy(selectedDevice = finalEntity) }
+            logEvent("ADB", "Saved device ${finalEntity.name} ($cleanHost:$adbPort)")
         }
     }
 
@@ -1245,19 +1298,53 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openExternalTermux() {
-        val opened = ecosystemLauncher.openTermux()
+        openExternalTermuxPackage(null)
+    }
+
+    fun openExternalTermuxPackage(packageName: String?) {
+        val opened = ecosystemLauncher.openTermux(packageName)
         if (!opened) showBanner("Install Termux from F-Droid or GitHub")
     }
 
-    fun clearTerminalOutput() {
-        _uiState.update { it.copy(adbShellOutput = emptyList()) }
+    fun clearTerminalOutput(
+        context: com.example.core.terminal.DockTerminalContext = com.example.core.terminal.DockTerminalContext.DOCK
+    ) {
+        _uiState.update { state ->
+            val updatedMap = state.terminalOutputByContext + (context to emptyList())
+            state.copy(
+                adbShellOutput = if (context == com.example.core.terminal.DockTerminalContext.DOCK) emptyList() else state.adbShellOutput,
+                terminalOutputByContext = updatedMap
+            )
+        }
     }
 
-    fun runAdbShellCommand(command: String) {
+    private fun appendTerminalLine(
+        context: com.example.core.terminal.DockTerminalContext,
+        line: String
+    ) {
+        _uiState.update { state ->
+            val cur = state.terminalOutputByContext[context].orEmpty()
+            val next = (cur + line).takeLast(60)
+            val updatedMap = state.terminalOutputByContext + (context to next)
+            state.copy(
+                adbShellOutput = if (context == com.example.core.terminal.DockTerminalContext.DOCK) next else state.adbShellOutput,
+                terminalOutputByContext = updatedMap
+            )
+        }
+    }
+
+    fun runAdbShellCommand(command: String) =
+        runTerminalCommand(com.example.core.terminal.DockTerminalContext.DOCK, command)
+
+    fun runTerminalCommand(
+        context: com.example.core.terminal.DockTerminalContext,
+        command: String
+    ) {
         val trimmed = command.trim()
         if (trimmed.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             val bridge = object : com.example.core.terminal.DockTerminalBridge {
+                override val context: com.example.core.terminal.DockTerminalContext = context
                 override val activeMode: RemoteMode
                     get() = _uiState.value.streamConfig.mode
                 override val streamConfig: StreamConfig
@@ -1292,8 +1379,123 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                         else -> "LAN / Direct"
                     }
 
-                override fun appendLine(line: String) = appendShellOutput(line)
-                override fun clearOutput() = clearTerminalOutput()
+                // Dock context
+                override val savedDevicesSummary: List<String>
+                    get() = savedDevices.value.map { "${it.name} (${it.host}:${it.adbPort})" }
+                override fun resetTargetDisplay() = this@DockViewModel.resetTargetDisplay()
+
+                // Stream context
+                override val isStreaming: Boolean
+                    get() = streamTelemetry.value.isStreaming || moonlightSessionState.value.isStreaming
+                override val streamTransportLabel: String
+                    get() = streamTelemetry.value.transportLabel
+                override fun stopActiveStream() = stopStreamSession()
+
+                // Control context
+                override val controlTransportSummary: String
+                    get() = when {
+                        moonlightSessionState.value.isStreaming -> "Remote Desktop (LIVE)"
+                        hidState.value.connectedHostName != null -> "Bluetooth HID (${hidState.value.connectedHostName})"
+                        adbClient.connectedEndpoint.value != null -> "Wireless ADB (${adbClient.connectedEndpoint.value})"
+                        hidState.value.isRegistered -> "Bluetooth HID (Ready)"
+                        else -> "Standby"
+                    }
+                override val hidHostSummary: String
+                    get() = hidState.value.connectedHostName
+                        ?: if (hidState.value.isRegistered) "Registered (awaiting host)" else "Not registered"
+                override fun sendControlKey(keyCode: Int) {
+                    if (hidState.value.connectedHostName != null) {
+                        val consumer = when (keyCode) {
+                            3 -> com.example.core.hid.BluetoothHidController.CONSUMER_HOME
+                            4 -> com.example.core.hid.BluetoothHidController.CONSUMER_BACK
+                            else -> null
+                        }
+                        if (consumer != null) {
+                            sendHidConsumerKey(consumer)
+                        } else {
+                            val hidUsage: Byte? = when (keyCode) {
+                                66 -> 0x28.toByte() // Enter
+                                67 -> 0x2A.toByte() // Backspace
+                                111 -> 0x29.toByte() // Escape
+                                19 -> 0x52.toByte() // Up
+                                20 -> 0x51.toByte() // Down
+                                21 -> 0x50.toByte() // Left
+                                22 -> 0x4F.toByte() // Right
+                                else -> null
+                            }
+                            if (hidUsage != null) {
+                                sendHidKeyTap(hidUsage, 0)
+                            } else {
+                                sendRemoteKey(keyCode)
+                            }
+                        }
+                    } else {
+                        sendRemoteKey(keyCode)
+                    }
+                }
+                override fun sendControlText(text: String) {
+                    if (hidState.value.connectedHostName != null) {
+                        sendHidText(text)
+                    } else {
+                        sendRemoteText(text)
+                    }
+                }
+                override fun sendControlMediaAction(action: String) {
+                    if (hidState.value.connectedHostName != null) {
+                        val usage = when (action) {
+                            "play_pause" -> com.example.core.hid.BluetoothHidController.CONSUMER_PLAY_PAUSE
+                            "next" -> com.example.core.hid.BluetoothHidController.CONSUMER_NEXT_TRACK
+                            "prev" -> com.example.core.hid.BluetoothHidController.CONSUMER_PREV_TRACK
+                            "vol_up" -> com.example.core.hid.BluetoothHidController.CONSUMER_VOL_UP
+                            "vol_down" -> com.example.core.hid.BluetoothHidController.CONSUMER_VOL_DOWN
+                            "mute" -> com.example.core.hid.BluetoothHidController.CONSUMER_MUTE
+                            else -> com.example.core.hid.BluetoothHidController.CONSUMER_PLAY_PAUSE
+                        }
+                        sendHidConsumerKey(usage)
+                    } else {
+                        val adbKey = when (action) {
+                            "play_pause" -> 85
+                            "next" -> 87
+                            "prev" -> 88
+                            "vol_up" -> 24
+                            "vol_down" -> 25
+                            "mute" -> 164
+                            else -> 85
+                        }
+                        sendRemoteKey(adbKey)
+                    }
+                }
+                override fun releaseAllControlInputs() = releaseAllHidInputs()
+
+                // Link context
+                override val linkPeerSummary: String
+                    get() = linkTransportState.value.connectedPeer?.let { "${it.name} (${it.transport.shortLabel})" }
+                        ?: adbClient.connectedEndpoint.value?.let { "Wireless ADB ($it)" }
+                        ?: "offline"
+                override val linkBatterySummary: String
+                    get() = deviceLinkState.value.powerSystem.let { p ->
+                        if (p.batteryPercent >= 0) "${p.batteryPercent}% (${p.chargingSource})" else "unknown"
+                    }
+                override val linkVolumeSummary: String
+                    get() = deviceLinkState.value.soundMedia.volumes[com.example.core.link.VolumeStreamType.MEDIA]?.let {
+                        "${it.current}/${it.max}"
+                    } ?: "unknown"
+                override val linkBrightnessSummary: String
+                    get() = "${(deviceLinkState.value.display.brightness * 100 / 255).coerceIn(0, 100)}%"
+                override fun linkSetVolume(level: Int) =
+                    deviceLink.setVolume(com.example.core.link.VolumeStreamType.MEDIA, level)
+                override fun linkSetBrightness(pct: Int) =
+                    deviceLink.setBrightness((pct * 255 / 100).coerceIn(0, 255))
+                override fun linkMediaAction(action: String) = deviceLink.sendMediaAction(action)
+                override fun linkToggleFindDevice() = deviceLink.toggleFindDeviceRinging()
+                override fun linkRefreshAll() {
+                    com.example.core.link.LinkCategory.entries.forEach { cat ->
+                        deviceLink.refreshCategory(cat, true)
+                    }
+                }
+
+                override fun appendLine(line: String) = appendTerminalLine(context, line)
+                override fun clearOutput() = clearTerminalOutput(context)
 
                 override fun selectMode(mode: RemoteMode) = selectRemoteMode(mode)
                 override fun updateStreamConfig(transform: (StreamConfig) -> StreamConfig) =
@@ -2008,6 +2210,334 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLastControlInputMode(modeId: String) {
         viewModelScope.launch(Dispatchers.IO) { preferences.setLastControlInputMode(modeId) }
+    }
+
+    fun setStreamDeckModeScope(scope: com.example.data.StreamDeckModeScope) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setStreamDeckModeScope(scope) }
+    }
+
+    fun setControlDeckTransportScope(scope: com.example.data.ControlDeckTransportScope) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setControlDeckTransportScope(scope) }
+    }
+
+    fun setTermuxDeckModeScope(scope: com.example.data.TermuxDeckModeScope) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setTermuxDeckModeScope(scope) }
+    }
+
+    fun setSelectedTerminalModeId(modeId: String) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setSelectedTerminalModeId(modeId) }
+    }
+
+    fun setShowStreamDeck(visible: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setShowStreamDeck(visible) }
+    }
+
+    fun setShowControlDeck(visible: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setShowControlDeck(visible) }
+    }
+
+    fun setShowLinkDeck(visible: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setShowLinkDeck(visible) }
+    }
+
+    fun setShowTerminalDeck(visible: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setShowTerminalDeck(visible) }
+    }
+
+    fun setDockDeckOrder(order: List<com.example.data.DockDeckId>) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setDockDeckOrder(order) }
+    }
+
+    fun moveDockDeck(deckId: com.example.data.DockDeckId, delta: Int) {
+        if (delta == 0) return
+        val current = com.example.data.DockDeckId.normalizeOrder(settings.value.dockDeckOrder).toMutableList()
+        val idx = current.indexOf(deckId)
+        if (idx < 0) return
+        val target = (idx + delta).coerceIn(0, current.lastIndex)
+        if (target == idx) return
+        val moved = current.removeAt(idx)
+        current.add(target, moved)
+        viewModelScope.launch(Dispatchers.IO) { preferences.setDockDeckOrder(current) }
+    }
+
+    fun setDeckHeroBannerStyle(style: com.example.data.DeckHeroBannerStyle) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setDeckHeroBannerStyle(style) }
+    }
+
+    fun setShareTelemetryWithPeers(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setShareTelemetryWithPeers(enabled) }
+        logEvent("LINK", if (enabled) "Peer telemetry sharing enabled" else "Peer telemetry sharing paused")
+    }
+
+    fun setBackgroundTelemetryEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setBackgroundTelemetryEnabled(enabled) }
+        logEvent("LINK", if (enabled) "5-min background battery/Wi-Fi collector enabled" else "Background telemetry collector paused")
+    }
+
+    fun setPeerTelemetryPermission(deviceKey: String, allowed: Boolean) {
+        val cleanKey = deviceKey.trim()
+        if (cleanKey.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val cur = settings.value
+            val updatedRevoked = if (allowed) {
+                cur.revokedTelemetryPeerIds - cleanKey
+            } else {
+                cur.revokedTelemetryPeerIds + cleanKey
+            }
+            preferences.setRevokedTelemetryPeerIds(updatedRevoked)
+            // Keep matching SavedDeviceProfile permission flag synced
+            val profile = cur.savedDeviceProfiles.firstOrNull {
+                it.profileId == cleanKey ||
+                    it.adbHost.equals(cleanKey, ignoreCase = true) ||
+                    it.tailscaleHost.equals(cleanKey, ignoreCase = true)
+            }
+            if (profile != null) {
+                preferences.updateSavedDeviceProfile(profile.profileId) {
+                    it.copy(telemetryPermissionGranted = allowed, updatedAtMs = System.currentTimeMillis())
+                }
+            }
+            _uiState.update { state ->
+                val existing = state.peerTelemetryMap[cleanKey] ?: return@update state
+                state.copy(
+                    peerTelemetryMap = state.peerTelemetryMap + (cleanKey to existing.copy(permissionAllowed = allowed))
+                )
+            }
+            logEvent(
+                "LINK",
+                if (allowed) "Restored telemetry permission for $cleanKey" else "Revoked telemetry permission for $cleanKey"
+            )
+        }
+    }
+
+    private fun isTelemetryRequesterAllowed(requesterId: String, clientIp: String): Boolean {
+        val cur = settings.value
+        if (!cur.shareTelemetryWithPeers) return false
+        val revoked = cur.revokedTelemetryPeerIds
+        if (requesterId.isNotBlank() && requesterId in revoked) return false
+        if (clientIp.isNotBlank() && clientIp in revoked) return false
+        val matchingProfile = cur.savedDeviceProfiles.firstOrNull {
+            (requesterId.isNotBlank() && it.profileId == requesterId) ||
+                (clientIp.isNotBlank() && (it.adbHost == clientIp || it.tailscaleHost == clientIp))
+        }
+        return matchingProfile?.telemetryPermissionGranted ?: true
+    }
+
+    private fun collectAndStoreLocalTelemetry(): com.example.core.link.PeerDeviceTelemetry {
+        val key = "local_${android.os.Build.MODEL.orEmpty().lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}"
+        val snap = localTelemetryCollector.collect(
+            localDeviceKey = key,
+            localDisplayName = android.os.Build.MODEL.orEmpty().ifBlank { "This Device" }
+        )
+        _uiState.update { it.copy(localDeviceTelemetry = snap) }
+        return snap
+    }
+
+    fun refreshAllPeerTelemetry(silent: Boolean = false) {
+        if (_uiState.value.isRefreshingPeerTelemetry) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isRefreshingPeerTelemetry = true) }
+            try {
+                val local = collectAndStoreLocalTelemetry()
+                val curSettings = settings.value
+                val currentMap = _uiState.value.peerTelemetryMap
+                val targetsByKey = linkedMapOf<String, com.example.core.link.TelemetryPollTarget>()
+                val pin = curSettings.watchHubPin.ifBlank { curSettings.webHubPin }
+
+                curSettings.savedDeviceProfiles.forEach { profile ->
+                    val host = profile.adbHost.ifBlank { profile.tailscaleHost }.trim()
+                    if (host.isNotBlank()) {
+                        targetsByKey[profile.profileId] = com.example.core.link.TelemetryPollTarget(
+                            deviceKey = profile.profileId,
+                            name = profile.effectiveDisplayName(),
+                            role = profile.role,
+                            host = host,
+                            port = profile.webHubPort.coerceIn(1024, 65535),
+                            accessPin = pin,
+                            fallbackCached = currentMap[profile.profileId] ?: profile.takeIf { it.hasCachedTelemetry }?.let {
+                                com.example.core.link.PeerDeviceTelemetry(
+                                    deviceKey = it.profileId,
+                                    deviceName = it.effectiveDisplayName(),
+                                    deviceModel = it.hardwareModel,
+                                    role = it.role,
+                                    endpoint = "$host:${it.webHubPort}",
+                                    batteryPercent = it.lastBatteryPercent,
+                                    isCharging = it.lastIsCharging,
+                                    batteryTempC = it.lastBatteryTempC,
+                                    networkType = it.lastNetworkType,
+                                    wifiSpeedMbps = it.lastWifiSpeedMbps,
+                                    ipAddress = host,
+                                    androidVersion = it.lastAndroidVersion,
+                                    permissionAllowed = it.telemetryPermissionGranted,
+                                    isOnline = false,
+                                    source = "cached",
+                                    updatedAtMs = it.lastTelemetryAtMs
+                                )
+                            }
+                        )
+                    }
+                }
+
+                savedDevices.value.forEach { dev ->
+                    val host = dev.host.trim()
+                    if (host.isNotBlank() && targetsByKey.values.none { it.host.equals(host, ignoreCase = true) }) {
+                        val key = "adb_${host}"
+                        targetsByKey[key] = com.example.core.link.TelemetryPollTarget(
+                            deviceKey = key,
+                            name = dev.name,
+                            role = DeviceRole.infer(name = dev.name),
+                            host = host,
+                            port = curSettings.webHubPort.coerceIn(1024, 65535),
+                            accessPin = pin,
+                            fallbackCached = currentMap[key]
+                        )
+                    }
+                }
+
+                deviceLink.transportState.value.discoveredPeers.forEach { peer ->
+                    val host = peer.address.substringBefore(":").trim()
+                    val looksLikeIp = host.count { it == '.' } == 3
+                    if (looksLikeIp && targetsByKey.values.none { it.host.equals(host, ignoreCase = true) }) {
+                        val port = peer.address.substringAfter(":", "").toIntOrNull()
+                            ?.takeIf { it in 1024..65535 }
+                            ?: curSettings.webHubPort.coerceIn(1024, 65535)
+                        val key = "peer_${peer.id}"
+                        targetsByKey[key] = com.example.core.link.TelemetryPollTarget(
+                            deviceKey = key,
+                            name = peer.name,
+                            role = DeviceRole.infer(name = peer.name, model = peer.detail),
+                            host = host,
+                            port = port,
+                            accessPin = pin,
+                            fallbackCached = currentMap[key]
+                        )
+                    }
+                }
+
+                val results = peerTelemetryPoller.pollAllConcurrently(
+                    targets = targetsByKey.values.toList(),
+                    requesterId = local.deviceKey,
+                    requesterName = local.deviceName
+                )
+                val now = System.currentTimeMillis()
+                val revoked = curSettings.revokedTelemetryPeerIds
+                val merged = currentMap.toMutableMap()
+                results.forEach { snap ->
+                    val allowedLocally = snap.deviceKey !in revoked &&
+                        (snap.ipAddress.isBlank() || snap.ipAddress !in revoked)
+                    merged[snap.deviceKey] = snap.copy(
+                        permissionAllowed = snap.permissionAllowed && allowedLocally
+                    )
+                }
+
+                // Also mirror active ADB target telemetry into its matching entry when HTTP wasn't live
+                val activeAdbHost = adbClient.connectedEndpoint.value?.substringBefore(":")?.trim().orEmpty()
+                val activeAdbTele = _uiState.value.deviceTelemetry
+                if (activeAdbHost.isNotBlank() && activeAdbTele.batteryLevel in 0..100) {
+                    val matchKey = merged.entries.firstOrNull {
+                        it.value.ipAddress.equals(activeAdbHost, ignoreCase = true) ||
+                            it.value.endpoint.startsWith("$activeAdbHost:")
+                    }?.key ?: "adb_$activeAdbHost"
+                    val existing = merged[matchKey]
+                    if (existing == null || !existing.isOnline) {
+                        merged[matchKey] = com.example.core.link.PeerDeviceTelemetry(
+                            deviceKey = matchKey,
+                            deviceName = existing?.deviceName ?: activeAdbTele.model.ifBlank { activeAdbHost },
+                            deviceModel = activeAdbTele.model,
+                            role = existing?.role ?: DeviceRole.infer(name = activeAdbTele.model),
+                            endpoint = adbClient.connectedEndpoint.value ?: activeAdbHost,
+                            batteryPercent = activeAdbTele.batteryLevel,
+                            isCharging = activeAdbTele.isCharging,
+                            batteryTempC = activeAdbTele.tempC,
+                            networkType = existing?.networkType?.ifBlank { "Wi-Fi (ADB)" } ?: "Wi-Fi (ADB)",
+                            ipAddress = activeAdbHost,
+                            androidVersion = activeAdbTele.androidVersion,
+                            permissionAllowed = existing?.permissionAllowed ?: true,
+                            isOnline = true,
+                            source = "adb",
+                            updatedAtMs = now
+                        )
+                    }
+                }
+
+                _uiState.update {
+                    it.copy(
+                        peerTelemetryMap = merged,
+                        lastFleetTelemetryRefreshMs = now
+                    )
+                }
+                preferences.setCachedPeerTelemetryRaw(
+                    com.example.core.link.PeerDeviceTelemetry.encodeMap(merged)
+                )
+
+                // Persist fresh snapshots back onto matching SavedDeviceProfiles
+                merged.values.forEach { snap ->
+                    val profile = curSettings.savedDeviceProfiles.firstOrNull {
+                        it.profileId == snap.deviceKey ||
+                            (snap.ipAddress.isNotBlank() && (it.adbHost == snap.ipAddress || it.tailscaleHost == snap.ipAddress))
+                    }
+                    if (profile != null && snap.updatedAtMs > 0L) {
+                        preferences.updateSavedDeviceProfile(profile.profileId) {
+                            it.copy(
+                                isDockLinkPeer = it.isDockLinkPeer || snap.source == "http",
+                                lastBatteryPercent = if (snap.batteryPercent in 0..100) snap.batteryPercent else it.lastBatteryPercent,
+                                lastIsCharging = if (snap.batteryPercent in 0..100) snap.isCharging else it.lastIsCharging,
+                                lastBatteryTempC = snap.batteryTempC ?: it.lastBatteryTempC,
+                                lastNetworkType = snap.networkType.ifBlank { it.lastNetworkType },
+                                lastWifiSpeedMbps = snap.wifiSpeedMbps ?: it.lastWifiSpeedMbps,
+                                lastAndroidVersion = snap.androidVersion.ifBlank { it.lastAndroidVersion },
+                                lastTelemetryAtMs = maxOf(it.lastTelemetryAtMs, snap.updatedAtMs)
+                            )
+                        }
+                    }
+                }
+
+                if (!silent) {
+                    val onlineCount = merged.values.count { it.isOnline }
+                    showBanner("Refreshed ${merged.size} DockLink device(s) · $onlineCount online")
+                }
+            } finally {
+                _uiState.update { it.copy(isRefreshingPeerTelemetry = false) }
+            }
+        }
+    }
+
+    fun saveDockLinkPeerAsProfile(telemetry: com.example.core.link.PeerDeviceTelemetry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val host = telemetry.ipAddress.ifBlank { telemetry.endpoint.substringBefore(":") }.trim()
+            val port = telemetry.endpoint.substringAfter(":", "").toIntOrNull() ?: settings.value.webHubPort
+            val existing = DeviceProfileMatcher.findForLinkPeer(
+                profiles = settings.value.savedDeviceProfiles,
+                peerName = telemetry.deviceName,
+                address = telemetry.endpoint.ifBlank { host },
+                transportId = "wifi_mdns",
+                hardwareModel = telemetry.deviceModel
+            )
+            val profileId = existing?.profileId ?: "dl_${telemetry.deviceKey.replace(Regex("[^a-zA-Z0-9._-]"), "_")}"
+            val profile = (existing ?: SavedDeviceProfile(
+                profileId = profileId,
+                displayName = telemetry.deviceName,
+                hardwareModel = telemetry.deviceModel,
+                role = telemetry.role,
+                adbHost = host,
+                webHubPort = port.coerceIn(1024, 65535)
+            )).copy(
+                isDockLinkPeer = true,
+                adbHost = existing?.adbHost?.ifBlank { host } ?: host,
+                webHubPort = port.coerceIn(1024, 65535),
+                telemetryPermissionGranted = telemetry.permissionAllowed,
+                lastBatteryPercent = if (telemetry.batteryPercent in 0..100) telemetry.batteryPercent else (existing?.lastBatteryPercent ?: -1),
+                lastIsCharging = telemetry.isCharging,
+                lastBatteryTempC = telemetry.batteryTempC ?: existing?.lastBatteryTempC,
+                lastNetworkType = telemetry.networkType.ifBlank { existing?.lastNetworkType.orEmpty() },
+                lastWifiSpeedMbps = telemetry.wifiSpeedMbps ?: existing?.lastWifiSpeedMbps,
+                lastAndroidVersion = telemetry.androidVersion.ifBlank { existing?.lastAndroidVersion.orEmpty() },
+                lastTelemetryAtMs = telemetry.updatedAtMs,
+                lastSeenAtMs = System.currentTimeMillis(),
+                updatedAtMs = System.currentTimeMillis()
+            )
+            preferences.upsertSavedDeviceProfile(profile)
+            showBanner("Saved ${telemetry.deviceName} to Saved Devices")
+        }
     }
 
     fun setPinchCalibration(thresholdMs2: Float, gyroGate: Float) {
@@ -3303,6 +3833,30 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun dispatchGameStreamInput(summary: String) {
         val spoof = settings.value.moonlightVPlusConfig.controllerSpoof
         moonlightSessionClient.dispatchGameStreamInput(summary = summary, spoofType = spoof)
+    }
+
+    fun dispatchRemoteDesktopInput(mode: RemoteMode, summary: String) {
+        when (mode) {
+            RemoteMode.MOONLIGHT -> dispatchGameStreamInput(summary)
+            RemoteMode.RDP -> {
+                logEvent("RS_CONTROL", "Windows RD → $summary")
+                if (summary.startsWith("Text: ")) {
+                    sendRemoteText(summary.removePrefix("Text: "))
+                }
+            }
+            RemoteMode.VNC -> {
+                logEvent("RS_CONTROL", "VNC → $summary")
+                if (summary.startsWith("Text: ")) {
+                    sendRemoteText(summary.removePrefix("Text: "))
+                }
+            }
+            RemoteMode.CHROME_REMOTE -> {
+                logEvent("RS_CONTROL", "Chrome RD → $summary")
+            }
+            else -> {
+                logEvent("RS_CONTROL", "${mode.title} → $summary")
+            }
+        }
     }
 
     fun clearLogs() {

@@ -133,7 +133,7 @@ enum class SteamAudioChannels(val id: String, val label: String) {
 }
 
 data class ExtraRemoteConfig(
-    val protocol: ExtraRemoteProtocol = ExtraRemoteProtocol.RUSTDESK,
+    val protocol: ExtraRemoteProtocol = ExtraRemoteProtocol.STEAM_REMOTE,
     val routingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
     val route: ExtraRemoteRoute = ExtraRemoteRoute.AUTO,
     val lanHost: String = "",
@@ -170,9 +170,24 @@ data class ExtraRemoteConfig(
     val steamAudioChannels: SteamAudioChannels = SteamAudioChannels.STEREO,
     val steamMicPassthrough: Boolean = false,
     val steamTouchControls: Boolean = true,
-    val disabledProtocols: Set<String> = emptySet(),
+    val chromeRemoteRouting: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    val chromeRemoteWebUrl: String = "https://remotedesktop.google.com/access",
+    val chromeRemotePin: String = "",
+    val chromeRemoteClipboardSync: Boolean = true,
+    val chromeRemoteFullScreen: Boolean = true,
+    val chromeRemoteAudio: Boolean = true,
+    val disabledProtocols: Set<String> = DEFAULT_DISABLED_PROTOCOLS,
     val hiddenProtocols: Set<String> = emptySet()
 ) {
+    companion object {
+        val DEFAULT_DISABLED_PROTOCOLS: Set<String> = setOf(
+            ExtraRemoteProtocol.RUSTDESK.id,
+            ExtraRemoteProtocol.XPRA.id,
+            ExtraRemoteProtocol.SELKIES.id,
+            ExtraRemoteProtocol.NOMACHINE.id,
+            ExtraRemoteProtocol.DESKFLOW.id
+        )
+    }
     fun isProtocolDisabled(proto: ExtraRemoteProtocol = protocol): Boolean = proto.id in disabledProtocols
     fun isProtocolHidden(proto: ExtraRemoteProtocol = protocol): Boolean = proto.id in hiddenProtocols
 

@@ -52,6 +52,7 @@ import com.example.ui.icons.filled.SwapHoriz
 import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Tv
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -64,9 +65,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +86,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.hid.BondedBtHost
+import com.example.core.link.DeviceLinkState
+import com.example.core.link.transports.DiscoveredLinkPeer
+import com.example.core.link.transports.LinkTransportState
+import com.example.core.link.transports.LinkTransportType
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.CustomDockMode
 import com.example.core.model.DeviceProfileMatcher
@@ -92,12 +100,23 @@ import com.example.core.model.PinnedRemoteApp
 import com.example.core.model.RemoteMode
 import com.example.core.model.SavedDeviceProfile
 import com.example.core.model.StreamTelemetry
+import com.example.core.terminal.DockTerminalContext
+import com.example.data.ControlDeckTransportScope
+import com.example.data.DeckHeroBannerStyle
+import com.example.data.DockDeckId
+import com.example.data.StreamDeckModeScope
+import com.example.data.TermuxDeckModeScope
 import com.example.data.local.TargetDeviceEntity
 import com.example.ui.DockUiState
 import com.example.ui.components.AddDeviceDialog
 import com.example.ui.components.ControlDeckBanner
 import com.example.ui.components.CustomModeEditorDialog
+import com.example.ui.components.DockAmbientHeader
 import com.example.ui.components.DockHeroBanner
+import com.example.ui.components.ExpandedDockDeck
+import com.example.ui.components.ExpandedDockDeckOverlay
+import com.example.ui.components.LinkDeckBanner
+import com.example.ui.components.LinkDeckDeviceCandidate
 import com.example.ui.components.LiveTargetTelemetryCard
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.PairWirelessAdbDialog
@@ -105,7 +124,10 @@ import com.example.ui.components.PinnedRemoteAppsCard
 import com.example.ui.components.SavedDeviceProfilesCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
+import com.example.ui.components.TerminalDeckBanner
+import com.example.ui.components.buildLinkDeckDeviceCandidates
 import com.example.ui.components.tvFocusHighlight
+import com.example.ui.icons.filled.FolderOpen
 import com.example.ui.theme.MonoTextStyle
 
 @Composable
@@ -158,6 +180,44 @@ fun DockScreen(
     onUnpinRemoteApp: (PinnedRemoteApp) -> Unit = {},
     onResetTargetDisplay: () -> Unit,
     onOpenSettings: () -> Unit,
+    hiddenModeIds: Set<String> = emptySet(),
+    openTerminalNonce: Int = 0,
+    pendingTerminalCommand: String? = null,
+    onConsumePendingTerminalCommand: () -> Unit = {},
+    onRunTerminalCommand: (String) -> Unit = {},
+    onRunTerminalCommandForContext: (DockTerminalContext, String) -> Unit = { _, cmd -> onRunTerminalCommand(cmd) },
+    onOpenTermux: () -> Unit = {},
+    onOpenTermuxPackage: (String?) -> Unit = { onOpenTermux() },
+    onPickApkForAdb: () -> Unit = {},
+    streamDeckModeScope: StreamDeckModeScope = StreamDeckModeScope.ALL,
+    onSelectStreamDeckModeScope: (StreamDeckModeScope) -> Unit = {},
+    controlDeckTransportScope: ControlDeckTransportScope = ControlDeckTransportScope.ALL,
+    onSelectControlDeckTransportScope: (ControlDeckTransportScope) -> Unit = {},
+    termuxDeckModeScope: TermuxDeckModeScope = TermuxDeckModeScope.ALL,
+    onSelectTermuxDeckModeScope: (TermuxDeckModeScope) -> Unit = {},
+    selectedTerminalModeId: String = "embedded",
+    onSelectTerminalMode: (String) -> Unit = {},
+    linkTransportState: LinkTransportState = LinkTransportState(),
+    linkDeviceState: DeviceLinkState = DeviceLinkState(),
+    bondedBtHosts: List<BondedBtHost> = emptyList(),
+    onCycleLinkTransport: () -> Unit = {},
+    onSelectLinkTransport: (LinkTransportType) -> Unit = {},
+    onConnectLinkPeer: (DiscoveredLinkPeer) -> Unit = {},
+    onScanLinkPeers: () -> Unit = {},
+    onOpenLink: () -> Unit = {},
+    showStreamDeck: Boolean = true,
+    showControlDeck: Boolean = true,
+    showLinkDeck: Boolean = true,
+    showTerminalDeck: Boolean = true,
+    onSetShowStreamDeck: (Boolean) -> Unit = {},
+    onSetShowControlDeck: (Boolean) -> Unit = {},
+    onSetShowLinkDeck: (Boolean) -> Unit = {},
+    onSetShowTerminalDeck: (Boolean) -> Unit = {},
+    deckOrder: List<DockDeckId> = DockDeckId.DEFAULT_ORDER,
+    onMoveDeckOrder: (DockDeckId, Int) -> Unit = { _, _ -> },
+    heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
+    onRefreshFleetTelemetry: () -> Unit = {},
+    onTogglePeerTelemetryPermission: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
@@ -168,6 +228,49 @@ fun DockScreen(
     var renamingDevice by remember { mutableStateOf<TargetDeviceEntity?>(null) }
     var editingDeckCustomMode by remember { mutableStateOf<CustomDockMode?>(null) }
     var showDeckCustomModeDialog by remember { mutableStateOf(false) }
+    var expandedDeckName by rememberSaveable { mutableStateOf(ExpandedDockDeck.NONE.name) }
+    val expandedDeck = remember(expandedDeckName) {
+        ExpandedDockDeck.entries.firstOrNull { it.name == expandedDeckName } ?: ExpandedDockDeck.NONE
+    }
+    var activeTerminalContextName by rememberSaveable { mutableStateOf(DockTerminalContext.DOCK.name) }
+    val activeTerminalContext = remember(activeTerminalContextName) {
+        DockTerminalContext.entries.firstOrNull { it.name == activeTerminalContextName } ?: DockTerminalContext.DOCK
+    }
+    var selectedLinkDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
+    val normalizedDeckOrder = remember(deckOrder) { DockDeckId.normalizeOrder(deckOrder) }
+    val linkDevices = remember(linkTransportState, adbState, connectedEndpoint, savedDeviceProfiles, savedDevices) {
+        buildLinkDeckDeviceCandidates(
+            linkTransportState = linkTransportState,
+            adbState = adbState,
+            connectedEndpoint = connectedEndpoint,
+            savedDeviceProfiles = savedDeviceProfiles,
+            savedDevices = savedDevices
+        )
+    }
+    val activeLinkDevice = remember(linkDevices, selectedLinkDeviceId) {
+        linkDevices.firstOrNull { it.id == selectedLinkDeviceId }
+            ?: linkDevices.firstOrNull { it.isConnected }
+            ?: linkDevices.firstOrNull()
+    }
+    fun activateLinkDevice(candidate: LinkDeckDeviceCandidate) {
+        selectedLinkDeviceId = candidate.id
+        when {
+            candidate.discoveredPeer != null -> onConnectLinkPeer(candidate.discoveredPeer)
+            candidate.profile != null -> {
+                onApplyDeviceProfile(candidate.profile)
+                if (candidate.profile.adbHost.isNotBlank()) {
+                    onConnectDeviceProfile(candidate.profile)
+                }
+            }
+            candidate.adbTarget != null -> onConnectDevice(candidate.adbTarget)
+        }
+    }
+
+    LaunchedEffect(openTerminalNonce) {
+        if (openTerminalNonce > 0) {
+            expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
+        }
+    }
 
     if (showDeckCustomModeDialog) {
         CustomModeEditorDialog(
@@ -211,7 +314,12 @@ fun DockScreen(
         FriendlyDeviceNameDialog(
             title = "Save Wireless Target",
             subtitle = "${svc.host}:${svc.port} • ${svc.serviceName}",
-            initialName = suggestFriendlyMdnsName(svc),
+            initialName = suggestFriendlyMdnsName(
+                service = svc,
+                savedProfiles = savedDeviceProfiles,
+                bondedBtHosts = bondedBtHosts,
+                linkPeers = linkTransportState.discoveredPeers
+            ),
             confirmLabel = "Save",
             onDismiss = { pendingMdnsSave = null },
             onConfirm = { name ->
@@ -235,63 +343,251 @@ fun DockScreen(
         )
     }
 
+    val dockColorScheme = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to dockColorScheme.primaryContainer.copy(alpha = 0.62f),
+                        0.28f to dockColorScheme.secondaryContainer.copy(alpha = 0.28f),
+                        0.68f to dockColorScheme.surfaceContainerLowest.copy(alpha = 0.35f),
+                        1.0f to dockColorScheme.background
+                    )
+                )
+            )
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        dockColorScheme.primary.copy(alpha = 0.16f),
+                        Color.Transparent,
+                        dockColorScheme.tertiary.copy(alpha = 0.12f)
+                    )
+                )
+            )
+    ) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Atmospheric Dock Deck Hero Card
-        item {
-            val pinnedDeckModes = remember(customDockModes) {
-                customDockModes.filter { it.pinToDockDeck }
+        // 0. Borderless full-bleed DockLink ambient background header with Settings
+        item(key = "dock_top_header") {
+            val isAnyConnected = linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
+            val headerDeviceName = activeLinkDevice?.name?.takeIf { it.isNotBlank() }
+                ?: linkTransportState.connectedPeer?.name
+                ?: connectedEndpoint?.takeIf { adbState == AdbConnectionState.CONNECTED }
+                ?: ""
+            val headerDeviceSubtitle = when {
+                linkTransportState.connectedPeer != null ->
+                    "${linkTransportState.connectedPeer.transport.shortLabel} · ${linkTransportState.connectedPeer.address}"
+                adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank() ->
+                    "ADB · $connectedEndpoint"
+                else -> activeLinkDevice?.subtitle.orEmpty()
             }
-            DockHeroBanner(
-                uiState = uiState,
-                adbState = adbState,
-                connectedEndpoint = connectedEndpoint,
-                isTv = isTv,
-                streamTelemetry = streamTelemetry,
-                pinnedCustomModes = pinnedDeckModes,
-                allCustomModes = customDockModes,
-                onCycleMode = {
-                    val builtIns = RemoteMode.entries
-                    val currentCustomId = uiState.activeCustomModeId
-                    if (pinnedDeckModes.isEmpty()) {
-                        val nextIdx = (builtIns.indexOf(uiState.streamConfig.mode) + 1) % builtIns.size
-                        onSelectMode(builtIns[nextIdx])
-                    } else if (currentCustomId != null) {
-                        val customIdx = pinnedDeckModes.indexOfFirst { it.id == currentCustomId }
-                        if (customIdx >= 0 && customIdx + 1 < pinnedDeckModes.size) {
-                            onApplyCustomDockMode(pinnedDeckModes[customIdx + 1])
-                        } else {
-                            onSelectMode(builtIns.first())
-                        }
-                    } else {
-                        val builtInIdx = builtIns.indexOf(uiState.streamConfig.mode)
-                        if (builtInIdx + 1 < builtIns.size) {
-                            onSelectMode(builtIns[builtInIdx + 1])
-                        } else {
-                            onApplyCustomDockMode(pinnedDeckModes.first())
-                        }
-                    }
+            DockAmbientHeader(
+                subtitle = if (adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank()) {
+                    "ADB · $connectedEndpoint"
+                } else {
+                    uiState.networkSnapshot.lanIp?.let { "LAN $it" } ?: "Wireless Dock & Remote"
                 },
-                onSelectCustomMode = onApplyCustomDockMode,
-                onEditCustomMode = { mode ->
-                    editingDeckCustomMode = mode
-                    showDeckCustomModeDialog = true
-                },
-                onLaunchStream = onOpenAndStartStream,
+                isAdbConnected = adbState == AdbConnectionState.CONNECTED,
+                isConnected = isAnyConnected,
+                connectedDeviceName = headerDeviceName,
+                connectedDeviceRole = activeLinkDevice?.role ?: DeviceRole.OTHER,
+                connectedDeviceSubtitle = headerDeviceSubtitle,
+                deviceTelemetry = uiState.deviceTelemetry,
+                linkDeviceState = linkDeviceState,
+                localTelemetry = uiState.localDeviceTelemetry,
+                peerTelemetryList = uiState.peerTelemetryMap.values.toList(),
+                isRefreshingFleetTelemetry = uiState.isRefreshingPeerTelemetry,
+                onRefreshFleetTelemetry = onRefreshFleetTelemetry,
+                onTogglePeerTelemetryPermission = onTogglePeerTelemetryPermission,
                 onOpenSettings = onOpenSettings
             )
         }
 
-        // 1b. Matching Control Deck Card
-        item {
-            ControlDeckBanner(
-                activeInputModeId = activeControlInputMode,
-                onCycleInputMode = { nextId -> onSelectControlInputMode(nextId) },
-                onOpenControl = onOpenControlMode
-            )
+        // 1..4 Orderable Dock Decks (default: Link -> Control -> Stream -> Terminal)
+        normalizedDeckOrder.forEach { deckId ->
+            when (deckId) {
+                DockDeckId.LINK -> if (showLinkDeck) {
+                    item(key = "link_deck_card") {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        LinkDeckBanner(
+                            linkTransportState = linkTransportState,
+                            adbState = adbState,
+                            connectedEndpoint = connectedEndpoint,
+                            activeDeviceName = activeLinkDevice?.name.orEmpty(),
+                            activeDeviceRole = activeLinkDevice?.role ?: DeviceRole.OTHER,
+                            activeDeviceSubtitle = activeLinkDevice?.subtitle.orEmpty(),
+                            deviceCount = linkDevices.size,
+                            heroBannerStyle = heroBannerStyle,
+                            onCycleDevice = {
+                                if (linkDevices.isEmpty()) {
+                                    onScanLinkPeers()
+                                    expandedDeckName = ExpandedDockDeck.LINK.name
+                                } else if (linkDevices.size == 1) {
+                                    activateLinkDevice(linkDevices.first())
+                                } else {
+                                    val idx = linkDevices.indexOfFirst { it.id == activeLinkDevice?.id }
+                                    val next = linkDevices[(idx + 1).mod(linkDevices.size)]
+                                    activateLinkDevice(next)
+                                }
+                            },
+                            onOpenLink = onOpenLink,
+                            onExpandDeck = { expandedDeckName = ExpandedDockDeck.LINK.name }
+                        )
+                        }
+                    }
+                }
+
+                DockDeckId.CONTROL -> if (showControlDeck) {
+                    item(key = "control_deck_card") {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        ControlDeckBanner(
+                            activeInputModeId = activeControlInputMode,
+                            controlDeckTransportScope = controlDeckTransportScope,
+                            onCycleInputMode = { nextId -> onSelectControlInputMode(nextId) },
+                            onOpenControl = onOpenControlMode,
+                            heroBannerStyle = heroBannerStyle,
+                            onExpandDeck = { expandedDeckName = ExpandedDockDeck.CONTROL.name }
+                        )
+                        }
+                    }
+                }
+
+                DockDeckId.STREAM -> if (showStreamDeck) {
+                    item(key = "stream_deck_card") {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        val scopedCustomModes = remember(customDockModes, streamDeckModeScope) {
+                            when (streamDeckModeScope) {
+                                StreamDeckModeScope.ALL -> customDockModes
+                                StreamDeckModeScope.ADB_MODES -> customDockModes.filter { !RemoteMode.fromId(it.baseModeId).isPcRemote }
+                                StreamDeckModeScope.REMOTE_DESKTOP -> customDockModes.filter { RemoteMode.fromId(it.baseModeId).isPcRemote }
+                            }
+                        }
+                        val pinnedDeckModes = remember(scopedCustomModes) {
+                            scopedCustomModes.filter { it.pinToDockDeck }
+                        }
+                        val visibleModes = remember(hiddenModeIds, streamDeckModeScope) {
+                            val base = RemoteMode.entries.filterNot { it.id in hiddenModeIds }
+                            val scoped = when (streamDeckModeScope) {
+                                StreamDeckModeScope.ALL -> base
+                                StreamDeckModeScope.ADB_MODES -> base.filter { !it.isPcRemote }
+                                StreamDeckModeScope.REMOTE_DESKTOP -> base.filter { it.isPcRemote }
+                            }
+                            scoped.ifEmpty { base.ifEmpty { RemoteMode.entries } }
+                        }
+                        DockHeroBanner(
+                            uiState = uiState,
+                            adbState = adbState,
+                            connectedEndpoint = connectedEndpoint,
+                            isTv = isTv,
+                            streamTelemetry = streamTelemetry,
+                            pinnedCustomModes = pinnedDeckModes,
+                            allCustomModes = scopedCustomModes,
+                            onCycleMode = {
+                                val idx = visibleModes.indexOf(uiState.streamConfig.mode)
+                                val next = if (idx < 0) visibleModes.first() else visibleModes[(idx + 1).mod(visibleModes.size)]
+                                onSelectMode(next)
+                            },
+                            onSelectCustomMode = onApplyCustomDockMode,
+                            onEditCustomMode = { mode ->
+                                editingDeckCustomMode = mode
+                                showDeckCustomModeDialog = true
+                            },
+                            onLaunchStream = {
+                                if (uiState.activeCustomModeId == null && uiState.streamConfig.mode !in visibleModes) {
+                                    onSelectMode(visibleModes.first())
+                                }
+                                onOpenAndStartStream()
+                            },
+                            onOpenSettings = onOpenSettings,
+                            streamDeckModeScope = streamDeckModeScope,
+                            heroBannerStyle = heroBannerStyle,
+                            onExpandDeck = { expandedDeckName = ExpandedDockDeck.STREAM.name }
+                        )
+                        }
+                    }
+                }
+
+                DockDeckId.TERMINAL -> if (showTerminalDeck) {
+                    item(key = "terminal_deck_card") {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        TerminalDeckBanner(
+                            adbState = adbState,
+                            connectedEndpoint = connectedEndpoint,
+                            lastTerminalLine = uiState.adbShellOutput.lastOrNull(),
+                            termuxInstalled = uiState.installedStatus.termuxInstalled,
+                            termuxApps = uiState.installedStatus.termuxApps,
+                            selectedTerminalModeId = selectedTerminalModeId,
+                            termuxDeckModeScope = termuxDeckModeScope,
+                            onSelectTerminalMode = onSelectTerminalMode,
+                            onExpandTerminal = { expandedDeckName = ExpandedDockDeck.TERMINAL.name },
+                            onLaunchEmbeddedTerminal = {
+                                activeTerminalContextName = DockTerminalContext.DOCK.name
+                                expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
+                            },
+                            onOpenTermux = onOpenTermux,
+                            onOpenTermuxPackage = onOpenTermuxPackage,
+                            heroBannerStyle = heroBannerStyle
+                        )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1e. Compact 1-tap restore strip when any Dock deck has been removed
+        if (!showLinkDeck || !showControlDeck || !showStreamDeck || !showTerminalDeck) {
+            item(key = "hidden_decks_restore_bar") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    normalizedDeckOrder.forEach { deckId ->
+                        when (deckId) {
+                            DockDeckId.LINK -> if (!showLinkDeck) {
+                                AssistChip(
+                                    onClick = { onSetShowLinkDeck(true) },
+                                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Link Deck", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("restore_link_deck_chip")
+                                )
+                            }
+                            DockDeckId.CONTROL -> if (!showControlDeck) {
+                                AssistChip(
+                                    onClick = { onSetShowControlDeck(true) },
+                                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Control Deck", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("restore_control_deck_chip")
+                                )
+                            }
+                            DockDeckId.STREAM -> if (!showStreamDeck) {
+                                AssistChip(
+                                    onClick = { onSetShowStreamDeck(true) },
+                                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Stream Deck", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("restore_stream_deck_chip")
+                                )
+                            }
+                            DockDeckId.TERMINAL -> if (!showTerminalDeck) {
+                                AssistChip(
+                                    onClick = { onSetShowTerminalDeck(true) },
+                                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Terminal Deck", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("restore_terminal_deck_chip")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Recovery Journal Banner (Dock 0.2.0 Reset Mode)
@@ -301,7 +597,9 @@ fun DockScreen(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.tertiaryContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -347,6 +645,7 @@ fun DockScreen(
 
         // 2. Pinned Favorite Remote Apps (one-tap Launch or Stream across devices)
         item {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
             PinnedRemoteAppsCard(
                 pinnedApps = pinnedRemoteApps,
                 connectedEndpoint = connectedEndpoint,
@@ -355,12 +654,15 @@ fun DockScreen(
                 onRenameApp = onRenamePinnedApp,
                 onUnpinApp = onUnpinRemoteApp
             )
+            }
         }
 
         // 3. Wireless Debugging Pairing & ADB Target Manager
         item {
             MachinedCard(
-                modifier = Modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .animateContentSize(animationSpec = DockMotion.sizeSpring)
             ) {
                 val (adbLabel, adbDot) = when (adbState) {
                     AdbConnectionState.CONNECTED -> "ADB ONLINE" to MaterialTheme.colorScheme.secondary
@@ -523,23 +825,49 @@ fun DockScreen(
                             OutlinedButton(
                                 onClick = onResetTargetDisplay,
                                 enabled = !uiState.isResettingDisplay,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("connected_reset_display_button")
                             ) {
                                 Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (uiState.isResettingDisplay) "Resetting..." else "Reset Display")
+                                Text(
+                                    text = if (uiState.isResettingDisplay) "Resetting..." else "Reset",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onPickApkForAdb,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("dock_adb_push_apk_button")
+                            ) {
+                                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Push APK", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = onDisconnectAdb,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("disconnect_adb_button")
                             ) {
                                 Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.action_disconnect))
+                                Text(
+                                    text = stringResource(R.string.action_disconnect),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -654,42 +982,12 @@ fun DockScreen(
                         }
                     }
                 }
-
-                Spacer(Modifier.height(12.dp))
-
-                // Saved targets are unified inside Saved Devices below
-                if (savedDevices.isEmpty() && savedDeviceProfiles.none { it.adbHost.isNotBlank() }) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = MaterialTheme.shapes.medium,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text("No Wireless ADB Targets Saved", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "1) Tap 'Pair Code (IP:Port)' with the 6-digit code from Android Wireless Debugging. 2) Tap 'Scan Wi-Fi ADB' or 'Add IP' — saved targets appear in Saved Devices below with 1-tap Connect.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                } else {
-                    Text(
-                        text = "${savedDevices.size} ADB target(s) unified in Saved Devices below.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         }
 
         // Unified Saved Devices (ADB Targets + BT HID + Link peers in one card)
         item {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
             SavedDeviceProfilesCard(
                 profiles = savedDeviceProfiles,
                 activeProfileIds = activeProfileIds,
@@ -702,9 +1000,100 @@ fun DockScreen(
                 onSetRole = onSetDeviceProfileRole,
                 onResetSettings = onResetSavedDeviceProfile,
                 onDeleteProfile = onDeleteSavedDeviceProfile,
-                onMergeProfiles = onMergeDeviceProfiles
+                onMergeProfiles = onMergeDeviceProfiles,
+                peerTelemetryByKey = uiState.peerTelemetryMap,
+                onToggleTelemetryPermission = onTogglePeerTelemetryPermission
             )
+            }
         }
+    }
+
+    AnimatedVisibility(
+        visible = expandedDeck != ExpandedDockDeck.NONE,
+        enter = DockMotion.panelEnter,
+        exit = DockMotion.panelExit,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        ExpandedDockDeckOverlay(
+            deck = expandedDeck,
+            uiState = uiState,
+            adbState = adbState,
+            connectedEndpoint = connectedEndpoint,
+            hiddenModeIds = hiddenModeIds,
+            allCustomModes = customDockModes,
+            activeControlInputMode = activeControlInputMode,
+            prefillTerminalCommand = pendingTerminalCommand,
+            onConsumePrefillTerminalCommand = onConsumePendingTerminalCommand,
+            onSelectMode = onSelectMode,
+            onSelectCustomMode = onApplyCustomDockMode,
+            onEditCustomMode = { mode ->
+                editingDeckCustomMode = mode
+                showDeckCustomModeDialog = true
+            },
+            onCreateCustomMode = {
+                editingDeckCustomMode = null
+                showDeckCustomModeDialog = true
+            },
+            onLaunchStream = onOpenAndStartStream,
+            onSelectControlMode = onSelectControlInputMode,
+            onOpenControlMode = onOpenControlMode,
+            onRunTerminalCommand = onRunTerminalCommand,
+            onRunTerminalCommandForContext = onRunTerminalCommandForContext,
+            onOpenTermux = onOpenTermux,
+            onOpenTermuxPackage = onOpenTermuxPackage,
+            onPickApkForTarget = onPickApkForAdb,
+            streamDeckModeScope = streamDeckModeScope,
+            onSelectStreamDeckModeScope = onSelectStreamDeckModeScope,
+            controlDeckTransportScope = controlDeckTransportScope,
+            onSelectControlDeckTransportScope = onSelectControlDeckTransportScope,
+            termuxDeckModeScope = termuxDeckModeScope,
+            onSelectTermuxDeckModeScope = onSelectTermuxDeckModeScope,
+            selectedTerminalModeId = selectedTerminalModeId,
+            onSelectTerminalMode = onSelectTerminalMode,
+            activeTerminalContext = activeTerminalContext,
+            onSelectTerminalContext = { ctx -> activeTerminalContextName = ctx.name },
+            onLaunchEmbeddedTerminal = { expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name },
+            linkTransportState = linkTransportState,
+            linkDeviceState = linkDeviceState,
+            linkDevices = linkDevices,
+            selectedLinkDeviceId = activeLinkDevice?.id,
+            onSelectLinkDevice = { activateLinkDevice(it) },
+            onScanLinkPeers = onScanLinkPeers,
+            onSelectLinkTransport = onSelectLinkTransport,
+            onOpenLink = onOpenLink,
+            onHideStreamDeck = { onSetShowStreamDeck(false) },
+            onHideControlDeck = { onSetShowControlDeck(false) },
+            onHideLinkDeck = { onSetShowLinkDeck(false) },
+            onHideTerminalDeck = { onSetShowTerminalDeck(false) },
+            onMoveStreamDeckEarlier = if (normalizedDeckOrder.indexOf(DockDeckId.STREAM) > 0) {
+                { onMoveDeckOrder(DockDeckId.STREAM, -1) }
+            } else null,
+            onMoveStreamDeckLater = if (normalizedDeckOrder.indexOf(DockDeckId.STREAM) < normalizedDeckOrder.lastIndex) {
+                { onMoveDeckOrder(DockDeckId.STREAM, 1) }
+            } else null,
+            onMoveControlDeckEarlier = if (normalizedDeckOrder.indexOf(DockDeckId.CONTROL) > 0) {
+                { onMoveDeckOrder(DockDeckId.CONTROL, -1) }
+            } else null,
+            onMoveControlDeckLater = if (normalizedDeckOrder.indexOf(DockDeckId.CONTROL) < normalizedDeckOrder.lastIndex) {
+                { onMoveDeckOrder(DockDeckId.CONTROL, 1) }
+            } else null,
+            onMoveLinkDeckEarlier = if (normalizedDeckOrder.indexOf(DockDeckId.LINK) > 0) {
+                { onMoveDeckOrder(DockDeckId.LINK, -1) }
+            } else null,
+            onMoveLinkDeckLater = if (normalizedDeckOrder.indexOf(DockDeckId.LINK) < normalizedDeckOrder.lastIndex) {
+                { onMoveDeckOrder(DockDeckId.LINK, 1) }
+            } else null,
+            onMoveTerminalDeckEarlier = if (normalizedDeckOrder.indexOf(DockDeckId.TERMINAL) > 0) {
+                { onMoveDeckOrder(DockDeckId.TERMINAL, -1) }
+            } else null,
+            onMoveTerminalDeckLater = if (normalizedDeckOrder.indexOf(DockDeckId.TERMINAL) < normalizedDeckOrder.lastIndex) {
+                { onMoveDeckOrder(DockDeckId.TERMINAL, 1) }
+            } else null,
+            onOpenSettings = onOpenSettings,
+            heroBannerStyle = heroBannerStyle,
+            onClose = { expandedDeckName = ExpandedDockDeck.NONE.name }
+        )
+    }
     }
 }
 
@@ -849,12 +1238,42 @@ private fun SavedDeviceRow(
     }
 }
 
-private fun suggestFriendlyMdnsName(service: DiscoveredAdbService): String {
+private fun suggestFriendlyMdnsName(
+    service: DiscoveredAdbService,
+    savedProfiles: List<SavedDeviceProfile> = emptyList(),
+    bondedBtHosts: List<BondedBtHost> = emptyList(),
+    linkPeers: List<DiscoveredLinkPeer> = emptyList()
+): String {
     val raw = service.serviceName.trim()
     val cleaned = raw
         .substringBefore("._adb-tls-")
         .removePrefix("adb-")
         .trim()
+
+    // 1. Check matching saved profile Bluetooth name first
+    val matchedProfile = DeviceProfileMatcher.findForAdb(
+        profiles = savedProfiles,
+        host = service.host,
+        port = service.port,
+        friendlyName = cleaned
+    )
+    if (matchedProfile != null && matchedProfile.btName.isNotBlank()) {
+        return matchedProfile.btName
+    }
+
+    // 2. Check paired Bluetooth hosts & RFCOMM peers by normalized name
+    val btCandidates = (bondedBtHosts.map { it.name to it.address } +
+        linkPeers.filter { it.transport == LinkTransportType.BT_RFCOMM }.map { it.name to it.address })
+        .filter { (name, addr) -> name.isNotBlank() && !name.equals(addr, ignoreCase = true) }
+    val normCleaned = DeviceProfileMatcher.normalizeDeviceName(cleaned)
+    if (normCleaned.length >= 2) {
+        btCandidates.firstOrNull { (btName, _) ->
+            val normBt = DeviceProfileMatcher.normalizeDeviceName(btName)
+            normBt == normCleaned ||
+                (normBt.length >= 4 && normCleaned.length >= 4 && (normBt.contains(normCleaned) || normCleaned.contains(normBt)))
+        }?.let { return it.first }
+    }
+
     return if (cleaned.isNotBlank() && cleaned != raw) cleaned else raw.ifBlank { "Wi-Fi ADB" }
 }
 

@@ -210,6 +210,7 @@ internal fun StreamViewportCard(
     cursorY: Float = 0.5f,
     cursorHeld: Boolean = false,
     onEnterFullScreen: (() -> Unit)? = null,
+    onOpenTerminal: (() -> Unit)? = null,
     topBarHidden: Boolean = false,
     onToggleTopBarHidden: (() -> Unit)? = null,
     fillViewportHeight: Boolean = true,
@@ -412,6 +413,18 @@ internal fun StreamViewportCard(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (onOpenTerminal != null) {
+                                IconButton(
+                                    onClick = onOpenTerminal,
+                                    modifier = Modifier.testTag("stream_header_terminal_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Terminal,
+                                        contentDescription = "Open Stream Terminal",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                             if (telemetry.isStreaming && uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
                                 if (isInlineWebStreaming) {
                                     IconButton(

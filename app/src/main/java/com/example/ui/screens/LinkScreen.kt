@@ -63,8 +63,12 @@ import com.example.core.link.transports.TransportLinkStatus
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.SavedDeviceProfile
+import com.example.core.terminal.DockTerminalContext
 import com.example.data.local.TargetDeviceEntity
+import com.example.ui.components.DockTerminalOverlay
 import com.example.ui.components.MachinedCard
+import com.example.core.link.PeerDeviceTelemetry
+import com.example.ui.components.link.DockLinkFleetTelemetryCard
 import com.example.ui.components.link.LinkDisplaySection
 import com.example.ui.components.link.LinkPowerSystemSection
 import com.example.ui.components.link.LinkSoundMediaSection
@@ -141,10 +145,21 @@ fun LinkScreen(
     onRunShellCommand: (String) -> Unit = {},
     termuxInstalled: Boolean = false,
     onOpenTermux: () -> Unit = {},
+    localDeviceTelemetry: PeerDeviceTelemetry? = null,
+    peerTelemetryList: List<PeerDeviceTelemetry> = emptyList(),
+    shareTelemetryEnabled: Boolean = true,
+    backgroundTelemetryEnabled: Boolean = true,
+    isRefreshingFleetTelemetry: Boolean = false,
+    onRefreshFleetTelemetry: () -> Unit = {},
+    onSetShareTelemetryEnabled: (Boolean) -> Unit = {},
+    onSetBackgroundTelemetryEnabled: (Boolean) -> Unit = {},
+    onTogglePeerTelemetryPermission: (String, Boolean) -> Unit = { _, _ -> },
+    onSavePeerAsProfile: (PeerDeviceTelemetry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedCategoryId by rememberSaveable { mutableStateOf(LinkCategory.SOUND_MEDIA.id) }
     var connectionExpanded by rememberSaveable { mutableStateOf(false) }
+    var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
     val selectedCategory = LinkCategory.entries.firstOrNull { it.id == selectedCategoryId } ?: LinkCategory.SOUND_MEDIA
     val isConnected = transportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
 
@@ -196,7 +211,8 @@ fun LinkScreen(
                     onDisconnectLink = onDisconnectLink,
                     onSwitchToWatch = onSwitchToWatch,
                     onRefresh = { onRefreshCategory(selectedCategory, true) },
-                    onOpenSettings = onOpenSettings
+                    onOpenSettings = onOpenSettings,
+                    onOpenTerminal = { showTerminalOverlay = true }
                 )
 
                 if (isConnected) {
@@ -307,8 +323,42 @@ fun LinkScreen(
                     }
                 }
 
+                item(key = "link_fleet_telemetry_card") {
+                    DockLinkFleetTelemetryCard(
+                        localTelemetry = localDeviceTelemetry,
+                        peerTelemetryList = peerTelemetryList,
+                        savedDeviceProfiles = savedDeviceProfiles,
+                        shareTelemetryEnabled = shareTelemetryEnabled,
+                        backgroundTelemetryEnabled = backgroundTelemetryEnabled,
+                        isRefreshing = isRefreshingFleetTelemetry,
+                        onRefreshAll = onRefreshFleetTelemetry,
+                        onSetShareEnabled = onSetShareTelemetryEnabled,
+                        onSetBackgroundEnabled = onSetBackgroundTelemetryEnabled,
+                        onTogglePeerPermission = onTogglePeerTelemetryPermission,
+                        onSavePeerAsProfile = onSavePeerAsProfile
+                    )
+                }
+
                 item { Spacer(Modifier.height(16.dp)) }
             }
+        }
+
+        if (showTerminalOverlay) {
+            val linkTargetSubtitle = transportState.connectedPeer?.let { "${it.name} · ${it.transport.shortLabel}" }
+                ?: activeDeviceName
+                ?: connectedEndpoint
+                ?: "Device Link & Diagnostics"
+            DockTerminalOverlay(
+                terminalContext = DockTerminalContext.LINK,
+                adbState = adbState,
+                connectedEndpoint = connectedEndpoint,
+                statusSubtitle = linkTargetSubtitle,
+                terminalLines = adbShellOutput,
+                termuxInstalled = termuxInstalled,
+                onRunCommand = onRunShellCommand,
+                onOpenTermux = onOpenTermux,
+                onClose = { showTerminalOverlay = false }
+            )
         }
     }
 }

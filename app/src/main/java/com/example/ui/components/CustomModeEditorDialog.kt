@@ -37,7 +37,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -356,40 +355,12 @@ fun CustomModeEditorDialog(
                     }
                 }
 
-                // Pin to Dock Deck Toggle
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.custom_mode_pin_deck_title),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = stringResource(R.string.custom_mode_pin_deck_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Switch(
-                            checked = pinToDockDeck,
-                            onCheckedChange = { pinToDockDeck = it },
-                            modifier = Modifier.testTag("custom_mode_pin_deck_switch")
-                        )
-                    }
-                }
+                SettingToggleChip(
+                    label = stringResource(R.string.custom_mode_pin_deck_title),
+                    selected = pinToDockDeck,
+                    onToggle = { pinToDockDeck = it },
+                    testTag = "custom_mode_pin_deck_switch"
+                )
 
                 if (isEditing && initialMode != null && onDelete != null) {
                     Spacer(Modifier.height(2.dp))

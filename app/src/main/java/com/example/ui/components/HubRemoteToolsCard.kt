@@ -152,8 +152,7 @@ fun HubRemoteToolsCard(
                         onClick = {
                             onUpdateConfig { it.copy(protocol = proto, port = proto.defaultPort) }
                         },
-                        label = { Text("${proto.label} :${proto.defaultPort}", style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        label = { Text("${proto.label} :${proto.defaultPort}", style = MaterialTheme.typography.labelSmall) }
                     )
                 }
             }
@@ -171,14 +170,8 @@ fun HubRemoteToolsCard(
                     onClick = {
                         onUpdateConfig { it.copy(protocol = activeProtocol, route = route) }
                     },
-                    label = { Text(route.label, style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    label = { Text(route.label, style = MaterialTheme.typography.labelSmall) }
                 )
-            }
-            ChipGroupSeparator()
-            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(Icons.Filled.Settings, null, Modifier.size(16.dp))
-                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(16.dp))
             }
         }
 
@@ -227,6 +220,11 @@ fun HubRemoteToolsCard(
                     Text("SSH App")
                 }
             }
+            HubSettingsToggleButton(
+                expanded = expanded,
+                onClick = { expanded = !expanded },
+                testTag = "${testTagPrefix}_settings_btn"
+            )
         }
 
         if (state.banner.isNotBlank() || state.entries.isNotEmpty() || state.error != null) {
@@ -332,9 +330,12 @@ fun HubRemoteToolsCard(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (config.protocol == RemoteToolProtocol.WEBDAV) {
-                    CompactSwitchRow("Use HTTPS (WebDAV)", config.useHttpsForWebDav) { v ->
-                        onUpdateConfig { it.copy(useHttpsForWebDav = v) }
-                    }
+                    SettingToggleChip(
+                        label = "Use HTTPS (WebDAV)",
+                        selected = config.useHttpsForWebDav,
+                        onToggle = { v -> onUpdateConfig { it.copy(useHttpsForWebDav = v) } },
+                        testTag = "hub_webdav_https_chip"
+                    )
                 }
             }
         }

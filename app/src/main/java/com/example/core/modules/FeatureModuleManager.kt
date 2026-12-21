@@ -177,8 +177,10 @@ class FeatureModuleManager(private val context: Context) {
         )
     }
 
-    private fun isEmbeddedEnabledFlag(moduleId: String): Boolean =
-        prefs.getBoolean("embedded_enabled_$moduleId", true)
+    private fun isEmbeddedEnabledFlag(moduleId: String): Boolean {
+        val defaultEnabled = moduleId != DynamicModuleIds.FEATURE_VNC
+        return prefs.getBoolean("embedded_enabled_$moduleId", defaultEnabled)
+    }
 
     private fun setEmbeddedEnabledFlag(moduleId: String, enabled: Boolean) {
         prefs.edit().putBoolean("embedded_enabled_$moduleId", enabled).apply()

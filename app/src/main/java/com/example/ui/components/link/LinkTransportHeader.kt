@@ -101,6 +101,7 @@ fun LinkTransportHeaderCard(
     onDisconnectLink: () -> Unit,
     onSwitchToWatch: () -> Unit = {},
     onRefresh: () -> Unit,
+    onOpenTerminal: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     val isConnected = transportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
@@ -222,6 +223,13 @@ fun LinkTransportHeaderCard(
                     )
                 }
             }
+
+            com.example.ui.components.CompactTerminalIconPill(
+                onClick = onOpenTerminal,
+                contentDescription = "Open Link Terminal",
+                testTag = "link_header_terminal_btn",
+                accentColor = MaterialTheme.colorScheme.primary
+            )
 
             // Merged Transport Toggle Pill (matches Control tab's compact BT/ADB pill)
             Surface(

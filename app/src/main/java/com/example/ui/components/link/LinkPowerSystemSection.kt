@@ -48,7 +48,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,6 +71,7 @@ import com.example.core.link.ThermalThrottleStatus
 import com.example.core.model.AdbConnectionState
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SettingToggleChip
 import com.example.ui.theme.MonoTextStyle
 
 @Composable
@@ -293,35 +293,14 @@ fun LinkPowerSystemSection(
                 }
             )
 
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp)
-                ) {
-                    Icon(Icons.Filled.BatterySaver, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
-                    Column {
-                        Text(stringResource(R.string.link_battery_saver), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text(
-                            text = stringResource(R.string.link_battery_saver_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Switch(
-                    checked = state.batterySaverEnabled,
-                    onCheckedChange = onSetBatterySaver,
-                    modifier = Modifier.testTag("link_battery_saver_switch")
-                )
-            }
+            Spacer(Modifier.height(10.dp))
+            SettingToggleChip(
+                label = stringResource(R.string.link_battery_saver),
+                selected = state.batterySaverEnabled,
+                onToggle = onSetBatterySaver,
+                icon = Icons.Filled.BatterySaver,
+                testTag = "link_battery_saver_switch"
+            )
         }
 
         // 2. Storage, RAM, Thermals & Uptime
@@ -468,7 +447,7 @@ fun LinkPowerSystemSection(
             onForceStopPackage = onForceStopApp
         )
 
-        // 6. ADB Remote Install & Shell Console (moved from Hub)
+        // 6. ADB Remote Install (Terminal moved to Dock tab's Terminal Deck)
         LinkAdbRemoteInstallCard(
             adbState = adbState,
             isInstallingSelf = isInstallingSelf,
@@ -479,15 +458,6 @@ fun LinkPowerSystemSection(
             onOpenGitHubReleases = onOpenGitHubReleases,
             onLaunchSelfOnTarget = onLaunchSelfOnTarget,
             onPickCustomApkForTarget = onPickCustomApkForTarget
-        )
-
-        LinkAdbShellConsoleCard(
-            adbState = adbState,
-            adbShellOutput = adbShellOutput,
-            onRunShellCommand = onRunShellCommand,
-            connectedEndpoint = connectedEndpoint,
-            termuxInstalled = termuxInstalled,
-            onOpenTermux = onOpenTermux
         )
     }
 }

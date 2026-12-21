@@ -347,8 +347,9 @@
     <string name="moonlight_feat_mic">Mikrofon</string>
     <string name="moonlight_feat_pip">PiP</string>
     <string name="moonlight_feat_ddc_brightness">DDC/CI Parlaklık</string>
-    <string name="control_gs_live">GS CANLI</string>
-    <string name="control_gs_ready">GS HAZIR</string>
+    <string name="nav_remote_desktop">Uzak</string>
+    <string name="control_gs_live">RS CANLI</string>
+    <string name="control_gs_ready">RS HAZIR</string>
     <string name="control_gs_spoof_title">Kontrolcü Kimliği (Sunshine / ViGEm)</string>
     <string name="control_gs_spoof_note">Sunshine / Apollo / ViGEmBus destekliyorsa seçilen kontrolcü tipi sunucuda eşlenir.</string>
     <string name="stream_mode_short_rdp">Windows RD</string>
@@ -372,4 +373,8 @@
     <string name="moonlight_wireguard_host_short">WireGuard IP</string>
     <string name="chrome_rd_get_app_btn">Uygulamayı İndir</string>
     <string name="licenses_gpl_banner_body">DockLink yalnızca izin verici Apache-2.0 kütüphaneleri ve saf Kotlin protokol istemcilerini içerir. GPL, AGPL, MPL veya BSD lisanslı harici uygulamalar Android intent\u0027leri ile ayrı başlatılır ve kendi lisanslarına tabi kalır.</string>
+    <string name="cd_link_deck_backdrop">Bağlantı destesi ağ merkezi arka planı</string>
+    <string name="cd_control_deck_backdrop">Kontrol destesi dokunsal yüzey arka planı</string>
+    <string name="cd_terminal_deck_backdrop">Terminal destesi sinyal konsolu arka planı</string>
+    <string name="cd_dock_header_backdrop">DockLink ortam başlık arka planı</string>
 </resources>

@@ -49,12 +49,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.core.model.AdbConnectionState
 import com.example.core.model.AspectRatioOption
 import com.example.core.model.AudioSourceType
 import com.example.core.model.CameraFacing
@@ -80,7 +81,6 @@ import com.example.core.vnc.VncConfig
 import com.example.core.vnc.VncSessionState
 import com.example.ui.components.ChipGroupSeparator
 import com.example.ui.components.DockMotion
-import com.example.ui.components.DockTerminalConsoleBody
 import com.example.ui.components.ExtraRemoteDisplaySettingsSection
 import com.example.ui.components.FreeRdpDisplaySettingsSection
 import com.example.ui.components.MachinedCard
@@ -90,6 +90,7 @@ import com.example.ui.components.VncDisplaySettingsSection
 import com.example.ui.components.resolveCustomModeIcon
 import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Bookmark
+import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.HdrOn
 import com.example.ui.icons.filled.RestartAlt
 import com.example.ui.icons.filled.RotateRight
@@ -157,12 +158,11 @@ internal fun StreamTuningCard(
     onUpdateFreeRdpConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit = {},
     extraRemoteConfig: ExtraRemoteConfig = ExtraRemoteConfig(),
     onUpdateExtraRemoteConfig: ((ExtraRemoteConfig) -> ExtraRemoteConfig) -> Unit = {},
-    adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
-    terminalOutput: List<String> = emptyList(),
     termuxInstalled: Boolean = false,
-    onRunTerminalCommand: (String) -> Unit = {},
+    onOpenTerminalInDock: (String) -> Unit = {},
     onOpenTermux: () -> Unit = {}
 ) {
+    val clipboard = LocalClipboardManager.current
     val cmd = remember(
         config,
         serial,
@@ -187,7 +187,6 @@ internal fun StreamTuningCard(
     }
     var showCustomDisplayPanel by remember { mutableStateOf(false) }
     var showScrcpyCommand by remember { mutableStateOf(true) }
-    var showInlineTerminal by remember { mutableStateOf(false) }
     var pendingRemoveMode by remember { mutableStateOf<PendingModeRemoval?>(null) }
 
     // Inline chip-based Custom Mode creator state (no popup dialog!)
@@ -1444,17 +1443,17 @@ internal fun StreamTuningCard(
                     modifier = Modifier.testTag("toggle_scrcpy_cmd_chip")
                 )
                 FilterChip(
-                    selected = showInlineTerminal,
-                    onClick = { showInlineTerminal = !showInlineTerminal },
+                    selected = false,
+                    onClick = { onOpenTerminalInDock(displayCmd) },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Filled.PlayArrow,
+                            imageVector = Icons.Filled.Terminal,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
                     },
                     label = { Text(stringResource(R.string.stream_toggle_terminal)) },
-                    modifier = Modifier.testTag("toggle_inline_terminal_chip")
+                    modifier = Modifier.testTag("open_dock_terminal_chip")
                 )
                 FilterChip(
                     selected = false,
@@ -1501,40 +1500,18 @@ internal fun StreamTuningCard(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
-                            onClick = {
-                                showInlineTerminal = true
-                                onRunTerminalCommand(displayCmd)
-                            },
-                            modifier = Modifier.testTag("run_mode_cmd_button")
+                            onClick = { clipboard.setText(AnnotatedString(displayCmd)) },
+                            modifier = Modifier.testTag("copy_scrcpy_cmd_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = stringResource(R.string.stream_run_command),
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = "Copy stream command",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 }
-            }
-
-            AnimatedVisibility(
-                visible = showInlineTerminal,
-                enter = DockMotion.panelEnter,
-                exit = DockMotion.panelExit
-            ) {
-                DockTerminalConsoleBody(
-                    adbState = adbState,
-                    connectedEndpoint = serial.takeIf { adbState == AdbConnectionState.CONNECTED },
-                    terminalLines = terminalOutput,
-                    termuxInstalled = termuxInstalled,
-                    onRunCommand = onRunTerminalCommand,
-                    onOpenTermux = onOpenTermux,
-                    compact = true,
-                    prefillRunCommand = displayCmd,
-                    testTagPrefix = "stream_terminal",
-                    modifier = Modifier.padding(top = 8.dp)
-                )
             }
         }
     }

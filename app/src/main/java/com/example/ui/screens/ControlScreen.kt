@@ -94,7 +94,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,6 +107,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -156,23 +156,31 @@ import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.InputSubset
 import com.example.core.model.MediaMacroActionType
 import com.example.core.model.MediaRemoteMacro
+import com.example.core.model.RemoteMode
 import com.example.core.model.SavedDeviceProfile
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
+import com.example.ui.icons.filled.DesktopWindows
 import com.example.core.moonlight.MoonlightControllerSpoof
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
+import com.example.core.terminal.DockTerminalContext
 import com.example.core.wear.AirMouseSensorController
+import com.example.data.ControlDeckTransportScope
 import com.example.data.DockSettings
 import com.example.data.GamepadGyroTarget
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
 import com.example.data.VolumeKeyClickMode
+import com.example.ui.components.CompactTerminalIconPill
+import com.example.ui.components.DockTerminalOverlay
 import com.example.ui.components.FullScreenVirtualController
 import com.example.ui.components.GamepadCustomizeDialog
 import com.example.ui.components.MediaMacrosCustomizeDialog
 import com.example.ui.components.RemoteKeyboardDeck
+import com.example.ui.components.SettingOptionChipStrip
+import com.example.ui.components.SettingToggleChip
 import com.example.ui.components.VirtualControllerPanel
 import com.example.ui.components.rememberVirtualGamepadState
 import com.example.ui.theme.MonoTextStyle
@@ -181,9 +189,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class ControlTransport(val label: String, val shortCode: String) {
-    GAMESTREAM("GameStream", "GS"),
     BLUETOOTH_HID("Bluetooth HID", "BT"),
-    WIRELESS_ADB("Wireless ADB", "ADB")
+    WIRELESS_ADB("Wireless ADB", "ADB"),
+    REMOTE_DESKTOP("Remote Desktop Control", "RS")
 }
 
 private enum class ControlPane(val labelRes: Int, val icon: ImageVector) {
@@ -275,6 +283,14 @@ fun ControlScreen(
     sunshineHost: String = "",
     onUpdateMoonlightVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit = {},
     onDispatchGameStreamInput: (String) -> Unit = {},
+    enabledRemoteDesktopModes: List<RemoteMode> = listOf(
+        RemoteMode.MOONLIGHT,
+        RemoteMode.RDP,
+        RemoteMode.CHROME_REMOTE,
+        RemoteMode.STEAM_REMOTE
+    ),
+    onDispatchRemoteDesktopInput: (RemoteMode, String) -> Unit = { _, summary -> onDispatchGameStreamInput(summary) },
+    onOpenRemoteDesktopTab: () -> Unit = {},
     onResetGamepadCustomization: () -> Unit = {},
     onExecuteMediaMacro: (MediaRemoteMacro, Boolean) -> Unit = { _, _ -> },
     onAddMediaMacro: (String, MediaMacroActionType, String) -> Unit = { _, _, _ -> },
@@ -288,16 +304,43 @@ fun ControlScreen(
     onConsumedInitialControlMode: () -> Unit = {},
     onVolumeMouseHandlerChanged: (((keyCode: Int, isDown: Boolean) -> Boolean)?) -> Unit = {},
     isFullScreen: Boolean = false,
-    onFullScreenChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit = { _, _ -> }
+    onFullScreenChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit = { _, _ -> },
+    terminalLines: List<String> = emptyList(),
+    termuxInstalled: Boolean = false,
+    onRunTerminalCommand: (String) -> Unit = {},
+    onOpenTermux: () -> Unit = {}
 ) {
+    var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
+    var selectedRdModeId by rememberSaveable { mutableStateOf(RemoteMode.MOONLIGHT.id) }
+    val availableRdModes = remember(enabledRemoteDesktopModes) {
+        enabledRemoteDesktopModes.ifEmpty { listOf(RemoteMode.MOONLIGHT) }
+    }
+    val activeRdMode = remember(selectedRdModeId, availableRdModes) {
+        availableRdModes.firstOrNull { it.id == selectedRdModeId } ?: availableRdModes.first()
+    }
     var transport by remember {
         mutableStateOf(
             if (openSharePaneInitially || initialControlMode == "passthrough") {
                 ControlTransport.WIRELESS_ADB
             } else {
-                ControlTransport.BLUETOOTH_HID
+                when (settings.controlDeckTransportScope) {
+                    ControlDeckTransportScope.ALL -> ControlTransport.BLUETOOTH_HID
+                    ControlDeckTransportScope.ADB_CONTROL -> ControlTransport.WIRELESS_ADB
+                    ControlDeckTransportScope.BT_CONTROL -> ControlTransport.BLUETOOTH_HID
+                    ControlDeckTransportScope.MOONLIGHT_CONTROL -> ControlTransport.REMOTE_DESKTOP
+                }
             }
         )
+    }
+    LaunchedEffect(settings.controlDeckTransportScope) {
+        if (!openSharePaneInitially && initialControlMode != "passthrough") {
+            when (settings.controlDeckTransportScope) {
+                ControlDeckTransportScope.ALL -> Unit
+                ControlDeckTransportScope.ADB_CONTROL -> transport = ControlTransport.WIRELESS_ADB
+                ControlDeckTransportScope.BT_CONTROL -> transport = ControlTransport.BLUETOOTH_HID
+                ControlDeckTransportScope.MOONLIGHT_CONTROL -> transport = ControlTransport.REMOTE_DESKTOP
+            }
+        }
     }
     var activePane by remember { mutableStateOf(if (openSharePaneInitially) ControlPane.PASSTHROUGH else ControlPane.TRACKPAD) }
     var airMouseMode by remember { mutableStateOf(false) }
@@ -459,28 +502,79 @@ fun ControlScreen(
     val latestOnAdbTap by rememberUpdatedState(onAdbTap)
     val latestOnAdbSwipe by rememberUpdatedState(onAdbSwipe)
     val latestOnAdbKey by rememberUpdatedState(onAdbKey)
+    val latestActiveRdMode by rememberUpdatedState(activeRdMode)
+    val latestOnDispatchRdInput by rememberUpdatedState(onDispatchRemoteDesktopInput)
     val latestVolumeClickMode by rememberUpdatedState(settings.volumeKeyClickMode)
     val latestNaturalScroll by rememberUpdatedState(settings.naturalScroll)
     val haptics = LocalHapticFeedback.current
+
+    val useRelativeMouse = transport == ControlTransport.BLUETOOTH_HID || transport == ControlTransport.REMOTE_DESKTOP
+
+    val effectiveMouseMove: (Int, Int, Int) -> Unit = { dx, dy, wheel ->
+        when (transport) {
+            ControlTransport.BLUETOOTH_HID -> onHidMouseMove(dx, dy, wheel)
+            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Mouse ($dx,$dy) wheel=$wheel")
+            ControlTransport.WIRELESS_ADB -> Unit
+        }
+    }
+    val effectiveMouseClick: (Int) -> Unit = { buttonBit ->
+        when (transport) {
+            ControlTransport.BLUETOOTH_HID -> onHidMouseClick(buttonBit)
+            ControlTransport.REMOTE_DESKTOP -> {
+                val label = when (buttonBit) {
+                    BluetoothHidController.MOUSE_RIGHT -> "right"
+                    BluetoothHidController.MOUSE_MIDDLE -> "middle"
+                    else -> "left"
+                }
+                onDispatchRemoteDesktopInput(activeRdMode, "Mouse $label click")
+            }
+            ControlTransport.WIRELESS_ADB -> Unit
+        }
+    }
+    val effectiveSetMouseButton: (Int, Boolean) -> Unit = { buttonBit, pressed ->
+        when (transport) {
+            ControlTransport.BLUETOOTH_HID -> onSetHidMouseButton(buttonBit, pressed)
+            ControlTransport.REMOTE_DESKTOP -> {
+                val label = when (buttonBit) {
+                    BluetoothHidController.MOUSE_RIGHT -> "right"
+                    BluetoothHidController.MOUSE_MIDDLE -> "middle"
+                    else -> "left"
+                }
+                onDispatchRemoteDesktopInput(activeRdMode, "Mouse $label ${if (pressed) "down" else "up"}")
+            }
+            ControlTransport.WIRELESS_ADB -> Unit
+        }
+    }
+    val effectiveZoomWheel: (Int) -> Unit = { wheel ->
+        when (transport) {
+            ControlTransport.BLUETOOTH_HID -> onHidZoomWheel(wheel)
+            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Mouse zoom wheel=$wheel")
+            ControlTransport.WIRELESS_ADB -> Unit
+        }
+    }
 
     val sensorController = remember(context) {
         AirMouseSensorController(
             context = context,
             onPointerDelta = { dx, dy ->
-                if (latestTransport == ControlTransport.BLUETOOTH_HID) {
-                    latestOnHidMove(dx, dy, 0)
+                when (latestTransport) {
+                    ControlTransport.BLUETOOTH_HID -> latestOnHidMove(dx, dy, 0)
+                    ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse ($dx,$dy)")
+                    ControlTransport.WIRELESS_ADB -> Unit
                 }
             },
             onDoublePinchClick = {
-                if (latestTransport == ControlTransport.BLUETOOTH_HID) {
-                    latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
-                } else {
-                    latestOnAdbTap(0.5f, 0.5f)
+                when (latestTransport) {
+                    ControlTransport.BLUETOOTH_HID -> latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
+                    ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse left click")
+                    ControlTransport.WIRELESS_ADB -> latestOnAdbTap(0.5f, 0.5f)
                 }
             },
             onLeftButtonHoldChanged = { held ->
-                if (latestTransport == ControlTransport.BLUETOOTH_HID) {
-                    latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, held)
+                when (latestTransport) {
+                    ControlTransport.BLUETOOTH_HID -> latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, held)
+                    ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse left ${if (held) "down" else "up"}")
+                    ControlTransport.WIRELESS_ADB -> Unit
                 }
             },
             onTelemetrySample = {}
@@ -538,39 +632,45 @@ fun ControlScreen(
                     when {
                         triggerLeft -> {
                             volumeLeftPressed = isDown
-                            if (latestTransport == ControlTransport.BLUETOOTH_HID) {
-                                if (isDown) {
-                                    volumeLeftHoldJob?.cancel()
-                                    volumeLeftHoldActive = false
-                                    volumeLeftHoldJob = controlScope.launch {
-                                        delay(LEFT_CLICK_HOLD_DELAY_MS)
-                                        volumeLeftHoldActive = true
-                                        airMouseLeftHeld = true
-                                        latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, true)
-                                    }
-                                } else {
-                                    volumeLeftHoldJob?.cancel()
-                                    volumeLeftHoldJob = null
-                                    if (volumeLeftHoldActive) {
+                            when (latestTransport) {
+                                ControlTransport.BLUETOOTH_HID -> {
+                                    if (isDown) {
+                                        volumeLeftHoldJob?.cancel()
                                         volumeLeftHoldActive = false
-                                        airMouseLeftHeld = false
-                                        latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
+                                        volumeLeftHoldJob = controlScope.launch {
+                                            delay(LEFT_CLICK_HOLD_DELAY_MS)
+                                            volumeLeftHoldActive = true
+                                            airMouseLeftHeld = true
+                                            latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, true)
+                                        }
                                     } else {
-                                        latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
+                                        volumeLeftHoldJob?.cancel()
+                                        volumeLeftHoldJob = null
+                                        if (volumeLeftHoldActive) {
+                                            volumeLeftHoldActive = false
+                                            airMouseLeftHeld = false
+                                            latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
+                                        } else {
+                                            latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
+                                        }
                                     }
                                 }
-                            } else if (isDown) {
-                                latestOnAdbTap(0.5f, 0.5f)
+                                ControlTransport.REMOTE_DESKTOP -> if (isDown) {
+                                    latestOnDispatchRdInput(latestActiveRdMode, "Mouse left click")
+                                }
+                                ControlTransport.WIRELESS_ADB -> if (isDown) {
+                                    latestOnAdbTap(0.5f, 0.5f)
+                                }
                             }
                             true
                         }
                         triggerRight -> {
                             volumeRightPressed = isDown
                             if (isDown) {
-                                if (latestTransport == ControlTransport.BLUETOOTH_HID) {
-                                    latestOnHidClick(BluetoothHidController.MOUSE_RIGHT)
-                                } else {
-                                    latestOnAdbKey(4)
+                                when (latestTransport) {
+                                    ControlTransport.BLUETOOTH_HID -> latestOnHidClick(BluetoothHidController.MOUSE_RIGHT)
+                                    ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse right click")
+                                    ControlTransport.WIRELESS_ADB -> latestOnAdbKey(4)
                                 }
                             }
                             true
@@ -614,8 +714,8 @@ fun ControlScreen(
                 shiftHeld = false
                 metaHeld = false
             }
-            ControlTransport.GAMESTREAM -> {
-                onDispatchGameStreamInput("Key usage=${hidUsage.toInt() and 0xFF} mod=${activeModifiers.toInt() and 0xFF}")
+            ControlTransport.REMOTE_DESKTOP -> {
+                onDispatchRemoteDesktopInput(activeRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${activeModifiers.toInt() and 0xFF}")
                 ctrlHeld = false
                 altHeld = false
                 shiftHeld = false
@@ -628,8 +728,8 @@ fun ControlScreen(
     }
 
     val effectiveHidGamepadReport: (Int, Int, Int, Int, Int, Int, Int, Int) -> Unit = { buttonsMask, hat, lx, ly, rx, ry, lt, rt ->
-        if (transport == ControlTransport.GAMESTREAM) {
-            onDispatchGameStreamInput(
+        if (transport == ControlTransport.REMOTE_DESKTOP) {
+            onDispatchRemoteDesktopInput(activeRdMode, 
                 "${moonlightVPlusConfig.controllerSpoof.shortLabel} btn=0x${buttonsMask.toString(16)} L=($lx,$ly)"
             )
         } else {
@@ -638,13 +738,13 @@ fun ControlScreen(
     }
 
     val gamepadState = rememberVirtualGamepadState(
-        isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID || transport == ControlTransport.GAMESTREAM,
+        isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID || transport == ControlTransport.REMOTE_DESKTOP,
         digitalTriggerButtonsEnabled = settings.gamepadDigitalTriggerButtonsEnabled,
         onSendHidGamepad = effectiveHidGamepadReport,
-        onSendHidGamepad16 = if (transport == ControlTransport.GAMESTREAM) null else onHidGamepadReport16,
+        onSendHidGamepad16 = if (transport == ControlTransport.REMOTE_DESKTOP) null else onHidGamepadReport16,
         onResetHidGamepad = {
-            if (transport == ControlTransport.GAMESTREAM) {
-                onDispatchGameStreamInput("${moonlightVPlusConfig.controllerSpoof.shortLabel} reset")
+            if (transport == ControlTransport.REMOTE_DESKTOP) {
+                onDispatchRemoteDesktopInput(activeRdMode, "${moonlightVPlusConfig.controllerSpoof.shortLabel} reset")
             } else {
                 onResetHidGamepad()
             }
@@ -688,8 +788,12 @@ fun ControlScreen(
         }
     }
     val activeControllerProfileName = when (transport) {
-        ControlTransport.GAMESTREAM -> moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
-            ?: sunshineHost.ifBlank { "GameStream" }
+        ControlTransport.REMOTE_DESKTOP -> if (activeRdMode == RemoteMode.MOONLIGHT) {
+            moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
+                ?: sunshineHost.ifBlank { activeRdMode.title }
+        } else {
+            activeRdMode.title
+        }
         ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName ?: hidState.connectedHostName
         ControlTransport.WIRELESS_ADB -> activeAdbProfile?.displayName ?: connectedEndpoint
     }
@@ -755,7 +859,7 @@ fun ControlScreen(
     if (showMediaMacrosDialog) {
         MediaMacrosCustomizeDialog(
             macros = settings.mediaMacros,
-            isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+            isBluetoothHid = transport != ControlTransport.WIRELESS_ADB,
             onAddMacro = onAddMediaMacro,
             onUpdateMacro = { id, label, actionType, payload ->
                 onUpdateMediaMacro(MediaRemoteMacro(id = id, label = label, actionType = actionType, payload = payload))
@@ -797,10 +901,10 @@ fun ControlScreen(
                             onClick = {
                                 val clip = clipboard.getText()?.text.orEmpty()
                                 if (clip.isNotEmpty()) {
-                                    if (transport == ControlTransport.BLUETOOTH_HID) {
-                                        onHidText(clip)
-                                    } else {
-                                        onAdbText(clip)
+                                    when (transport) {
+                                        ControlTransport.BLUETOOTH_HID -> onHidText(clip)
+                                        ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Text: $clip")
+                                        ControlTransport.WIRELESS_ADB -> onAdbText(clip)
                                     }
                                     showMediaQuickKeyboard = false
                                 }
@@ -850,10 +954,10 @@ fun ControlScreen(
                 Button(
                     onClick = {
                         if (quickText.isNotEmpty()) {
-                            if (transport == ControlTransport.BLUETOOTH_HID) {
-                                onHidText(quickText)
-                            } else {
-                                onAdbText(quickText)
+                            when (transport) {
+                                ControlTransport.BLUETOOTH_HID -> onHidText(quickText)
+                                ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Text: $quickText")
+                                ControlTransport.WIRELESS_ADB -> onAdbText(quickText)
                             }
                             quickText = ""
                         }
@@ -899,7 +1003,7 @@ fun ControlScreen(
                 analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled &&
                     transport != ControlTransport.WIRELESS_ADB &&
                     settings.gamepadStyle != GamepadStyle.NINTENDO &&
-                    !(transport == ControlTransport.GAMESTREAM && moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.SWITCH_PRO),
+                    !(transport == ControlTransport.REMOTE_DESKTOP && moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.SWITCH_PRO),
                 freeSticksEnabled = settings.gamepadFreeSticksEnabled,
                 abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
                 stickClickL3R3Enabled = settings.gamepadStickClickL3R3Enabled,
@@ -950,7 +1054,7 @@ fun ControlScreen(
         } else if (airMouseMode) {
             FullScreenAirMousePad(
                 volumeClickMode = settings.volumeKeyClickMode,
-                isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                isBluetoothHid = useRelativeMouse,
                 leftHeld = airMouseLeftHeld,
                 naturalScroll = settings.naturalScroll,
                 amoledBlack = amoledBlack,
@@ -958,7 +1062,7 @@ fun ControlScreen(
                     sensorController.recenter()
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 },
-                onHidMove = onHidMouseMove,
+                onHidMove = effectiveMouseMove,
                 onAdbSwipe = onAdbSwipe,
                 onExitFullScreen = {
                     enteredFullScreenByRotation = false
@@ -968,7 +1072,7 @@ fun ControlScreen(
             )
         } else {
             FullScreenMousePad(
-                isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                isBluetoothHid = useRelativeMouse,
                 sensitivity = trackpadSensitivity,
                 naturalScroll = settings.naturalScroll,
                 dragLocked = dragLocked,
@@ -990,10 +1094,10 @@ fun ControlScreen(
                     fullScreenLandscapeLocked = false
                     onFullScreenChanged(false, false)
                 },
-                onHidMove = onHidMouseMove,
-                onHidClick = onHidMouseClick,
-                onSetHidButton = onSetHidMouseButton,
-                onPinchZoom = onHidZoomWheel,
+                onHidMove = effectiveMouseMove,
+                onHidClick = effectiveMouseClick,
+                onSetHidButton = effectiveSetMouseButton,
+                onPinchZoom = effectiveZoomWheel,
                 accelCurve = settings.trackpadAccelCurve,
                 onAdbTap = onAdbTap,
                 onAdbSwipe = onAdbSwipe
@@ -1006,23 +1110,29 @@ fun ControlScreen(
     var speedPanelExpanded by remember { mutableStateOf(false) }
 
     val isLiveConnected = when (transport) {
-        ControlTransport.GAMESTREAM -> moonlightSessionState.isStreaming || moonlightSessionState.hostInfo?.isPaired == true
+        ControlTransport.REMOTE_DESKTOP -> when (activeRdMode) {
+            RemoteMode.MOONLIGHT -> moonlightSessionState.isStreaming || moonlightSessionState.hostInfo?.isPaired == true
+            else -> true
+        }
         ControlTransport.BLUETOOTH_HID -> hidState.connectedHostName != null
         ControlTransport.WIRELESS_ADB -> adbState == AdbConnectionState.CONNECTED
     }
     val statusDotColor = when {
-        transport == ControlTransport.GAMESTREAM && moonlightSessionState.isStreaming -> MaterialTheme.colorScheme.secondary
-        transport == ControlTransport.GAMESTREAM && moonlightSessionState.hostInfo?.isPaired == true -> MaterialTheme.colorScheme.primary
+        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.isStreaming -> MaterialTheme.colorScheme.secondary
+        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.hostInfo?.isPaired == true -> MaterialTheme.colorScheme.primary
+        transport == ControlTransport.REMOTE_DESKTOP -> MaterialTheme.colorScheme.tertiary
         transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> MaterialTheme.colorScheme.secondary
         transport == ControlTransport.WIRELESS_ADB && adbState == AdbConnectionState.CONNECTED -> MaterialTheme.colorScheme.primary
         transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.outline
     }
     val compactConnectionTitle = when (transport) {
-        ControlTransport.GAMESTREAM -> {
+        ControlTransport.REMOTE_DESKTOP -> if (activeRdMode == RemoteMode.MOONLIGHT) {
             val target = moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
-                ?: sunshineHost.ifBlank { "Sunshine / Apollo" }
+                ?: sunshineHost.ifBlank { "Moonlight" }
             "$target · ${moonlightVPlusConfig.controllerSpoof.shortLabel}"
+        } else {
+            "${activeRdMode.title} · RS"
         }
         ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName
             ?: hidState.connectedHostName
@@ -1102,9 +1212,9 @@ fun ControlScreen(
                                 )
                                 Text(
                                     text = when {
-                                        transport == ControlTransport.GAMESTREAM && moonlightSessionState.isStreaming ->
+                                        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.isStreaming ->
                                             stringResource(R.string.control_gs_live)
-                                        transport == ControlTransport.GAMESTREAM ->
+                                        transport == ControlTransport.REMOTE_DESKTOP ->
                                             stringResource(R.string.control_gs_ready)
                                         transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> "HID LIVE"
                                         transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> "HID READY"
@@ -1125,9 +1235,17 @@ fun ControlScreen(
                         }
                     }
 
-                    // 3-way GS / BT / ADB cycle pill — tap to switch transport quickly
+                    // Context-aware Control Terminal trigger immediately left of BT/ADB/GS transport pill
+                    CompactTerminalIconPill(
+                        onClick = { showTerminalOverlay = true },
+                        contentDescription = "Open Control Terminal",
+                        testTag = "control_header_terminal_btn",
+                        accentColor = MaterialTheme.colorScheme.secondary
+                    )
+
+                    // 3-way RS / BT / ADB cycle pill — tap to switch transport quickly
                     val isBtTransport = transport == ControlTransport.BLUETOOTH_HID
-                    val isGsTransport = transport == ControlTransport.GAMESTREAM
+                    val isGsTransport = transport == ControlTransport.REMOTE_DESKTOP
                     Surface(
                         onClick = {
                             val entries = ControlTransport.entries
@@ -1196,7 +1314,7 @@ fun ControlScreen(
                     exit = DockMotion.panelExit
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // Direct 3-way Input Transport Selector Chips (GS / BT / ADB)
+                        // Direct 3-way Input Transport Selector Chips (BT / ADB / RS)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1210,7 +1328,7 @@ fun ControlScreen(
                                     leadingIcon = {
                                         Icon(
                                             imageVector = when (option) {
-                                                ControlTransport.GAMESTREAM -> Icons.Filled.SportsEsports
+                                                ControlTransport.REMOTE_DESKTOP -> Icons.Filled.DesktopWindows
                                                 ControlTransport.BLUETOOTH_HID -> Icons.Filled.Bluetooth
                                                 ControlTransport.WIRELESS_ADB -> Icons.Filled.Wifi
                                             },
@@ -1232,7 +1350,7 @@ fun ControlScreen(
                         }
 
                         when (transport) {
-                            ControlTransport.GAMESTREAM -> {
+                            ControlTransport.REMOTE_DESKTOP -> {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -1244,93 +1362,145 @@ fun ControlScreen(
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Row(
+                                            modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.SportsEsports,
-                                                contentDescription = null,
-                                                tint = if (moonlightSessionState.isStreaming) {
-                                                    MaterialTheme.colorScheme.secondary
-                                                } else {
-                                                    MaterialTheme.colorScheme.tertiary
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.DesktopWindows,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.tertiary
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Remote Desktop Control (RS)",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        text = "Active: ${activeRdMode.title}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
                                                 }
-                                            )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = stringResource(R.string.control_gs_spoof_title),
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                                Text(
-                                                    text = stringResource(R.string.control_gs_spoof_note),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                            }
+                                            FilledTonalButton(
+                                                onClick = onOpenRemoteDesktopTab,
+                                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("control_rs_open_remote_tab_btn")
+                                            ) {
+                                                Text("Setup", maxLines = 1)
                                             }
                                         }
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            FilledTonalButton(
-                                                onClick = cycleGamepadStyle,
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("control_gs_spoof_cycle_layout")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.SwapHoriz,
-                                                    contentDescription = stringResource(R.string.gamepad_switch_style_cd),
-                                                    modifier = Modifier.size(16.dp)
+                                            availableRdModes.forEach { rdMode ->
+                                                FilterChip(
+                                                    selected = activeRdMode == rdMode,
+                                                    onClick = { selectedRdModeId = rdMode.id },
+                                                    label = {
+                                                        Text(
+                                                            text = rdMode.title,
+                                                            style = MonoTextStyle,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("control_rs_solution_${rdMode.id}")
                                                 )
-                                                Spacer(Modifier.width(6.dp))
+                                            }
+                                        }
+                                        if (activeRdMode == RemoteMode.MOONLIGHT) {
+                                            Text(
+                                                text = stringResource(R.string.control_gs_spoof_title),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.control_gs_spoof_note),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                FilledTonalButton(
+                                                    onClick = cycleGamepadStyle,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("control_gs_spoof_cycle_layout")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.SwapHoriz,
+                                                        contentDescription = stringResource(R.string.gamepad_switch_style_cd),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "${settings.gamepadStyle.label} → ${moonlightVPlusConfig.controllerSpoof.shortLabel}",
+                                                        style = MonoTextStyle,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                FilterChip(
+                                                    selected = moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.AUTO,
+                                                    onClick = {
+                                                        onUpdateMoonlightVPlusConfig {
+                                                            it.copy(
+                                                                controllerSpoof = if (it.controllerSpoof == MoonlightControllerSpoof.AUTO) {
+                                                                    when (settings.gamepadStyle) {
+                                                                        GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
+                                                                        GamepadStyle.DUALSENSE -> MoonlightControllerSpoof.PS5_DUALSENSE
+                                                                        GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
+                                                                    }
+                                                                } else {
+                                                                    MoonlightControllerSpoof.AUTO
+                                                                }
+                                                            )
+                                                        }
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = MoonlightControllerSpoof.AUTO.shortLabel,
+                                                            style = MonoTextStyle,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("control_gs_spoof_auto")
+                                                )
+                                            }
+                                            if (moonlightSessionState.lastInputPacketsSent > 0L) {
                                                 Text(
-                                                    text = "${settings.gamepadStyle.label} → ${moonlightVPlusConfig.controllerSpoof.shortLabel}",
+                                                    text = "Packets: ${moonlightSessionState.lastInputPacketsSent} · ${moonlightSessionState.lastInputSummary}",
                                                     style = MonoTextStyle,
+                                                    color = MaterialTheme.colorScheme.primary,
                                                     maxLines = 1,
-                                                    softWrap = false,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            FilterChip(
-                                                selected = moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.AUTO,
-                                                onClick = {
-                                                    onUpdateMoonlightVPlusConfig {
-                                                        it.copy(
-                                                            controllerSpoof = if (it.controllerSpoof == MoonlightControllerSpoof.AUTO) {
-                                                                when (settings.gamepadStyle) {
-                                                                    GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
-                                                                    GamepadStyle.DUALSENSE -> MoonlightControllerSpoof.PS5_DUALSENSE
-                                                                    GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
-                                                                }
-                                                            } else {
-                                                                MoonlightControllerSpoof.AUTO
-                                                            }
-                                                        )
-                                                    }
-                                                },
-                                                label = {
-                                                    Text(
-                                                        text = MoonlightControllerSpoof.AUTO.shortLabel,
-                                                        style = MonoTextStyle,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                },
-                                                modifier = Modifier.testTag("control_gs_spoof_auto")
-                                            )
-                                        }
-                                        if (moonlightSessionState.lastInputPacketsSent > 0L) {
+                                        } else {
                                             Text(
-                                                text = "Packets: ${moonlightSessionState.lastInputPacketsSent} · ${moonlightSessionState.lastInputSummary}",
-                                                style = MonoTextStyle,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                text = activeRdMode.description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
@@ -1678,133 +1848,67 @@ fun ControlScreen(
                                             .padding(horizontal = 12.dp, vertical = 6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        val activeSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity
+                                        val speedPresets = listOf(0.6f, 1.0f, 1.4f, 1.8f, 2.4f, 3.0f)
+                                        SettingOptionChipStrip(
+                                            title = stringResource(
+                                                if (airMouseMode) R.string.control_speed_air else R.string.control_speed_pad,
+                                                "%.1f".format(activeSensitivity)
+                                            ),
+                                            options = speedPresets,
+                                            selected = speedPresets.minByOrNull { kotlin.math.abs(it - activeSensitivity) } ?: 1.4f,
+                                            labelOf = { "${"%.1f".format(it)}x" },
+                                            onSelect = { value ->
+                                                if (airMouseMode) {
+                                                    airMouseSensitivity = value
+                                                    onSetAirMouseSensitivity(value)
+                                                } else {
+                                                    trackpadSensitivity = value
+                                                    onSetTrackpadSensitivity(value)
+                                                }
+                                            },
+                                            testTagPrefix = "control_sensitivity"
+                                        )
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            val activeSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity
-                                            Text(
-                                                text = stringResource(
-                                                    if (airMouseMode) R.string.control_speed_air else R.string.control_speed_pad,
-                                                    "%.1f".format(activeSensitivity)
-                                                ),
-                                                style = MonoTextStyle,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Slider(
-                                                value = activeSensitivity,
-                                                onValueChange = { value ->
-                                                    if (airMouseMode) {
-                                                        airMouseSensitivity = value
-                                                    } else {
-                                                        trackpadSensitivity = value
-                                                    }
-                                                },
-                                                onValueChangeFinished = {
-                                                    if (airMouseMode) {
-                                                        onSetAirMouseSensitivity(airMouseSensitivity)
-                                                    } else {
-                                                        onSetTrackpadSensitivity(trackpadSensitivity)
-                                                    }
-                                                },
-                                                valueRange = 0.6f..3.0f,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .testTag("control_sensitivity_slider")
-                                            )
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Surface(
-                                                onClick = { onSetNaturalScroll(!settings.naturalScroll) },
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = if (settings.naturalScroll) {
-                                                    MaterialTheme.colorScheme.secondaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                                },
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    if (settings.naturalScroll) {
-                                                        MaterialTheme.colorScheme.secondary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.outlineVariant
-                                                    }
-                                                ),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("control_natural_scroll_toggle")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.SwapVert,
-                                                        contentDescription = null,
-                                                        tint = if (settings.naturalScroll) {
-                                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                                        },
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    Text(
-                                                        text = stringResource(R.string.control_natural_scroll),
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (settings.naturalScroll) {
-                                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurface
-                                                        },
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            }
+                                            SettingToggleChip(
+                                                label = stringResource(R.string.control_natural_scroll),
+                                                selected = settings.naturalScroll,
+                                                onToggle = onSetNaturalScroll,
+                                                icon = Icons.Filled.SwapVert,
+                                                testTag = "control_natural_scroll_toggle"
+                                            )
                                             if (airMouseMode) {
-                                                Surface(
+                                                FilterChip(
+                                                    selected = true,
                                                     onClick = {
                                                         sensorController.recenter()
                                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         recenteredFeedbackNonce += 1
                                                     },
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("control_airmouse_recenter_btn")
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
+                                                    leadingIcon = {
                                                         Icon(
                                                             imageVector = Icons.Filled.CenterFocusStrong,
                                                             contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                                             modifier = Modifier.size(16.dp)
                                                         )
+                                                    },
+                                                    label = {
                                                         Text(
                                                             text = stringResource(R.string.control_recenter),
-                                                            style = MaterialTheme.typography.labelLarge,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
-                                                    }
-                                                }
+                                                    },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("control_airmouse_recenter_btn")
+                                                )
                                             }
                                         }
                                     }
@@ -1856,13 +1960,17 @@ fun ControlScreen(
                                                     if (isDragging) {
                                                         change.consume()
                                                         totalDy += deltaY
-                                                        if (latestTransport == ControlTransport.BLUETOOTH_HID) {
+                                                        if (latestTransport != ControlTransport.WIRELESS_ADB) {
                                                             scrollAccum += deltaY
                                                             val rawSteps = (scrollAccum / 28f).toInt()
                                                             if (rawSteps != 0) {
                                                                 scrollAccum -= rawSteps * 28f
                                                                 val wheelSteps = if (latestNaturalScroll) -rawSteps else rawSteps
-                                                                latestOnHidMove(0, 0, wheelSteps.coerceIn(-6, 6))
+                                                                if (latestTransport == ControlTransport.BLUETOOTH_HID) {
+                                                                    latestOnHidMove(0, 0, wheelSteps.coerceIn(-6, 6))
+                                                                } else {
+                                                                    latestOnDispatchRdInput(latestActiveRdMode, "Mouse wheel ${wheelSteps.coerceIn(-6, 6)}")
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -1874,7 +1982,7 @@ fun ControlScreen(
                                                             sensorController.recenter()
                                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                             recenteredFeedbackNonce += 1
-                                                        } else if (isDragging && latestTransport != ControlTransport.BLUETOOTH_HID && kotlin.math.abs(totalDy) > 36f) {
+                                                        } else if (isDragging && latestTransport == ControlTransport.WIRELESS_ADB && kotlin.math.abs(totalDy) > 36f) {
                                                             val dirDy = if (latestNaturalScroll) -totalDy else totalDy
                                                             val endY = (0.5f + (dirDy / size.height.coerceAtLeast(1)).coerceIn(-0.35f, 0.35f))
                                                             latestOnAdbSwipe(0.5f, 0.5f, 0.5f, endY)
@@ -2023,7 +2131,7 @@ fun ControlScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     HoldableLeftClickButton(
-                                        isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                                        isBluetoothHid = useRelativeMouse,
                                         dragLocked = dragLocked,
                                         isExternallyPressed = volumeLeftPressed,
                                         isExternallyHeld = dragLocked || airMouseLeftHeld,
@@ -2032,22 +2140,22 @@ fun ControlScreen(
                                         testTagName = "air_mouse_left_click_btn",
                                         onHeldChanged = { airMouseLeftHeld = it },
                                         onUnlockDrag = { dragLocked = false },
-                                        onHidClick = onHidMouseClick,
-                                        onSetHidButton = onSetHidMouseButton,
+                                        onHidClick = effectiveMouseClick,
+                                        onSetHidButton = effectiveSetMouseButton,
                                         onAdbTap = onAdbTap,
                                         modifier = Modifier.weight(1f)
                                     )
                                     CompactMiddleClickButton(
-                                        enabled = transport == ControlTransport.BLUETOOTH_HID,
+                                        enabled = useRelativeMouse,
                                         minHeightDp = 52,
                                         cornerRadiusDp = 26,
                                         testTagName = "air_mouse_middle_click_btn",
-                                        onClick = { onHidMouseClick(BluetoothHidController.MOUSE_MIDDLE) }
+                                        onClick = { effectiveMouseClick(BluetoothHidController.MOUSE_MIDDLE) }
                                     )
                                     Button(
                                         onClick = {
-                                            if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                onHidMouseClick(BluetoothHidController.MOUSE_RIGHT)
+                                            if (useRelativeMouse) {
+                                                effectiveMouseClick(BluetoothHidController.MOUSE_RIGHT)
                                             } else {
                                                 onAdbKey(4)
                                             }
@@ -2079,7 +2187,7 @@ fun ControlScreen(
                             } else {
                                 // Pinned Full-Weight Trackpad Surface (never slips vertically)
                                 TrackpadSurface(
-                                    isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                                    isBluetoothHid = useRelativeMouse,
                                     sensitivity = trackpadSensitivity,
                                     naturalScroll = settings.naturalScroll,
                                     dragLocked = dragLocked || longPressHeld || touchpadLeftHeld,
@@ -2088,14 +2196,14 @@ fun ControlScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f),
-                                    onHidMove = onHidMouseMove,
-                                    onHidClick = onHidMouseClick,
-                                    onPinchZoom = onHidZoomWheel,
+                                    onHidMove = effectiveMouseMove,
+                                    onHidClick = effectiveMouseClick,
+                                    onPinchZoom = effectiveZoomWheel,
                                     onSetHidButton = { bit, pressed ->
                                         if (bit == BluetoothHidController.MOUSE_LEFT) {
                                             longPressHeld = pressed
                                         }
-                                        onSetHidMouseButton(bit, pressed)
+                                        effectiveSetMouseButton(bit, pressed)
                                     },
                                     onAdbTap = onAdbTap,
                                     onAdbSwipe = onAdbSwipe
@@ -2109,7 +2217,7 @@ fun ControlScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         HoldableLeftClickButton(
-                                            isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                                            isBluetoothHid = useRelativeMouse,
                                             dragLocked = dragLocked || longPressHeld,
                                             isExternallyPressed = false,
                                             isExternallyHeld = dragLocked || longPressHeld || touchpadLeftHeld,
@@ -2121,22 +2229,22 @@ fun ControlScreen(
                                                 dragLocked = false
                                                 longPressHeld = false
                                             },
-                                            onHidClick = onHidMouseClick,
-                                            onSetHidButton = onSetHidMouseButton,
+                                            onHidClick = effectiveMouseClick,
+                                            onSetHidButton = effectiveSetMouseButton,
                                             onAdbTap = onAdbTap,
                                             modifier = Modifier.weight(1f)
                                         )
                                         CompactMiddleClickButton(
-                                            enabled = transport == ControlTransport.BLUETOOTH_HID,
+                                            enabled = useRelativeMouse,
                                             minHeightDp = 52,
                                             cornerRadiusDp = 26,
                                             testTagName = "control_middle_click_btn",
-                                            onClick = { onHidMouseClick(BluetoothHidController.MOUSE_MIDDLE) }
+                                            onClick = { effectiveMouseClick(BluetoothHidController.MOUSE_MIDDLE) }
                                         )
                                         Button(
                                             onClick = {
-                                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                    onHidMouseClick(BluetoothHidController.MOUSE_RIGHT)
+                                                if (useRelativeMouse) {
+                                                    effectiveMouseClick(BluetoothHidController.MOUSE_RIGHT)
                                                 } else {
                                                     onAdbKey(4)
                                                 }
@@ -2188,7 +2296,7 @@ fun ControlScreen(
                                 analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled &&
                                     transport != ControlTransport.WIRELESS_ADB &&
                                     settings.gamepadStyle != GamepadStyle.NINTENDO &&
-                                    !(transport == ControlTransport.GAMESTREAM && moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.SWITCH_PRO),
+                                    !(transport == ControlTransport.REMOTE_DESKTOP && moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.SWITCH_PRO),
                                 freeSticksEnabled = settings.gamepadFreeSticksEnabled,
                                 abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
                                 stickClickL3R3Enabled = settings.gamepadStickClickL3R3Enabled,
@@ -2238,17 +2346,21 @@ fun ControlScreen(
                             onToggleShowModifiers = onSetShowKeyboardModifiers,
                             stageMode = true,
                             onSendText = { payload ->
-                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                    onHidText(payload)
-                                } else {
-                                    onAdbText(payload)
+                                when (transport) {
+                                    ControlTransport.BLUETOOTH_HID -> onHidText(payload)
+                                    ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Text: $payload")
+                                    ControlTransport.WIRELESS_ADB -> onAdbText(payload)
                                 }
                             },
                             onSendKey = { hidUsage, hidMods, adbKey ->
-                                if (transport == ControlTransport.BLUETOOTH_HID && hidUsage != null) {
-                                    onHidKeyTap(hidUsage, hidMods)
-                                } else if (adbKey != null) {
-                                    onAdbKey(adbKey)
+                                when (transport) {
+                                    ControlTransport.BLUETOOTH_HID -> if (hidUsage != null) onHidKeyTap(hidUsage, hidMods)
+                                    ControlTransport.REMOTE_DESKTOP -> if (hidUsage != null) {
+                                        onDispatchRemoteDesktopInput(activeRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${hidMods.toInt() and 0xFF}")
+                                    } else if (adbKey != null) {
+                                        onDispatchRemoteDesktopInput(activeRdMode, "Key adb=$adbKey")
+                                    }
+                                    ControlTransport.WIRELESS_ADB -> if (adbKey != null) onAdbKey(adbKey)
                                 }
                             }
                         )
@@ -2274,9 +2386,11 @@ fun ControlScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = {
-                                        if (transport == ControlTransport.BLUETOOTH_HID) {
-                                            onHidConsumerKey(BluetoothHidController.CONSUMER_PREV_TRACK)
-                                        } else onAdbKey(88)
+                                        when (transport) {
+                                            ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_PREV_TRACK)
+                                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media PrevTrack")
+                                            ControlTransport.WIRELESS_ADB -> onAdbKey(88)
+                                        }
                                     },
                                     shape = RoundedCornerShape(24.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -2296,9 +2410,11 @@ fun ControlScreen(
                                 }
                                 Button(
                                     onClick = {
-                                        if (transport == ControlTransport.BLUETOOTH_HID) {
-                                            onHidConsumerKey(BluetoothHidController.CONSUMER_PLAY_PAUSE)
-                                        } else onAdbKey(85)
+                                        when (transport) {
+                                            ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_PLAY_PAUSE)
+                                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media PlayPause")
+                                            ControlTransport.WIRELESS_ADB -> onAdbKey(85)
+                                        }
                                     },
                                     shape = RoundedCornerShape(24.dp),
                                     colors = ButtonDefaults.buttonColors(
@@ -2323,9 +2439,11 @@ fun ControlScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        if (transport == ControlTransport.BLUETOOTH_HID) {
-                                            onHidConsumerKey(BluetoothHidController.CONSUMER_NEXT_TRACK)
-                                        } else onAdbKey(87)
+                                        when (transport) {
+                                            ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_NEXT_TRACK)
+                                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media NextTrack")
+                                            ControlTransport.WIRELESS_ADB -> onAdbKey(87)
+                                        }
                                     },
                                     shape = RoundedCornerShape(24.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -2487,9 +2605,9 @@ fun ControlScreen(
                                         }
 
                                         // Custom Media Macros Row (placed directly on top of Volume keys) + Tune button
-                                        // In BT HID mode only BT-compatible Media Key macros are shown; ADB mode shows TV app launchers & URLs too.
+                                        // In BT HID & RS modes only Media Key macros are shown; ADB mode shows TV app launchers & URLs too.
                                         val visibleMediaMacros = remember(settings.mediaMacros, transport) {
-                                            if (transport == ControlTransport.BLUETOOTH_HID) {
+                                            if (transport != ControlTransport.WIRELESS_ADB) {
                                                 settings.mediaMacros.filter { it.actionType == MediaMacroActionType.MEDIA_KEY }
                                             } else {
                                                 settings.mediaMacros
@@ -2558,7 +2676,11 @@ fun ControlScreen(
                                                             Surface(
                                                                 onClick = {
                                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                    onExecuteMediaMacro(macro, transport == ControlTransport.BLUETOOTH_HID)
+                                                                    if (transport == ControlTransport.REMOTE_DESKTOP) {
+                                                                        onDispatchRemoteDesktopInput(activeRdMode, "Macro ${macro.label} (${macro.payload})")
+                                                                    } else {
+                                                                        onExecuteMediaMacro(macro, transport == ControlTransport.BLUETOOTH_HID)
+                                                                    }
                                                                 },
                                                                 shape = RoundedCornerShape(18.dp),
                                                                 color = accentBg,
@@ -2638,9 +2760,11 @@ fun ControlScreen(
                                             ) {
                                                 RepeatableMediaSurface(
                                                     onStep = {
-                                                        if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                            onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_DOWN)
-                                                        } else onAdbKey(25)
+                                                        when (transport) {
+                                                            ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_DOWN)
+                                                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media VolDown")
+                                                            ControlTransport.WIRELESS_ADB -> onAdbKey(25)
+                                                        }
                                                     },
                                                     shape = RoundedCornerShape(20.dp),
                                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -2683,16 +2807,22 @@ fun ControlScreen(
                                                         .clip(RoundedCornerShape(20.dp))
                                                         .combinedClickable(
                                                             onClick = {
-                                                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                                    onHidConsumerKey(BluetoothHidController.CONSUMER_MUTE)
-                                                                } else onAdbKey(164)
+                                                                when (transport) {
+                                                                    ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_MUTE)
+                                                                    ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Mute")
+                                                                    ControlTransport.WIRELESS_ADB -> onAdbKey(164)
+                                                                }
                                                             },
                                                             onLongClick = {
                                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                onExecuteMediaMacro(
-                                                                    MediaRemoteMacro("quick_input", "Input", MediaMacroActionType.MEDIA_KEY, "TV_INPUT"),
-                                                                    transport == ControlTransport.BLUETOOTH_HID
-                                                                )
+                                                                if (transport == ControlTransport.REMOTE_DESKTOP) {
+                                                                    onDispatchRemoteDesktopInput(activeRdMode, "Media Input")
+                                                                } else {
+                                                                    onExecuteMediaMacro(
+                                                                        MediaRemoteMacro("quick_input", "Input", MediaMacroActionType.MEDIA_KEY, "TV_INPUT"),
+                                                                        transport == ControlTransport.BLUETOOTH_HID
+                                                                    )
+                                                                }
                                                             }
                                                         )
                                                         .testTag("media_mute")
@@ -2721,9 +2851,11 @@ fun ControlScreen(
                                                 }
                                                 RepeatableMediaSurface(
                                                     onStep = {
-                                                        if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                            onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_UP)
-                                                        } else onAdbKey(24)
+                                                        when (transport) {
+                                                            ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_UP)
+                                                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media VolUp")
+                                                            ControlTransport.WIRELESS_ADB -> onAdbKey(24)
+                                                        }
                                                     },
                                                     shape = RoundedCornerShape(20.dp),
                                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -2780,9 +2912,11 @@ fun ControlScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = {
-                                        if (transport == ControlTransport.BLUETOOTH_HID) {
-                                            onHidConsumerKey(BluetoothHidController.CONSUMER_BACK)
-                                        } else onAdbKey(4)
+                                        when (transport) {
+                                            ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_BACK)
+                                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Back")
+                                            ControlTransport.WIRELESS_ADB -> onAdbKey(4)
+                                        }
                                     },
                                     shape = RoundedCornerShape(26.dp),
                                     contentPadding = PaddingValues(horizontal = 8.dp),
@@ -2804,16 +2938,22 @@ fun ControlScreen(
                                         .clip(RoundedCornerShape(26.dp))
                                         .combinedClickable(
                                             onClick = {
-                                                if (transport == ControlTransport.BLUETOOTH_HID) {
-                                                    onHidConsumerKey(BluetoothHidController.CONSUMER_HOME)
-                                                } else onAdbKey(3)
+                                                when (transport) {
+                                                    ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_HOME)
+                                                    ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Home")
+                                                    ControlTransport.WIRELESS_ADB -> onAdbKey(3)
+                                                }
                                             },
                                             onLongClick = {
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                onExecuteMediaMacro(
-                                                    MediaRemoteMacro("quick_power", "Power", MediaMacroActionType.MEDIA_KEY, "POWER"),
-                                                    transport == ControlTransport.BLUETOOTH_HID
-                                                )
+                                                if (transport == ControlTransport.REMOTE_DESKTOP) {
+                                                    onDispatchRemoteDesktopInput(activeRdMode, "Media Power")
+                                                } else {
+                                                    onExecuteMediaMacro(
+                                                        MediaRemoteMacro("quick_power", "Power", MediaMacroActionType.MEDIA_KEY, "POWER"),
+                                                        transport == ControlTransport.BLUETOOTH_HID
+                                                    )
+                                                }
                                             }
                                         )
                                         .testTag("media_home_btn")
@@ -2877,6 +3017,20 @@ fun ControlScreen(
                     }
                 }
             }
+        }
+
+        if (showTerminalOverlay) {
+            DockTerminalOverlay(
+                terminalContext = DockTerminalContext.CONTROL,
+                adbState = adbState,
+                connectedEndpoint = connectedEndpoint,
+                statusSubtitle = "${transport.label} · $compactConnectionTitle",
+                terminalLines = terminalLines,
+                termuxInstalled = termuxInstalled,
+                onRunCommand = onRunTerminalCommand,
+                onOpenTermux = onOpenTermux,
+                onClose = { showTerminalOverlay = false }
+            )
         }
     }
 }

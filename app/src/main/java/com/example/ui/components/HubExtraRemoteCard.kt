@@ -28,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -627,9 +626,13 @@ fun HubExtraRemoteCard(
                                 modifier = Modifier.weight(0.6f)
                             )
                         }
-                        ExtraToggleRow("Use HTTPS", config.xpraUseHttps) { v -> onUpdateConfig { it.copy(xpraUseHttps = v) } }
-                        ExtraToggleRow("Forward Audio", config.xpraSound) { v -> onUpdateConfig { it.copy(xpraSound = v) } }
-                        ExtraToggleRow("Sync Clipboard", config.xpraClipboard) { v -> onUpdateConfig { it.copy(xpraClipboard = v) } }
+                        SettingToggleChipFlow(
+                            items = listOf(
+                                ToggleChipSpec("HTTPS", config.xpraUseHttps, { v -> onUpdateConfig { it.copy(xpraUseHttps = v) } }),
+                                ToggleChipSpec("Audio", config.xpraSound, { v -> onUpdateConfig { it.copy(xpraSound = v) } }),
+                                ToggleChipSpec("Clipboard", config.xpraClipboard, { v -> onUpdateConfig { it.copy(xpraClipboard = v) } })
+                            )
+                        )
                     }
                     ExtraRemoteProtocol.SELKIES -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -653,7 +656,11 @@ fun HubExtraRemoteCard(
                                 modifier = Modifier.weight(0.6f)
                             )
                         }
-                        ExtraToggleRow("Use HTTPS", config.selkiesUseHttps) { v -> onUpdateConfig { it.copy(selkiesUseHttps = v) } }
+                        SettingToggleChip(
+                            label = "Use HTTPS",
+                            selected = config.selkiesUseHttps,
+                            onToggle = { v -> onUpdateConfig { it.copy(selkiesUseHttps = v) } }
+                        )
                     }
                     ExtraRemoteProtocol.NOMACHINE -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -703,7 +710,11 @@ fun HubExtraRemoteCard(
                                 modifier = Modifier.weight(0.65f)
                             )
                         }
-                        ExtraToggleRow("Use TLS", config.deskflowUseTls) { v -> onUpdateConfig { it.copy(deskflowUseTls = v) } }
+                        SettingToggleChip(
+                            label = "Use TLS",
+                            selected = config.deskflowUseTls,
+                            onToggle = { v -> onUpdateConfig { it.copy(deskflowUseTls = v) } }
+                        )
                     }
                     ExtraRemoteProtocol.STEAM_REMOTE -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -735,22 +746,3 @@ fun HubExtraRemoteCard(
     }
 }
 
-@Composable
-private fun ExtraToggleRow(
-    title: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f)
-        )
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}

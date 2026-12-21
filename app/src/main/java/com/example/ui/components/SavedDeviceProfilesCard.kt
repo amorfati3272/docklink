@@ -67,8 +67,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.link.PeerDeviceTelemetry
 import com.example.core.model.DeviceRole
 import com.example.core.model.SavedDeviceProfile
+import com.example.ui.components.link.FleetMetricChip
+import com.example.ui.icons.filled.BatteryChargingFull
+import com.example.ui.icons.filled.BatteryStd
+import com.example.ui.icons.filled.Security
+import com.example.ui.icons.filled.Thermostat
+import com.example.ui.icons.filled.Wifi
+import androidx.compose.material.icons.filled.Close
 import com.example.ui.theme.MonoTextStyle
 
 fun DeviceRole.iconVector(): ImageVector = when (this) {
@@ -97,13 +105,15 @@ fun SavedDeviceProfilesCard(
     onResetSettings: (String) -> Unit,
     onDeleteProfile: (String) -> Unit,
     onMergeProfiles: (primaryId: String, secondaryId: String) -> Unit,
+    peerTelemetryByKey: Map<String, PeerDeviceTelemetry> = emptyMap(),
+    onToggleTelemetryPermission: ((String, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
     var editingProfile by remember { mutableStateOf<SavedDeviceProfile?>(null) }
 
     editingProfile?.let { target ->
-        var draftName by remember(target.profileId) { mutableStateOf(target.displayName) }
+        var draftName by remember(target.profileId) { mutableStateOf(target.effectiveDisplayName()) }
         var draftRole by remember(target.profileId) { mutableStateOf(target.role) }
         val mergeCandidates = remember(profiles, target.profileId) {
             profiles.filter { it.profileId != target.profileId }
@@ -194,7 +204,7 @@ fun SavedDeviceProfilesCard(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(Modifier.width(4.dp))
-                                    Text(other.displayName, maxLines = 1)
+                                    Text(other.effectiveDisplayName(), maxLines = 1)
                                 }
                             }
                         }
@@ -274,10 +284,15 @@ fun SavedDeviceProfilesCard(
                             connectedEndpoint == "${profile.adbHost}:${profile.adbPort}" ||
                                 connectedEndpoint?.substringBefore(":") == profile.adbHost
                             )
+                        val liveSnap = peerTelemetryByKey[profile.profileId]
+                            ?: peerTelemetryByKey.values.firstOrNull {
+                                profile.adbHost.isNotBlank() && it.ipAddress.equals(profile.adbHost, ignoreCase = true)
+                            }
                         SavedDeviceProfileItemRow(
                             profile = profile,
                             isActive = isActive || isAdbEndpointActive,
                             isAdbEndpointActive = isAdbEndpointActive,
+                            liveTelemetry = liveSnap,
                             onConnectAdb = onConnectAdb?.takeIf { profile.adbHost.isNotBlank() }?.let { cb ->
                                 { cb(profile) }
                             },
@@ -285,7 +300,10 @@ fun SavedDeviceProfilesCard(
                             onSaveCurrent = { onSaveCurrentToProfile(profile.profileId) },
                             onEdit = { editingProfile = profile },
                             onReset = { onResetSettings(profile.profileId) },
-                            onDelete = { onDeleteProfile(profile.profileId) }
+                            onDelete = { onDeleteProfile(profile.profileId) },
+                            onToggleTelemetryPermission = onToggleTelemetryPermission?.let { cb ->
+                                { allowed -> cb(profile.profileId, allowed) }
+                            }
                         )
                     }
                 }
@@ -294,17 +312,20 @@ fun SavedDeviceProfilesCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SavedDeviceProfileItemRow(
     profile: SavedDeviceProfile,
     isActive: Boolean,
     isAdbEndpointActive: Boolean = false,
+    liveTelemetry: PeerDeviceTelemetry? = null,
     onConnectAdb: (() -> Unit)? = null,
     onApply: () -> Unit,
     onSaveCurrent: () -> Unit,
     onEdit: () -> Unit,
     onReset: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onToggleTelemetryPermission: ((Boolean) -> Unit)? = null
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -344,7 +365,7 @@ private fun SavedDeviceProfileItemRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = profile.displayName,
+                            text = profile.effectiveDisplayName(),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -388,6 +409,98 @@ private fun SavedDeviceProfileItemRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Cached / live DockLink telemetry chips + permission toggle
+            val batPct = liveTelemetry?.batteryPercent?.takeIf { it in 0..100 }
+                ?: profile.lastBatteryPercent.takeIf { it in 0..100 }
+            val charging = if (liveTelemetry != null && liveTelemetry.batteryPercent in 0..100) {
+                liveTelemetry.isCharging
+            } else profile.lastIsCharging
+            val netLabel = liveTelemetry?.networkLabel()?.takeIf { it.isNotBlank() && it != "Offline" }
+                ?: buildString {
+                    if (profile.lastNetworkType.isNotBlank()) append(profile.lastNetworkType)
+                    profile.lastWifiSpeedMbps?.takeIf { it > 0 }?.let {
+                        if (isNotEmpty()) append(' ')
+                        append("${it}M")
+                    }
+                }.takeIf { it.isNotBlank() }
+            val tempC = liveTelemetry?.batteryTempC ?: profile.lastBatteryTempC
+            val teleAgeMs = maxOf(liveTelemetry?.updatedAtMs ?: 0L, profile.lastTelemetryAtMs)
+            val permAllowed = (liveTelemetry?.permissionAllowed ?: true) && profile.telemetryPermissionGranted
+
+            if (batPct != null || netLabel != null || tempC != null || profile.isDockLinkPeer || onToggleTelemetryPermission != null) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (profile.isDockLinkPeer) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        ) {
+                            Text(
+                                text = "DOCKLINK",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    batPct?.let { pct ->
+                        FleetMetricChip(
+                            icon = if (charging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+                            label = if (charging) "$pct%+" else "$pct%",
+                            tint = if (charging) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    netLabel?.let { net ->
+                        FleetMetricChip(
+                            icon = Icons.Filled.Wifi,
+                            label = net,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    tempC?.takeIf { it > 0f }?.let { t ->
+                        FleetMetricChip(
+                            icon = Icons.Filled.Thermostat,
+                            label = "${t.toInt()}°C",
+                            tint = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    if (teleAgeMs > 0L) {
+                        Text(
+                            text = PeerDeviceTelemetry.formatAge(teleAgeMs),
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                    }
+                }
+                if (onToggleTelemetryPermission != null) {
+                    FilterChip(
+                        selected = permAllowed,
+                        onClick = { onToggleTelemetryPermission(!permAllowed) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (permAllowed) Icons.Filled.Security else Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (permAllowed) "Telemetry Allowed" else "Telemetry Revoked",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("profile_telemetry_perm_${profile.profileId}")
                     )
                 }
             }
