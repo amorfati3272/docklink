@@ -1881,6 +1881,17 @@ class DockPreferences(private val context: Context) {
             put("deskflowUseTls", cfg.deskflowUseTls)
             put("steamPort", cfg.steamPort)
             put("steamAppId", cfg.steamAppId)
+            put("steamQuality", cfg.steamQuality.id)
+            put("steamHevc", cfg.steamHevc)
+            put("steamHardwareDecode", cfg.steamHardwareDecode)
+            put("steamLowLatencyNetwork", cfg.steamLowLatencyNetwork)
+            put("steamPerformanceOverlay", cfg.steamPerformanceOverlay)
+            put("steamMatchDisplayResolution", cfg.steamMatchDisplayResolution)
+            put("steamStartDesktop", cfg.steamStartDesktop)
+            put("steamHostAudio", cfg.steamHostAudio)
+            put("steamAudioChannels", cfg.steamAudioChannels.id)
+            put("steamMicPassthrough", cfg.steamMicPassthrough)
+            put("steamTouchControls", cfg.steamTouchControls)
             put("disabledProtocols", org.json.JSONArray(cfg.disabledProtocols.toList()))
             put("hiddenProtocols", org.json.JSONArray(cfg.hiddenProtocols.toList()))
         }.toString()
@@ -1932,6 +1943,17 @@ class DockPreferences(private val context: Context) {
                     deskflowUseTls = o.optBoolean("deskflowUseTls", false),
                     steamPort = o.optInt("steamPort", 27036).coerceIn(1, 65535),
                     steamAppId = o.optString("steamAppId", ""),
+                    steamQuality = com.example.core.remotedesktop.SteamStreamQuality.fromId(o.optString("steamQuality")),
+                    steamHevc = o.optBoolean("steamHevc", true),
+                    steamHardwareDecode = o.optBoolean("steamHardwareDecode", true),
+                    steamLowLatencyNetwork = o.optBoolean("steamLowLatencyNetwork", true),
+                    steamPerformanceOverlay = o.optBoolean("steamPerformanceOverlay", false),
+                    steamMatchDisplayResolution = o.optBoolean("steamMatchDisplayResolution", true),
+                    steamStartDesktop = o.optBoolean("steamStartDesktop", false),
+                    steamHostAudio = o.optBoolean("steamHostAudio", false),
+                    steamAudioChannels = com.example.core.remotedesktop.SteamAudioChannels.fromId(o.optString("steamAudioChannels")),
+                    steamMicPassthrough = o.optBoolean("steamMicPassthrough", false),
+                    steamTouchControls = o.optBoolean("steamTouchControls", true),
                     disabledProtocols = disabledSet,
                     hiddenProtocols = hiddenSet
                 )

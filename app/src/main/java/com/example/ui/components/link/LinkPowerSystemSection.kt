@@ -98,6 +98,9 @@ fun LinkPowerSystemSection(
     onLaunchSelfOnTarget: () -> Unit = {},
     onPickCustomApkForTarget: () -> Unit = {},
     onRunShellCommand: (String) -> Unit = {},
+    connectedEndpoint: String? = null,
+    termuxInstalled: Boolean = false,
+    onOpenTermux: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showRebootDialog by remember { mutableStateOf(false) }
@@ -481,7 +484,10 @@ fun LinkPowerSystemSection(
         LinkAdbShellConsoleCard(
             adbState = adbState,
             adbShellOutput = adbShellOutput,
-            onRunShellCommand = onRunShellCommand
+            onRunShellCommand = onRunShellCommand,
+            connectedEndpoint = connectedEndpoint,
+            termuxInstalled = termuxInstalled,
+            onOpenTermux = onOpenTermux
         )
     }
 }

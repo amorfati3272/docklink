@@ -201,10 +201,11 @@ fun HubAdbAdminCard(
     adbShellOutput: List<String>,
     onRunShellCommand: (String) -> Unit,
     onPickApkForTarget: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    termuxInstalled: Boolean = false,
+    onOpenTermux: () -> Unit = {}
 ) {
     val isConnected = adbState == AdbConnectionState.CONNECTED
-    var command by rememberSaveable { mutableStateOf("") }
 
     MachinedCard(
         borderColor = if (isConnected) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
@@ -229,12 +230,16 @@ fun HubAdbAdminCard(
                         modifier = Modifier.size(22.dp)
                     )
                     Column {
-                        Text("ADB Shell & Diagnostics", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "DockLink Terminal & ADB",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         Text(
                             text = if (isConnected && !connectedEndpoint.isNullOrBlank()) {
-                                "Connected · $connectedEndpoint"
+                                "ADB Live · $connectedEndpoint · Mode CLI & pkg"
                             } else {
-                                "Connect a Wireless ADB target in Link tab"
+                                "Mode CLI & pkg ready · Connect ADB for shell"
                             },
                             style = MonoTextStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -244,100 +249,22 @@ fun HubAdbAdminCard(
                     }
                 }
                 TelemetryPill(
-                    label = if (isConnected) "ADB LIVE" else "OFFLINE",
-                    dotColor = if (isConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
+                    label = if (isConnected) "ADB LIVE" else "CLI READY",
+                    dotColor = if (isConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                 )
             }
 
-            // Quick real shell presets
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf(
-                    "Model" to "getprop ro.product.model",
-                    "Display" to "wm size",
-                    "IP" to "ip route",
-                    "Battery" to "dumpsys battery | grep level"
-                ).forEach { (label, cmd) ->
-                    AssistChip(
-                        onClick = { onRunShellCommand(cmd) },
-                        enabled = isConnected,
-                        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = command,
-                    onValueChange = { command = it },
-                    label = { Text("adb shell command") },
-                    singleLine = true,
-                    textStyle = MonoTextStyle,
-                    enabled = isConnected,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("hub_adb_shell_input")
-                )
-                FilledTonalButton(
-                    onClick = {
-                        val trimmed = command.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onRunShellCommand(trimmed)
-                            command = ""
-                        }
-                    },
-                    enabled = isConnected && command.isNotBlank(),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("hub_adb_shell_run_btn")
-                ) {
-                    Text("Run")
-                }
-                OutlinedButton(
-                    onClick = onPickApkForTarget,
-                    enabled = isConnected,
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("hub_adb_push_apk_btn")
-                ) {
-                    Icon(Icons.Filled.FolderOpen, contentDescription = "Push APK", modifier = Modifier.size(16.dp))
-                }
-            }
-
-            if (adbShellOutput.isNotEmpty()) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        adbShellOutput.takeLast(6).forEach { line ->
-                            Text(
-                                text = line,
-                                style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
+            DockTerminalConsoleBody(
+                adbState = adbState,
+                connectedEndpoint = connectedEndpoint,
+                terminalLines = adbShellOutput,
+                termuxInstalled = termuxInstalled,
+                onRunCommand = onRunShellCommand,
+                onOpenTermux = onOpenTermux,
+                compact = false,
+                onPickApkForTarget = onPickApkForTarget,
+                testTagPrefix = "hub_adb_shell"
+            )
         }
     }
 }

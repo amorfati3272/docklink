@@ -618,4 +618,14 @@
     <string name="moonlight_wireguard_host_short">WireGuard IP</string>
     <string name="chrome_rd_get_app_btn">Get App</string>
     <string name="licenses_gpl_banner_body">DockLink bundles only permissive Apache-2.0 libraries and clean-room Kotlin protocol clients. External open-source apps under GPL, AGPL, MPL, or BSD licenses launch separately via Android intents and remain governed by their upstream licenses.</string>
+    <string name="section_dock_terminal">DockLink Terminal</string>
+    <string name="terminal_chip_run_mode">Run Mode</string>
+    <string name="terminal_chip_termux">Termux</string>
+    <string name="terminal_chip_get_termux">Get Termux</string>
+    <string name="terminal_empty_hint">Type help, pkg list, any mode command, or an ADB shell command.</string>
+    <string name="terminal_input_placeholder">pkg list · moonlight · steamlink · adb…</string>
+    <string name="action_open_termux">Open Termux app</string>
+    <string name="action_get_termux">Get Termux app</string>
+    <string name="stream_run_command">Run command in terminal</string>
+    <string name="stream_toggle_terminal">Terminal</string>
 </resources>

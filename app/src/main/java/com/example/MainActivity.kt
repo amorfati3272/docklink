@@ -992,7 +992,9 @@ private fun DockLinkApp(
                                         arrayOf("application/vnd.android.package-archive", "application/octet-stream")
                                     )
                                 },
-                                onRunShellCommand = viewModel::runAdbShellCommand
+                                onRunShellCommand = viewModel::runAdbShellCommand,
+                                termuxInstalled = uiState.installedStatus.termuxInstalled,
+                                onOpenTermux = viewModel::openExternalTermux
                             )
                         }
 
@@ -1339,6 +1341,9 @@ private fun DockLinkApp(
                                 onEmbedSteamBigPicture = viewModel::launchSteamBigPictureEmbedded,
                                 onToggleRemoteAppDisabled = viewModel::toggleRemoteAppDisabled,
                                 fallbackWireGuardIp = settings.wireguardConfig.peerIp.ifBlank { settings.selfHostedAltIps.wireguardIp },
+                                adbState = adbState,
+                                onRunTerminalCommand = viewModel::runAdbShellCommand,
+                                onOpenTermux = viewModel::openExternalTermux,
                                 onNotify = viewModel::showBanner
                             )
                             val activeBrightMode = settings.moonlightVPlusConfig.brightnessSyncMode
@@ -1471,6 +1476,7 @@ private fun DockLinkApp(
                                 shizukuStatus = shizukuStatus,
                                 isStreamConnected = streamTelemetry.isStreaming,
                                 onRunAdbShellCommand = viewModel::runAdbShellCommand,
+                                onOpenTermux = viewModel::openExternalTermux,
                                 onPickApkForAdb = { apkPickerLauncher.launch(arrayOf("application/vnd.android.package-archive", "*/*")) },
                                 onRequestShizukuPermission = viewModel::requestShizukuPermission,
                                 onRefreshShizukuStatus = viewModel::refreshShizukuStatus,

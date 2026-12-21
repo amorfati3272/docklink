@@ -121,6 +121,7 @@ import com.example.R
 import com.example.core.camera.CameraRotationHelper
 import com.example.core.hid.DsuServerStatus
 import com.example.core.hid.HidControllerProfile
+import com.example.core.model.AdbConnectionState
 import com.example.core.model.AspectRatioOption
 import com.example.core.model.AudioSourceType
 import com.example.core.model.CameraFacing
@@ -338,6 +339,9 @@ fun StreamScreen(
     onEmbedSteamBigPicture: () -> Unit = {},
     onToggleRemoteAppDisabled: (RemoteMode) -> Unit = {},
     fallbackWireGuardIp: String = "",
+    adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
+    onRunTerminalCommand: (String) -> Unit = {},
+    onOpenTermux: () -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -940,7 +944,12 @@ fun StreamScreen(
                                     freeRdpSessionState = freeRdpSessionState,
                                     onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
                                     extraRemoteConfig = extraRemoteConfig,
-                                    onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig
+                                    onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                                    adbState = adbState,
+                                    terminalOutput = uiState.adbShellOutput,
+                                    termuxInstalled = uiState.installedStatus.termuxInstalled,
+                                    onRunTerminalCommand = onRunTerminalCommand,
+                                    onOpenTermux = onOpenTermux
                                 )
                                 AnimatedVisibility(
                                     visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
@@ -1334,7 +1343,12 @@ fun StreamScreen(
                                 freeRdpSessionState = freeRdpSessionState,
                                 onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
                                 extraRemoteConfig = extraRemoteConfig,
-                                onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig
+                                onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                                adbState = adbState,
+                                terminalOutput = uiState.adbShellOutput,
+                                termuxInstalled = uiState.installedStatus.termuxInstalled,
+                                onRunTerminalCommand = onRunTerminalCommand,
+                                onOpenTermux = onOpenTermux
                             )
                             AnimatedVisibility(
                                 visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,

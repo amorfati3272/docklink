@@ -45,16 +45,22 @@ import com.example.core.remotedesktop.ExtraRemoteConfig
 import com.example.core.remotedesktop.ExtraRemoteProtocol
 import com.example.core.remotedesktop.ExtraRemoteRoute
 import com.example.core.remotedesktop.ExtraRemoteState
+import com.example.core.remotedesktop.SteamAudioChannels
+import com.example.core.remotedesktop.SteamStreamQuality
 import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.automirrored.filled.VolumeUp
+import com.example.ui.icons.filled.Computer
 import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.Download
 import com.example.ui.icons.filled.Language
 import com.example.ui.icons.filled.LinkOff
+import com.example.ui.icons.filled.Mic
 import com.example.ui.icons.filled.Monitor
 import com.example.ui.icons.filled.PowerSettingsNew
 import com.example.ui.icons.filled.Security
+import com.example.ui.icons.filled.Speed
 import com.example.ui.icons.filled.SportsEsports
+import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Tune
 import com.example.ui.theme.MonoTextStyle
 
@@ -838,6 +844,122 @@ fun ExtraRemoteDisplaySettingsSection(
                 }
 
                 ExtraRemoteProtocol.STEAM_REMOTE -> {
+                    // Row 1: Quality preset (Fast / Balanced / Beautiful) + HEVC + HW Decode + Low-Latency + Perf HUD
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SteamStreamQuality.entries.forEach { quality ->
+                            FilterChip(
+                                selected = config.steamQuality == quality,
+                                onClick = { onUpdateConfig { it.copy(steamQuality = quality) } },
+                                label = {
+                                    Text(
+                                        text = quality.label,
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag("stream_steam_quality_${quality.id}")
+                            )
+                        }
+                        ChipGroupSeparator()
+                        PipelineFeatureChip(
+                            selected = config.steamHevc,
+                            label = "HEVC",
+                            icon = Icons.Filled.Monitor,
+                            onClick = { onUpdateConfig { it.copy(steamHevc = !it.steamHevc) } },
+                            testTag = "stream_steam_hevc_chip"
+                        )
+                        PipelineFeatureChip(
+                            selected = config.steamHardwareDecode,
+                            label = "HW Decode",
+                            icon = Icons.Filled.Speed,
+                            onClick = { onUpdateConfig { it.copy(steamHardwareDecode = !it.steamHardwareDecode) } },
+                            testTag = "stream_steam_hw_decode_chip"
+                        )
+                        PipelineFeatureChip(
+                            selected = config.steamLowLatencyNetwork,
+                            label = "Low-Lat Net",
+                            icon = Icons.Filled.Speed,
+                            onClick = { onUpdateConfig { it.copy(steamLowLatencyNetwork = !it.steamLowLatencyNetwork) } },
+                            testTag = "stream_steam_low_lat_chip"
+                        )
+                        PipelineFeatureChip(
+                            selected = config.steamPerformanceOverlay,
+                            label = "Perf HUD",
+                            icon = Icons.Filled.Tune,
+                            onClick = { onUpdateConfig { it.copy(steamPerformanceOverlay = !it.steamPerformanceOverlay) } },
+                            testTag = "stream_steam_perf_hud_chip"
+                        )
+                    }
+
+                    // Row 2: Display Match + Desktop Mode + Audio Channels + Host Audio + Mic + Touch Overlay
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PipelineFeatureChip(
+                            selected = config.steamMatchDisplayResolution,
+                            label = "Match Display",
+                            icon = Icons.Filled.Monitor,
+                            onClick = { onUpdateConfig { it.copy(steamMatchDisplayResolution = !it.steamMatchDisplayResolution) } },
+                            testTag = "stream_steam_match_res_chip"
+                        )
+                        PipelineFeatureChip(
+                            selected = config.steamStartDesktop,
+                            label = "Desktop Mode",
+                            icon = Icons.Filled.Computer,
+                            onClick = { onUpdateConfig { it.copy(steamStartDesktop = !it.steamStartDesktop) } },
+                            testTag = "stream_steam_desktop_chip"
+                        )
+                        ChipGroupSeparator()
+                        SteamAudioChannels.entries.forEach { ch ->
+                            FilterChip(
+                                selected = config.steamAudioChannels == ch,
+                                onClick = { onUpdateConfig { it.copy(steamAudioChannels = ch) } },
+                                label = {
+                                    Text(
+                                        text = ch.label,
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag("stream_steam_audio_${ch.id}")
+                            )
+                        }
+                        PipelineFeatureChip(
+                            selected = config.steamHostAudio,
+                            label = "Host Audio",
+                            icon = Icons.AutoMirrored.Filled.VolumeUp,
+                            onClick = { onUpdateConfig { it.copy(steamHostAudio = !it.steamHostAudio) } },
+                            testTag = "stream_steam_host_audio_chip"
+                        )
+                        PipelineFeatureChip(
+                            selected = config.steamMicPassthrough,
+                            label = "Mic",
+                            icon = Icons.Filled.Mic,
+                            onClick = { onUpdateConfig { it.copy(steamMicPassthrough = !it.steamMicPassthrough) } },
+                            testTag = "stream_steam_mic_chip"
+                        )
+                        PipelineFeatureChip(
+                            selected = config.steamTouchControls,
+                            label = "Touch Overlay",
+                            icon = Icons.Filled.TouchApp,
+                            onClick = { onUpdateConfig { it.copy(steamTouchControls = !it.steamTouchControls) } },
+                            testTag = "stream_steam_touch_chip"
+                        )
+                    }
+
+                    // Row 3: Steam Link Discovery/Stream Ports + Launch Target (Big Picture / App ID)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -862,10 +984,10 @@ fun ExtraRemoteDisplaySettingsSection(
                         )
                         ChipGroupSeparator()
                         FilterChip(
-                            selected = config.steamAppId.isBlank(),
+                            selected = config.steamAppId.isBlank() && !config.steamStartDesktop,
                             onClick = {
                                 editingFieldId = null
-                                onUpdateConfig { it.copy(steamAppId = "") }
+                                onUpdateConfig { it.copy(steamAppId = "", steamStartDesktop = false) }
                             },
                             leadingIcon = {
                                 Icon(Icons.Filled.Monitor, contentDescription = null, modifier = Modifier.size(14.dp))

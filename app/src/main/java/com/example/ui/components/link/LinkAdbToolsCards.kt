@@ -253,101 +253,28 @@ fun LinkAdbShellConsoleCard(
     adbState: AdbConnectionState,
     adbShellOutput: List<String>,
     onRunShellCommand: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    connectedEndpoint: String? = null,
+    termuxInstalled: Boolean = false,
+    onOpenTermux: () -> Unit = {}
 ) {
-    var shellInput by rememberSaveable { mutableStateOf("") }
-
     CollapsibleLinkCard(
-        title = stringResource(R.string.section_adb_console),
+        title = stringResource(R.string.section_dock_terminal),
         icon = Icons.Filled.Terminal,
         testTag = "toggle_adb_shell_expand_button",
         modifier = modifier,
         initiallyExpanded = false,
-        collapsedSummary = "Run remote shell commands"
+        collapsedSummary = "Mode CLI, pkg packages & Wireless ADB"
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AssistChip(
-                onClick = { onRunShellCommand("wm size") },
-                label = { Text("wm size", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                modifier = Modifier.testTag("chip_wm_size")
-            )
-            AssistChip(
-                onClick = { onRunShellCommand("dumpsys battery | grep level") },
-                label = { Text("battery", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                modifier = Modifier.testTag("chip_battery")
-            )
-            AssistChip(
-                onClick = { onRunShellCommand("dumpsys display | grep mDisplayId") },
-                label = { Text("displays", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                modifier = Modifier.testTag("chip_displays")
-            )
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = MaterialTheme.shapes.small,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                adbShellOutput.takeLast(8).forEach { line ->
-                    Text(
-                        text = line,
-                        style = MonoTextStyle,
-                        color = if (line.startsWith("$")) MaterialTheme.colorScheme.primary
-                        else if (line.startsWith("error:") || line.startsWith("pair error:")) MaterialTheme.colorScheme.error
-                        else if (line.startsWith("Successfully paired")) MaterialTheme.colorScheme.secondary
-                        else MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedTextField(
-                value = shellInput,
-                onValueChange = { shellInput = it },
-                placeholder = { Text("adb shell command...", style = MonoTextStyle) },
-                singleLine = true,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("adb_shell_input")
-            )
-            Button(
-                onClick = {
-                    onRunShellCommand(shellInput)
-                    shellInput = ""
-                },
-                enabled = shellInput.isNotBlank() && adbState == AdbConnectionState.CONNECTED,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("adb_shell_run_button")
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.action_send_command),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
+        com.example.ui.components.DockTerminalConsoleBody(
+            adbState = adbState,
+            connectedEndpoint = connectedEndpoint,
+            terminalLines = adbShellOutput,
+            termuxInstalled = termuxInstalled,
+            onRunCommand = onRunShellCommand,
+            onOpenTermux = onOpenTermux,
+            compact = false,
+            testTagPrefix = "adb_shell"
+        )
     }
 }

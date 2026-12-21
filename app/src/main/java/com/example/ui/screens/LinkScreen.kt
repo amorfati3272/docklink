@@ -139,6 +139,8 @@ fun LinkScreen(
     onLaunchSelfOnTarget: () -> Unit = {},
     onPickCustomApkForTarget: () -> Unit = {},
     onRunShellCommand: (String) -> Unit = {},
+    termuxInstalled: Boolean = false,
+    onOpenTermux: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedCategoryId by rememberSaveable { mutableStateOf(LinkCategory.SOUND_MEDIA.id) }
@@ -295,7 +297,10 @@ fun LinkScreen(
                                     onOpenGitHubReleases = onOpenGitHubReleases,
                                     onLaunchSelfOnTarget = onLaunchSelfOnTarget,
                                     onPickCustomApkForTarget = onPickCustomApkForTarget,
-                                    onRunShellCommand = onRunShellCommand
+                                    onRunShellCommand = onRunShellCommand,
+                                    connectedEndpoint = connectedEndpoint,
+                                    termuxInstalled = termuxInstalled,
+                                    onOpenTermux = onOpenTermux
                                 )
                             }
                         }

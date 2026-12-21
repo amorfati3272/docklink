@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,13 +49,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.model.AdbConnectionState
 import com.example.core.model.AspectRatioOption
 import com.example.core.model.AudioSourceType
 import com.example.core.model.CameraFacing
@@ -74,10 +74,13 @@ import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.rdp.FreeRdpConfig
 import com.example.core.rdp.FreeRdpSessionState
 import com.example.core.remotedesktop.ExtraRemoteConfig
+import com.example.core.remotedesktop.ExtraRemoteProtocol
+import com.example.core.terminal.DockCommandBuilder
 import com.example.core.vnc.VncConfig
 import com.example.core.vnc.VncSessionState
 import com.example.ui.components.ChipGroupSeparator
 import com.example.ui.components.DockMotion
+import com.example.ui.components.DockTerminalConsoleBody
 import com.example.ui.components.ExtraRemoteDisplaySettingsSection
 import com.example.ui.components.FreeRdpDisplaySettingsSection
 import com.example.ui.components.MachinedCard
@@ -85,8 +88,8 @@ import com.example.ui.components.MoonlightDisplaySettingsSection
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.VncDisplaySettingsSection
 import com.example.ui.components.resolveCustomModeIcon
+import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Bookmark
-import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.HdrOn
 import com.example.ui.icons.filled.RestartAlt
 import com.example.ui.icons.filled.RotateRight
@@ -153,12 +156,38 @@ internal fun StreamTuningCard(
     freeRdpSessionState: FreeRdpSessionState = FreeRdpSessionState(),
     onUpdateFreeRdpConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit = {},
     extraRemoteConfig: ExtraRemoteConfig = ExtraRemoteConfig(),
-    onUpdateExtraRemoteConfig: ((ExtraRemoteConfig) -> ExtraRemoteConfig) -> Unit = {}
+    onUpdateExtraRemoteConfig: ((ExtraRemoteConfig) -> ExtraRemoteConfig) -> Unit = {},
+    adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
+    terminalOutput: List<String> = emptyList(),
+    termuxInstalled: Boolean = false,
+    onRunTerminalCommand: (String) -> Unit = {},
+    onOpenTermux: () -> Unit = {}
 ) {
-    val clipboard = LocalClipboardManager.current
-    val cmd = remember(config, serial) { config.buildScrcpyCommand(serial) }
+    val cmd = remember(
+        config,
+        serial,
+        sunshineHost,
+        fallbackWireGuardIp,
+        moonlightVPlusConfig,
+        freeRdpConfig,
+        vncConfig,
+        extraRemoteConfig
+    ) {
+        DockCommandBuilder.buildModeCommand(
+            config = config,
+            serial = serial,
+            sunshineHost = sunshineHost,
+            fallbackLan = sunshineHost,
+            fallbackWg = fallbackWireGuardIp,
+            moonlightVPlusConfig = moonlightVPlusConfig,
+            freeRdpConfig = freeRdpConfig,
+            vncConfig = vncConfig,
+            extraRemoteConfig = extraRemoteConfig
+        )
+    }
     var showCustomDisplayPanel by remember { mutableStateOf(false) }
     var showScrcpyCommand by remember { mutableStateOf(true) }
+    var showInlineTerminal by remember { mutableStateOf(false) }
     var pendingRemoveMode by remember { mutableStateOf<PendingModeRemoval?>(null) }
 
     // Inline chip-based Custom Mode creator state (no popup dialog!)
@@ -223,10 +252,11 @@ internal fun StreamTuningCard(
     MachinedCard(
         modifier = Modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
+        val isSteamLinkMode = config.mode == RemoteMode.STEAM_REMOTE
         val isExternalPcMode = config.mode == RemoteMode.RDP ||
             config.mode == RemoteMode.VNC ||
             config.mode == RemoteMode.CHROME_REMOTE ||
-            config.mode.isExtraRemote
+            (config.mode.isExtraRemote && !isSteamLinkMode)
         val isMoonlightMode = config.mode == RemoteMode.MOONLIGHT
         val isAudioMode = config.mode == RemoteMode.MIC_AUDIO
         val tuneBadgeLabel = when {
@@ -872,14 +902,15 @@ internal fun StreamTuningCard(
             )
         }
 
-        // Inline Extra Remote (RustDesk, Xpra, Selkies, NoMachine, Deskflow, Steam Link) chip settings
+        // Inline Extra Remote (RustDesk, Xpra, Selkies, NoMachine, Deskflow) chip settings
+        // Steam Link docks its display/streaming chips directly below the unified Display chips below.
         val activeExtraProto = config.mode.toExtraRemoteProtocolOrNull()
         AnimatedVisibility(
-            visible = activeExtraProto != null,
+            visible = activeExtraProto != null && !isSteamLinkMode,
             enter = DockMotion.rowEnter,
             exit = DockMotion.rowExit
         ) {
-            if (activeExtraProto != null) {
+            if (activeExtraProto != null && !isSteamLinkMode) {
                 ExtraRemoteDisplaySettingsSection(
                     protocol = activeExtraProto,
                     config = extraRemoteConfig,
@@ -1159,7 +1190,7 @@ internal fun StreamTuningCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val bitrateStops = if (isMoonlightMode) {
+                    val bitrateStops = if (isMoonlightMode || isSteamLinkMode) {
                         listOf(0f, 8f, 12f, 20f, 40f, 64f, 100f)
                     } else {
                         listOf(0f, 4f, 8f, 12f, 20f, 32f)
@@ -1216,10 +1247,10 @@ internal fun StreamTuningCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     VideoCodecType.entries.forEach { codec ->
-                        val shortName = when (codec) {
+                            val shortName = when (codec) {
                             VideoCodecType.AUTO -> stringResource(R.string.custom_bitrate_auto)
                             VideoCodecType.H264 -> "H.264"
-                            VideoCodecType.HEVC -> if (isMoonlightMode) "HEVC" else "H.265"
+                            VideoCodecType.HEVC -> if (isMoonlightMode || isSteamLinkMode) "HEVC" else "H.265"
                             VideoCodecType.AV1 -> "AV1"
                         }
                         FilterChip(
@@ -1234,6 +1265,12 @@ internal fun StreamTuningCard(
                                         VideoCodecType.AV1 -> MoonlightPreferredCodec.AV1
                                     }
                                     onUpdateMoonlightVPlusConfig { it.copy(preferredCodec = mapped) }
+                                } else if (isSteamLinkMode) {
+                                    when (codec) {
+                                        VideoCodecType.H264 -> onUpdateExtraRemoteConfig { it.copy(steamHevc = false) }
+                                        VideoCodecType.HEVC -> onUpdateExtraRemoteConfig { it.copy(steamHevc = true) }
+                                        else -> Unit
+                                    }
                                 }
                             },
                             label = { Text(shortName, style = MonoTextStyle, maxLines = 1, softWrap = false) },
@@ -1294,6 +1331,18 @@ internal fun StreamTuningCard(
                     onWakeHost = onWakeMoonlightHost
                 )
             }
+
+            AnimatedVisibility(
+                visible = isSteamLinkMode,
+                enter = DockMotion.panelEnter,
+                exit = DockMotion.panelExit
+            ) {
+                ExtraRemoteDisplaySettingsSection(
+                    protocol = ExtraRemoteProtocol.STEAM_REMOTE,
+                    config = extraRemoteConfig,
+                    onUpdateConfig = onUpdateExtraRemoteConfig
+                )
+            }
             }
         }
             }
@@ -1341,20 +1390,14 @@ internal fun StreamTuningCard(
             }
         }
 
-        val hasCliPreview = !config.mode.isPcRemote
         val displayCmd = cmd
 
-        AnimatedVisibility(
-            visible = hasCliPreview,
-            enter = DockMotion.panelEnter,
-            exit = DockMotion.panelExit
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(0.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AnimatedVisibility(
@@ -1400,6 +1443,38 @@ internal fun StreamTuningCard(
                     },
                     modifier = Modifier.testTag("toggle_scrcpy_cmd_chip")
                 )
+                FilterChip(
+                    selected = showInlineTerminal,
+                    onClick = { showInlineTerminal = !showInlineTerminal },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text(stringResource(R.string.stream_toggle_terminal)) },
+                    modifier = Modifier.testTag("toggle_inline_terminal_chip")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenTermux,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            stringResource(
+                                if (termuxInstalled) R.string.terminal_chip_termux else R.string.terminal_chip_get_termux
+                            )
+                        )
+                    },
+                    modifier = Modifier.testTag("stream_termux_shortcut_chip")
+                )
             }
 
             AnimatedVisibility(
@@ -1407,38 +1482,59 @@ internal fun StreamTuningCard(
                 enter = DockMotion.rowEnter,
                 exit = DockMotion.rowExit
             ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.small,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.padding(top = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.padding(top = 4.dp)
                 ) {
-                    Text(
-                        text = displayCmd,
-                        style = MonoTextStyle,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { clipboard.setText(AnnotatedString(displayCmd)) },
-                        modifier = Modifier.testTag("copy_scrcpy_cmd_button")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.ContentCopy,
-                            contentDescription = "Copy stream command",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                        Text(
+                            text = "$ $displayCmd",
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
                         )
+                        IconButton(
+                            onClick = {
+                                showInlineTerminal = true
+                                onRunTerminalCommand(displayCmd)
+                            },
+                            modifier = Modifier.testTag("run_mode_cmd_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = stringResource(R.string.stream_run_command),
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
-        }
+
+            AnimatedVisibility(
+                visible = showInlineTerminal,
+                enter = DockMotion.panelEnter,
+                exit = DockMotion.panelExit
+            ) {
+                DockTerminalConsoleBody(
+                    adbState = adbState,
+                    connectedEndpoint = serial.takeIf { adbState == AdbConnectionState.CONNECTED },
+                    terminalLines = terminalOutput,
+                    termuxInstalled = termuxInstalled,
+                    onRunCommand = onRunTerminalCommand,
+                    onOpenTermux = onOpenTermux,
+                    compact = true,
+                    prefillRunCommand = displayCmd,
+                    testTagPrefix = "stream_terminal",
+                    modifier = Modifier.padding(top = 8.dp)
+                )
             }
         }
     }

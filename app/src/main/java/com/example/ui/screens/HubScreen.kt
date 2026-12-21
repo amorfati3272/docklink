@@ -233,6 +233,7 @@ fun HubScreen(
     shizukuStatus: ShizukuStatus = ShizukuStatus(),
     isStreamConnected: Boolean = false,
     onRunAdbShellCommand: (String) -> Unit = {},
+    onOpenTermux: () -> Unit = {},
     onPickApkForAdb: () -> Unit = {},
     onRequestShizukuPermission: () -> Unit = {},
     onRefreshShizukuStatus: () -> Unit = {},
@@ -1043,7 +1044,9 @@ fun HubScreen(
                         connectedEndpoint = connectedEndpoint,
                         adbShellOutput = uiState.adbShellOutput,
                         onRunShellCommand = onRunAdbShellCommand,
-                        onPickApkForTarget = onPickApkForAdb
+                        onPickApkForTarget = onPickApkForAdb,
+                        termuxInstalled = uiState.installedStatus.termuxInstalled,
+                        onOpenTermux = onOpenTermux
                     )
 
                     // Local Shizuku Privileged Bridge

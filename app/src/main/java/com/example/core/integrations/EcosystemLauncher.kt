@@ -407,6 +407,9 @@ class EcosystemLauncher(private val context: Context) {
     fun openSteamLink(): Boolean =
         launchPackageOrFallback(PKG_STEAM_LINK, URL_STEAM_LINK_STORE)
 
+    fun openTermux(): Boolean =
+        launchPackageOrFallback(PKG_TERMUX, URL_TERMUX_FDROID)
+
     companion object {
         const val PKG_MOONLIGHT = "com.limelight"
         const val PKG_TAILSCALE = "com.tailscale.ipn"
@@ -444,5 +447,6 @@ class EcosystemLauncher(private val context: Context) {
         const val URL_RUSTDESK_RELEASES = "https://github.com/rustdesk/rustdesk/releases"
         const val URL_NOMACHINE_STORE = "https://play.google.com/store/apps/details?id=com.nomachine.nxplayer"
         const val URL_STEAM_LINK_STORE = "https://play.google.com/store/apps/details?id=com.valvesoftware.steamlink"
+        const val URL_TERMUX_FDROID = "https://f-droid.org/packages/com.termux/"
     }
 }

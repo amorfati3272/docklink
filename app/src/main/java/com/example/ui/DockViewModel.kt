@@ -103,7 +103,9 @@ data class DockUiState(
         termuxInstalled = false
     ),
     val adbKeyFingerprint: String = "",
-    val adbShellOutput: List<String> = listOf("DockLink ADB (TCP + TLS 1.3 Wireless Debugging) ready."),
+    val adbShellOutput: List<String> = listOf(
+        "DockLink Terminal ready (mode CLI · pkg packages · Wireless ADB). Type 'help' or 'pkg list'."
+    ),
     val isPairing: Boolean = false,
     val pairingStatusMessage: String? = null,
     val pairingSucceeded: Boolean = false,
@@ -1242,18 +1244,150 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openExternalTermux() {
+        val opened = ecosystemLauncher.openTermux()
+        if (!opened) showBanner("Install Termux from F-Droid or GitHub")
+    }
+
+    fun clearTerminalOutput() {
+        _uiState.update { it.copy(adbShellOutput = emptyList()) }
+    }
+
     fun runAdbShellCommand(command: String) {
         val trimmed = command.trim()
         if (trimmed.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
-            appendShellOutput("$ adb shell $trimmed")
-            val result = adbClient.shell(trimmed)
-            result.onSuccess { out ->
-                appendShellOutput(out.ifBlank { "(ok)" })
-                logEvent("ADB", "shell: $trimmed")
-            }.onFailure { err ->
-                appendShellOutput("error: ${err.message ?: "failed"}")
+            val bridge = object : com.example.core.terminal.DockTerminalBridge {
+                override val activeMode: RemoteMode
+                    get() = _uiState.value.streamConfig.mode
+                override val streamConfig: StreamConfig
+                    get() = _uiState.value.streamConfig
+                override val adbConnectedEndpoint: String?
+                    get() = adbClient.connectedEndpoint.value
+                override val termuxInstalled: Boolean
+                    get() = _uiState.value.installedStatus.termuxInstalled
+                override val hiddenModeIds: Set<String>
+                    get() = settings.value.globallyHiddenModeIds +
+                        settings.value.extraRemoteConfig.hiddenProtocols.map { protoId ->
+                            RemoteMode.fromExtraRemoteProtocol(
+                                com.example.core.remotedesktop.ExtraRemoteProtocol.fromId(protoId)
+                            ).id
+                        }
+                override val disabledModeIds: Set<String>
+                    get() = buildSet {
+                        val fm = featureModuleManager.state.value
+                        if (!fm.moonlight.isReady) add(RemoteMode.MOONLIGHT.id)
+                        if (!fm.freerdp.isReady) add(RemoteMode.RDP.id)
+                        if (!fm.vnc.isReady) add(RemoteMode.VNC.id)
+                        val extraDisabled = settings.value.extraRemoteConfig.disabledProtocols
+                        if (RemoteMode.CHROME_REMOTE.id in extraDisabled) add(RemoteMode.CHROME_REMOTE.id)
+                        com.example.core.remotedesktop.ExtraRemoteProtocol.entries.forEach { proto ->
+                            if (proto.id in extraDisabled) add(RemoteMode.fromExtraRemoteProtocol(proto).id)
+                        }
+                    }
+                override val activeNetworkSummary: String
+                    get() = when {
+                        embeddedTailnetState.value.isConnected -> "Tailnet (${embeddedTailnetState.value.assignedLabel.ifBlank { "online" }})"
+                        embeddedWireGuardState.value.isConnected -> "WireGuard (${embeddedWireGuardState.value.assignedTunnelIp.ifBlank { "online" }})"
+                        else -> "LAN / Direct"
+                    }
+
+                override fun appendLine(line: String) = appendShellOutput(line)
+                override fun clearOutput() = clearTerminalOutput()
+
+                override fun selectMode(mode: RemoteMode) = selectRemoteMode(mode)
+                override fun updateStreamConfig(transform: (StreamConfig) -> StreamConfig) =
+                    this@DockViewModel.updateStreamConfig(transform)
+                override fun updateMoonlightConfig(transform: (MoonlightVPlusConfig) -> MoonlightVPlusConfig) =
+                    updateMoonlightVPlusConfig(transform)
+                override fun updateSunshineHost(host: String) =
+                    updateSunshineEndpoint(host, settings.value.sunshinePort)
+                override fun updateFreeRdpConfig(transform: (com.example.core.rdp.FreeRdpConfig) -> com.example.core.rdp.FreeRdpConfig) =
+                    this@DockViewModel.updateFreeRdpConfig(transform)
+                override fun updateVncConfig(transform: (com.example.core.vnc.VncConfig) -> com.example.core.vnc.VncConfig) =
+                    this@DockViewModel.updateVncConfig(transform)
+                override fun updateExtraRemoteConfig(transform: (com.example.core.remotedesktop.ExtraRemoteConfig) -> com.example.core.remotedesktop.ExtraRemoteConfig) =
+                    this@DockViewModel.updateExtraRemoteConfig(transform)
+
+                override fun startActiveStream() = startStreamSession()
+                override fun launchSteamEmbedded() = launchSteamBigPictureEmbedded()
+                override fun probeExtraRemote(protocol: com.example.core.remotedesktop.ExtraRemoteProtocol) =
+                    probeOrConnectExtraRemote(protocol)
+                override fun openExternalTermux(): Boolean = ecosystemLauncher.openTermux()
+
+                override fun installModePackage(mode: RemoteMode) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val cur = preferences.settingsFlow.first()
+                        if (mode.id in cur.globallyHiddenModeIds) {
+                            preferences.setGloballyHiddenModeIds(cur.globallyHiddenModeIds - mode.id)
+                        }
+                        val extraProto = mode.toExtraRemoteProtocolOrNull()
+                        val extraCfg = cur.extraRemoteConfig
+                        val nextHidden = if (extraProto != null) extraCfg.hiddenProtocols - extraProto.id else extraCfg.hiddenProtocols
+                        val nextDisabled = extraCfg.disabledProtocols - mode.id - (extraProto?.id ?: "")
+                        if (nextHidden != extraCfg.hiddenProtocols || nextDisabled != extraCfg.disabledProtocols) {
+                            preferences.setExtraRemoteConfig(
+                                extraCfg.copy(hiddenProtocols = nextHidden, disabledProtocols = nextDisabled)
+                            )
+                        }
+                    }
+                    when (mode) {
+                        RemoteMode.MOONLIGHT -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_MOONLIGHT, true)
+                        RemoteMode.RDP -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_FREERDP, true)
+                        RemoteMode.VNC -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_VNC, true)
+                        else -> Unit
+                    }
+                }
+
+                override fun removeModePackage(mode: RemoteMode) {
+                    removeStreamMode(modeId = mode.id, isCustomMode = false, scopeAllProfiles = true)
+                }
+
+                override fun setModePackageDisabled(mode: RemoteMode, disabled: Boolean) {
+                    when (mode) {
+                        RemoteMode.MOONLIGHT -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_MOONLIGHT, !disabled)
+                        RemoteMode.RDP -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_FREERDP, !disabled)
+                        RemoteMode.VNC -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_VNC, !disabled)
+                        RemoteMode.CHROME_REMOTE -> {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                val cur = preferences.settingsFlow.first().extraRemoteConfig
+                                val next = if (disabled) cur.disabledProtocols + mode.id else cur.disabledProtocols - mode.id
+                                preferences.setExtraRemoteConfig(cur.copy(disabledProtocols = next))
+                            }
+                        }
+                        else -> {
+                            val proto = mode.toExtraRemoteProtocolOrNull() ?: return
+                            viewModelScope.launch(Dispatchers.IO) {
+                                val cur = preferences.settingsFlow.first().extraRemoteConfig
+                                val next = if (disabled) cur.disabledProtocols + proto.id else cur.disabledProtocols - proto.id
+                                preferences.setExtraRemoteConfig(cur.copy(disabledProtocols = next))
+                            }
+                        }
+                    }
+                }
+
+                override fun restoreAllModePackages() {
+                    restoreHiddenStreamModes()
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val cur = preferences.settingsFlow.first().extraRemoteConfig
+                        if (cur.disabledProtocols.isNotEmpty() || cur.hiddenProtocols.isNotEmpty()) {
+                            preferences.setExtraRemoteConfig(
+                                cur.copy(disabledProtocols = emptySet(), hiddenProtocols = emptySet())
+                            )
+                        }
+                    }
+                    setFeatureModuleEnabled(DynamicModuleIds.FEATURE_MOONLIGHT, true)
+                    setFeatureModuleEnabled(DynamicModuleIds.FEATURE_FREERDP, true)
+                    setFeatureModuleEnabled(DynamicModuleIds.FEATURE_VNC, true)
+                }
+
+                override suspend fun runAdbShell(command: String): Result<String> {
+                    val result = adbClient.shell(command)
+                    if (result.isSuccess) logEvent("ADB", "shell: $command")
+                    return result
+                }
             }
+            com.example.core.terminal.DockTerminalInterpreter.execute(trimmed, bridge)
         }
     }
 
@@ -2765,13 +2899,43 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun launchSteamBigPictureEmbedded() {
         val s = settings.value
-        if (s.extraRemoteConfig.isProtocolDisabled(com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE)) {
+        val extra = s.extraRemoteConfig
+        if (extra.isProtocolDisabled(com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE)) {
             showBanner("Steam Link is disabled — tap Enable first")
             return
         }
+        val mappedPacing = when (extra.steamQuality) {
+            com.example.core.remotedesktop.SteamStreamQuality.FAST -> com.example.core.moonlight.MoonlightFramePacingMode.ULTRA_LOW_LATENCY
+            com.example.core.remotedesktop.SteamStreamQuality.BALANCED -> com.example.core.moonlight.MoonlightFramePacingMode.BALANCED
+            com.example.core.remotedesktop.SteamStreamQuality.BEAUTIFUL -> com.example.core.moonlight.MoonlightFramePacingMode.SMOOTHEST
+        }
+        val mappedAudio = when (extra.steamAudioChannels) {
+            com.example.core.remotedesktop.SteamAudioChannels.STEREO -> com.example.core.moonlight.MoonlightAudioChannels.STEREO
+            com.example.core.remotedesktop.SteamAudioChannels.SURROUND_51 -> com.example.core.moonlight.MoonlightAudioChannels.SURROUND_5_1
+        }
+        val mappedCodec = when (_uiState.value.streamConfig.videoCodec) {
+            com.example.core.model.VideoCodecType.H264 -> com.example.core.moonlight.MoonlightPreferredCodec.H264
+            com.example.core.model.VideoCodecType.HEVC -> com.example.core.moonlight.MoonlightPreferredCodec.HEVC
+            com.example.core.model.VideoCodecType.AV1 -> com.example.core.moonlight.MoonlightPreferredCodec.AV1
+            com.example.core.model.VideoCodecType.AUTO -> if (extra.steamHevc) {
+                com.example.core.moonlight.MoonlightPreferredCodec.HEVC
+            } else {
+                com.example.core.moonlight.MoonlightPreferredCodec.H264
+            }
+        }
         selectRemoteMode(RemoteMode.MOONLIGHT)
         updateMoonlightVPlusConfig { cfg ->
-            cfg.copy(selectedAppTitle = "Steam Big Picture")
+            cfg.copy(
+                selectedAppTitle = if (extra.steamStartDesktop) "Desktop" else "Steam Big Picture",
+                preferredCodec = mappedCodec,
+                framePacing = mappedPacing,
+                lowLatencyDecode = extra.steamLowLatencyNetwork && extra.steamHardwareDecode,
+                virtualDisplayOnHost = extra.steamMatchDisplayResolution,
+                showStatsOverlay = extra.steamPerformanceOverlay,
+                playAudioOnHost = extra.steamHostAudio,
+                audioChannels = mappedAudio,
+                micPassthrough = extra.steamMicPassthrough
+            )
         }
         if (featureModuleManager.state.value.moonlight.isReady) {
             startMoonlightEmbeddedStream()

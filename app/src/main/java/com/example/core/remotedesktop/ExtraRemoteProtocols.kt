@@ -113,6 +113,25 @@ enum class ExtraRemoteRoute(val id: String, val label: String) {
     }
 }
 
+enum class SteamStreamQuality(val id: String, val label: String) {
+    FAST("fast", "Fast"),
+    BALANCED("balanced", "Balanced"),
+    BEAUTIFUL("beautiful", "Beautiful");
+
+    companion object {
+        fun fromId(id: String?): SteamStreamQuality = entries.firstOrNull { it.id == id } ?: BALANCED
+    }
+}
+
+enum class SteamAudioChannels(val id: String, val label: String) {
+    STEREO("stereo", "Stereo"),
+    SURROUND_51("5.1", "5.1");
+
+    companion object {
+        fun fromId(id: String?): SteamAudioChannels = entries.firstOrNull { it.id == id } ?: STEREO
+    }
+}
+
 data class ExtraRemoteConfig(
     val protocol: ExtraRemoteProtocol = ExtraRemoteProtocol.RUSTDESK,
     val routingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
@@ -140,6 +159,17 @@ data class ExtraRemoteConfig(
     val deskflowUseTls: Boolean = false,
     val steamPort: Int = 27036,
     val steamAppId: String = "",
+    val steamQuality: SteamStreamQuality = SteamStreamQuality.BALANCED,
+    val steamHevc: Boolean = true,
+    val steamHardwareDecode: Boolean = true,
+    val steamLowLatencyNetwork: Boolean = true,
+    val steamPerformanceOverlay: Boolean = false,
+    val steamMatchDisplayResolution: Boolean = true,
+    val steamStartDesktop: Boolean = false,
+    val steamHostAudio: Boolean = false,
+    val steamAudioChannels: SteamAudioChannels = SteamAudioChannels.STEREO,
+    val steamMicPassthrough: Boolean = false,
+    val steamTouchControls: Boolean = true,
     val disabledProtocols: Set<String> = emptySet(),
     val hiddenProtocols: Set<String> = emptySet()
 ) {
