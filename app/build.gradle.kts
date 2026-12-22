@@ -12,8 +12,8 @@ android {
     applicationId = "com.aistudio.docklink.v7k2mx"
     minSdk = 29
     targetSdk = 37
-    versionCode = 28
-    versionName = "28.0"
+    versionCode = 29
+    versionName = "29.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -130,8 +130,16 @@ val copyGooglePlayReleaseBundle = tasks.register<Copy>("copyGooglePlayReleaseBun
   rename { "app-release.aab" }
 }
 
+val copyGooglePlayReleaseBundleToBuildOutputs =
+  tasks.register<Copy>("copyGooglePlayReleaseBundleToBuildOutputs") {
+    dependsOn("signGooglePlayReleaseBundle")
+    from(layout.buildDirectory.file("outputs/bundle/googlePlayRelease/app-googlePlay-release.aab"))
+    into(rootProject.layout.projectDirectory.dir(".build-outputs"))
+    rename { "app-release.aab" }
+  }
+
 tasks.matching { it.name == "bundleGooglePlayRelease" }.configureEach {
-  dependsOn(copyGooglePlayReleaseBundle)
+  dependsOn(copyGooglePlayReleaseBundle, copyGooglePlayReleaseBundleToBuildOutputs)
 }
 
 // Mirror the Google Play debug APK to the standard unflavored debug paths expected by the preview
