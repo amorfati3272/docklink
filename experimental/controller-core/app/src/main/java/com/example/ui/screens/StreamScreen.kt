@@ -1,0 +1,1489 @@
+package com.example.ui.screens
+
+import android.graphics.SurfaceTexture
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import com.example.ui.components.DockMotion
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import com.example.ui.icons.automirrored.filled.VolumeDown
+import com.example.ui.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
+import com.example.ui.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import com.example.ui.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import com.example.ui.icons.filled.Fullscreen
+import com.example.ui.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.Home
+import com.example.ui.icons.filled.Keyboard
+import com.example.ui.icons.filled.Mic
+import com.example.ui.icons.filled.Mouse
+import androidx.compose.material.icons.filled.PlayArrow
+import com.example.ui.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Refresh
+import com.example.ui.icons.filled.RestartAlt
+import com.example.ui.icons.filled.RotateRight
+import com.example.ui.icons.filled.ScreenRotation
+import com.example.ui.icons.filled.SportsEsports
+import com.example.ui.icons.filled.StayCurrentLandscape
+import com.example.ui.icons.filled.StayCurrentPortrait
+import com.example.ui.icons.filled.Stop
+import com.example.ui.icons.filled.Terminal
+import com.example.ui.icons.filled.TouchApp
+import com.example.ui.icons.filled.Touchpad
+import com.example.ui.icons.filled.Tune
+import com.example.ui.icons.filled.ViewCarousel
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.R
+import com.example.core.camera.CameraRotationHelper
+import com.example.core.hid.DsuServerStatus
+import com.example.core.hid.HidControllerProfile
+import com.example.core.model.AdbConnectionState
+import com.example.core.model.AspectRatioOption
+import com.example.core.model.AudioSourceType
+import com.example.core.model.CameraFacing
+import com.example.core.model.CustomDockMode
+import com.example.core.model.DisplayOrientation
+import com.example.core.model.RemoteMode
+import com.example.core.model.ResolutionLabelStyle
+import com.example.core.model.ResolutionTier
+import com.example.core.model.StreamConfig
+import com.example.core.model.StreamTelemetry
+import com.example.core.model.TargetAppEntry
+import com.example.core.model.GamepadComboMacro
+import com.example.core.modules.ClientRoutingPreference
+import com.example.core.modules.ModuleInstallState
+import com.example.core.moonlight.MoonlightAppEntry
+import com.example.core.moonlight.MoonlightSessionState
+import com.example.core.moonlight.MoonlightVPlusConfig
+import com.example.core.remotedesktop.ExtraRemoteConfig
+import com.example.core.remotedesktop.ExtraRemoteProtocol
+import com.example.core.remotedesktop.ExtraRemoteState
+import com.example.core.steam.SteamLinkSessionState
+import com.example.core.tailnet.EmbeddedTailnetState
+import com.example.core.terminal.DockTerminalContext
+import com.example.core.wireguard.EmbeddedWireGuardState
+import com.example.data.GamepadControlOffset
+import com.example.data.GamepadGenrePreset
+import com.example.data.GamepadLayoutMode
+import com.example.data.GamepadStyle
+import com.example.data.GamepadTouchpadVisibility
+import com.example.ui.DockUiState
+import com.example.ui.components.DockTerminalOverlay
+import com.example.ui.components.FullScreenVirtualController
+import com.example.ui.components.GameModeAppPickerCard
+import com.example.ui.components.GamepadCustomizeDialog
+import com.example.ui.components.MachinedCard
+import com.example.ui.components.RemoteKeyboardDeck
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.StreamMiddleControlDeck
+import com.example.ui.components.TelemetryPill
+import com.example.ui.components.TrackpadSurface
+import com.example.ui.components.VirtualControllerPanel
+import com.example.ui.components.rememberVirtualGamepadState
+import com.example.ui.theme.MonoTextStyle
+import kotlin.math.roundToInt
+
+internal enum class StreamInputMode(val label: String) {
+    TOUCH("Touch"),
+    TOUCHPAD("Touchpad"),
+    KEYBOARD("Keyboard"),
+    GAMEPAD("Gamepad"),
+    MEDIA("Media")
+}
+
+private enum class FullScreenStreamOverlay {
+    TOUCH,
+    TOUCHPAD,
+    GAMEPAD
+}
+
+@Composable
+fun StreamScreen(
+    onMoonlightPad: (com.example.core.hid.PadFrame) -> Unit = {},
+    uiState: DockUiState,
+    streamTelemetry: StreamTelemetry,
+    connectedEndpoint: String?,
+    resolutionLabelStyle: ResolutionLabelStyle,
+    activeDeviceName: String?,
+    hasSavedDeviceProfile: Boolean,
+    lastCustomWidth: Int,
+    lastCustomHeight: Int,
+    lastCustomRatioW: Float,
+    lastCustomRatioH: Float,
+    pinnedPackages: Set<String>,
+    onAttachSurface: (Surface?) -> Unit,
+    onStartStream: () -> Unit,
+    onStopStream: () -> Unit,
+    onReconnectStream: () -> Unit,
+    onSelectMode: (RemoteMode) -> Unit,
+    customDockModes: List<CustomDockMode> = emptyList(),
+    hiddenModeIds: Set<String> = emptySet(),
+    onApplyCustomDockMode: (CustomDockMode) -> Unit = {},
+    onSaveCustomDockMode: (CustomDockMode) -> Unit = {},
+    onDeleteCustomDockMode: (String) -> Unit = {},
+    onRemoveMode: (modeId: String, isCustomMode: Boolean, scopeAllProfiles: Boolean) -> Unit = { _, _, _ -> },
+    onRestoreHiddenModes: () -> Unit = {},
+    onUpdateConfig: ((StreamConfig) -> StreamConfig) -> Unit,
+    onApplyLiveConfigChange: ((StreamConfig) -> StreamConfig) -> Unit,
+    onResetDeviceProfile: () -> Unit,
+    onLoadTargetApps: () -> Unit,
+    onLaunchGameApp: (TargetAppEntry) -> Unit,
+    onTogglePinApp: (TargetAppEntry) -> Unit,
+    onSendTouch: (Int, Float, Float) -> Unit,
+    onSendSwipe: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    onSendKey: (Int) -> Unit,
+    onSendKeyAction: (Int, Boolean) -> Unit = { key, pressed -> if (pressed) onSendKey(key) },
+    onSendText: (String) -> Unit,
+    onTogglePower: (Boolean) -> Unit,
+    showKeyboardModifiers: Boolean = true,
+    onSetShowKeyboardModifiers: (Boolean) -> Unit = {},
+    trackpadSensitivity: Float = 1.4f,
+    gamepadScale: Float = 1.0f,
+    gamepadOpacity: Float = 1.0f,
+    gamepadHapticsEnabled: Boolean = true,
+    gamepadVibrationIntensity: Float = 0.75f,
+    gamepadStyle: GamepadStyle = GamepadStyle.XBOX,
+    gamepadLayoutMode: GamepadLayoutMode = GamepadLayoutMode.AUTO,
+    gamepadTouchpadVisibility: GamepadTouchpadVisibility = GamepadTouchpadVisibility.AUTO,
+    gamepadShowL3R3: Boolean = true,
+    gamepadGyroEnabled: Boolean = false,
+    gamepadGyroSensitivity: Float = 1.6f,
+    gamepadGyroTarget: com.example.data.GamepadGyroTarget = com.example.data.GamepadGyroTarget.RIGHT_STICK,
+    gamepadAnalogTriggersEnabled: Boolean = false,
+    gamepadDigitalTriggerButtonsEnabled: Boolean = true,
+    gamepadReportIntervalMs: Int = 8,
+    gamepadFreeSticksEnabled: Boolean = false,
+    gamepadAbxyHoldLockEnabled: Boolean = false,
+    gamepadStickClickL3R3Enabled: Boolean = false,
+    gamepadDsuServerEnabled: Boolean = false,
+    gamepadHidProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT,
+    gamepadButtonBoxCount: Int = 32,
+    gamepadButtonBoxLabels: Map<Int, String> = emptyMap(),
+    dsuServerStatus: DsuServerStatus = DsuServerStatus(),
+    onUpdateDsuGamepadState: (Int, Int, Int, Int, Int, Int, Int, Int) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    gamepadShowReadouts: Boolean = true,
+    gamepadControlOffsets: Map<String, GamepadControlOffset> = emptyMap(),
+    gamepadMacros: List<GamepadComboMacro> = emptyList(),
+    onSetGamepadAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit = { _, _, _ -> },
+    onSetGamepadVibrationIntensity: (Float) -> Unit = {},
+    onTestGamepadVibration: (Float) -> Unit = {},
+    onSetGamepadStyle: (GamepadStyle) -> Unit = {},
+    onSetGamepadLayoutConfig: (GamepadLayoutMode, GamepadTouchpadVisibility, Boolean) -> Unit = { _, _, _ -> },
+    onSetGamepadGyro: (enabled: Boolean, sensitivity: Float) -> Unit = { _, _ -> },
+    onSetGamepadGyroTarget: (com.example.data.GamepadGyroTarget) -> Unit = {},
+    onSetGamepadAnalogTriggers: (Boolean) -> Unit = {},
+    onSetGamepadDigitalTriggerButtons: (Boolean) -> Unit = {},
+    onSetGamepadReportIntervalMs: (Int) -> Unit = {},
+    onSetGamepadFreeSticks: (Boolean) -> Unit = {},
+    onSetGamepadAbxyHoldLock: (Boolean) -> Unit = {},
+    onSetGamepadStickClickL3R3: (Boolean) -> Unit = {},
+    onSetGamepadDsuServerEnabled: (Boolean) -> Unit = {},
+    onSetGamepadHidProfile: (HidControllerProfile) -> Unit = {},
+    onSetGamepadButtonBoxCount: (Int) -> Unit = {},
+    onSetGamepadButtonBoxLabel: (Int, String) -> Unit = { _, _ -> },
+    onSetGamepadShowReadouts: (Boolean) -> Unit = {},
+    onSetGamepadControlOffsets: (Map<String, GamepadControlOffset>) -> Unit = {},
+    onApplyGamepadGenrePreset: (GamepadGenrePreset) -> Unit = {},
+    onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean) -> Unit = { _, _, _, _ -> },
+    onRenameGamepadMacro: (id: String, newLabel: String) -> Unit = { _, _ -> },
+    onToggleGamepadMacroTurbo: (String) -> Unit = {},
+    onDeleteGamepadMacro: (String) -> Unit = {},
+    onResetGamepadCustomization: () -> Unit = {},
+    isFullScreen: Boolean = false,
+    onFullScreenChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit = { _, _ -> },
+    autoStartOnOpen: Boolean = false,
+    onConsumedAutoStart: () -> Unit = {},
+    vncFramebuffer: android.graphics.Bitmap? = null,
+    sunshineHost: String = "",
+    sunshinePort: Int = 47990,
+    moonlightRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    moonlightModuleState: ModuleInstallState = ModuleInstallState("feature_moonlight"),
+    moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
+    moonlightSessionState: MoonlightSessionState = MoonlightSessionState(),
+    onSetMoonlightRoutingPreference: (ClientRoutingPreference) -> Unit = {},
+    onInstallMoonlightModule: () -> Unit = {},
+    onLaunchInstalledMoonlightApp: () -> Unit = {},
+    onUpdateSunshineHost: (String) -> Unit = {},
+    onProbeMoonlightHost: (String) -> Unit = {},
+    onPairMoonlightHost: (String) -> Unit = {},
+    onOpenSunshineWebUi: () -> Unit = {},
+    onUpdateMoonlightVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit = {},
+    onStartMoonlightEmbeddedStream: () -> Unit = {},
+    onStopMoonlightEmbeddedStream: (Boolean) -> Unit = {},
+    onEnterPipMode: () -> Unit = {},
+    onSetSyncedBrightness: (Int) -> Unit = {},
+    onLaunchRdpClient: (String) -> Unit = {},
+    onOpenRdpStore: () -> Unit = {},
+    onLaunchChromeRemote: () -> Unit = {},
+    onOpenChromeRemoteInBrowser: () -> Unit = {},
+    onOpenChromeRemoteStore: () -> Unit = {},
+    onApplyTargetResolution: (width: Int?, height: Int?, dpi: Int?) -> Unit = { _, _, _ -> },
+    onWakeMoonlightHost: (String) -> Unit = {},
+    vncRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    vncModuleState: ModuleInstallState = ModuleInstallState("feature_vnc"),
+    vncConfig: com.example.core.vnc.VncConfig = com.example.core.vnc.VncConfig(),
+    vncSessionState: com.example.core.vnc.VncSessionState = com.example.core.vnc.VncSessionState(),
+    onSetVncRoutingPreference: (ClientRoutingPreference) -> Unit = {},
+    onUpdateVncConfig: ((com.example.core.vnc.VncConfig) -> com.example.core.vnc.VncConfig) -> Unit = {},
+    onSelectVncApp: (String) -> Unit = {},
+    onEnableVncModule: () -> Unit = {},
+    onProbeVncHost: () -> Unit = {},
+    onConnectVncEmbedded: () -> Unit = {},
+    onDisconnectVncEmbedded: () -> Unit = {},
+    onOpenVncApp: () -> Unit = {},
+    onVncSpecialAction: (String) -> Unit = {},
+    freeRdpRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    freeRdpModuleState: ModuleInstallState = ModuleInstallState("feature_freerdp"),
+    freeRdpConfig: com.example.core.rdp.FreeRdpConfig = com.example.core.rdp.FreeRdpConfig(),
+    freeRdpSessionState: com.example.core.rdp.FreeRdpSessionState = com.example.core.rdp.FreeRdpSessionState(),
+    onSetFreeRdpRoutingPreference: (ClientRoutingPreference) -> Unit = {},
+    onUpdateFreeRdpConfig: ((com.example.core.rdp.FreeRdpConfig) -> com.example.core.rdp.FreeRdpConfig) -> Unit = {},
+    onEnableFreeRdpModule: () -> Unit = {},
+    onProbeFreeRdpHost: () -> Unit = {},
+    onConnectFreeRdpEmbedded: () -> Unit = {},
+    onDisconnectFreeRdpEmbedded: () -> Unit = {},
+    extraRemoteModuleState: ModuleInstallState = ModuleInstallState("feature_extra_remote"),
+    extraRemoteConfig: ExtraRemoteConfig = ExtraRemoteConfig(),
+    extraRemoteState: ExtraRemoteState = ExtraRemoteState(),
+    embeddedStreamWebUrl: String? = null,
+    embeddedStreamWebLabel: String = "",
+    tailnetState: EmbeddedTailnetState = EmbeddedTailnetState(),
+    wireguardState: EmbeddedWireGuardState = EmbeddedWireGuardState(),
+    onEnableExtraRemoteModule: () -> Unit = {},
+    onUpdateExtraRemoteConfig: ((ExtraRemoteConfig) -> ExtraRemoteConfig) -> Unit = {},
+    onProbeOrConnectExtraRemote: (ExtraRemoteProtocol) -> Unit = {},
+    onDisconnectDeskflow: () -> Unit = {},
+    onEmbedExtraWebClient: (ExtraRemoteProtocol) -> Unit = {},
+    onStopEmbeddedWeb: () -> Unit = {},
+    onOpenExtraFullBrowser: (ExtraRemoteProtocol) -> Unit = {},
+    onOpenExtraExternalApp: (ExtraRemoteProtocol) -> Unit = {},
+    onEmbedSteamBigPicture: () -> Unit = {},
+    onToggleRemoteAppDisabled: (RemoteMode) -> Unit = {},
+    steamLinkState: SteamLinkSessionState = SteamLinkSessionState(),
+    onDiscoverSteamHosts: () -> Unit = {},
+    onPairSteamHost: (String) -> Unit = {},
+    onConnectSteamClient: (String, String) -> Unit = { _, _ -> },
+    onDisconnectSteamClient: () -> Unit = {},
+    onLaunchMoonlightSteam: (String) -> Unit = {},
+    onSaveSteamGame: (String, String) -> Unit = { _, _ -> },
+    onDeleteSteamGame: (String) -> Unit = {},
+    fallbackWireGuardIp: String = "",
+    adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
+    streamTerminalLines: List<String> = emptyList(),
+    onRunStreamTerminalCommand: (String) -> Unit = {},
+    onOpenTerminalInDock: (String) -> Unit = {},
+    onOpenTermux: () -> Unit = {},
+    onNotify: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val isMoonlightMode = uiState.streamConfig.mode == RemoteMode.MOONLIGHT
+    var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
+    var pendingTerminalPrefill by remember { mutableStateOf<String?>(null) }
+    var activeInput by remember { mutableStateOf(StreamInputMode.TOUCH) }
+    val keyboardOpen = activeInput == StreamInputMode.KEYBOARD
+    var fullScreenOverlay by remember { mutableStateOf(FullScreenStreamOverlay.TOUCH) }
+    var topBarHidden by remember { mutableStateOf(false) }
+    var showGamepadCustomize by remember { mutableStateOf(false) }
+    var gamepadEditLayoutMode by remember { mutableStateOf(false) }
+    var virtualCursorX by remember { mutableFloatStateOf(0.5f) }
+    var virtualCursorY by remember { mutableFloatStateOf(0.5f) }
+    var virtualDragHeld by remember { mutableStateOf(false) }
+    var targetScreenOn by remember { mutableStateOf(true) }
+
+    val enterFullScreenOverlay = {
+        fullScreenOverlay = when (activeInput) {
+            StreamInputMode.TOUCHPAD -> FullScreenStreamOverlay.TOUCHPAD
+            StreamInputMode.GAMEPAD -> FullScreenStreamOverlay.GAMEPAD
+            else -> FullScreenStreamOverlay.TOUCH
+        }
+        onFullScreenChanged(true, true)
+    }
+
+    val cycleGamepadStyle = {
+        val styles = GamepadStyle.entries
+        onSetGamepadStyle(styles[(gamepadStyle.ordinal + 1) % styles.size])
+    }
+
+    if (showGamepadCustomize) {
+        GamepadCustomizeDialog(
+            bluetoothOptions = false, analogOptions = isMoonlightMode && moonlightVPlusConfig.controllerSpoof.analogTriggers,
+            initialScale = gamepadScale,
+            initialOpacity = gamepadOpacity,
+            initialHaptics = gamepadHapticsEnabled,
+            initialVibrationIntensity = gamepadVibrationIntensity,
+            initialStyle = gamepadStyle,
+            initialLayoutMode = gamepadLayoutMode,
+            initialTouchpadVisibility = gamepadTouchpadVisibility,
+            initialShowL3R3 = gamepadShowL3R3,
+            initialGyroEnabled = gamepadGyroEnabled,
+            initialGyroSensitivity = gamepadGyroSensitivity,
+            initialGyroTarget = gamepadGyroTarget,
+            initialAnalogTriggers = gamepadAnalogTriggersEnabled,
+            initialDigitalTriggerButtons = gamepadDigitalTriggerButtonsEnabled,
+            initialReportIntervalMs = gamepadReportIntervalMs,
+            initialFreeSticks = gamepadFreeSticksEnabled,
+            initialAbxyHoldLock = gamepadAbxyHoldLockEnabled,
+            initialStickClickL3R3 = gamepadStickClickL3R3Enabled,
+            initialDsuServerEnabled = gamepadDsuServerEnabled,
+            initialHidProfile = gamepadHidProfile,
+            initialButtonBoxCount = gamepadButtonBoxCount,
+            dsuServerStatus = dsuServerStatus,
+            initialShowReadouts = gamepadShowReadouts,
+            macros = gamepadMacros,
+            onSaveAppearance = onSetGamepadAppearance,
+            onSaveVibrationIntensity = onSetGamepadVibrationIntensity,
+            onTestVibration = onTestGamepadVibration,
+            onSaveStyle = onSetGamepadStyle,
+            onSaveLayoutConfig = onSetGamepadLayoutConfig,
+            onSaveGyro = onSetGamepadGyro,
+            onSaveGyroTarget = onSetGamepadGyroTarget,
+            onSaveAnalogTriggers = onSetGamepadAnalogTriggers,
+            onSaveDigitalTriggerButtons = onSetGamepadDigitalTriggerButtons,
+            onSaveReportIntervalMs = onSetGamepadReportIntervalMs,
+            onSaveFreeSticks = onSetGamepadFreeSticks,
+            onSaveAbxyHoldLock = onSetGamepadAbxyHoldLock,
+            onSaveStickClickL3R3 = onSetGamepadStickClickL3R3,
+            onSaveDsuServerEnabled = onSetGamepadDsuServerEnabled,
+            onSaveHidProfile = onSetGamepadHidProfile,
+            onSaveButtonBoxCount = onSetGamepadButtonBoxCount,
+            onSaveShowReadouts = onSetGamepadShowReadouts,
+            onAddMacro = onAddGamepadMacro,
+            onRenameMacro = onRenameGamepadMacro,
+            onToggleMacroTurbo = onToggleGamepadMacroTurbo,
+            onDeleteMacro = onDeleteGamepadMacro,
+            onApplyGenrePreset = onApplyGamepadGenrePreset,
+            onEnterEditLayoutMode = {
+                activeInput = StreamInputMode.GAMEPAD
+                gamepadEditLayoutMode = true
+            },
+            onResetAll = onResetGamepadCustomization,
+            onDismiss = { showGamepadCustomize = false }
+        )
+    }
+
+    val gamepadState = rememberVirtualGamepadState(
+        isBluetoothHid = isMoonlightMode,
+        digitalTriggerButtonsEnabled = gamepadDigitalTriggerButtonsEnabled,
+        onSendHidGamepad = { b,h,x,y,u,v,l,r ->
+            if (isMoonlightMode) onMoonlightPad(com.example.core.hid.PadFrame(b,h,x,y,u,v,l,r))
+        },
+        onResetHidGamepad = { if (isMoonlightMode) onMoonlightPad(com.example.core.hid.PadFrame()) },
+        onSendAdbKey = onSendKey,
+        onSendAdbKeyAction = onSendKeyAction,
+        onSendAdbSwipe = onSendSwipe,
+        onGamepadSnapshot = onUpdateDsuGamepadState
+    )
+
+    DisposableEffect(isMoonlightMode, activeInput) {
+        val release = isMoonlightMode && activeInput == StreamInputMode.GAMEPAD
+        onDispose { if (release) onMoonlightPad(com.example.core.hid.PadFrame()) }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (isFullScreen) {
+                onFullScreenChanged(false, false)
+            }
+        }
+    }
+
+    LaunchedEffect(autoStartOnOpen) {
+        if (autoStartOnOpen) {
+            onStartStream()
+            onConsumedAutoStart()
+        }
+    }
+
+    fun moveVirtualCursor(dxPx: Float, dyPx: Float) {
+        val nextX = (virtualCursorX + dxPx / 900f).coerceIn(0f, 1f)
+        val nextY = (virtualCursorY + dyPx / 650f).coerceIn(0f, 1f)
+        virtualCursorX = nextX
+        virtualCursorY = nextY
+        if (virtualDragHeld) {
+            onSendTouch(MotionEvent.ACTION_MOVE, nextX, nextY)
+        }
+    }
+
+    fun tapAtVirtualCursor() {
+        onSendTouch(MotionEvent.ACTION_DOWN, virtualCursorX, virtualCursorY)
+        onSendTouch(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
+    }
+
+    fun setVirtualDragHeld(held: Boolean) {
+        if (held == virtualDragHeld) return
+        virtualDragHeld = held
+        if (held) {
+            onSendTouch(MotionEvent.ACTION_DOWN, virtualCursorX, virtualCursorY)
+        } else {
+            onSendTouch(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
+        }
+    }
+
+    var autoRotateCamera by remember { mutableStateOf(true) }
+    var manualRotationOffsetDeg by remember { mutableIntStateOf(0) }
+
+    fun rotateCamera90() {
+        manualRotationOffsetDeg = (manualRotationOffsetDeg + 90) % 360
+    }
+
+    // Edge-to-edge Fullscreen Stream Mode with Touch, Touchpad, or Gamepad overlay
+    if (isFullScreen) {
+        BackHandler {
+            setVirtualDragHeld(false)
+            onFullScreenChanged(false, false)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .testTag("stream_fullscreen_container")
+        ) {
+            StreamViewportCard(
+                uiState = uiState,
+                telemetry = streamTelemetry,
+                connectedEndpoint = connectedEndpoint,
+                resolutionLabelStyle = resolutionLabelStyle,
+                targetScreenOn = targetScreenOn,
+                autoRotateCamera = autoRotateCamera,
+                manualRotationOffsetDeg = manualRotationOffsetDeg,
+                onRotateCamera90 = ::rotateCamera90,
+                onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
+                onAttachSurface = onAttachSurface,
+                onStartStream = onStartStream,
+                onStopStream = onStopStream,
+                onReconnectStream = onReconnectStream,
+                onApplyLiveConfigChange = onApplyLiveConfigChange,
+                onTogglePower = {
+                    targetScreenOn = !targetScreenOn
+                    onTogglePower(targetScreenOn)
+                },
+                onSendTouch = onSendTouch,
+                isFullScreen = true,
+                showVirtualCursor = fullScreenOverlay == FullScreenStreamOverlay.TOUCHPAD,
+                cursorX = virtualCursorX,
+                cursorY = virtualCursorY,
+                cursorHeld = virtualDragHeld,
+                sunshineHost = sunshineHost,
+                fallbackWireGuardIp = fallbackWireGuardIp,
+                moonlightVPlusConfig = moonlightVPlusConfig,
+                moonlightSessionState = moonlightSessionState,
+                extraRemoteConfig = extraRemoteConfig,
+                extraRemoteState = extraRemoteState,
+                rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                embeddedStreamWebUrl = embeddedStreamWebUrl,
+                embeddedStreamWebLabel = embeddedStreamWebLabel,
+                tailnetState = tailnetState,
+                wireguardState = wireguardState,
+                onOpenExtraExternalApp = onOpenExtraExternalApp,
+                onEmbedExtraWebClient = onEmbedExtraWebClient,
+                onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                onProbeExtraRemote = onProbeOrConnectExtraRemote,
+                onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                vncFramebuffer = vncFramebuffer,
+                steamLinkState = steamLinkState,
+                onDiscoverSteamHosts = onDiscoverSteamHosts,
+                onPairSteamHost = onPairSteamHost,
+                onConnectSteamClient = onConnectSteamClient,
+                onDisconnectSteamClient = onDisconnectSteamClient,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (fullScreenOverlay == FullScreenStreamOverlay.TOUCHPAD) {
+                TrackpadSurface(
+                    isBluetoothHid = false,
+                    sensitivity = trackpadSensitivity,
+                    dragLocked = virtualDragHeld,
+                    translucentOverlay = true,
+                    testTagName = "stream_fullscreen_touchpad_overlay",
+                    modifier = Modifier.fillMaxSize(),
+                    onRelativeMove = ::moveVirtualCursor,
+                    onRelativeTap = ::tapAtVirtualCursor,
+                    onRelativeLongPressChanged = ::setVirtualDragHeld
+                )
+            }
+
+            if (fullScreenOverlay == FullScreenStreamOverlay.GAMEPAD) {
+                FullScreenVirtualController(
+                    gamepadState = gamepadState,
+                    isBluetoothHid = false,
+                    amoledBlack = false,
+                    controlScale = gamepadScale,
+                    controlOpacity = gamepadOpacity,
+                    hapticsEnabled = gamepadHapticsEnabled,
+                    vibrationIntensity = gamepadVibrationIntensity,
+                    gamepadStyle = gamepadStyle,
+                    layoutMode = gamepadLayoutMode,
+                    touchpadVisibility = gamepadTouchpadVisibility,
+                    showL3R3 = gamepadShowL3R3,
+                    gyroEnabled = isMoonlightMode && gamepadGyroEnabled,
+                    gyroSensitivity = gamepadGyroSensitivity,
+                    gyroTarget = com.example.data.GamepadGyroTarget.RIGHT_STICK,
+                    analogTriggersEnabled = isMoonlightMode && moonlightVPlusConfig.controllerSpoof.analogTriggers && gamepadStyle != GamepadStyle.NINTENDO && gamepadAnalogTriggersEnabled,
+                    freeSticksEnabled = gamepadFreeSticksEnabled,
+                    abxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                    stickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
+                    showReadouts = gamepadShowReadouts,
+                    controlOffsets = gamepadControlOffsets,
+                    editLayoutMode = gamepadEditLayoutMode,
+                    onEditLayoutModeChange = { gamepadEditLayoutMode = it },
+                    onControlOffsetsChange = onSetGamepadControlOffsets,
+                    hidProfile = HidControllerProfile.WINDOWS_DINPUT,
+                    buttonBoxCount = gamepadButtonBoxCount,
+                    buttonBoxLabels = gamepadButtonBoxLabels,
+                    onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
+                    onCycleStyle = cycleGamepadStyle,
+                    onToggleGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
+                    onTouchpadMove = { dx, dy -> moveVirtualCursor(dx.toFloat(), dy.toFloat()) },
+                    onTouchpadClick = { tapAtVirtualCursor() },
+                    macros = gamepadMacros,
+                    onOpenCustomize = { showGamepadCustomize = true },
+                    onToggleAmoled = {},
+                    onExitFullScreen = {
+                        setVirtualDragHeld(false)
+                        onFullScreenChanged(false, false)
+                    },
+                    overlayMode = true,
+                    overlayHeaderContent = null
+                )
+            }
+        }
+        return
+    }
+
+    val isConnectedStreaming = streamTelemetry.isStreaming
+    val showPipeline = !isConnectedStreaming && !keyboardOpen
+
+    Box(modifier = modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWide = maxWidth >= 760.dp
+
+            if (isWide) {
+                // Side-by-side Landscape / Tablet Dock Layout
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .animateContentSize(animationSpec = DockMotion.sizeSpring)
+                        ) {
+                            StreamViewportCard(
+                                uiState = uiState,
+                                telemetry = streamTelemetry,
+                                connectedEndpoint = connectedEndpoint,
+                                resolutionLabelStyle = resolutionLabelStyle,
+                                targetScreenOn = targetScreenOn,
+                                autoRotateCamera = autoRotateCamera,
+                                manualRotationOffsetDeg = manualRotationOffsetDeg,
+                                onRotateCamera90 = ::rotateCamera90,
+                                onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
+                                onAttachSurface = onAttachSurface,
+                                onStartStream = onStartStream,
+                                onStopStream = onStopStream,
+                                onReconnectStream = onReconnectStream,
+                                onApplyLiveConfigChange = onApplyLiveConfigChange,
+                                onTogglePower = {
+                                    targetScreenOn = !targetScreenOn
+                                    onTogglePower(targetScreenOn)
+                                },
+                                onSendTouch = onSendTouch,
+                                showVirtualCursor = isConnectedStreaming && activeInput == StreamInputMode.TOUCHPAD,
+                                cursorX = virtualCursorX,
+                                cursorY = virtualCursorY,
+                                cursorHeld = virtualDragHeld,
+                                topBarHidden = topBarHidden,
+                                onToggleTopBarHidden = { topBarHidden = !topBarHidden },
+                                onEnterFullScreen = enterFullScreenOverlay,
+                                onOpenTerminal = { showTerminalOverlay = true },
+                            sunshineHost = sunshineHost,
+                            fallbackWireGuardIp = fallbackWireGuardIp,
+                            moonlightVPlusConfig = moonlightVPlusConfig,
+                            moonlightSessionState = moonlightSessionState,
+                            moonlightModuleReady = moonlightModuleState.isReady,
+                            moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
+                            vncFramebuffer = vncFramebuffer,
+                            moonlightRoutingPreference = moonlightRoutingPreference,
+                            onProbeMoonlightHost = onProbeMoonlightHost,
+                            onPairMoonlightHost = onPairMoonlightHost,
+                            onSelectMoonlightApp = { app ->
+                                onUpdateMoonlightVPlusConfig { cfg ->
+                                    cfg.copy(selectedAppId = app.id, selectedAppTitle = app.title)
+                                }
+                            },
+                            extraRemoteConfig = extraRemoteConfig,
+                            extraRemoteState = extraRemoteState,
+                            rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                            nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                            steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                            embeddedStreamWebUrl = embeddedStreamWebUrl,
+                            embeddedStreamWebLabel = embeddedStreamWebLabel,
+                            tailnetState = tailnetState,
+                            wireguardState = wireguardState,
+                            onOpenExtraExternalApp = onOpenExtraExternalApp,
+                            onEmbedExtraWebClient = onEmbedExtraWebClient,
+                            onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                            onProbeExtraRemote = onProbeOrConnectExtraRemote,
+                            onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                            steamLinkState = steamLinkState,
+                            onDiscoverSteamHosts = onDiscoverSteamHosts,
+                            onPairSteamHost = onPairSteamHost,
+                            onConnectSteamClient = onConnectSteamClient,
+                            onDisconnectSteamClient = onDisconnectSteamClient,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isConnectedStreaming) {
+                            AnimatedVisibility(
+                                visible = !uiState.streamConfig.mode.isPcRemote,
+                                enter = DockMotion.panelEnter,
+                                exit = DockMotion.panelExit
+                            ) {
+                                Column {
+                                    Spacer(Modifier.height(12.dp))
+                                    RemoteControlBar(
+                                        keyboardActive = keyboardOpen,
+                                        onSendKey = onSendKey,
+                                        onOpenKeyboard = {
+                                            activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
+                                        },
+                                        onTogglePower = {
+                                            targetScreenOn = !targetScreenOn
+                                            onTogglePower(targetScreenOn)
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.height(12.dp))
+                            StreamMiddleControlDeck(
+                                mode = uiState.streamConfig.mode,
+                                adbControlBar = {
+                                    RemoteControlBar(
+                                        keyboardActive = keyboardOpen,
+                                        onSendKey = onSendKey,
+                                        onOpenKeyboard = {
+                                            activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
+                                        },
+                                        onTogglePower = {
+                                            targetScreenOn = !targetScreenOn
+                                            onTogglePower(targetScreenOn)
+                                        }
+                                    )
+                                },
+                                sunshineHost = sunshineHost,
+                                moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
+                                routingPreference = moonlightRoutingPreference,
+                                moduleState = moonlightModuleState,
+                                vPlusConfig = moonlightVPlusConfig,
+                                sessionState = moonlightSessionState,
+                                onSetRoutingPreference = onSetMoonlightRoutingPreference,
+                                onInstallModule = onInstallMoonlightModule,
+                                onLaunchInstalledApp = onLaunchInstalledMoonlightApp,
+                                onUpdateHost = onUpdateSunshineHost,
+                                onProbeHost = onProbeMoonlightHost,
+                                onPairHost = onPairMoonlightHost,
+                                onOpenSunshineWebUi = onOpenSunshineWebUi,
+                                onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
+                                onStartEmbeddedStream = onStartMoonlightEmbeddedStream,
+                                onStopEmbeddedStream = onStopMoonlightEmbeddedStream,
+                                onEnterPipMode = onEnterPipMode,
+                                onLaunchRdpClient = onLaunchRdpClient,
+                                onOpenRdpStore = onOpenRdpStore,
+                                onLaunchChromeRemote = onLaunchChromeRemote,
+                                onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
+                                onOpenChromeRemoteStore = onOpenChromeRemoteStore,
+                                vncInstalled = uiState.installedStatus.vncInstalled,
+                                vncPackage = uiState.installedStatus.vncPackage,
+                                vncApps = uiState.installedStatus.vncApps,
+                                vncRoutingPreference = vncRoutingPreference,
+                                vncModuleState = vncModuleState,
+                                vncConfig = vncConfig,
+                                vncState = vncSessionState,
+                                onSetVncRoutingPreference = onSetVncRoutingPreference,
+                                onUpdateVncConfig = onUpdateVncConfig,
+                                onSelectVncApp = onSelectVncApp,
+                                onEnableVncModule = onEnableVncModule,
+                                onProbeVncHost = onProbeVncHost,
+                                onConnectVncEmbedded = onConnectVncEmbedded,
+                                onDisconnectVncEmbedded = onDisconnectVncEmbedded,
+                                onOpenVncApp = onOpenVncApp,
+                                rdpInstalled = uiState.installedStatus.rdpInstalled,
+                                freeRdpAppInstalled = uiState.installedStatus.freeRdpInstalled,
+                                freeRdpRoutingPreference = freeRdpRoutingPreference,
+                                freeRdpModuleState = freeRdpModuleState,
+                                freeRdpConfig = freeRdpConfig,
+                                freeRdpState = freeRdpSessionState,
+                                onSetFreeRdpRoutingPreference = onSetFreeRdpRoutingPreference,
+                                onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                                onEnableFreeRdpModule = onEnableFreeRdpModule,
+                                onProbeFreeRdpHost = onProbeFreeRdpHost,
+                                onConnectFreeRdpEmbedded = onConnectFreeRdpEmbedded,
+                                onDisconnectFreeRdpEmbedded = onDisconnectFreeRdpEmbedded,
+                                extraRemoteModuleState = extraRemoteModuleState,
+                                extraRemoteConfig = extraRemoteConfig,
+                                extraRemoteState = extraRemoteState,
+                                rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                                nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                                steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                                isInlineWebActive = !embeddedStreamWebUrl.isNullOrBlank(),
+                                onEnableExtraRemoteModule = onEnableExtraRemoteModule,
+                                onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                                onProbeOrConnectExtraRemote = onProbeOrConnectExtraRemote,
+                                onDisconnectDeskflow = onDisconnectDeskflow,
+                                onEmbedExtraWebClient = onEmbedExtraWebClient,
+                                onStopEmbeddedWeb = onStopEmbeddedWeb,
+                                onOpenExtraFullBrowser = onOpenExtraFullBrowser,
+                                onOpenExtraExternalApp = onOpenExtraExternalApp,
+                                onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                                onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                                onRemoveRemoteModeFromList = { m -> onRemoveMode(m.id, false, true) },
+                                fallbackWireGuardIp = fallbackWireGuardIp,
+                                onNotify = onNotify
+                            )
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = isConnectedStreaming,
+                        enter = DockMotion.rowEnter,
+                        exit = DockMotion.rowExit
+                    ) {
+                        StreamInputModeStrip(
+                            activeInput = activeInput,
+                            onSelectInput = { mode ->
+                                setVirtualDragHeld(false)
+                                activeInput = mode
+                            },
+                            onEnterFullScreen = enterFullScreenOverlay
+                        )
+                    }
+                }
+
+                if (isConnectedStreaming) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        StreamActiveInputDeck(
+                            activeInput = activeInput,
+                            trackpadSensitivity = trackpadSensitivity,
+                            virtualDragHeld = virtualDragHeld,
+                            showKeyboardModifiers = showKeyboardModifiers,
+                            onToggleShowModifiers = onSetShowKeyboardModifiers,
+                            gamepadState = gamepadState,
+                            gamepadScale = gamepadScale,
+                            gamepadOpacity = gamepadOpacity,
+                            gamepadHapticsEnabled = gamepadHapticsEnabled,
+                            gamepadVibrationIntensity = gamepadVibrationIntensity,
+                            gamepadStyle = gamepadStyle,
+                            gamepadLayoutMode = gamepadLayoutMode,
+                            gamepadTouchpadVisibility = gamepadTouchpadVisibility,
+                            gamepadShowL3R3 = gamepadShowL3R3,
+                            gamepadGyroEnabled = isMoonlightMode && gamepadGyroEnabled,
+                            gamepadGyroSensitivity = gamepadGyroSensitivity,
+                            gamepadGyroTarget = com.example.data.GamepadGyroTarget.RIGHT_STICK,
+                            gamepadAnalogTriggersEnabled = isMoonlightMode && moonlightVPlusConfig.controllerSpoof.analogTriggers && gamepadStyle != GamepadStyle.NINTENDO && gamepadAnalogTriggersEnabled,
+                            gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
+                            gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                            gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
+                            gamepadShowReadouts = gamepadShowReadouts,
+                            gamepadControlOffsets = gamepadControlOffsets,
+                            gamepadEditLayoutMode = gamepadEditLayoutMode,
+                            onSetGamepadEditLayoutMode = { gamepadEditLayoutMode = it },
+                            onUpdateGamepadControlOffsets = onSetGamepadControlOffsets,
+                            gamepadHidProfile = HidControllerProfile.WINDOWS_DINPUT,
+                            gamepadButtonBoxCount = gamepadButtonBoxCount,
+                            gamepadButtonBoxLabels = gamepadButtonBoxLabels,
+                            onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
+                            onCycleGamepadStyle = cycleGamepadStyle,
+                            onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
+                            gamepadMacros = gamepadMacros,
+                            activeRouteLabel = if (isMoonlightMode) {
+                                streamTelemetry.transportLabel
+                            } else {
+                                connectedEndpoint?.let { "ADB • $it" }.orEmpty()
+                            },
+                            isMoonlightMode = isMoonlightMode,
+                            fillAvailableHeight = true,
+                            onRelativeMove = ::moveVirtualCursor,
+                            onRelativeTap = ::tapAtVirtualCursor,
+                            onRelativeLongPressChanged = ::setVirtualDragHeld,
+                            onSendKey = onSendKey,
+                            onSendText = onSendText,
+                            onCloseKeyboard = { activeInput = StreamInputMode.TOUCH },
+                            onOpenGamepadCustomize = { showGamepadCustomize = true },
+                            onEnterFullScreen = enterFullScreenOverlay,
+                            padHeightDp = 300
+                        )
+                    }
+                } else LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    if (keyboardOpen) {
+                        item {
+                            RemoteKeyboardDeck(
+                                isBluetoothHid = false,
+                                showModifiers = showKeyboardModifiers,
+                                onToggleShowModifiers = onSetShowKeyboardModifiers,
+                                onSendText = onSendText,
+                                onSendKey = { _, _, adbKey ->
+                                    if (adbKey != null) onSendKey(adbKey)
+                                },
+                                autoFocus = true,
+                                onClose = { activeInput = StreamInputMode.TOUCH }
+                            )
+                        }
+                    }
+                    if (showPipeline) {
+                        item(key = "wide_stream_pipeline") {
+                            Column {
+                                StreamTuningCard(
+                                    config = uiState.streamConfig,
+                                    activeCustomModeId = uiState.activeCustomModeId,
+                                    customDockModes = customDockModes,
+                                    hiddenModeIds = hiddenModeIds,
+                                    aspectRatioOptions = uiState.aspectRatioOptions,
+                                    resolutionLabelStyle = resolutionLabelStyle,
+                                    activeDeviceName = activeDeviceName,
+                                    hasSavedDeviceProfile = hasSavedDeviceProfile,
+                                    lastCustomWidth = lastCustomWidth,
+                                    lastCustomHeight = lastCustomHeight,
+                                    lastCustomRatioW = lastCustomRatioW,
+                                    lastCustomRatioH = lastCustomRatioH,
+                                    serial = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" } ?: "192.168.1.42:5555",
+                                    autoRotateCamera = autoRotateCamera,
+                                    manualRotationOffsetDeg = manualRotationOffsetDeg,
+                                    onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
+                                    onRotateCamera90 = ::rotateCamera90,
+                                    onSelectMode = onSelectMode,
+                                    onApplyCustomDockMode = onApplyCustomDockMode,
+                                    onSaveCustomDockMode = onSaveCustomDockMode,
+                                    onDeleteCustomDockMode = onDeleteCustomDockMode,
+                                    onRemoveMode = onRemoveMode,
+                                    onRestoreHiddenModes = onRestoreHiddenModes,
+                                    onUpdateConfig = onUpdateConfig,
+                                    onResetDeviceProfile = onResetDeviceProfile,
+                                    onApplyTargetResolution = onApplyTargetResolution,
+                                    sunshineHost = sunshineHost,
+                                    fallbackWireGuardIp = fallbackWireGuardIp,
+                                    moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
+                                    moonlightRoutingPreference = moonlightRoutingPreference,
+                                    moonlightModuleState = moonlightModuleState,
+                                    moonlightVPlusConfig = moonlightVPlusConfig,
+                                    moonlightSessionState = moonlightSessionState,
+                                    onProbeMoonlightHost = onProbeMoonlightHost,
+                                    onSetMoonlightRoutingPreference = onSetMoonlightRoutingPreference,
+                                    onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
+                                    onSetSyncedBrightness = onSetSyncedBrightness,
+                                    onWakeMoonlightHost = onWakeMoonlightHost,
+                                    vncInstalled = uiState.installedStatus.vncInstalled,
+                                    vncRoutingPreference = vncRoutingPreference,
+                                    vncModuleState = vncModuleState,
+                                    vncConfig = vncConfig,
+                                    vncSessionState = vncSessionState,
+                                    onSetVncRoutingPreference = onSetVncRoutingPreference,
+                                    onUpdateVncConfig = onUpdateVncConfig,
+                                    onVncSpecialAction = onVncSpecialAction,
+                                    rdpInstalled = uiState.installedStatus.rdpInstalled,
+                                    freeRdpRoutingPreference = freeRdpRoutingPreference,
+                                    freeRdpModuleState = freeRdpModuleState,
+                                    freeRdpConfig = freeRdpConfig,
+                                    freeRdpSessionState = freeRdpSessionState,
+                                    onSetFreeRdpRoutingPreference = onSetFreeRdpRoutingPreference,
+                                    onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                                    extraRemoteConfig = extraRemoteConfig,
+                                    onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                                    steamLinkState = steamLinkState,
+                                    onDiscoverSteamHosts = onDiscoverSteamHosts,
+                                    onPairSteamHost = onPairSteamHost,
+                                    onConnectSteamClient = onConnectSteamClient,
+                                    onDisconnectSteamClient = onDisconnectSteamClient,
+                                    onLaunchMoonlightSteam = onLaunchMoonlightSteam,
+                                    onSaveSteamGame = onSaveSteamGame,
+                                    onDeleteSteamGame = onDeleteSteamGame,
+                                    termuxInstalled = uiState.installedStatus.termuxInstalled,
+                                    onOpenTerminalInDock = { cmd ->
+                                        pendingTerminalPrefill = cmd
+                                        showTerminalOverlay = true
+                                    },
+                                    onOpenTermux = onOpenTermux
+                                )
+                                AnimatedVisibility(
+                                    visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
+                                    enter = DockMotion.panelEnter,
+                                    exit = DockMotion.panelExit
+                                ) {
+                                    Column {
+                                        Spacer(Modifier.height(14.dp))
+                                        GameModeAppPickerCard(
+                                            targetApps = uiState.targetApps,
+                                            isLoadingApps = uiState.isLoadingApps,
+                                            selectedPackage = uiState.streamConfig.launchAppPackage,
+                                            pinnedPackages = pinnedPackages,
+                                            isAdbConnected = connectedEndpoint != null,
+                                            onRefreshApps = onLoadTargetApps,
+                                            onLaunchApp = onLaunchGameApp,
+                                            onTogglePinApp = onTogglePinApp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Compact Portrait Phone Layout
+            if (isConnectedStreaming) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = if (topBarHidden) 4.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        StreamViewportCard(
+                            uiState = uiState,
+                            telemetry = streamTelemetry,
+                            connectedEndpoint = connectedEndpoint,
+                            resolutionLabelStyle = resolutionLabelStyle,
+                            targetScreenOn = targetScreenOn,
+                            autoRotateCamera = autoRotateCamera,
+                            manualRotationOffsetDeg = manualRotationOffsetDeg,
+                            onRotateCamera90 = ::rotateCamera90,
+                            onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
+                            onAttachSurface = onAttachSurface,
+                            onStartStream = onStartStream,
+                            onStopStream = onStopStream,
+                            onReconnectStream = onReconnectStream,
+                            onApplyLiveConfigChange = onApplyLiveConfigChange,
+                            onTogglePower = {
+                                targetScreenOn = !targetScreenOn
+                                onTogglePower(targetScreenOn)
+                            },
+                            onSendTouch = onSendTouch,
+                            showVirtualCursor = activeInput == StreamInputMode.TOUCHPAD,
+                            cursorX = virtualCursorX,
+                            cursorY = virtualCursorY,
+                            cursorHeld = virtualDragHeld,
+                            topBarHidden = topBarHidden,
+                            onToggleTopBarHidden = { topBarHidden = !topBarHidden },
+                            onEnterFullScreen = enterFullScreenOverlay,
+                            onOpenTerminal = { showTerminalOverlay = true },
+                            fillViewportHeight = false,
+                            sunshineHost = sunshineHost,
+                            fallbackWireGuardIp = fallbackWireGuardIp,
+                            moonlightVPlusConfig = moonlightVPlusConfig,
+                            moonlightSessionState = moonlightSessionState,
+                            extraRemoteConfig = extraRemoteConfig,
+                            extraRemoteState = extraRemoteState,
+                            rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                            nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                            steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                            vncFramebuffer = vncFramebuffer,
+                            embeddedStreamWebUrl = embeddedStreamWebUrl,
+                            embeddedStreamWebLabel = embeddedStreamWebLabel,
+                            tailnetState = tailnetState,
+                            wireguardState = wireguardState,
+                            onOpenExtraExternalApp = onOpenExtraExternalApp,
+                            onEmbedExtraWebClient = onEmbedExtraWebClient,
+                            onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                            onProbeExtraRemote = onProbeOrConnectExtraRemote,
+                            onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                            steamLinkState = steamLinkState,
+                            onDiscoverSteamHosts = onDiscoverSteamHosts,
+                            onPairSteamHost = onPairSteamHost,
+                            onConnectSteamClient = onConnectSteamClient,
+                            onDisconnectSteamClient = onDisconnectSteamClient,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        AnimatedVisibility(
+                            visible = !uiState.streamConfig.mode.isPcRemote,
+                            enter = DockMotion.panelEnter,
+                            exit = DockMotion.panelExit
+                        ) {
+                            Column {
+                                Spacer(Modifier.height(8.dp))
+                                RemoteControlBar(
+                                    keyboardActive = keyboardOpen,
+                                    onSendKey = onSendKey,
+                                    onOpenKeyboard = {
+                                        activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
+                                    },
+                                    onTogglePower = {
+                                        targetScreenOn = !targetScreenOn
+                                        onTogglePower(targetScreenOn)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    StreamInputModeStrip(
+                        activeInput = activeInput,
+                        onSelectInput = { mode ->
+                            setVirtualDragHeld(false)
+                            activeInput = mode
+                        },
+                        onEnterFullScreen = enterFullScreenOverlay
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        StreamActiveInputDeck(
+                            activeInput = activeInput,
+                            trackpadSensitivity = trackpadSensitivity,
+                            virtualDragHeld = virtualDragHeld,
+                            showKeyboardModifiers = showKeyboardModifiers,
+                            onToggleShowModifiers = onSetShowKeyboardModifiers,
+                            gamepadState = gamepadState,
+                            gamepadScale = gamepadScale,
+                            gamepadOpacity = gamepadOpacity,
+                            gamepadHapticsEnabled = gamepadHapticsEnabled,
+                            gamepadVibrationIntensity = gamepadVibrationIntensity,
+                            gamepadStyle = gamepadStyle,
+                            gamepadLayoutMode = gamepadLayoutMode,
+                            gamepadTouchpadVisibility = gamepadTouchpadVisibility,
+                            gamepadShowL3R3 = gamepadShowL3R3,
+                            gamepadGyroEnabled = isMoonlightMode && gamepadGyroEnabled,
+                            gamepadGyroSensitivity = gamepadGyroSensitivity,
+                            gamepadGyroTarget = com.example.data.GamepadGyroTarget.RIGHT_STICK,
+                            gamepadAnalogTriggersEnabled = isMoonlightMode && moonlightVPlusConfig.controllerSpoof.analogTriggers && gamepadStyle != GamepadStyle.NINTENDO && gamepadAnalogTriggersEnabled,
+                            gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
+                            gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+                            gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
+                            gamepadShowReadouts = gamepadShowReadouts,
+                            gamepadControlOffsets = gamepadControlOffsets,
+                            gamepadEditLayoutMode = gamepadEditLayoutMode,
+                            onSetGamepadEditLayoutMode = { gamepadEditLayoutMode = it },
+                            onUpdateGamepadControlOffsets = onSetGamepadControlOffsets,
+                            gamepadHidProfile = HidControllerProfile.WINDOWS_DINPUT,
+                            gamepadButtonBoxCount = gamepadButtonBoxCount,
+                            gamepadButtonBoxLabels = gamepadButtonBoxLabels,
+                            onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
+                            onCycleGamepadStyle = cycleGamepadStyle,
+                            onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
+                            gamepadMacros = gamepadMacros,
+                            activeRouteLabel = if (isMoonlightMode) {
+                                streamTelemetry.transportLabel
+                            } else {
+                                connectedEndpoint?.let { "ADB • $it" }.orEmpty()
+                            },
+                            isMoonlightMode = isMoonlightMode,
+                            fillAvailableHeight = true,
+                            onRelativeMove = ::moveVirtualCursor,
+                            onRelativeTap = ::tapAtVirtualCursor,
+                            onRelativeLongPressChanged = ::setVirtualDragHeld,
+                            onSendKey = onSendKey,
+                            onSendText = onSendText,
+                            onCloseKeyboard = { activeInput = StreamInputMode.TOUCH },
+                            onOpenGamepadCustomize = { showGamepadCustomize = true },
+                            onEnterFullScreen = enterFullScreenOverlay,
+                            padHeightDp = 240
+                        )
+                    }
+                }
+            } else LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item(key = "portrait_viewport_and_adb_bar") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(animationSpec = DockMotion.sizeSpring)
+                    ) {
+                        StreamViewportCard(
+                            uiState = uiState,
+                            telemetry = streamTelemetry,
+                            connectedEndpoint = connectedEndpoint,
+                            resolutionLabelStyle = resolutionLabelStyle,
+                            targetScreenOn = targetScreenOn,
+                            autoRotateCamera = autoRotateCamera,
+                            manualRotationOffsetDeg = manualRotationOffsetDeg,
+                            onRotateCamera90 = ::rotateCamera90,
+                            onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
+                            onAttachSurface = onAttachSurface,
+                            onStartStream = onStartStream,
+                            onStopStream = onStopStream,
+                            onReconnectStream = onReconnectStream,
+                            onApplyLiveConfigChange = onApplyLiveConfigChange,
+                            onTogglePower = {
+                                targetScreenOn = !targetScreenOn
+                                onTogglePower(targetScreenOn)
+                            },
+                            onSendTouch = onSendTouch,
+                            showVirtualCursor = false,
+                            cursorX = virtualCursorX,
+                            cursorY = virtualCursorY,
+                            cursorHeld = virtualDragHeld,
+                            topBarHidden = topBarHidden,
+                            onToggleTopBarHidden = { topBarHidden = !topBarHidden },
+                            onEnterFullScreen = enterFullScreenOverlay,
+                            onOpenTerminal = { showTerminalOverlay = true },
+                            fillViewportHeight = false,
+                            sunshineHost = sunshineHost,
+                            fallbackWireGuardIp = fallbackWireGuardIp,
+                            moonlightVPlusConfig = moonlightVPlusConfig,
+                            moonlightSessionState = moonlightSessionState,
+                            moonlightModuleReady = moonlightModuleState.isReady,
+                            moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
+                            moonlightRoutingPreference = moonlightRoutingPreference,
+                            vncFramebuffer = vncFramebuffer,
+                            onProbeMoonlightHost = onProbeMoonlightHost,
+                            onPairMoonlightHost = onPairMoonlightHost,
+                            onSelectMoonlightApp = { app ->
+                                onUpdateMoonlightVPlusConfig { cfg ->
+                                    cfg.copy(selectedAppId = app.id, selectedAppTitle = app.title)
+                                }
+                            },
+                            extraRemoteConfig = extraRemoteConfig,
+                            extraRemoteState = extraRemoteState,
+                            rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                            nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                            steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                            embeddedStreamWebUrl = embeddedStreamWebUrl,
+                            embeddedStreamWebLabel = embeddedStreamWebLabel,
+                            tailnetState = tailnetState,
+                            wireguardState = wireguardState,
+                            onOpenExtraExternalApp = onOpenExtraExternalApp,
+                            onEmbedExtraWebClient = onEmbedExtraWebClient,
+                            onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                            onProbeExtraRemote = onProbeOrConnectExtraRemote,
+                            onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                            steamLinkState = steamLinkState,
+                            onDiscoverSteamHosts = onDiscoverSteamHosts,
+                            onPairSteamHost = onPairSteamHost,
+                            onConnectSteamClient = onConnectSteamClient,
+                            onDisconnectSteamClient = onDisconnectSteamClient,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        StreamMiddleControlDeck(
+                            mode = uiState.streamConfig.mode,
+                            adbControlBar = {
+                                RemoteControlBar(
+                                    keyboardActive = keyboardOpen,
+                                    onSendKey = onSendKey,
+                                    onOpenKeyboard = {
+                                        activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
+                                    },
+                                    onTogglePower = {
+                                        targetScreenOn = !targetScreenOn
+                                        onTogglePower(targetScreenOn)
+                                    }
+                                )
+                            },
+                            sunshineHost = sunshineHost,
+                            moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
+                            routingPreference = moonlightRoutingPreference,
+                            moduleState = moonlightModuleState,
+                            vPlusConfig = moonlightVPlusConfig,
+                            sessionState = moonlightSessionState,
+                            onSetRoutingPreference = onSetMoonlightRoutingPreference,
+                            onInstallModule = onInstallMoonlightModule,
+                            onLaunchInstalledApp = onLaunchInstalledMoonlightApp,
+                            onUpdateHost = onUpdateSunshineHost,
+                            onProbeHost = onProbeMoonlightHost,
+                            onPairHost = onPairMoonlightHost,
+                            onOpenSunshineWebUi = onOpenSunshineWebUi,
+                            onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
+                            onStartEmbeddedStream = onStartMoonlightEmbeddedStream,
+                            onStopEmbeddedStream = onStopMoonlightEmbeddedStream,
+                            onEnterPipMode = onEnterPipMode,
+                            onLaunchRdpClient = onLaunchRdpClient,
+                            onOpenRdpStore = onOpenRdpStore,
+                            onLaunchChromeRemote = onLaunchChromeRemote,
+                            onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
+                            onOpenChromeRemoteStore = onOpenChromeRemoteStore,
+                            vncInstalled = uiState.installedStatus.vncInstalled,
+                            vncPackage = uiState.installedStatus.vncPackage,
+                            vncApps = uiState.installedStatus.vncApps,
+                            vncRoutingPreference = vncRoutingPreference,
+                            vncModuleState = vncModuleState,
+                            vncConfig = vncConfig,
+                            vncState = vncSessionState,
+                            onSetVncRoutingPreference = onSetVncRoutingPreference,
+                            onUpdateVncConfig = onUpdateVncConfig,
+                            onSelectVncApp = onSelectVncApp,
+                            onEnableVncModule = onEnableVncModule,
+                            onProbeVncHost = onProbeVncHost,
+                            onConnectVncEmbedded = onConnectVncEmbedded,
+                            onDisconnectVncEmbedded = onDisconnectVncEmbedded,
+                            onOpenVncApp = onOpenVncApp,
+                            rdpInstalled = uiState.installedStatus.rdpInstalled,
+                            freeRdpAppInstalled = uiState.installedStatus.freeRdpInstalled,
+                            freeRdpRoutingPreference = freeRdpRoutingPreference,
+                            freeRdpModuleState = freeRdpModuleState,
+                            freeRdpConfig = freeRdpConfig,
+                            freeRdpState = freeRdpSessionState,
+                            onSetFreeRdpRoutingPreference = onSetFreeRdpRoutingPreference,
+                            onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                            onEnableFreeRdpModule = onEnableFreeRdpModule,
+                            onProbeFreeRdpHost = onProbeFreeRdpHost,
+                            onConnectFreeRdpEmbedded = onConnectFreeRdpEmbedded,
+                            onDisconnectFreeRdpEmbedded = onDisconnectFreeRdpEmbedded,
+                            extraRemoteModuleState = extraRemoteModuleState,
+                            extraRemoteConfig = extraRemoteConfig,
+                            extraRemoteState = extraRemoteState,
+                            rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                            nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                            steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                            isInlineWebActive = !embeddedStreamWebUrl.isNullOrBlank(),
+                            onEnableExtraRemoteModule = onEnableExtraRemoteModule,
+                            onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                            onProbeOrConnectExtraRemote = onProbeOrConnectExtraRemote,
+                            onDisconnectDeskflow = onDisconnectDeskflow,
+                            onEmbedExtraWebClient = onEmbedExtraWebClient,
+                            onStopEmbeddedWeb = onStopEmbeddedWeb,
+                            onOpenExtraFullBrowser = onOpenExtraFullBrowser,
+                            onOpenExtraExternalApp = onOpenExtraExternalApp,
+                            onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                            onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                            onRemoveRemoteModeFromList = { m -> onRemoveMode(m.id, false, true) },
+                            fallbackWireGuardIp = fallbackWireGuardIp,
+                            onNotify = onNotify
+                        )
+                    }
+                }
+                if (keyboardOpen) {
+                    item {
+                        RemoteKeyboardDeck(
+                            isBluetoothHid = false,
+                            showModifiers = showKeyboardModifiers,
+                            onToggleShowModifiers = onSetShowKeyboardModifiers,
+                            onSendText = onSendText,
+                            onSendKey = { _, _, adbKey ->
+                                if (adbKey != null) onSendKey(adbKey)
+                            },
+                            autoFocus = true,
+                            onClose = { activeInput = StreamInputMode.TOUCH }
+                        )
+                    }
+                }
+                if (showPipeline) {
+                    item(key = "portrait_stream_pipeline") {
+                        Column {
+                            StreamTuningCard(
+                                config = uiState.streamConfig,
+                                activeCustomModeId = uiState.activeCustomModeId,
+                                customDockModes = customDockModes,
+                                hiddenModeIds = hiddenModeIds,
+                                aspectRatioOptions = uiState.aspectRatioOptions,
+                                resolutionLabelStyle = resolutionLabelStyle,
+                                activeDeviceName = activeDeviceName,
+                                hasSavedDeviceProfile = hasSavedDeviceProfile,
+                                lastCustomWidth = lastCustomWidth,
+                                lastCustomHeight = lastCustomHeight,
+                                lastCustomRatioW = lastCustomRatioW,
+                                lastCustomRatioH = lastCustomRatioH,
+                                serial = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" } ?: "192.168.1.42:5555",
+                                autoRotateCamera = autoRotateCamera,
+                                manualRotationOffsetDeg = manualRotationOffsetDeg,
+                                onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
+                                onRotateCamera90 = ::rotateCamera90,
+                                onSelectMode = onSelectMode,
+                                onApplyCustomDockMode = onApplyCustomDockMode,
+                                onSaveCustomDockMode = onSaveCustomDockMode,
+                                onDeleteCustomDockMode = onDeleteCustomDockMode,
+                                onRemoveMode = onRemoveMode,
+                                onRestoreHiddenModes = onRestoreHiddenModes,
+                                onUpdateConfig = onUpdateConfig,
+                                onResetDeviceProfile = onResetDeviceProfile,
+                                onApplyTargetResolution = onApplyTargetResolution,
+                                sunshineHost = sunshineHost,
+                                fallbackWireGuardIp = fallbackWireGuardIp,
+                                moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
+                                moonlightRoutingPreference = moonlightRoutingPreference,
+                                moonlightModuleState = moonlightModuleState,
+                                moonlightVPlusConfig = moonlightVPlusConfig,
+                                moonlightSessionState = moonlightSessionState,
+                                onProbeMoonlightHost = onProbeMoonlightHost,
+                                onSetMoonlightRoutingPreference = onSetMoonlightRoutingPreference,
+                                onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
+                                onSetSyncedBrightness = onSetSyncedBrightness,
+                                onWakeMoonlightHost = onWakeMoonlightHost,
+                                vncInstalled = uiState.installedStatus.vncInstalled,
+                                vncRoutingPreference = vncRoutingPreference,
+                                vncModuleState = vncModuleState,
+                                vncConfig = vncConfig,
+                                vncSessionState = vncSessionState,
+                                onSetVncRoutingPreference = onSetVncRoutingPreference,
+                                onUpdateVncConfig = onUpdateVncConfig,
+                                onVncSpecialAction = onVncSpecialAction,
+                                rdpInstalled = uiState.installedStatus.rdpInstalled,
+                                freeRdpRoutingPreference = freeRdpRoutingPreference,
+                                freeRdpModuleState = freeRdpModuleState,
+                                freeRdpConfig = freeRdpConfig,
+                                freeRdpSessionState = freeRdpSessionState,
+                                onSetFreeRdpRoutingPreference = onSetFreeRdpRoutingPreference,
+                                onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                                extraRemoteConfig = extraRemoteConfig,
+                                onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                                steamLinkState = steamLinkState,
+                                onDiscoverSteamHosts = onDiscoverSteamHosts,
+                                onPairSteamHost = onPairSteamHost,
+                                onConnectSteamClient = onConnectSteamClient,
+                                onDisconnectSteamClient = onDisconnectSteamClient,
+                                onLaunchMoonlightSteam = onLaunchMoonlightSteam,
+                                onSaveSteamGame = onSaveSteamGame,
+                                onDeleteSteamGame = onDeleteSteamGame,
+                                termuxInstalled = uiState.installedStatus.termuxInstalled,
+                                onOpenTerminalInDock = { cmd ->
+                                    pendingTerminalPrefill = cmd
+                                    showTerminalOverlay = true
+                                },
+                                onOpenTermux = onOpenTermux
+                            )
+                            AnimatedVisibility(
+                                visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
+                                enter = DockMotion.panelEnter,
+                                exit = DockMotion.panelExit
+                            ) {
+                                Column {
+                                    Spacer(Modifier.height(12.dp))
+                                    GameModeAppPickerCard(
+                                        targetApps = uiState.targetApps,
+                                        isLoadingApps = uiState.isLoadingApps,
+                                        selectedPackage = uiState.streamConfig.launchAppPackage,
+                                        pinnedPackages = pinnedPackages,
+                                        isAdbConnected = connectedEndpoint != null,
+                                        onRefreshApps = onLoadTargetApps,
+                                        onLaunchApp = onLaunchGameApp,
+                                        onTogglePinApp = onTogglePinApp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+
+        if (showTerminalOverlay) {
+            val streamStatusLine = buildString {
+                append(uiState.streamConfig.mode.shortLabel)
+                append(" · ")
+                append(if (streamTelemetry.isStreaming) "LIVE (${streamTelemetry.transportLabel})" else "Standby")
+                append(" · ${uiState.streamConfig.width}×${uiState.streamConfig.height} @ ${uiState.streamConfig.maxFps}fps")
+            }
+            DockTerminalOverlay(
+                terminalContext = DockTerminalContext.STREAM,
+                adbState = adbState,
+                connectedEndpoint = connectedEndpoint,
+                statusSubtitle = streamStatusLine,
+                terminalLines = streamTerminalLines,
+                termuxInstalled = uiState.installedStatus.termuxInstalled,
+                prefillCommand = pendingTerminalPrefill,
+                onConsumePrefill = { pendingTerminalPrefill = null },
+                onRunCommand = onRunStreamTerminalCommand,
+                onOpenTermux = onOpenTermux,
+                onClose = { showTerminalOverlay = false }
+            )
+        }
+    }
+}
+
