@@ -1,10 +1,12 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -21,6 +23,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Arrangement
@@ -106,13 +109,18 @@ import com.example.ui.icons.filled.Key
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -218,6 +226,7 @@ internal fun StreamViewportCard(
     cursorY: Float = 0.5f,
     cursorHeld: Boolean = false,
     onEnterFullScreen: (() -> Unit)? = null,
+    onEnterPipMode: (() -> Unit)? = null,
     onOpenTerminal: (() -> Unit)? = null,
     topBarHidden: Boolean = false,
     onToggleTopBarHidden: (() -> Unit)? = null,
@@ -251,6 +260,9 @@ internal fun StreamViewportCard(
     onPairSteamHost: (String) -> Unit = {},
     onConnectSteamClient: (String, String) -> Unit = { _, _ -> },
     onDisconnectSteamClient: () -> Unit = {},
+    onLaunchChromeRemote: () -> Unit = {},
+    onOpenChromeRemoteInBrowser: () -> Unit = {},
+    onOpenChromeRemoteStore: () -> Unit = {},
     vncFramebuffer: Bitmap? = null,
     modifier: Modifier = Modifier
 ) {
@@ -258,6 +270,24 @@ internal fun StreamViewportCard(
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var decoderSurface by remember { mutableStateOf<Surface?>(null) }
     var inlineWebViewRef by remember { mutableStateOf<WebView?>(null) }
+    var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+    var liveStatusExpanded by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val viewportPrefs = remember(context) {
+        context.getSharedPreferences(VIEWPORT_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+    var gestureHintDismissed by remember(viewportPrefs) {
+        mutableStateOf(viewportPrefs.getBoolean(KEY_GESTURE_HINT_DISMISSED, false))
+    }
+    val dismissGestureHint: () -> Unit = remember(viewportPrefs) {
+        {
+            if (!gestureHintDismissed) {
+                gestureHintDismissed = true
+                viewportPrefs.edit().putBoolean(KEY_GESTURE_HINT_DISMISSED, true).apply()
+            }
+        }
+    }
 
     val isCameraMode = uiState.streamConfig.mode == RemoteMode.REMOTE_CAM
     val isMoonlightMode = uiState.streamConfig.mode == RemoteMode.MOONLIGHT
@@ -269,6 +299,13 @@ internal fun StreamViewportCard(
         (steamLinkState.isStreaming || steamLinkState.isConnected)
     val isSteamLinkVideoLive = uiState.streamConfig.mode == RemoteMode.STEAM_REMOTE &&
         steamLinkState.isStreaming && steamLinkState.decodedFrames > 0L
+    val isLiveVideoViewport = isVideoMode && !isDeskflowKvmStreaming &&
+        ((telemetry.isStreaming && !isInlineWebStreaming) || isSteamLinkVideoLive)
+    LaunchedEffect(isLiveVideoViewport) {
+        if (!isLiveVideoViewport) {
+            liveStatusExpanded = false
+        }
+    }
 
     // Effective rotation applied to the incoming remote stream viewport
     val effectiveRemoteRotationDeg = remember(
@@ -533,6 +570,23 @@ internal fun StreamViewportCard(
                 modifier = viewportBoxModifier
                     .clipToBounds()
                     .onSizeChanged { viewportSize = it }
+                    .pointerInput(isLiveVideoViewport, isMoonlightMode, isInlineWebStreaming, isDeskflowKvmStreaming) {
+                        if (!isLiveVideoViewport) return@pointerInput
+                        awaitEachGesture {
+                            var multiTouchTriggered = false
+                            while (true) {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                if (event.changes.size >= 2 && !multiTouchTriggered) {
+                                    multiTouchTriggered = true
+                                    dismissGestureHint()
+                                    if (!isMoonlightMode && !isInlineWebStreaming && !isDeskflowKvmStreaming) {
+                                        quickOverlayOpen = !quickOverlayOpen
+                                    }
+                                }
+                                if (event.changes.none { it.pressed }) break
+                            }
+                        }
+                    }
             ) {
                 if (isInlineWebStreaming) {
                     ProxiedWebView(
@@ -598,8 +652,10 @@ internal fun StreamViewportCard(
                     AndroidView(
                         factory = { ctx ->
                             TextureView(ctx).apply {
+                                textureViewRef = this
                                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                                        textureViewRef = this@apply
                                         decoderSurface?.release()
                                         val s = Surface(st)
                                         decoderSurface = s
@@ -622,6 +678,9 @@ internal fun StreamViewportCard(
                                         onAttachSurface(null)
                                         decoderSurface?.release()
                                         decoderSurface = null
+                                        if (textureViewRef === this@apply) {
+                                            textureViewRef = null
+                                        }
                                         return true
                                     }
 
@@ -860,7 +919,7 @@ internal fun StreamViewportCard(
                                             label = {
                                                 Text(
                                                     text = app.title,
-                                                    style = MonoTextStyle,
+                                                    style = MaterialTheme.typography.labelMedium,
                                                     maxLines = 1,
                                                     softWrap = false
                                                 )
@@ -1131,6 +1190,45 @@ internal fun StreamViewportCard(
                             }
                         }
 
+                        val isPairingStage = moonlightSessionState.isPairing ||
+                            moonlightSessionState.activePairPin != null ||
+                            steamLinkState.activePairPin != null
+                        val isProbingStage = moonlightSessionState.isQueryingHost ||
+                            steamLinkState.isDiscovering ||
+                            (extraProto != null && extraRemoteState.isBusy && extraRemoteState.activeProtocol == extraProto)
+                        val detailLower = telemetry.statusDetail.lowercase()
+                        val isHandshaking = isPairingStage ||
+                            isProbingStage ||
+                            (isSteamLinkClientStreaming && !isSteamLinkVideoLive) ||
+                            detailLower.contains("connecting") ||
+                            detailLower.contains("handshak") ||
+                            detailLower.contains("negoti") ||
+                            detailLower.contains("starting") ||
+                            detailLower.contains("reconnecting") ||
+                            detailLower.contains("pairing") ||
+                            detailLower.contains("probing")
+                        if (isHandshaking) {
+                            Spacer(Modifier.height(10.dp))
+                            val isDesktopProtocol = uiState.streamConfig.mode == RemoteMode.RDP ||
+                                uiState.streamConfig.mode == RemoteMode.VNC ||
+                                uiState.streamConfig.mode == RemoteMode.XPRA ||
+                                uiState.streamConfig.mode == RemoteMode.SELKIES
+                            val stageLabels = if (isDesktopProtocol) {
+                                listOf("Connect", "Auth", "Desktop")
+                            } else {
+                                listOf("Pairing", "Video", "Audio")
+                            }
+                            val activeStageIdx = when {
+                                detailLower.contains("audio") || detailLower.contains("desktop") || detailLower.contains("final") -> 2
+                                isSteamLinkClientStreaming || detailLower.contains("video") || detailLower.contains("starting") || detailLower.contains("auth") -> 1
+                                else -> 0
+                            }
+                            ViewportConnectionStageCues(
+                                stages = stageLabels,
+                                activeIndex = activeStageIdx
+                            )
+                        }
+
                         Spacer(Modifier.height(10.dp))
 
                         if (extraProto != null) {
@@ -1368,6 +1466,64 @@ internal fun StreamViewportCard(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Enable Chrome RD", fontWeight = FontWeight.Bold, maxLines = 1)
                             }
+                        } else if (uiState.streamConfig.mode == RemoteMode.CHROME_REMOTE) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = onLaunchChromeRemote,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_chrome_open_app_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.chrome_rd_open_app_btn),
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = onOpenChromeRemoteInBrowser,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_chrome_open_browser_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Language,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.chrome_rd_open_browser_btn),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenChromeRemoteStore,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_chrome_get_app_btn")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.chrome_rd_get_app_btn),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         } else if (uiState.streamConfig.mode == RemoteMode.MOONLIGHT && !telemetry.isStreaming) {
                             val activeSavedHost = moonlightVPlusConfig.activeSavedHost()
                             val resolvedLan = sunshineHost.ifBlank { activeSavedHost?.lanHost.orEmpty() }
@@ -1540,6 +1696,57 @@ internal fun StreamViewportCard(
                             center = Offset(cx, cy)
                         )
                     }
+                }
+                if (isLiveVideoViewport) {
+                    ViewportLiveStatusStrip(
+                        telemetry = telemetry,
+                        expanded = liveStatusExpanded,
+                        onToggleExpanded = { liveStatusExpanded = !liveStatusExpanded },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                    )
+                    ViewportCornerQuickActions(
+                        showPip = onEnterPipMode != null,
+                        showScreenshot = textureViewRef != null ||
+                            (uiState.streamConfig.mode == RemoteMode.VNC && vncFramebuffer != null),
+                        onEnterPipMode = { onEnterPipMode?.invoke() },
+                        onCaptureScreenshot = {
+                            val bmp = try {
+                                if (uiState.streamConfig.mode == RemoteMode.VNC && vncFramebuffer != null) {
+                                    vncFramebuffer.copy(Bitmap.Config.ARGB_8888, false)
+                                } else {
+                                    textureViewRef?.bitmap
+                                }
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            if (bmp == null) {
+                                Toast.makeText(context, "Screenshot unavailable right now", Toast.LENGTH_SHORT).show()
+                            } else {
+                                coroutineScope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        saveViewportBitmapToGallery(context, bmp)
+                                    }
+                                    val msg = result.fold(
+                                        onSuccess = { "Saved $it to Pictures/DockLink" },
+                                        onFailure = { it.message ?: "Could not save screenshot" }
+                                    )
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                    )
+                    ViewportGestureHintPill(
+                        visible = !gestureHintDismissed,
+                        onDismiss = dismissGestureHint,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp, start = 12.dp, end = 104.dp)
+                    )
                 }
                 if (!isFullScreen && topBarHidden && onToggleTopBarHidden != null) {
                     Surface(
@@ -1824,7 +2031,7 @@ internal fun StreamModeChip(
             leadingContent?.invoke()
             Text(
                 text = label,
-                style = MonoTextStyle,
+                style = MaterialTheme.typography.labelMedium,
                 color = contentColor,
                 maxLines = 1,
                 softWrap = false

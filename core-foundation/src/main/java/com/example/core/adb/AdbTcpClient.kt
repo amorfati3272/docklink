@@ -175,8 +175,8 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
             } catch (e: Exception) {
                 val msg = when {
                     e.message?.contains("handshake", ignoreCase = true) == true ->
-                        "TLS handshake rejected — pair this device first with its 6-digit Wireless Debugging code."
-                    else -> e.message ?: "Unable to connect to $host:$port"
+                        "Failed to connect (ADB) — pair first"
+                    else -> "Failed to connect (ADB)"
                 }
                 disconnect()
                 _lastError.value = msg

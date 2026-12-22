@@ -1022,16 +1022,11 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        OutlinedButton(
-                            onClick = onRotateWebHubPin,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_rotate_pin_button")
-                        ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Rotate PIN")
-                        }
+                        Text(
+                            text = "Rotate in Hub",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     Spacer(Modifier.height(10.dp))
@@ -1202,24 +1197,14 @@ fun SettingsScreen(
                         title = "Activity Log (${sessionLogs.size})",
                         icon = Icons.Filled.MonitorHeart,
                         trailing = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (logsExpanded && sessionLogs.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = onClearLogs,
-                                        modifier = Modifier.testTag("settings_inline_clear_logs_button")
-                                    ) {
-                                        Icon(Icons.Filled.DeleteSweep, contentDescription = "Clear logs")
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { logsExpanded = !logsExpanded },
-                                    modifier = Modifier.testTag("toggle_logs_expand_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (logsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                        contentDescription = if (logsExpanded) "Collapse logs" else "Expand logs"
-                                    )
-                                }
+                            IconButton(
+                                onClick = { logsExpanded = !logsExpanded },
+                                modifier = Modifier.testTag("toggle_logs_expand_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (logsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = if (logsExpanded) "Collapse logs" else "Expand logs"
+                                )
                             }
                         }
                     )
@@ -1237,7 +1222,25 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (sessionLogs.isEmpty()) {
-                                    Text("No events logged yet.", style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.MonitorHeart,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "No events logged yet.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 } else {
                                     sessionLogs.take(20).forEach { log ->
                                         val ts = timeFormatter.format(Date(log.timestampMs))

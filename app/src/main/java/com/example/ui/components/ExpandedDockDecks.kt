@@ -135,14 +135,58 @@ fun buildLinkDeckDeviceCandidates(
     savedDevices: List<TargetDeviceEntity>
 ): List<LinkDeckDeviceCandidate> {
     val result = mutableListOf<LinkDeckDeviceCandidate>()
-    val seenKeys = mutableSetOf<String>()
+    val keyToIndex = mutableMapOf<String, Int>()
     val connectedPeer = linkTransportState.connectedPeer
     val isAdbConnected = adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank()
     val connectedHost = connectedEndpoint?.substringBefore(':').orEmpty()
 
-    fun addUnique(candidate: LinkDeckDeviceCandidate, dedupeKey: String) {
-        if (seenKeys.add(dedupeKey.lowercase())) {
+    fun normalizeKey(raw: String): String =
+        raw.trim().substringBefore(':').lowercase()
+
+    fun registerKeys(index: Int, keys: Iterable<String>) {
+        keys.forEach { raw ->
+            val k = normalizeKey(raw)
+            if (k.isNotBlank() && k != "unknown") {
+                keyToIndex[k] = index
+            }
+        }
+    }
+
+    fun findExistingIndex(keys: Iterable<String>): Int? {
+        keys.forEach { raw ->
+            val k = normalizeKey(raw)
+            if (k.isNotBlank() && k != "unknown") {
+                keyToIndex[k]?.let { return it }
+            }
+        }
+        return null
+    }
+
+    fun addOrMerge(
+        candidate: LinkDeckDeviceCandidate,
+        keys: Iterable<String>
+    ) {
+        val existingIdx = findExistingIndex(keys)
+        if (existingIdx == null) {
+            val newIdx = result.size
             result += candidate
+            registerKeys(newIdx, keys)
+        } else {
+            val existing = result[existingIdx]
+            val mergedConnected = existing.isConnected || candidate.isConnected
+            result[existingIdx] = existing.copy(
+                isConnected = mergedConnected,
+                transportBadge = if (mergedConnected) "LIVE" else existing.transportBadge,
+                supportsAdbWifi = existing.supportsAdbWifi || candidate.supportsAdbWifi,
+                supportsBluetooth = existing.supportsBluetooth || candidate.supportsBluetooth,
+                supportsTailscale = existing.supportsTailscale || candidate.supportsTailscale,
+                supportsNearby = existing.supportsNearby || candidate.supportsNearby,
+                supportsWear = existing.supportsWear || candidate.supportsWear,
+                profile = existing.profile ?: candidate.profile,
+                discoveredPeer = existing.discoveredPeer ?: candidate.discoveredPeer,
+                adbTarget = existing.adbTarget ?: candidate.adbTarget
+            )
+            registerKeys(existingIdx, keys)
         }
     }
 
@@ -171,8 +215,22 @@ fun buildLinkDeckDeviceCandidates(
             profile.wearNodeId.isNotBlank() -> "WEAR"
             else -> profile.role.shortBadge
         }
-        val key = profile.adbHost.ifBlank { profile.tailscaleHost.ifBlank { profile.btMacAddress.ifBlank { resolvedProfileName } } }
-        addUnique(
+        val profileKeys = buildList {
+            add(profile.adbHost)
+            add(profile.tailscaleHost)
+            add(profile.btMacAddress)
+            add(profile.wearNodeId)
+            add(profile.mdnsServiceName)
+            add(profile.nearbyName)
+            add(resolvedProfileName)
+            add(profile.displayName)
+            addAll(profile.legacyEndpointKeys)
+            matchingPeer?.let {
+                add(it.address)
+                add(it.name)
+            }
+        }
+        addOrMerge(
             candidate = LinkDeckDeviceCandidate(
                 id = "profile:${profile.profileId}",
                 name = resolvedProfileName,
@@ -188,11 +246,11 @@ fun buildLinkDeckDeviceCandidates(
                 profile = profile,
                 discoveredPeer = matchingPeer
             ),
-            dedupeKey = key
+            keys = profileKeys
         )
     }
 
-    // 2. Live/discovered Link peers not already represented by a saved profile
+    // 2. Live/discovered Link peers merged into existing candidates or appended if new
     (listOfNotNull(connectedPeer) + linkTransportState.discoveredPeers)
         .distinctBy { it.id }
         .forEach { peer ->
@@ -200,8 +258,7 @@ fun buildLinkDeckDeviceCandidates(
                 name = peer.name,
                 isWear = peer.transport == LinkTransportType.WEAR_DATA_LAYER
             )
-            val key = peer.address.ifBlank { peer.name }
-            addUnique(
+            addOrMerge(
                 candidate = LinkDeckDeviceCandidate(
                     id = "peer:${peer.id}",
                     name = peer.name,
@@ -216,15 +273,15 @@ fun buildLinkDeckDeviceCandidates(
                     supportsWear = peer.transport == LinkTransportType.WEAR_DATA_LAYER,
                     discoveredPeer = peer
                 ),
-                dedupeKey = key
+                keys = listOf(peer.address, peer.name)
             )
         }
 
-    // 3. Saved ADB targets not yet in savedDeviceProfiles
+    // 3. Saved ADB targets merged into existing candidates or appended if new
     savedDevices.forEach { target ->
         val inferredRole = DeviceRole.infer(name = target.name)
         val isTargetLive = isAdbConnected && target.host.equals(connectedHost, ignoreCase = true)
-        addUnique(
+        addOrMerge(
             candidate = LinkDeckDeviceCandidate(
                 id = "adb:${target.id}",
                 name = target.name,
@@ -236,7 +293,7 @@ fun buildLinkDeckDeviceCandidates(
                 supportsTailscale = target.host.startsWith("100."),
                 adbTarget = target
             ),
-            dedupeKey = target.host.ifBlank { target.name }
+            keys = listOf(target.host, target.name)
         )
     }
 
@@ -641,26 +698,6 @@ private fun ExpandedStreamDeckView(
                             modifier = Modifier.testTag("expanded_stream_scope_${scope.id}")
                         )
                     }
-                    if (onMoveEarlier != null) {
-                        AssistChip(
-                            onClick = onMoveEarlier,
-                            leadingIcon = {
-                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text("Move Up", maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("expanded_stream_move_up_btn")
-                        )
-                    }
-                    if (onMoveLater != null) {
-                        AssistChip(
-                            onClick = onMoveLater,
-                            leadingIcon = {
-                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text("Move Down", maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("expanded_stream_move_down_btn")
-                        )
-                    }
                     if (onHideDeck != null) {
                         AssistChip(
                             onClick = onHideDeck,
@@ -1037,26 +1074,6 @@ private fun ExpandedControlDeckView(
                             modifier = Modifier.testTag("expanded_control_scope_${scope.id}")
                         )
                     }
-                    if (onMoveEarlier != null) {
-                        AssistChip(
-                            onClick = onMoveEarlier,
-                            leadingIcon = {
-                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text("Move Up", maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("expanded_control_move_up_btn")
-                        )
-                    }
-                    if (onMoveLater != null) {
-                        AssistChip(
-                            onClick = onMoveLater,
-                            leadingIcon = {
-                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text("Move Down", maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("expanded_control_move_down_btn")
-                        )
-                    }
                     if (onHideDeck != null) {
                         AssistChip(
                             onClick = onHideDeck,
@@ -1269,26 +1286,6 @@ private fun ExpandedLinkDeckView(
                         },
                         modifier = Modifier.testTag("expanded_link_scan_btn")
                     )
-                    if (onMoveEarlier != null) {
-                        AssistChip(
-                            onClick = onMoveEarlier,
-                            leadingIcon = {
-                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text("Move Up", maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("expanded_link_move_up_btn")
-                        )
-                    }
-                    if (onMoveLater != null) {
-                        AssistChip(
-                            onClick = onMoveLater,
-                            leadingIcon = {
-                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text("Move Down", maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("expanded_link_move_down_btn")
-                        )
-                    }
                     if (onHideDeck != null) {
                         AssistChip(
                             onClick = onHideDeck,
@@ -1671,26 +1668,6 @@ private fun ExpandedTerminalDeckView(
                             },
                             label = { Text(opt.title, maxLines = 1, softWrap = false) },
                             modifier = Modifier.testTag("expanded_terminal_scope_${opt.context.id}")
-                        )
-                    }
-                    if (onMoveEarlier != null) {
-                        AssistChip(
-                            onClick = onMoveEarlier,
-                            leadingIcon = {
-                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text("Move Up", maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("expanded_terminal_move_up_btn")
-                        )
-                    }
-                    if (onMoveLater != null) {
-                        AssistChip(
-                            onClick = onMoveLater,
-                            leadingIcon = {
-                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text("Move Down", maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("expanded_terminal_move_down_btn")
                         )
                     }
                     if (onHideDeck != null) {

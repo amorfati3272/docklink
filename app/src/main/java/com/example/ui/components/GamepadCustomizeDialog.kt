@@ -29,6 +29,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -97,6 +98,10 @@ private val MACRO_BUTTON_OPTIONS = listOf(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GamepadCustomizeDialog(
+    bluetoothOptions: Boolean = true,
+    analogOptions: Boolean = true,
+    controller: com.example.core.hid.BluetoothHidController? = null,
+    controllerState: com.example.core.hid.BluetoothHidState? = null,
     initialScale: Float,
     initialOpacity: Float,
     initialHaptics: Boolean,
@@ -148,6 +153,8 @@ fun GamepadCustomizeDialog(
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    var simple by remember(controllerState?.padOnly) { mutableStateOf(controllerState?.padOnly == true) }
+    var tune by remember(controllerState?.tuning) { mutableStateOf(controllerState?.tuning ?: com.example.core.hid.PadTuning()) }
     var activeSection by remember { mutableStateOf(GamepadTuneSection.LAYOUT) }
     var scale by remember(initialScale) { mutableFloatStateOf(initialScale) }
     var opacity by remember(initialOpacity) { mutableFloatStateOf(initialOpacity) }
@@ -506,11 +513,68 @@ fun GamepadCustomizeDialog(
                     }
 
                     GamepadTuneSection.INPUT -> {
-                        Text(
-                            text = stringResource(R.string.gamepad_hid_profiles_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        if (bluetoothOptions) {
+                            if (controller != null && controllerState != null) {
+                                Text(
+                                    text = stringResource(R.string.gamepad_hid_metrics, controllerState.reportHz, controllerState.failedReports),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                SettingToggleChip(
+                                    label = stringResource(R.string.gamepad_pad_only_toggle),
+                                    selected = simple,
+                                    onToggle = { simple = it },
+                                    testTag = "pad_only"
+                                )
+                                if (analogOptions) {
+                                    Text(stringResource(R.string.gamepad_calib_dead_zone, tune.dead), style = MaterialTheme.typography.labelMedium)
+                                    Slider(
+                                        value = tune.dead.toFloat(),
+                                        onValueChange = { tune = tune.copy(dead = it.toInt()) },
+                                        valueRange = 0f..40f,
+                                        modifier = Modifier.testTag("gamepad_calib_dead")
+                                    )
+                                    Text(stringResource(R.string.gamepad_calib_anti_dead_zone, tune.anti), style = MaterialTheme.typography.labelMedium)
+                                    Slider(
+                                        value = tune.anti.toFloat(),
+                                        onValueChange = { tune = tune.copy(anti = it.toInt()) },
+                                        valueRange = 0f..40f,
+                                        modifier = Modifier.testTag("gamepad_calib_anti")
+                                    )
+                                    Text(stringResource(R.string.gamepad_calib_response_curve, "%.2f".format(tune.curve / 100f)), style = MaterialTheme.typography.labelMedium)
+                                    Slider(
+                                        value = tune.curve.toFloat(),
+                                        onValueChange = { tune = tune.copy(curve = it.toInt()) },
+                                        valueRange = 50f..200f,
+                                        modifier = Modifier.testTag("gamepad_calib_curve")
+                                    )
+                                    Text(stringResource(R.string.gamepad_calib_stick_limit, tune.limit), style = MaterialTheme.typography.labelMedium)
+                                    Slider(
+                                        value = tune.limit.toFloat(),
+                                        onValueChange = { tune = tune.copy(limit = it.toInt()) },
+                                        valueRange = 50f..100f,
+                                        modifier = Modifier.testTag("gamepad_calib_limit")
+                                    )
+                                    Text(stringResource(R.string.gamepad_calib_trigger_limit, tune.trigger), style = MaterialTheme.typography.labelMedium)
+                                    Slider(
+                                        value = tune.trigger.toFloat(),
+                                        onValueChange = { tune = tune.copy(trigger = it.toInt()) },
+                                        valueRange = 50f..100f,
+                                        modifier = Modifier.testTag("gamepad_calib_trigger")
+                                    )
+                                    TextButton(
+                                        onClick = { tune = com.example.core.hid.PadTuning() },
+                                        modifier = Modifier.testTag("gamepad_calib_reset")
+                                    ) {
+                                        Text(stringResource(R.string.gamepad_calib_reset))
+                                    }
+                                }
+                            }
+                            Text(
+                                text = stringResource(R.string.gamepad_hid_profiles_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             HidControllerProfile.entries.forEach { profile ->
                                 val isSelected = selectedHidProfile == profile
@@ -600,7 +664,9 @@ fun GamepadCustomizeDialog(
                         )
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
 
+                        if (analogOptions && selectedStyle != GamepadStyle.NINTENDO) {
                         SettingToggleChipFlow(
                             items = listOf(
                                 ToggleChipSpec(
@@ -617,14 +683,16 @@ fun GamepadCustomizeDialog(
                                 )
                             )
                         )
-                        if (analogTriggers) {
+                        if (analogTriggers && bluetoothOptions) {
                             Text(
                                 text = stringResource(R.string.gamepad_bt_trigger_hint),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        }
 
+                        if (bluetoothOptions) {
                         Text(
                             text = stringResource(R.string.gamepad_report_interval_title),
                             style = MaterialTheme.typography.titleSmall,
@@ -649,7 +717,9 @@ fun GamepadCustomizeDialog(
                                 )
                             }
                         }
+                        }
 
+                        if (analogOptions) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         SettingToggleChip(
@@ -669,6 +739,7 @@ fun GamepadCustomizeDialog(
                                 testTagPrefix = "gamepad_gyro_sens"
                             )
                         }
+                        if (bluetoothOptions && selectedHidProfile == HidControllerProfile.ADVANCED_GAMEPAD) {
                         Text(
                             text = stringResource(R.string.gamepad_gyro_target_title),
                             style = MaterialTheme.typography.labelLarge,
@@ -701,6 +772,8 @@ fun GamepadCustomizeDialog(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        }
                         }
 
                         // Real 6-Axis IMU over Wi-Fi UDP (Cemuhook / DSU v1001)
@@ -809,9 +882,9 @@ fun GamepadCustomizeDialog(
                                 }
                                 Text(
                                     text = if (dsuServerStatus.isRunning) {
-                                        "Packets sent: ${dsuServerStatus.packetsSent} • Shared live with Moonlight ENet UDP (47999) when Gyro Aim is on."
+                                        stringResource(R.string.gamepad_dsu_status_active, dsuServerStatus.packetsSent)
                                     } else {
-                                        "Single calibrated 6-axis IMU feed shared by DSU UDP (26760) and Moonlight ENet UDP (47999)."
+                                        stringResource(R.string.gamepad_dsu_status_idle)
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1031,17 +1104,27 @@ fun GamepadCustomizeDialog(
                     onSaveVibrationIntensity(vibrationIntensity)
                     onSaveStyle(selectedStyle)
                     onSaveLayoutConfig(layoutMode, touchpadVisibility, showL3R3)
-                    onSaveGyro(gyroEnabled, gyroSensitivity)
-                    onSaveGyroTarget(gyroTarget)
-                    onSaveAnalogTriggers(analogTriggers)
-                    onSaveDigitalTriggerButtons(digitalTriggerButtons)
-                    onSaveReportIntervalMs(reportIntervalMs)
+                    if (analogOptions) {
+                        onSaveGyro(gyroEnabled, gyroSensitivity)
+                        if (bluetoothOptions) {
+                            onSaveGyroTarget(
+                                if (selectedHidProfile == HidControllerProfile.ADVANCED_GAMEPAD) gyroTarget else GamepadGyroTarget.RIGHT_STICK
+                            )
+                        }
+                        onSaveAnalogTriggers(analogTriggers)
+                        onSaveDigitalTriggerButtons(digitalTriggerButtons)
+                    }
+                    if (bluetoothOptions) onSaveReportIntervalMs(reportIntervalMs)
                     onSaveFreeSticks(freeSticks)
                     onSaveAbxyHoldLock(abxyHoldLock)
                     onSaveStickClickL3R3(stickClickL3R3)
                     onSaveDsuServerEnabled(dsuServerEnabled)
-                    onSaveButtonBoxCount(buttonBoxCount)
-                    onSaveHidProfile(selectedHidProfile)
+                    if (bluetoothOptions) {
+                        controller?.tune(tune)
+                        controller?.setPadOnly(simple)
+                        onSaveButtonBoxCount(buttonBoxCount)
+                        onSaveHidProfile(selectedHidProfile)
+                    }
                     onSaveShowReadouts(showReadouts)
                     onDismiss()
                 },

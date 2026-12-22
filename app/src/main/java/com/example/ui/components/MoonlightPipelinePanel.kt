@@ -308,13 +308,15 @@ fun MoonlightSetupSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (preferInstalledApp) {
-                    PipelineActionChip(
-                        label = stringResource(R.string.moonlight_launch_app_btn),
-                        icon = Icons.AutoMirrored.Filled.OpenInNew,
-                        emphasized = true,
-                        onClick = onLaunchInstalledApp,
-                        testTag = "moonlight_pipeline_launch_app_btn"
-                    )
+                    if (showRoutingChips) {
+                        PipelineActionChip(
+                            label = stringResource(R.string.moonlight_launch_app_btn),
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            emphasized = true,
+                            onClick = onLaunchInstalledApp,
+                            testTag = "moonlight_pipeline_launch_app_btn"
+                        )
+                    }
                     if (!moduleState.isReady) {
                         PipelineActionChip(
                             label = stringResource(R.string.action_install_module),
@@ -333,7 +335,7 @@ fun MoonlightSetupSection(
                         onClick = onInstallModule,
                         testTag = "moonlight_install_module_btn"
                     )
-                    if (!moonlightAppInstalled) {
+                    if (showRoutingChips && !moonlightAppInstalled) {
                         PipelineActionChip(
                             label = stringResource(R.string.action_get_app),
                             icon = Icons.AutoMirrored.Filled.OpenInNew,
@@ -358,7 +360,7 @@ fun MoonlightSetupSection(
                             onClick = { onStopEmbeddedStream(true) },
                             testTag = "moonlight_quit_app_btn"
                         )
-                    } else {
+                    } else if (showRoutingChips) {
                         PipelineActionChip(
                             label = stringResource(R.string.moonlight_start_embedded_btn),
                             icon = Icons.Filled.PlayArrow,
@@ -367,15 +369,9 @@ fun MoonlightSetupSection(
                             testTag = "moonlight_embedded_toggle_btn"
                         )
                     }
-                    PipelineActionChip(
-                        label = stringResource(R.string.moonlight_feat_pip),
-                        icon = Icons.Filled.PictureInPictureAlt,
-                        onClick = onEnterPipMode,
-                        testTag = "moonlight_pip_btn"
-                    )
                 }
 
-                if (showEmbeddedControls && activeEndpointDraft.isNotBlank() && !isConnectedOrPaired) {
+                if (showRoutingChips && showEmbeddedControls && activeEndpointDraft.isNotBlank() && !isConnectedOrPaired) {
                     PipelineActionChip(
                         label = sessionState.activePairPin?.let { "PIN $it" }
                             ?: stringResource(R.string.moonlight_pair_pin),
@@ -462,34 +458,36 @@ fun MoonlightSetupSection(
                         testTag = "moonlight_open_sunshine_browser_btn"
                     )
 
-                    FilterChip(
-                        selected = false,
-                        enabled = !sessionState.isQueryingHost && activeEndpointDraft.isNotBlank(),
-                        onClick = { onProbeHost(activeEndpointDraft) },
-                        leadingIcon = {
-                            if (sessionState.isQueryingHost) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp
+                    if (showRoutingChips) {
+                        FilterChip(
+                            selected = false,
+                            enabled = !sessionState.isQueryingHost && activeEndpointDraft.isNotBlank(),
+                            onClick = { onProbeHost(activeEndpointDraft) },
+                            leadingIcon = {
+                                if (sessionState.isQueryingHost) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = stringResource(R.string.action_refresh),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = "Ping",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = stringResource(R.string.action_refresh),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        },
-                        label = {
-                            Text(
-                                text = "Ping",
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("moonlight_probe_host_btn")
-                    )
+                            },
+                            modifier = Modifier.testTag("moonlight_probe_host_btn")
+                        )
+                    }
                 }
 
                 ChipGroupSeparator()

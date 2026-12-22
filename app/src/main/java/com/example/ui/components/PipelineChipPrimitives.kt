@@ -93,7 +93,7 @@ internal fun PipelineRoutingChips(
             label = {
                 Text(
                     text = activeLabel,
-                    style = MonoTextStyle,
+                    style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -191,7 +191,7 @@ internal fun PipelineActionChip(
         label = {
             Text(
                 text = label,
-                style = MonoTextStyle,
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 softWrap = false
             )
@@ -234,7 +234,7 @@ internal fun PipelineFeatureChip(
         label = {
             Text(
                 text = label,
-                style = MonoTextStyle,
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 softWrap = false
             )
@@ -263,7 +263,7 @@ internal fun PipelineEditableChip(
         label = {
             Text(
                 text = label,
-                style = MonoTextStyle,
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 softWrap = false
             )

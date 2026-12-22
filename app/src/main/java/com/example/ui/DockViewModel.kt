@@ -859,8 +859,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     logEvent("SHIZUKU", "Paired embedded local ADB on 127.0.0.1:$pairingPort")
                     showBanner("Embedded Local ADB paired — now enter the Wireless Debugging connect port")
                 },
-                onFailure = { err ->
-                    showBanner(err.message ?: "Local ADB pairing failed")
+                onFailure = {
+                    showBanner("Failed to pair (ADB)")
                 }
             )
         }
@@ -875,8 +875,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     logEvent("SHIZUKU", "Embedded local ADB active on 127.0.0.1:$connectPort")
                     showBanner("Embedded Shizuku (Local ADB) active on 127.0.0.1:$connectPort")
                 },
-                onFailure = { err ->
-                    showBanner(err.message ?: "Failed to connect local ADB on port $connectPort")
+                onFailure = {
+                    showBanner("Failed to connect (ADB)")
                 }
             )
         }
@@ -4726,10 +4726,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             spoofType = settings.value.moonlightVPlusConfig.controllerSpoof
         )
         return true
-    }
-
-    fun setRemoteHostOs(os: com.example.core.remotedesktop.RemoteHostOs) {
-        remoteHostVolumeController.setSelectedOs(os)
     }
 
     fun setRemoteHostVolume(pct: Int) {

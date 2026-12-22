@@ -25,14 +25,17 @@ import com.example.ui.icons.filled.DisplaySettings
 import com.example.ui.icons.filled.GraphicEq
 import com.example.ui.icons.filled.Radar
 import com.example.ui.icons.filled.Stop
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.example.ui.components.SmoothPullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +44,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -76,6 +81,7 @@ import com.example.ui.components.link.LinkSoundMediaSection
 import com.example.ui.components.link.LinkTransportHeaderCard
 import androidx.compose.material3.CircularProgressIndicator
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LinkScreen(
     state: DeviceLinkState,
@@ -85,6 +91,7 @@ fun LinkScreen(
     activeDeviceName: String?,
     savedDevices: List<TargetDeviceEntity>,
     savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
+    openAdbHosts: Set<String> = emptySet(),
     onAutoConnect: () -> Unit = {},
     onCycleTransport: () -> Unit = {},
     onSelectTransport: (LinkTransportType) -> Unit = {},
@@ -200,7 +207,7 @@ fun LinkScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(Color.Transparent)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -242,6 +249,38 @@ fun LinkScreen(
                     onOpenTerminal = { showTerminalOverlay = true }
                 )
 
+                if (openAdbHosts.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("link_adb_still_open_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = stringResource(R.string.cd_adb_still_open),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.adb_still_open),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
                 if (isConnected) {
                     LinkCategorySelector(
                         selected = selectedCategory,
@@ -256,13 +295,25 @@ fun LinkScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             // 2. SCROLLABLE STAGE (keeps Control's pinned top chrome while remaining freely scrollable)
-            LazyColumn(
+            SmoothPullToRefreshBox(
+                isRefreshing = isRefreshingFleetTelemetry || state.isRefreshing,
+                onRefresh = {
+                    onRefreshFleetTelemetry()
+                    onScanPeers()
+                    if (isConnected) {
+                        onRefreshCategory(selectedCategory, true)
+                    }
+                },
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxWidth()
+                    .testTag("link_devices_pull_refresh")
             ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                 if (!isConnected) {
                     val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
                     item {
@@ -371,6 +422,7 @@ fun LinkScreen(
                 }
 
                 item { Spacer(Modifier.height(16.dp)) }
+                }
             }
         }
 
@@ -491,6 +543,11 @@ private fun AutoConnectingLinkCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
+                androidx.compose.material3.LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth(0.68f)
+                        .clip(RoundedCornerShape(99.dp))
+                )
             } else {
                 Icon(
                     imageVector = Icons.Filled.Radar,
@@ -503,6 +560,13 @@ private fun AutoConnectingLinkCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
+                if (peers.isEmpty() && savedDevices.isEmpty()) {
+                    Text(
+                        text = "Tap Scan to discover nearby devices on Wi-Fi or Bluetooth.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             if (peers.isNotEmpty() || savedDevices.isNotEmpty()) {

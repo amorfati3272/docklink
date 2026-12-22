@@ -119,6 +119,7 @@ fun RacingWheelStage(
     var clutchNorm by remember { mutableFloatStateOf(0f) }   // 0..1
     var buttonsMask by remember { mutableIntStateOf(0) }
     var tiltSteerEnabled by remember { mutableStateOf(false) }
+    var multiTurn by remember { mutableStateOf(false) }
 
     fun dispatch(priority: Boolean = false) {
         latestSend(
@@ -257,6 +258,7 @@ fun RacingWheelStage(
             SteeringWheelDial(
                 steeringNorm = steeringNorm,
                 tiltActive = tiltSteerEnabled,
+                multiTurn = multiTurn,
                 onSteerChanged = { norm ->
                     if (!tiltSteerEnabled) {
                         steeringNorm = norm
@@ -306,6 +308,20 @@ fun RacingWheelStage(
                         .height(48.dp)
                         .testTag("wheel_view")
                 )
+                TextButton(
+                    onClick = { multiTurn = !multiTurn },
+                    enabled = !tiltSteerEnabled,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("wheel_900")
+                ) {
+                    Text(
+                        text = stringResource(if (multiTurn) R.string.wheel_mode_900 else R.string.wheel_mode_slide),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
                 SpecHoldButton(
                     label = "MENU",
                     pressed = (buttonsMask and (1 shl 5)) != 0,
@@ -412,6 +428,7 @@ fun RacingWheelStage(
 private fun SteeringWheelDial(
     steeringNorm: Float,
     tiltActive: Boolean,
+    multiTurn: Boolean,
     onSteerChanged: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -423,11 +440,30 @@ private fun SteeringWheelDial(
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.pointerInput(tiltActive) {
+        modifier = modifier.pointerInput(tiltActive, multiTurn) {
             if (tiltActive) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 down.consume()
+                if (multiTurn) {
+                    fun angle(p: Offset) = kotlin.math.atan2(p.y - size.height / 2f, p.x - size.width / 2f)
+                    var previous = angle(down.position)
+                    var degrees = 0f
+                    try {
+                        while (true) {
+                            val point = awaitPointerEvent().changes.firstOrNull { it.id == down.id && it.pressed } ?: break
+                            val next = angle(point.position)
+                            val delta = (next - previous) * 180f / kotlin.math.PI.toFloat()
+                            degrees = (degrees + (delta + 540f) % 360f - 180f).coerceIn(-450f, 450f)
+                            latestOnSteer(degrees / 450f)
+                            previous = next
+                            point.consume()
+                        }
+                    } finally {
+                        latestOnSteer(0f)
+                    }
+                    return@awaitEachGesture
+                }
                 val startX = down.position.x
                 val halfSpan = (size.width * 0.42f).coerceAtLeast(80f)
                 var currentNorm = ((down.position.x - size.width / 2f) / halfSpan).coerceIn(-1f, 1f)
@@ -468,8 +504,8 @@ private fun SteeringWheelDial(
                 style = Stroke(width = 2.dp.toPx())
             )
 
-            // Rotating wheel body (-135..+135 visual degrees representing -450..+450 deg)
-            rotate(degrees = steeringNorm * 135f, pivot = center) {
+            // Rotating wheel body (-135..+135 visual degrees in Slide mode, true -450..+450 in 900° mode)
+            rotate(degrees = steeringNorm * (if (multiTurn) 450f else 135f), pivot = center) {
                 // Spokes (T-shape racing wheel)
                 drawLine(
                     color = spokeColor,
@@ -1470,6 +1506,7 @@ fun ButtonBoxStage(
     var activeBank by remember(safeTotal) { mutableIntStateOf(0) }
     if (activeBank >= bankCount) activeBank = 0
 
+    var noteLabels by remember { mutableStateOf(false) }
     var latchMode by remember { mutableStateOf(false) }
     var editMode by remember { mutableStateOf(false) }
     var pressedSet by remember { mutableStateOf<Set<Int>>(emptySet()) }
@@ -1526,6 +1563,12 @@ fun ButtonBoxStage(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Controls strip: Latch / Edit / Release All + Bank Switcher (fitted rows, no sliding)
+        TextButton(
+            onClick = { noteLabels = !noteLabels },
+            modifier = Modifier.testTag("pad_labels")
+        ) {
+            Text(stringResource(if (noteLabels) R.string.button_box_note_labels else R.string.button_box_button_labels))
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1662,7 +1705,12 @@ fun ButtonBoxStage(
                     for (col in 0 until 4) {
                         val btnIdx = activeBank * 16 + row * 4 + col + 1
                         val isActive = btnIdx in pressedSet
-                        val label = customLabels[btnIdx] ?: "B$btnIdx"
+                        val note = btnIdx - 1
+                        val label = customLabels[btnIdx] ?: if (noteLabels) {
+                            NOTE_NAMES[note % 12] + (note / 12 - 1)
+                        } else {
+                            "B$btnIdx"
+                        }
                         val accent = when (col) {
                             0 -> MaterialTheme.colorScheme.primary
                             1 -> MaterialTheme.colorScheme.secondary
@@ -1989,3 +2037,5 @@ private fun SpecHoldButton(
         }
     }
 }
+
+private val NOTE_NAMES = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")

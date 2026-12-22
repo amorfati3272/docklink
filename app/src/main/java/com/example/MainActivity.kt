@@ -20,6 +20,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -66,6 +67,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -136,6 +138,7 @@ class MainActivity : ComponentActivity() {
     private val suppressedVolumeKeyCodes = mutableSetOf<Int>()
     private val pendingShortcutSurface = mutableStateOf<String?>(null)
     private val shortcutRequestNonce = mutableStateOf(0)
+    private var physicalPads: PhysicalPads? = null
 
     private fun releaseSuppressedVolumeKeys() {
         if (suppressedVolumeKeyCodes.isEmpty()) return
@@ -171,6 +174,10 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        if (physicalPads?.dispatchKeyEvent(event) == true) {
+            return true
+        }
+
         val scrcpy = (application as? DockLinkApplication)?.scrcpyClient
         if (scrcpy != null && scrcpy.isInputPassthroughActive()) {
             val pressed = event.action == KeyEvent.ACTION_DOWN
@@ -199,6 +206,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
+        if (physicalPads?.dispatchGenericMotionEvent(ev) == true) {
+            return true
+        }
         val scrcpy = (application as? DockLinkApplication)?.scrcpyClient
         if (scrcpy != null && scrcpy.isInputPassthroughActive()) {
             val isJoystick = (ev.source and android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK
@@ -263,18 +273,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         releaseSuppressedVolumeKeys()
+        physicalPads?.releaseNeutral()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        physicalPads?.close()
+        physicalPads = null
+        super.onDestroy()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         if (!hasFocus) {
             releaseSuppressedVolumeKeys()
+            physicalPads?.releaseNeutral()
         }
         super.onWindowFocusChanged(hasFocus)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        physicalPads = PhysicalPads(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(ObsidianBg.toArgb()),
             navigationBarStyle = SystemBarStyle.dark(ObsidianBg.toArgb())
@@ -288,6 +307,7 @@ class MainActivity : ComponentActivity() {
             val activeShortcutSurface by pendingShortcutSurface
             val activeShortcutNonce by shortcutRequestNonce
             DockLinkApp(
+                physicalPads = physicalPads,
                 initialWearSurface = activeShortcutSurface,
                 shortcutNonce = activeShortcutNonce,
                 onConsumedShortcut = {
@@ -372,6 +392,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun DockLinkApp(
+    physicalPads: PhysicalPads? = null,
     onSystemBarThemeChanged: (darkTheme: Boolean, amoled: Boolean) -> Unit,
     onKeepScreenOnChanged: (Boolean) -> Unit,
     onFullScreenLandscapeChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit,
@@ -383,6 +404,7 @@ private fun DockLinkApp(
     onConsumedShortcut: () -> Unit = {},
     viewModel: DockViewModel = viewModel()
 ) {
+    val dockApp = androidx.compose.ui.platform.LocalContext.current.applicationContext as? DockLinkApplication
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: DockDestination.DOCK.route
@@ -948,12 +970,86 @@ private fun DockLinkApp(
         return@DockLinkTheme
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val ambientDestination = if (!hideChrome) {
+        DockDestination.entries.firstOrNull { it.route == currentRoute }
+    } else {
+        null
+    }
+    val dockColorScheme = MaterialTheme.colorScheme
+    val (ambientTop, ambientMid, ambientLeft, ambientRight) = when (ambientDestination) {
+        DockDestination.DOCK -> listOf(
+            dockColorScheme.primaryContainer.copy(alpha = 0.58f),
+            dockColorScheme.secondaryContainer.copy(alpha = 0.24f),
+            dockColorScheme.primary.copy(alpha = 0.14f),
+            dockColorScheme.tertiary.copy(alpha = 0.10f)
+        )
+        DockDestination.STREAM -> listOf(
+            dockColorScheme.primaryContainer.copy(alpha = 0.44f),
+            dockColorScheme.tertiaryContainer.copy(alpha = 0.18f),
+            dockColorScheme.primary.copy(alpha = 0.12f),
+            dockColorScheme.secondary.copy(alpha = 0.08f)
+        )
+        DockDestination.CONTROL -> listOf(
+            dockColorScheme.secondaryContainer.copy(alpha = 0.46f),
+            dockColorScheme.primaryContainer.copy(alpha = 0.20f),
+            dockColorScheme.secondary.copy(alpha = 0.12f),
+            dockColorScheme.primary.copy(alpha = 0.08f)
+        )
+        DockDestination.LINK -> listOf(
+            dockColorScheme.primaryContainer.copy(alpha = 0.44f),
+            dockColorScheme.secondaryContainer.copy(alpha = 0.22f),
+            dockColorScheme.secondary.copy(alpha = 0.11f),
+            dockColorScheme.primary.copy(alpha = 0.10f)
+        )
+        DockDestination.WEB_HUB -> listOf(
+            dockColorScheme.tertiaryContainer.copy(alpha = 0.44f),
+            dockColorScheme.primaryContainer.copy(alpha = 0.18f),
+            dockColorScheme.tertiary.copy(alpha = 0.12f),
+            dockColorScheme.primary.copy(alpha = 0.08f)
+        )
+        null -> listOf(
+            Color.Transparent,
+            Color.Transparent,
+            Color.Transparent,
+            Color.Transparent
+        )
+    }
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (ambientDestination != null) {
+                    Modifier
+                        .background(dockColorScheme.background)
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to ambientTop,
+                                    0.26f to ambientMid,
+                                    0.64f to dockColorScheme.surfaceContainerLowest.copy(alpha = 0.30f),
+                                    1.0f to dockColorScheme.background
+                                )
+                            )
+                        )
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    ambientLeft,
+                                    Color.Transparent,
+                                    ambientRight
+                                )
+                            )
+                        )
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         val useNavRail = isTv || maxWidth >= 600.dp
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = if (ambientDestination != null) Color.Transparent else MaterialTheme.colorScheme.background,
             contentWindowInsets = if (isControlFullScreen || isStreamFullScreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
@@ -1227,6 +1323,19 @@ private fun DockLinkApp(
                             LaunchedEffect(savedDevices, tsPeers) {
                                 viewModel.deviceLink.updateCachedTargets(savedDevices, tsPeers)
                             }
+                            val linkOpenAdbHosts = remember(discoveredServices, savedDevices, settings.savedDeviceProfiles) {
+                                val savedHosts = buildSet {
+                                    savedDevices.forEach { if (it.host.isNotBlank()) add(it.host.lowercase()) }
+                                    settings.savedDeviceProfiles.forEach {
+                                        if (it.adbHost.isNotBlank()) add(it.adbHost.lowercase())
+                                        if (it.tailscaleHost.isNotBlank()) add(it.tailscaleHost.lowercase())
+                                    }
+                                }
+                                discoveredServices
+                                    .filter { !it.isPairingService && it.host.lowercase() in savedHosts }
+                                    .map { it.host.lowercase() }
+                                    .toSet()
+                            }
                             LinkScreen(
                                 state = deviceLinkState,
                                 transportState = linkTransportState,
@@ -1235,6 +1344,7 @@ private fun DockLinkApp(
                                 activeDeviceName = activeDeviceName,
                                 savedDevices = savedDevices,
                                 savedDeviceProfiles = settings.savedDeviceProfiles,
+                                openAdbHosts = linkOpenAdbHosts,
                                 onAutoConnect = { viewModel.deviceLink.triggerAutoConnectIfIdle(savedDevices, tsPeers) },
                                 onCycleTransport = {
                                     viewModel.deviceLink.cycleTransport()
@@ -1403,6 +1513,7 @@ private fun DockLinkApp(
                                 }
                             }
                             ControlScreen(
+                                physicalPads = physicalPads,
                                 settings = settings,
                                 hidState = hidState,
                                 adbState = adbState,
@@ -1518,6 +1629,9 @@ private fun DockLinkApp(
 
                         composable(DockDestination.STREAM.route) {
                             StreamScreen(
+                                onMoonlightPad = { pad ->
+                                    dockApp?.moonlightSessionClient?.sendPad(pad)
+                                },
                                 uiState = uiState,
                                 streamTelemetry = effectiveStreamTelemetry,
                                 vncFramebuffer = vncFramebuffer,
@@ -1640,7 +1754,6 @@ private fun DockLinkApp(
                                 },
                                 onSetSyncedBrightness = viewModel::setMoonlightSyncedBrightness,
                                 hostVolumeState = hostVolumeState,
-                                onSetRemoteHostOs = viewModel::setRemoteHostOs,
                                 onSetRemoteHostVolume = viewModel::setRemoteHostVolume,
                                 onToggleRemoteHostMute = viewModel::toggleRemoteHostMute,
                                 onRefreshRemoteHostVolume = viewModel::refreshRemoteHostVolume,
@@ -1851,6 +1964,12 @@ private fun DockLinkApp(
                                 onToggleRemoteAppDisabled = viewModel::toggleRemoteAppDisabled,
                                 onRemoveExtraRemoteProtocol = viewModel::removeExtraRemoteProtocol,
                                 onRestoreHiddenExtraRemoteProtocols = viewModel::restoreHiddenExtraRemoteProtocols,
+                                hiddenStreamModesCount = (
+                                    settings.globallyHiddenModeIds +
+                                        settings.extraRemoteConfig.hiddenProtocols +
+                                        (matchedActiveAdbProfile?.hiddenModeIds ?: emptySet())
+                                    ).size,
+                                onRestoreHiddenStreamModes = viewModel::restoreHiddenStreamModes,
                                 onEmbedSteamBigPicture = {
                                     viewModel.launchSteamBigPictureEmbedded()
                                     navigateTo(DockDestination.STREAM.route)

@@ -57,6 +57,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +67,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.ui.components.SmoothPullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -128,10 +130,12 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
 import com.example.ui.components.TerminalDeckBanner
 import com.example.ui.components.buildLinkDeckDeviceCandidates
+import com.example.ui.components.compactConnectionError
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.icons.filled.FolderOpen
 import com.example.ui.theme.MonoTextStyle
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DockScreen(
     uiState: DockUiState,
@@ -347,29 +351,18 @@ fun DockScreen(
         )
     }
 
-    val dockColorScheme = MaterialTheme.colorScheme
-    Box(
-        modifier = modifier
+    Box(modifier = modifier.fillMaxSize()) {
+    SmoothPullToRefreshBox(
+        isRefreshing = uiState.isRefreshingPeerTelemetry,
+        enabled = expandedDeck == ExpandedDockDeck.NONE,
+        onRefresh = {
+            onRefreshFleetTelemetry()
+            onScanLinkPeers()
+            if (!isMdnsScanning) onToggleMdnsScan()
+        },
+        modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.0f to dockColorScheme.primaryContainer.copy(alpha = 0.62f),
-                        0.28f to dockColorScheme.secondaryContainer.copy(alpha = 0.28f),
-                        0.68f to dockColorScheme.surfaceContainerLowest.copy(alpha = 0.35f),
-                        1.0f to dockColorScheme.background
-                    )
-                )
-            )
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        dockColorScheme.primary.copy(alpha = 0.16f),
-                        Color.Transparent,
-                        dockColorScheme.tertiary.copy(alpha = 0.12f)
-                    )
-                )
-            )
+            .testTag("dock_devices_pull_refresh")
     ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -389,17 +382,32 @@ fun DockScreen(
                 connectedEndpoint
             ) {
                 val matchedTeleKeys = mutableSetOf<String>()
+                val representedHosts = mutableSetOf<String>()
+                val representedNames = mutableSetOf<String>()
                 val items = linkDevices.map { candidate ->
                     val prof = candidate.profile
-                    val teleMatch = uiState.peerTelemetryMap.entries.firstOrNull { (k, t) ->
+                    representedNames += candidate.name.trim().lowercase()
+                    prof?.adbHost?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
+                    prof?.tailscaleHost?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
+                    candidate.adbTarget?.host?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
+                    candidate.discoveredPeer?.address?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().substringBefore(':').lowercase() }
+                    val matchingTeleEntries = uiState.peerTelemetryMap.entries.filter { (k, t) ->
                         (prof != null && k == prof.profileId) ||
                             (prof != null && prof.adbHost.isNotBlank() && t.ipAddress.equals(prof.adbHost, ignoreCase = true)) ||
                             (prof != null && prof.tailscaleHost.isNotBlank() && t.ipAddress.equals(prof.tailscaleHost, ignoreCase = true)) ||
                             (candidate.adbTarget != null && t.ipAddress.equals(candidate.adbTarget.host, ignoreCase = true)) ||
+                            (candidate.discoveredPeer != null && t.ipAddress.equals(candidate.discoveredPeer.address.substringBefore(':'), ignoreCase = true)) ||
                             t.deviceName.equals(candidate.name, ignoreCase = true)
                     }
-                    if (teleMatch != null) matchedTeleKeys += teleMatch.key
-                    val tele = teleMatch?.value
+                    matchingTeleEntries.forEach { (k, t) ->
+                        matchedTeleKeys += k
+                        t.ipAddress.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
+                        t.deviceName.takeIf { it.isNotBlank() }?.let { representedNames += it.trim().lowercase() }
+                    }
+                    val tele = matchingTeleEntries
+                        .map { it.value }
+                        .sortedWith(compareByDescending<com.example.core.link.PeerDeviceTelemetry> { it.isOnline }.thenByDescending { it.updatedAtMs })
+                        .firstOrNull()
                     val isPeerLiveActive = candidate.discoveredPeer != null &&
                         linkTransportState.connectedPeer?.id == candidate.discoveredPeer.id
                     val isAdbLiveActive = adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank() &&
@@ -488,15 +496,27 @@ fun DockScreen(
                         onConnect = { activateLinkDevice(candidate) }
                     )
                 }
+                val seenExtraHosts = representedHosts.toMutableSet()
+                val seenExtraNames = representedNames.toMutableSet()
                 val extraPeers = uiState.peerTelemetryMap.entries
                     .filterNot { it.key in matchedTeleKeys }
-                    .map { (k, tele) ->
+                    .sortedWith(compareByDescending<Map.Entry<String, com.example.core.link.PeerDeviceTelemetry>> { it.value.isOnline }.thenByDescending { it.value.updatedAtMs })
+                    .mapNotNull { (k, tele) ->
+                        val normIp = tele.ipAddress.trim().lowercase()
+                        val normName = tele.deviceName.trim().lowercase()
+                        if ((normIp.isNotBlank() && normIp in seenExtraHosts) ||
+                            (normName.isNotBlank() && normName in seenExtraNames)
+                        ) {
+                            return@mapNotNull null
+                        }
+                        if (normIp.isNotBlank()) seenExtraHosts += normIp
+                        if (normName.isNotBlank()) seenExtraNames += normName
                         DockHeaderDeviceItem(
                             key = "tele:$k",
                             displayName = tele.deviceName.ifBlank { tele.ipAddress },
                             role = DeviceRole.infer(name = tele.deviceName),
                             subtitle = listOfNotNull(
-                                "DockLink",
+                                "Link",
                                 tele.ipAddress.takeIf { it.isNotBlank() }
                             ).joinToString(" · "),
                             isOnline = tele.isOnline,
@@ -523,7 +543,7 @@ fun DockScreen(
                 subtitle = if (adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank()) {
                     "ADB · $connectedEndpoint"
                 } else {
-                    uiState.networkSnapshot.lanIp?.let { "LAN $it" } ?: "Wireless Dock & Remote"
+                    "Wireless Dock & Remote"
                 },
                 isAdbConnected = adbState == AdbConnectionState.CONNECTED,
                 isConnected = isAnyConnected,
@@ -915,7 +935,7 @@ fun DockScreen(
                     exit = DockMotion.rowExit
                 ) {
                     Text(
-                        text = adbLastError.orEmpty(),
+                        text = compactConnectionError(adbLastError.orEmpty(), "ADB"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(top = 8.dp)
@@ -1005,16 +1025,9 @@ fun DockScreen(
                         svc.isPairingService || svc.host.lowercase() !in savedAdbHosts
                     }
                 }
-                val savedOpenAdbHosts = remember(discoveredServices, savedAdbHosts) {
-                    discoveredServices
-                        .filter { !it.isPairingService && it.host.lowercase() in savedAdbHosts }
-                        .map { it.host.lowercase() }
-                        .toSet()
-                }
-
                 // Live mDNS Wireless Debugging Discoveries (excludes already-saved connect endpoints)
                 AnimatedVisibility(
-                    visible = isMdnsScanning || newDiscoveredServices.isNotEmpty() || savedOpenAdbHosts.isNotEmpty(),
+                    visible = isMdnsScanning || newDiscoveredServices.isNotEmpty(),
                     enter = DockMotion.panelEnter,
                     exit = DockMotion.panelExit
                 ) {
@@ -1022,33 +1035,6 @@ fun DockScreen(
                         modifier = Modifier.padding(top = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (savedOpenAdbHosts.isNotEmpty()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-                                shape = MaterialTheme.shapes.small,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Warning,
-                                        contentDescription = "ADB still open warning",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "ADB is still open on ${savedOpenAdbHosts.size} saved device(s). Turn off Wireless debugging when you're done.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                }
-                            }
-                        }
                         if (isMdnsScanning || newDiscoveredServices.isNotEmpty()) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1067,11 +1053,20 @@ fun DockScreen(
                                 )
                             }
                             if (newDiscoveredServices.isEmpty()) {
-                                Text(
-                                    text = "Open Developer Options -> Wireless debugging on your target phone. Tap 'Pair device with pairing code' to advertise a pairing port.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (isMdnsScanning) {
+                                        androidx.compose.material3.LinearProgressIndicator(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(99.dp))
+                                        )
+                                    }
+                                    Text(
+                                        text = "Open Developer Options -> Wireless debugging on your target phone. Tap 'Pair device with pairing code' to advertise a pairing port.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             } else {
                                 newDiscoveredServices.forEach { svc ->
                                     Surface(
@@ -1188,6 +1183,7 @@ fun DockScreen(
             )
             }
         }
+    }
     }
 
     AnimatedVisibility(

@@ -206,13 +206,15 @@ fun RdpPipelinePanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (preferExternal) {
-                    PipelineActionChip(
-                        label = if (freeRdpAppInstalled) "aFreeRDP" else "Windows RD",
-                        icon = Icons.AutoMirrored.Filled.OpenInNew,
-                        emphasized = true,
-                        onClick = { onOpenExternalRdp(resolvedHost) },
-                        testTag = "rdp_open_external_btn"
-                    )
+                    if (showRoutingChips) {
+                        PipelineActionChip(
+                            label = if (freeRdpAppInstalled) "aFreeRDP" else "Windows RD",
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            emphasized = true,
+                            onClick = { onOpenExternalRdp(resolvedHost) },
+                            testTag = "rdp_open_external_btn"
+                        )
+                    }
                     if (!moduleState.isReady) {
                         PipelineActionChip(
                             label = stringResource(R.string.action_install_module),
@@ -231,12 +233,14 @@ fun RdpPipelinePanel(
                         onClick = onEnableModule,
                         testTag = "rdp_enable_freerdp_btn"
                     )
-                    PipelineActionChip(
-                        label = "RDP",
-                        icon = Icons.AutoMirrored.Filled.OpenInNew,
-                        onClick = { onOpenExternalRdp(resolvedHost) },
-                        testTag = "rdp_open_external_btn"
-                    )
+                    if (showRoutingChips) {
+                        PipelineActionChip(
+                            label = "RDP",
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            onClick = { onOpenExternalRdp(resolvedHost) },
+                            testTag = "rdp_open_external_btn"
+                        )
+                    }
                 } else {
                     if (rdpState.isConnected) {
                         PipelineActionChip(
@@ -247,7 +251,7 @@ fun RdpPipelinePanel(
                             onClick = onDisconnectEmbedded,
                             testTag = "rdp_disconnect_btn"
                         )
-                    } else {
+                    } else if (showRoutingChips) {
                         PipelineActionChip(
                             label = if (rdpState.isConnecting) "Negotiating…" else "RDP",
                             icon = Icons.Filled.PlayArrow,
@@ -257,16 +261,20 @@ fun RdpPipelinePanel(
                             testTag = "rdp_connect_freerdp_btn"
                         )
                     }
-                    PipelineActionChip(
-                        label = "RDP",
-                        icon = Icons.AutoMirrored.Filled.OpenInNew,
-                        onClick = { onOpenExternalRdp(resolvedHost) },
-                        testTag = "rdp_open_external_btn"
-                    )
+                    if (showRoutingChips) {
+                        PipelineActionChip(
+                            label = "RDP",
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            onClick = { onOpenExternalRdp(resolvedHost) },
+                            testTag = "rdp_open_external_btn"
+                        )
+                    }
                 }
 
                 if (!preferExternal) {
-                    ChipGroupSeparator()
+                    if (showRoutingChips || !moduleState.isReady || rdpState.isConnected) {
+                        ChipGroupSeparator()
+                    }
 
                     PipelineActionChip(
                         label = "Copy xfreerdp",

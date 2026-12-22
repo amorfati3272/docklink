@@ -50,6 +50,8 @@ class GamepadHidDelegate(
 
     fun isConnected(): Boolean = bluetoothHidController.isConnected()
 
+    fun controllerRumble(low: Int, high: Int) = vibrationEngine.playHostRumble(low, high)
+
     fun latestMotionSnapshot() = dsuMotionServer.latestMotionSnapshot()
 
     fun initialize(savedSettings: DockSettings) {

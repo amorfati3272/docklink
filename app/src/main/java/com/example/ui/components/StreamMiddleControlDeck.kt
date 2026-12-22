@@ -322,60 +322,6 @@ fun ChromeRdSetupCard(
                     testTag = "chrome_rd_enable_btn"
                 )
             } else {
-                FilterChip(
-                    selected = true,
-                    onClick = onLaunchChromeRemote,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = stringResource(R.string.chrome_rd_open_app_btn),
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("chrome_rd_open_app_btn")
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = onOpenChromeRemoteInBrowser,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Language,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = stringResource(R.string.chrome_rd_open_browser_btn),
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("chrome_rd_open_browser_btn")
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = onOpenChromeRemoteStore,
-                    label = {
-                        Text(
-                            text = stringResource(R.string.chrome_rd_get_app_btn),
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("chrome_rd_get_app_btn")
-                )
-                ChipGroupSeparator()
                 PipelineActionChip(
                     label = "Disable",
                     icon = Icons.Filled.PowerSettingsNew,

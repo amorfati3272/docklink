@@ -84,7 +84,8 @@ object HidProfileDescriptors {
 
     fun buildCompositeDescriptor(
         profile: HidControllerProfile,
-        buttonBoxCount: Int = 32
+        buttonBoxCount: Int = 32,
+        padOnly: Boolean = false
     ): ByteArray {
         val controllerSection = when (profile) {
             HidControllerProfile.WINDOWS_DINPUT -> buildWindowsDirectInputDescriptor()
@@ -96,6 +97,17 @@ object HidProfileDescriptors {
                 HidControllerProfile.sanitizeButtonBoxCount(buttonBoxCount)
             )
             HidControllerProfile.ADVANCED_GAMEPAD -> buildAdvancedGamepadDescriptor()
+        }
+        if (padOnly) {
+            val end = controllerSection.lastIndex
+            val pidStart = end - PID_FORCE_FEEDBACK_DESCRIPTOR.size
+            return if (pidStart >= 0 && controllerSection.copyOfRange(pidStart, end)
+                    .contentEquals(PID_FORCE_FEEDBACK_DESCRIPTOR)
+            ) {
+                controllerSection.copyOf(pidStart) + byteArrayOf(0xC0.toByte())
+            } else {
+                controllerSection
+            }
         }
         return BASE_COMPOSITE_PREFIX + controllerSection
     }

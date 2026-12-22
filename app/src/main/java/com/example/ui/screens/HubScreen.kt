@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import com.example.ui.icons.filled.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -261,6 +262,8 @@ fun HubScreen(
     onToggleRemoteAppDisabled: (com.example.core.model.RemoteMode) -> Unit = {},
     onRemoveExtraRemoteProtocol: (ExtraRemoteProtocol) -> Unit = {},
     onRestoreHiddenExtraRemoteProtocols: () -> Unit = {},
+    hiddenStreamModesCount: Int = 0,
+    onRestoreHiddenStreamModes: () -> Unit = {},
     onEmbedSteamBigPicture: () -> Unit = onOpenMoonlightInStream,
     steamLinkState: SteamLinkSessionState = SteamLinkSessionState(),
     onDiscoverSteamHosts: () -> Unit = {},
@@ -319,17 +322,6 @@ fun HubScreen(
     var editingShortcut by remember { mutableStateOf<AppShortcutEntity?>(null) }
     var showHomeServerDialog by remember { mutableStateOf(false) }
     var showQrCard by rememberSaveable { mutableStateOf(false) }
-    var showLicensesDialog by remember { mutableStateOf(false) }
-
-    if (showLicensesDialog) {
-        OpenSourceLicensesDialog(
-            onOpenUrl = { url, title ->
-                showLicensesDialog = false
-                onOpenExternalUrl(url, title)
-            },
-            onDismiss = { showLicensesDialog = false }
-        )
-    }
 
     val activeMoonlightPkg = settings.preferredMoonlightPackage
         .ifBlank { uiState.installedStatus.moonlightPackage }
@@ -450,12 +442,6 @@ fun HubScreen(
                         ) {
                             Icon(Icons.Filled.Refresh, contentDescription = "Refresh Hub", tint = MaterialTheme.colorScheme.primary)
                         }
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.testTag("hub_header_settings_button")
-                        ) {
-                            Icon(Icons.Filled.Settings, contentDescription = "App Settings", tint = MaterialTheme.colorScheme.primary)
-                        }
                     }
                 }
 
@@ -489,6 +475,28 @@ fun HubScreen(
                         },
                         modifier = Modifier.testTag("hub_addons_toggle_all_btn")
                     )
+                    if (hiddenStreamModesCount > 0) {
+                        FilterChip(
+                            selected = false,
+                            onClick = onRestoreHiddenStreamModes,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.RestartAlt,
+                                    contentDescription = stringResource(R.string.cd_restore_hidden_modes),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.restore_hidden_modes_chip, hiddenStreamModesCount),
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("hub_restore_hidden_modes_chip")
+                        )
+                    }
                 }
             }
         }
@@ -681,37 +689,6 @@ fun HubScreen(
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                val isExt = settings.moonlightRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
-                                val nextPref = if (isExt) ClientRoutingPreference.EMBEDDED else ClientRoutingPreference.EXTERNAL_APP
-                                val currentPref = if (isExt) ClientRoutingPreference.EXTERNAL_APP else ClientRoutingPreference.EMBEDDED
-                                FilterChip(
-                                    selected = true,
-                                    onClick = { onSetMoonlightRoutingPreference(nextPref) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (isExt) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.PlayArrow,
-                                            contentDescription = if (isExt) "External app" else "Built-in player",
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "Moonlight",
-                                            style = MonoTextStyle,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("hub_addon_moonlight_routing_${currentPref.id}")
-                                )
-                            }
-
                             if (moonlightMod.isInstalling) {
                                 LinearProgressIndicator(
                                     progress = { moonlightMod.downloadProgress.coerceIn(0.05f, 1f) },
@@ -720,68 +697,10 @@ fun HubScreen(
                             }
 
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Button(
-                                    onClick = {
-                                        if (useEmbeddedMoonlight || moonlightShortcut == null) onOpenMoonlightInStream()
-                                        else onLaunchShortcut(moonlightShortcut)
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("launch_shortcut_moonlight")
-                                ) {
-                                    Icon(
-                                        imageVector = if (useEmbeddedMoonlight) Icons.Filled.PlayArrow else Icons.AutoMirrored.Filled.OpenInNew,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = when {
-                                            useEmbeddedMoonlight -> stringResource(R.string.hub_launch_embedded)
-                                            isMoonlightInstalled -> "Launch"
-                                            else -> stringResource(R.string.action_get_app)
-                                        },
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (useEmbeddedMoonlight && moonlightShortcut != null) {
-                                    FilledTonalButton(
-                                        onClick = { onLaunchShortcut(moonlightShortcut) },
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("hub_open_moonlight_app_secondary")
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            text = if (isMoonlightInstalled) stringResource(R.string.hub_open_app_short) else stringResource(R.string.action_get_app),
-                                            maxLines = 1
-                                        )
-                                    }
-                                } else {
-                                    FilledTonalButton(
-                                        onClick = onOpenMoonlightInStream,
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("hub_open_moonlight_stream_vplus")
-                                    ) {
-                                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Stream", maxLines = 1)
-                                    }
-                                }
                                 OutlinedButton(
                                     onClick = {
                                         onRefreshEnvironment()
@@ -792,6 +711,8 @@ fun HubScreen(
                                         .testTag("edit_moonlight_fork_button")
                                 ) {
                                     Icon(Icons.Filled.Apps, contentDescription = "Pick Moonlight app", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Pick App", maxLines = 1, softWrap = false)
                                 }
                                 HubSettingsToggleButton(
                                     expanded = moonlightSettingsExpanded,
@@ -1424,36 +1345,19 @@ fun HubScreen(
                         }
 
                         Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        OutlinedButton(
+                            onClick = {
+                                val url = lanUrl ?: "http://127.0.0.1:$activePort"
+                                clipboard.setText(AnnotatedString("$url?pin=${settings.webHubPin}"))
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("hub_copy_autologin_link_button")
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val url = lanUrl ?: "http://127.0.0.1:$activePort"
-                                    clipboard.setText(AnnotatedString("$url?pin=${settings.webHubPin}"))
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("hub_copy_autologin_link_button")
-                            ) {
-                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Copy Auto-PIN Link", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (settings.homePcMacAddress.isNotBlank()) {
-                                FilledTonalButton(
-                                    onClick = onWakeHomePc,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("webhub_quick_wake_pc_button")
-                                ) {
-                                    Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Wake PC", maxLines = 1)
-                                }
-                            }
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy Auto-PIN Link", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                             }
                         }
@@ -1504,43 +1408,16 @@ fun HubScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    OutlinedButton(
+                        onClick = onOpenStartupGuide,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("hub_info_open_guide_btn")
                     ) {
-                        OutlinedButton(
-                            onClick = onOpenStartupGuide,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("hub_info_open_guide_btn")
-                        ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Guide", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("hub_info_open_settings_btn")
-                        ) {
-                            Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Settings", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(
-                            onClick = { showLicensesDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("hub_info_open_licenses_btn")
-                        ) {
-                            Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Licenses", maxLines = 1, softWrap = false)
-                        }
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Open Guide", maxLines = 1, softWrap = false)
                     }
                 }
             }

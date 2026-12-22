@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -351,8 +352,8 @@ fun SavedDeviceProfilesCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(top = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (profiles.isEmpty()) {
                     Text(
@@ -416,6 +417,39 @@ private fun SavedDeviceProfileItemRow(
     onDelete: () -> Unit,
     onToggleTelemetryPermission: ((Boolean) -> Unit)? = null
 ) {
+    var detailsExpanded by rememberSaveable(profile.profileId) { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (detailsExpanded) 0f else -180f,
+        animationSpec = tween(durationMillis = 180),
+        label = "profile_row_chevron_${profile.profileId}"
+    )
+
+    // Cached / live DockLink telemetry values
+    val batPct = liveTelemetry?.batteryPercent?.takeIf { it in 0..100 }
+        ?: profile.lastBatteryPercent.takeIf { it in 0..100 }
+    val charging = if (liveTelemetry != null && liveTelemetry.batteryPercent in 0..100) {
+        liveTelemetry.isCharging
+    } else profile.lastIsCharging
+    val netLabel = liveTelemetry?.networkLabel()?.takeIf { it.isNotBlank() && it != "Offline" }
+        ?: buildString {
+            if (profile.lastNetworkType.isNotBlank()) append(profile.lastNetworkType)
+            profile.lastWifiSpeedMbps?.takeIf { it > 0 }?.let {
+                if (isNotEmpty()) append(' ')
+                append("${it}M")
+            }
+        }.takeIf { it.isNotBlank() }
+    val tempC = liveTelemetry?.batteryTempC ?: profile.lastBatteryTempC
+    val teleAgeMs = maxOf(liveTelemetry?.updatedAtMs ?: 0L, profile.lastTelemetryAtMs)
+    val permAllowed = (liveTelemetry?.permissionAllowed ?: true) && profile.telemetryPermissionGranted
+    val compactMeta = remember(profile, batPct, charging, netLabel) {
+        buildList {
+            profile.adbHost.takeIf { it.isNotBlank() }?.let { add(it) }
+                ?: profile.identitySummary().takeIf { it.isNotBlank() }?.let { add(it) }
+            batPct?.let { add(if (charging) "$it%+" else "$it%") }
+            netLabel?.let { add(it) }
+        }.joinToString(" · ")
+    }
+
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = if (isActive) {
@@ -429,13 +463,16 @@ private fun SavedDeviceProfileItemRow(
         )
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.fillMaxWidth()
         ) {
+            // Compact single-header row (tap to expand details & management actions)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { detailsExpanded = !detailsExpanded }
+                    .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+                    .testTag("toggle_device_profile_${profile.profileId}"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -443,15 +480,15 @@ private fun SavedDeviceProfileItemRow(
                     imageVector = profile.role.iconVector(),
                     contentDescription = profile.role.label,
                     tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
                             text = profile.effectiveDisplayName(),
@@ -463,7 +500,7 @@ private fun SavedDeviceProfileItemRow(
                         )
                         if (isActive) {
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
+                                shape = RoundedCornerShape(5.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Text(
@@ -471,13 +508,95 @@ private fun SavedDeviceProfileItemRow(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             }
                         }
+                        if (isAdbStillOpen) {
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Warning,
+                                        contentDescription = stringResource(R.string.cd_adb_still_open),
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.adb_still_open),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
+                    if (compactMeta.isNotBlank()) {
+                        Text(
+                            text = compactMeta,
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (onConnectAdb != null) {
+                    IconButton(
+                        onClick = onConnectAdb,
+                        modifier = Modifier.testTag("connect_device_profile_${profile.profileId}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Link,
+                            contentDescription = if (isAdbEndpointActive) {
+                                "Reconnect ${profile.effectiveDisplayName()}"
+                            } else {
+                                "Connect ${profile.effectiveDisplayName()}"
+                            },
+                            tint = if (isAdbEndpointActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { detailsExpanded = !detailsExpanded },
+                    modifier = Modifier.testTag("expand_device_profile_${profile.profileId}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ExpandLess,
+                        contentDescription = if (detailsExpanded) "Collapse ${profile.effectiveDisplayName()}" else "Expand ${profile.effectiveDisplayName()}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = chevronRotation }
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = detailsExpanded,
+                enter = DockMotion.rowEnter,
+                exit = DockMotion.rowExit
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
                     Text(
                         text = profile.identitySummary(),
                         style = MonoTextStyle,
@@ -485,244 +604,176 @@ private fun SavedDeviceProfileItemRow(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-            }
 
-            // Cached / live DockLink telemetry chips + permission toggle
-            val batPct = liveTelemetry?.batteryPercent?.takeIf { it in 0..100 }
-                ?: profile.lastBatteryPercent.takeIf { it in 0..100 }
-            val charging = if (liveTelemetry != null && liveTelemetry.batteryPercent in 0..100) {
-                liveTelemetry.isCharging
-            } else profile.lastIsCharging
-            val netLabel = liveTelemetry?.networkLabel()?.takeIf { it.isNotBlank() && it != "Offline" }
-                ?: buildString {
-                    if (profile.lastNetworkType.isNotBlank()) append(profile.lastNetworkType)
-                    profile.lastWifiSpeedMbps?.takeIf { it > 0 }?.let {
-                        if (isNotEmpty()) append(' ')
-                        append("${it}M")
-                    }
-                }.takeIf { it.isNotBlank() }
-            val tempC = liveTelemetry?.batteryTempC ?: profile.lastBatteryTempC
-            val teleAgeMs = maxOf(liveTelemetry?.updatedAtMs ?: 0L, profile.lastTelemetryAtMs)
-            val permAllowed = (liveTelemetry?.permissionAllowed ?: true) && profile.telemetryPermissionGranted
-
-            if (isAdbStillOpen) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Warning,
-                            contentDescription = "Wireless debugging still open",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "ADB still open — turn off Wireless debugging when done",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            if (batPct != null || netLabel != null || tempC != null || profile.isDockLinkPeer) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (profile.isDockLinkPeer) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    if (batPct != null || netLabel != null || tempC != null || profile.isDockLinkPeer) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "DOCKLINK",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            if (profile.isDockLinkPeer) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                ) {
+                                    Text(
+                                        text = "LINK",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            batPct?.let { pct ->
+                                FleetMetricChip(
+                                    icon = if (charging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+                                    label = if (charging) "$pct%+" else "$pct%",
+                                    tint = if (charging) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            netLabel?.let { net ->
+                                FleetMetricChip(
+                                    icon = Icons.Filled.Wifi,
+                                    label = net,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            tempC?.takeIf { it > 0f }?.let { t ->
+                                FleetMetricChip(
+                                    icon = Icons.Filled.Thermostat,
+                                    label = "${t.toInt()}°C",
+                                    tint = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                            if (teleAgeMs > 0L) {
+                                Text(
+                                    text = PeerDeviceTelemetry.formatAge(teleAgeMs),
+                                    style = MonoTextStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        Text(
+                            text = profile.settingsSummary(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onToggleTelemetryPermission != null) {
+                            IconButton(
+                                onClick = { onToggleTelemetryPermission(!permAllowed) },
+                                modifier = Modifier.testTag("profile_telemetry_perm_${profile.profileId}")
+                            ) {
+                                Icon(
+                                    imageVector = if (permAllowed) Icons.Filled.Security else Icons.Filled.Close,
+                                    contentDescription = if (permAllowed) {
+                                        "Telemetry allowed for ${profile.displayName} — tap to revoke"
+                                    } else {
+                                        "Telemetry revoked for ${profile.displayName} — tap to allow"
+                                    },
+                                    tint = if (permAllowed) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onShowInfo,
+                            modifier = Modifier.testTag("info_device_profile_${profile.profileId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = "Info and addresses for ${profile.displayName}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.testTag("edit_device_profile_${profile.profileId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit ${profile.displayName}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (profile.hasStreamProfile || profile.hasControllerProfile) {
+                            IconButton(
+                                onClick = onReset,
+                                modifier = Modifier.testTag("reset_device_profile_${profile.profileId}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.RestartAlt,
+                                    contentDescription = "Clear settings for ${profile.displayName}",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("delete_device_profile_${profile.profileId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Delete ${profile.displayName}",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                    batPct?.let { pct ->
-                        FleetMetricChip(
-                            icon = if (charging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
-                            label = if (charging) "$pct%+" else "$pct%",
-                            tint = if (charging) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    netLabel?.let { net ->
-                        FleetMetricChip(
-                            icon = Icons.Filled.Wifi,
-                            label = net,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    tempC?.takeIf { it > 0f }?.let { t ->
-                        FleetMetricChip(
-                            icon = Icons.Filled.Thermostat,
-                            label = "${t.toInt()}°C",
-                            tint = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
-                    if (teleAgeMs > 0L) {
-                        Text(
-                            text = PeerDeviceTelemetry.formatAge(teleAgeMs),
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.align(Alignment.CenterVertically)
-                        )
-                    }
-                }
-            }
 
-            // Summary text on left + 48dp management icon buttons (Telemetry, Info, Edit, Reset, Delete)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(0.dp)
-            ) {
-                Text(
-                    text = profile.settingsSummary(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (onToggleTelemetryPermission != null) {
-                    IconButton(
-                        onClick = { onToggleTelemetryPermission(!permAllowed) },
-                        modifier = Modifier.testTag("profile_telemetry_perm_${profile.profileId}")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = if (permAllowed) Icons.Filled.Security else Icons.Filled.Close,
-                            contentDescription = if (permAllowed) {
-                                "Telemetry allowed for ${profile.displayName} — tap to revoke"
-                            } else {
-                                "Telemetry revoked for ${profile.displayName} — tap to allow"
-                            },
-                            tint = if (permAllowed) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        FilledTonalButton(
+                            onClick = onApply,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("apply_device_profile_${profile.profileId}")
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.profiles_apply),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onSaveCurrent,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("save_to_device_profile_${profile.profileId}")
+                        ) {
+                            Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.profiles_save_current),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                }
-                IconButton(
-                    onClick = onShowInfo,
-                    modifier = Modifier.testTag("info_device_profile_${profile.profileId}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Info,
-                        contentDescription = "Info and addresses for ${profile.displayName}",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier.testTag("edit_device_profile_${profile.profileId}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = "Edit ${profile.displayName}",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                if (profile.hasStreamProfile || profile.hasControllerProfile) {
-                    IconButton(
-                        onClick = onReset,
-                        modifier = Modifier.testTag("reset_device_profile_${profile.profileId}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.RestartAlt,
-                            contentDescription = "Clear settings for ${profile.displayName}",
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.testTag("delete_device_profile_${profile.profileId}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = "Delete ${profile.displayName}",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            // Full-width primary action row (1-tap Connect ADB when available, plus Apply & Save)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (onConnectAdb != null) {
-                    FilledTonalButton(
-                        onClick = onConnectAdb,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("connect_device_profile_${profile.profileId}")
-                    ) {
-                        Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (isAdbEndpointActive) "Reconnect" else stringResource(R.string.action_connect),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                FilledTonalButton(
-                    onClick = onApply,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("apply_device_profile_${profile.profileId}")
-                ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(R.string.profiles_apply),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                OutlinedButton(
-                    onClick = onSaveCurrent,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("save_to_device_profile_${profile.profileId}")
-                ) {
-                    Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(R.string.profiles_save_current),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }

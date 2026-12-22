@@ -420,8 +420,8 @@ class DockLinkPeerTelemetryPoller {
                 401 -> fallbackOffline(target, "Access PIN required")
                 else -> fallbackOffline(target, "HTTP $code")
             }
-        } catch (e: Exception) {
-            fallbackOffline(target, e.message?.take(60) ?: "Unreachable")
+        } catch (_: Exception) {
+            fallbackOffline(target, "Failed to connect")
         } finally {
             conn?.disconnect()
         }

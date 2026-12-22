@@ -225,13 +225,15 @@ fun VncSetupSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (preferExternal) {
-                    PipelineActionChip(
-                        label = knownAppName,
-                        icon = Icons.AutoMirrored.Filled.OpenInNew,
-                        emphasized = true,
-                        onClick = onOpenVncApp,
-                        testTag = "vnc_open_app_btn"
-                    )
+                    if (showRoutingChips) {
+                        PipelineActionChip(
+                            label = knownAppName,
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            emphasized = true,
+                            onClick = onOpenVncApp,
+                            testTag = "vnc_open_app_btn"
+                        )
+                    }
                     if (!moduleState.isReady) {
                         PipelineActionChip(
                             label = stringResource(R.string.action_install_module),
@@ -250,12 +252,14 @@ fun VncSetupSection(
                         onClick = onEnableModule,
                         testTag = "vnc_enable_module_btn"
                     )
-                    PipelineActionChip(
-                        label = "VNC",
-                        icon = Icons.AutoMirrored.Filled.OpenInNew,
-                        onClick = onOpenVncApp,
-                        testTag = "vnc_open_app_btn"
-                    )
+                    if (showRoutingChips) {
+                        PipelineActionChip(
+                            label = "VNC",
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            onClick = onOpenVncApp,
+                            testTag = "vnc_open_app_btn"
+                        )
+                    }
                 } else {
                     if (vncState.isConnected) {
                         PipelineActionChip(
@@ -266,7 +270,7 @@ fun VncSetupSection(
                             onClick = onDisconnectEmbedded,
                             testTag = "vnc_disconnect_btn"
                         )
-                    } else {
+                    } else if (showRoutingChips) {
                         PipelineActionChip(
                             label = if (vncState.isConnecting) "Connecting…" else "VNC",
                             icon = Icons.Filled.PlayArrow,
@@ -276,15 +280,19 @@ fun VncSetupSection(
                             testTag = "vnc_connect_embedded_btn"
                         )
                     }
-                    PipelineActionChip(
-                        label = "VNC",
-                        icon = Icons.AutoMirrored.Filled.OpenInNew,
-                        onClick = onOpenVncApp,
-                        testTag = "vnc_open_app_btn"
-                    )
+                    if (showRoutingChips) {
+                        PipelineActionChip(
+                            label = "VNC",
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            onClick = onOpenVncApp,
+                            testTag = "vnc_open_app_btn"
+                        )
+                    }
                 }
 
-                ChipGroupSeparator()
+                if (showRoutingChips || !moduleState.isReady || vncState.isConnected) {
+                    ChipGroupSeparator()
+                }
 
                 PipelineActionChip(
                     label = if (vncInstalled) "App · $knownAppName" else "Pick App",

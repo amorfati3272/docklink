@@ -1045,6 +1045,27 @@ class MoonlightSessionClient(
         }
     }
 
+    fun sendPad(pad: com.example.core.hid.PadFrame): Boolean {
+        val enetState = enetClient.state.value
+        if (!enetState.isConnected) return false
+        val spoof = _state.value.controllerSpoofActive
+        val sent = enetClient.sendPadFrame(spoof, pad)
+        if (sent) {
+            val updated = enetClient.state.value
+            _state.update {
+                it.copy(
+                    lastInputPacketsSent = it.lastInputPacketsSent + 1L,
+                    lastInputSummary = "Pad btn=0x${pad.buttons.toString(16)} [ENet UDP]",
+                    enetConnected = updated.isConnected,
+                    enetPacketsSent = updated.packetsSent,
+                    enetRttMs = updated.rttMs,
+                    enetStatus = updated.statusDetail
+                )
+            }
+        }
+        return sent
+    }
+
     private fun fetchHostDdcBrightnessPct(cleanHost: String): Int? = runCatching {
         val url = "http://$cleanHost:48010/ddc/brightness"
         val body = executeGet(DockHttpClients.shared, url).trim()

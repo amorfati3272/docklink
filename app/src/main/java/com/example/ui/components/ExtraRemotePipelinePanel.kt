@@ -259,28 +259,30 @@ fun ExtraRemoteSetupSection(
                                     onClick = onStopEmbeddedWeb,
                                     testTag = "extra_remote_stream_stop_web_btn"
                                 )
-                            } else if (preferExternal) {
-                                PipelineActionChip(
-                                    label = if (appInstalled) protocol.label else "Get ${protocol.label}",
-                                    icon = Icons.AutoMirrored.Filled.OpenInNew,
-                                    emphasized = true,
-                                    onClick = { onOpenExternalApp(protocol) },
-                                    testTag = "extra_remote_stream_open_app_btn"
-                                )
-                            } else {
-                                PipelineActionChip(
-                                    label = protocol.label,
-                                    icon = Icons.Filled.PlayArrow,
-                                    emphasized = true,
-                                    onClick = { onEmbedWebClient(protocol) },
-                                    testTag = "extra_remote_stream_embed_web_btn"
-                                )
-                                PipelineActionChip(
-                                    label = if (appInstalled) protocol.label else "Get App",
-                                    icon = Icons.AutoMirrored.Filled.OpenInNew,
-                                    onClick = { onOpenExternalApp(protocol) },
-                                    testTag = "extra_remote_stream_open_app_btn"
-                                )
+                            } else if (showRoutingChips) {
+                                if (preferExternal) {
+                                    PipelineActionChip(
+                                        label = if (appInstalled) protocol.label else "Get ${protocol.label}",
+                                        icon = Icons.AutoMirrored.Filled.OpenInNew,
+                                        emphasized = true,
+                                        onClick = { onOpenExternalApp(protocol) },
+                                        testTag = "extra_remote_stream_open_app_btn"
+                                    )
+                                } else {
+                                    PipelineActionChip(
+                                        label = protocol.label,
+                                        icon = Icons.Filled.PlayArrow,
+                                        emphasized = true,
+                                        onClick = { onEmbedWebClient(protocol) },
+                                        testTag = "extra_remote_stream_embed_web_btn"
+                                    )
+                                    PipelineActionChip(
+                                        label = if (appInstalled) protocol.label else "Get App",
+                                        icon = Icons.AutoMirrored.Filled.OpenInNew,
+                                        onClick = { onOpenExternalApp(protocol) },
+                                        testTag = "extra_remote_stream_open_app_btn"
+                                    )
+                                }
                             }
                             if (!preferExternal) {
                                 PipelineActionChip(
@@ -302,7 +304,7 @@ fun ExtraRemoteSetupSection(
                                     onClick = onStopEmbeddedWeb,
                                     testTag = "extra_remote_stream_stop_web_btn"
                                 )
-                            } else {
+                            } else if (showRoutingChips) {
                                 PipelineActionChip(
                                     label = if (protocol == ExtraRemoteProtocol.XPRA) "HTML5" else "WebRTC",
                                     icon = Icons.Filled.PlayArrow,
@@ -328,7 +330,7 @@ fun ExtraRemoteSetupSection(
                                     onClick = onDisconnectDeskflow,
                                     testTag = "extra_remote_stream_kvm_disconnect_btn"
                                 )
-                            } else {
+                            } else if (showRoutingChips) {
                                 PipelineActionChip(
                                     label = if (state.isBusy && stateMatches) "Connecting…" else "Connect KVM",
                                     icon = Icons.Filled.PlayArrow,
@@ -340,34 +342,38 @@ fun ExtraRemoteSetupSection(
                             }
                         }
                         ExtraRemoteProtocol.STEAM_REMOTE -> {
-                            if (config.routingPreference != ClientRoutingPreference.EXTERNAL_APP) {
-                                PipelineActionChip(
-                                    label = "Big Picture",
-                                    icon = Icons.Filled.PlayArrow,
-                                    emphasized = true,
-                                    onClick = onEmbedSteamBigPicture,
-                                    testTag = "extra_remote_stream_steam_embed_btn"
-                                )
-                                PipelineActionChip(
-                                    label = if (steamLinkInstalled) "Steam Link" else "Get App",
-                                    icon = Icons.AutoMirrored.Filled.OpenInNew,
-                                    onClick = { onOpenExternalApp(ExtraRemoteProtocol.STEAM_REMOTE) },
-                                    testTag = "extra_remote_stream_open_app_btn"
-                                )
-                            } else {
-                                PipelineActionChip(
-                                    label = if (steamLinkInstalled) "Steam Link" else "Get Steam Link",
-                                    icon = Icons.AutoMirrored.Filled.OpenInNew,
-                                    emphasized = true,
-                                    onClick = { onOpenExternalApp(ExtraRemoteProtocol.STEAM_REMOTE) },
-                                    testTag = "extra_remote_stream_open_app_btn"
-                                )
+                            if (showRoutingChips) {
+                                if (config.routingPreference != ClientRoutingPreference.EXTERNAL_APP) {
+                                    PipelineActionChip(
+                                        label = "Big Picture",
+                                        icon = Icons.Filled.PlayArrow,
+                                        emphasized = true,
+                                        onClick = onEmbedSteamBigPicture,
+                                        testTag = "extra_remote_stream_steam_embed_btn"
+                                    )
+                                    PipelineActionChip(
+                                        label = if (steamLinkInstalled) "Steam Link" else "Get App",
+                                        icon = Icons.AutoMirrored.Filled.OpenInNew,
+                                        onClick = { onOpenExternalApp(ExtraRemoteProtocol.STEAM_REMOTE) },
+                                        testTag = "extra_remote_stream_open_app_btn"
+                                    )
+                                } else {
+                                    PipelineActionChip(
+                                        label = if (steamLinkInstalled) "Steam Link" else "Get Steam Link",
+                                        icon = Icons.AutoMirrored.Filled.OpenInNew,
+                                        emphasized = true,
+                                        onClick = { onOpenExternalApp(ExtraRemoteProtocol.STEAM_REMOTE) },
+                                        testTag = "extra_remote_stream_open_app_btn"
+                                    )
+                                }
                             }
                         }
                     }
 
                     if (!preferExternal || protocol == ExtraRemoteProtocol.DESKFLOW) {
-                        ChipGroupSeparator()
+                        if (showRoutingChips || isInlineWebActive || state.isKvmConnected) {
+                            ChipGroupSeparator()
+                        }
 
                         PipelineActionChip(
                             label = "Copy URI",

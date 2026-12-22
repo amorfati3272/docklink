@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -260,7 +261,8 @@ fun DockAmbientHeader(
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             if (spotlightDevice != null) {
                                 Icon(
@@ -284,12 +286,66 @@ fun DockAmbientHeader(
                                 )
                             }
                             Text(
-                                text = compactStatusLine,
+                                text = if (!expanded) {
+                                    spotlightDevice?.displayName?.ifBlank { "Connected Device" } ?: subtitle
+                                } else {
+                                    compactStatusLine
+                                },
                                 style = MonoTextStyle,
                                 color = onHeaderMuted,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (!expanded && (spotlightDevice != null || localTelemetry != null)) {
+                                    Modifier.widthIn(max = 132.dp)
+                                } else {
+                                    Modifier.weight(1f, fill = false)
+                                }
                             )
+                            if (!expanded && (spotlightDevice != null || localTelemetry != null)) {
+                                FlowRow(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (spotlightDevice != null) {
+                                        spotlightDevice.batteryPercent?.takeIf { it in 0..100 }?.let { pct ->
+                                            FleetMetricChip(
+                                                icon = if (spotlightDevice.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+                                                label = "$pct%${if (spotlightDevice.isCharging) "+" else ""}",
+                                                tint = colorScheme.secondary
+                                            )
+                                        }
+                                        spotlightDevice.androidVersion?.let(::formatAndroidVersionLabel)?.let { label ->
+                                            FleetMetricChip(icon = Icons.Filled.Devices, label = label)
+                                        }
+                                        spotlightDevice.resolution?.takeIf { it.isNotBlank() && it != "-" }?.let {
+                                            FleetMetricChip(icon = Icons.Filled.DesktopWindows, label = it)
+                                        }
+                                        spotlightDevice.tempC?.takeIf { it > 0f }?.let {
+                                            FleetMetricChip(icon = Icons.Filled.Thermostat, label = "${it.toInt()}°C")
+                                        }
+                                        spotlightDevice.networkLabel?.takeIf { it.isNotBlank() }?.let {
+                                            FleetMetricChip(icon = Icons.Filled.Wifi, label = it)
+                                        }
+                                    } else if (localTelemetry != null) {
+                                        if (localTelemetry.batteryPercent in 0..100) {
+                                            FleetMetricChip(
+                                                icon = if (localTelemetry.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+                                                label = localTelemetry.batteryLabel(),
+                                                tint = if (localTelemetry.isCharging) colorScheme.secondary else colorScheme.primary
+                                            )
+                                        }
+                                        FleetMetricChip(
+                                            icon = if (localTelemetry.networkType.equals("Offline", true)) Icons.Filled.WifiOff else Icons.Filled.Wifi,
+                                            label = localTelemetry.networkLabel()
+                                        )
+                                        localTelemetry.ramUsedPercent?.let {
+                                            FleetMetricChip(icon = Icons.Filled.Memory, label = "RAM $it%")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -304,20 +360,12 @@ fun DockAmbientHeader(
                             enabled = !isRefreshingFleetTelemetry,
                             modifier = Modifier.testTag("dock_header_refresh_devices")
                         ) {
-                            if (isRefreshingFleetTelemetry) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp),
-                                    color = colorScheme.primary
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "Refresh device telemetry",
-                                    tint = onHeaderColor,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh device telemetry",
+                                tint = if (isRefreshingFleetTelemetry) onHeaderMuted.copy(alpha = 0.6f) else onHeaderColor,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
 
@@ -348,63 +396,6 @@ fun DockAmbientHeader(
                                 maxLines = 1,
                                 softWrap = false
                             )
-                        }
-                    }
-                }
-            }
-
-            // Collapsed quick telemetry strip showing pinned/watch device or local device stats
-            AnimatedVisibility(
-                visible = !expanded && (spotlightDevice != null || localTelemetry != null),
-                enter = DockMotion.rowEnter,
-                exit = DockMotion.rowExit
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            userToggledExpanded = true
-                            expanded = true
-                        }
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (spotlightDevice != null) {
-                        spotlightDevice.batteryPercent?.takeIf { it in 0..100 }?.let { pct ->
-                            FleetMetricChip(
-                                icon = if (spotlightDevice.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
-                                label = "$pct%${if (spotlightDevice.isCharging) "+" else ""}",
-                                tint = colorScheme.secondary
-                            )
-                        }
-                        spotlightDevice.androidVersion?.let(::formatAndroidVersionLabel)?.let { label ->
-                            FleetMetricChip(icon = Icons.Filled.Devices, label = label)
-                        }
-                        spotlightDevice.resolution?.takeIf { it.isNotBlank() && it != "-" }?.let {
-                            FleetMetricChip(icon = Icons.Filled.DesktopWindows, label = it)
-                        }
-                        spotlightDevice.tempC?.takeIf { it > 0f }?.let {
-                            FleetMetricChip(icon = Icons.Filled.Thermostat, label = "${it.toInt()}°C")
-                        }
-                        spotlightDevice.networkLabel?.takeIf { it.isNotBlank() }?.let {
-                            FleetMetricChip(icon = Icons.Filled.Wifi, label = it)
-                        }
-                    } else if (localTelemetry != null) {
-                        if (localTelemetry.batteryPercent in 0..100) {
-                            FleetMetricChip(
-                                icon = if (localTelemetry.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
-                                label = localTelemetry.batteryLabel(),
-                                tint = if (localTelemetry.isCharging) colorScheme.secondary else colorScheme.primary
-                            )
-                        }
-                        FleetMetricChip(
-                            icon = if (localTelemetry.networkType.equals("Offline", true)) Icons.Filled.WifiOff else Icons.Filled.Wifi,
-                            label = localTelemetry.networkLabel()
-                        )
-                        localTelemetry.ramUsedPercent?.let {
-                            FleetMetricChip(icon = Icons.Filled.Memory, label = "RAM $it%")
                         }
                     }
                 }
@@ -553,7 +544,7 @@ fun DockAmbientHeader(
                                         dev.error?.takeIf { it.isNotBlank() }?.let { err ->
                                             FleetMetricChip(
                                                 icon = Icons.Filled.Security,
-                                                label = err,
+                                                label = compactConnectionError(err),
                                                 tint = colorScheme.error
                                             )
                                         }

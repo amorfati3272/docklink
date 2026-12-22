@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
-import com.example.ui.icons.filled.Computer
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -24,7 +23,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.remotedesktop.HostVolumeState
-import com.example.core.remotedesktop.RemoteHostOs
 import com.example.ui.icons.automirrored.filled.VolumeOff
 import com.example.ui.icons.automirrored.filled.VolumeUp
 import com.example.ui.theme.MonoTextStyle
@@ -36,18 +34,12 @@ import com.example.ui.theme.MonoTextStyle
 @Composable
 fun RemoteHostVolumeStrip(
     state: HostVolumeState,
-    onCycleOs: (RemoteHostOs) -> Unit,
     onSetVolume: (Int) -> Unit,
     onToggleMute: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pct = state.volumePct.coerceIn(0, 100)
-    val effectiveOsLabel = if (state.selectedOs == RemoteHostOs.AUTO && state.detectedOs != null) {
-        stringResource(R.string.rd_vol_os_auto_detected, state.detectedOs!!.label)
-    } else {
-        state.selectedOs.label
-    }
 
     Column(
         modifier = modifier
@@ -137,26 +129,6 @@ fun RemoteHostVolumeStrip(
                 )
             }
             ChipGroupSeparator()
-            FilterChip(
-                selected = state.selectedOs != RemoteHostOs.AUTO,
-                onClick = { onCycleOs(state.selectedOs.next()) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Computer,
-                        contentDescription = stringResource(R.string.cd_rd_vol_os_cycle),
-                        modifier = Modifier.size(14.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        text = effectiveOsLabel,
-                        style = MonoTextStyle,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                },
-                modifier = Modifier.testTag("rd_vol_os_cycle")
-            )
             FilterChip(
                 selected = false,
                 enabled = !state.isSyncing,

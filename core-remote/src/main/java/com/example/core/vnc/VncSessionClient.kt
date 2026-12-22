@@ -215,8 +215,8 @@ class VncSessionClient {
                         isConnected = false,
                         endpoint = "$host:$port",
                         routeLabel = routeLabel,
-                        statusDetail = "Connection failed",
-                        error = err.message ?: "Failed to connect to VNC server"
+                        statusDetail = "Failed to connect (VNC)",
+                        error = "Failed to connect (VNC)"
                     )
                     onLog("VNC connect failed: $host:$port (${err.message})")
                 }

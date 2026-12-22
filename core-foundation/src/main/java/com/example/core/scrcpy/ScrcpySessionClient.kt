@@ -403,6 +403,14 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         return false
     }
 
+    fun gamepadReady(): Boolean {
+        val subset = activeUhidSubset
+        val gameModeActive = activeConfig.mode == RemoteMode.GAME_MODE && _telemetry.value.isStreaming
+        val allowed = gameModeActive || subset == InputSubset.ALL || subset == InputSubset.CONTROLLER
+        return allowed && !closed && controlOut != null && controlSocket?.isClosed == false &&
+            ScrcpyUhidCodec.UHID_ID_GAMEPAD in createdUhidIds
+    }
+
     fun isControlSocketConnected(): Boolean =
         controlOut != null && controlSocket?.isClosed == false
 

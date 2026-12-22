@@ -188,7 +188,6 @@ internal fun StreamTuningCard(
     onOpenTerminalInDock: (String) -> Unit = {},
     onOpenTermux: () -> Unit = {},
     hostVolumeState: HostVolumeState = HostVolumeState(),
-    onSetRemoteHostOs: (RemoteHostOs) -> Unit = {},
     onSetRemoteHostVolume: (Int) -> Unit = {},
     onToggleRemoteHostMute: () -> Unit = {},
     onRefreshRemoteHostVolume: () -> Unit = {}
@@ -310,6 +309,11 @@ internal fun StreamTuningCard(
             }
             else -> false
         }
+        val supportsEmbeddedDisplayChips = !isExternalPcMode && (
+            !config.mode.isPcRemote ||
+                config.mode == RemoteMode.MOONLIGHT ||
+                config.mode == RemoteMode.STEAM_REMOTE
+            )
         val isAudioMode = config.mode == RemoteMode.MIC_AUDIO
         val tuneBadgeLabel = when {
             isAudioMode -> "${config.audioCodec.label} • ${stringResource(R.string.stream_tune_badge)}"
@@ -349,7 +353,7 @@ internal fun StreamTuningCard(
                         }
                     }
                     AnimatedVisibility(
-                        visible = !isExternalPcMode,
+                        visible = supportsEmbeddedDisplayChips,
                         enter = DockMotion.chipEnter,
                         exit = DockMotion.chipExit
                     ) {
@@ -415,7 +419,7 @@ internal fun StreamTuningCard(
         }
 
         AnimatedVisibility(
-            visible = showCustomDisplayPanel && !isExternalPcMode,
+            visible = showCustomDisplayPanel && supportsEmbeddedDisplayChips,
             enter = DockMotion.panelEnter,
             exit = DockMotion.panelExit
         ) {
@@ -541,9 +545,8 @@ internal fun StreamTuningCard(
             )
         }
 
-        // Remote Mode selector rows:
-        // Row 1: Primary Android/scrcpy modes + Custom
-        // Row 2 (below): PC / Remote modes (Moonlight, RDP, Chrome RD)
+        // Remote Mode selector rows separated by active transport family (scrcpy vs Remote Desktop):
+        val isRdFamilyActive = config.mode.isPcRemote
         val visibleBuiltInModes = remember(isCreatingCustomMode, hiddenModeIds) {
             val base = if (isCreatingCustomMode) RemoteMode.entries
             else RemoteMode.entries.filterNot { it.id in hiddenModeIds }
@@ -557,14 +560,6 @@ internal fun StreamTuningCard(
             }
             base.filter { it.isPcRemote }
         }
-        val hiddenPcCount = remember(hiddenModeIds, extraRemoteConfig.hiddenProtocols) {
-            RemoteMode.entries.count { mode ->
-                mode.isPcRemote && (
-                    mode.id in hiddenModeIds ||
-                        mode.toExtraRemoteProtocolOrNull()?.let { extraRemoteConfig.isProtocolHidden(it) } == true
-                    )
-            }
-        }
         val visibleCustomModes = remember(customDockModes, hiddenModeIds) {
             customDockModes.filterNot { it.id in hiddenModeIds }
         }
@@ -573,6 +568,7 @@ internal fun StreamTuningCard(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy((-8).dp)
         ) {
+        if (!isRdFamilyActive || isCreatingCustomMode) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -750,35 +746,12 @@ internal fun StreamTuningCard(
                         modifier = Modifier.testTag("stream_custom_mode_${customMode.id}")
                     )
                 }
-
-                val totalHiddenCount = hiddenModeIds.size.coerceAtLeast(hiddenPcCount)
-                if (totalHiddenCount > 0) {
-                    FilterChip(
-                        selected = false,
-                        onClick = onRestoreHiddenModes,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.RestartAlt,
-                                contentDescription = stringResource(R.string.cd_restore_hidden_modes),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = stringResource(R.string.restore_hidden_modes_chip, totalHiddenCount),
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("stream_mode_restore_hidden")
-                    )
-                }
             }
         }
+        }
 
-        // Row 2 (directly under Modes): PC / Remote options (Moonlight, Windows RD, VNC, Chrome RD, RustDesk, Xpra, Selkies, NoMachine, Deskflow, Steam Link)
-        if (visiblePcRemoteModes.isNotEmpty() || (!isCreatingCustomMode && hiddenPcCount > 0)) {
+        // Row 2 (Remote Desktop modes only): PC / Remote options (Moonlight, Windows RD, VNC, Chrome RD, RustDesk, Xpra, Selkies, NoMachine, Deskflow, Steam Link)
+        if ((isRdFamilyActive || isCreatingCustomMode) && visiblePcRemoteModes.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -890,28 +863,6 @@ internal fun StreamTuningCard(
                             }
                         },
                         modifier = Modifier.testTag("stream_mode_${mode.id}")
-                    )
-                }
-                if (!isCreatingCustomMode && hiddenPcCount > 0) {
-                    FilterChip(
-                        selected = false,
-                        onClick = onRestoreHiddenModes,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.RestartAlt,
-                                contentDescription = stringResource(R.string.cd_restore_hidden_modes),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = stringResource(R.string.restore_hidden_modes_chip, hiddenPcCount),
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("stream_pc_mode_restore_hidden")
                     )
                 }
             }
@@ -1518,9 +1469,9 @@ internal fun StreamTuningCard(
                 }
             }
         }
-        // Tuning Rows (hidden for external Microsoft RD & Chrome RD launchers)
+        // Tuning Rows (hidden for external launchers and RD modes without embedded StreamConfig display control)
         AnimatedVisibility(
-            visible = !isExternalPcMode,
+            visible = supportsEmbeddedDisplayChips,
             enter = DockMotion.panelEnter,
             exit = DockMotion.panelExit
         ) {
@@ -1837,7 +1788,6 @@ internal fun StreamTuningCard(
         ) {
             RemoteHostVolumeStrip(
                 state = hostVolumeState,
-                onCycleOs = onSetRemoteHostOs,
                 onSetVolume = onSetRemoteHostVolume,
                 onToggleMute = onToggleRemoteHostMute,
                 onRefresh = onRefreshRemoteHostVolume
@@ -1864,25 +1814,6 @@ internal fun StreamTuningCard(
                         modifier = Modifier.testTag("camera_facing_${facing.id}")
                     )
                 }
-                ChipGroupSeparator()
-                FilterChip(
-                    selected = autoRotateCamera,
-                    onClick = onToggleAutoRotateCamera,
-                    leadingIcon = {
-                        Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(16.dp))
-                    },
-                    label = { Text(stringResource(R.string.action_auto_rotate_camera)) },
-                    modifier = Modifier.testTag("tuning_auto_rotate_chip")
-                )
-                FilterChip(
-                    selected = manualRotationOffsetDeg != 0,
-                    onClick = onRotateCamera90,
-                    leadingIcon = {
-                        Icon(Icons.Filled.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp))
-                    },
-                    label = { Text(stringResource(R.string.action_rotate_camera)) },
-                    modifier = Modifier.testTag("tuning_rotate_90_chip")
-                )
             }
         }
 

@@ -342,11 +342,11 @@ class LinkTransportRouter(
                 )
             }
             recomputeState()
-        }.onFailure { err ->
+        }.onFailure {
             _state.update {
                 it.copy(
                     status = TransportLinkStatus.ERROR,
-                    lastError = err.message ?: "Failed to connect via ${peer.transport.shortLabel}"
+                    lastError = "Failed to connect (${peer.transport.shortLabel})"
                 )
             }
             recomputeState()

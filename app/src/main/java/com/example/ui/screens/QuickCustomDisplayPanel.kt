@@ -212,20 +212,20 @@ fun QuickCustomDisplayPanel(
                         FilterChip(
                             selected = activeTab == CustomDisplayTab.SIZE,
                             onClick = { activeTab = CustomDisplayTab.SIZE },
-                            label = { Text(stringResource(R.string.custom_display_tab_size), style = MonoTextStyle) },
+                            label = { Text(stringResource(R.string.custom_display_tab_size), style = MaterialTheme.typography.labelMedium) },
                             modifier = Modifier.testTag("custom_display_tab_size")
                         )
                         FilterChip(
                             selected = activeTab == CustomDisplayTab.RATIO,
                             onClick = { activeTab = CustomDisplayTab.RATIO },
-                            label = { Text(stringResource(R.string.custom_display_tab_ratio), style = MonoTextStyle) },
+                            label = { Text(stringResource(R.string.custom_display_tab_ratio), style = MaterialTheme.typography.labelMedium) },
                             modifier = Modifier.testTag("custom_display_tab_ratio")
                         )
                     }
                     FilterChip(
                         selected = activeTab == CustomDisplayTab.TUNING,
                         onClick = { activeTab = CustomDisplayTab.TUNING },
-                        label = { Text(stringResource(R.string.custom_display_tab_tuning), style = MonoTextStyle) },
+                        label = { Text(stringResource(R.string.custom_display_tab_tuning), style = MaterialTheme.typography.labelMedium) },
                         modifier = Modifier.testTag("custom_display_tab_tuning")
                     )
                 }

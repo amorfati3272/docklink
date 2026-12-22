@@ -140,7 +140,7 @@ class ShizukuBridge(
                     Result.success(guid)
                 },
                 onFailure = { err ->
-                    val msg = err.message ?: "Local ADB pairing failed"
+                    val msg = "Failed to pair (ADB)"
                     _status.update { it.copy(embeddedAdbBusy = false, lastError = msg) }
                     Result.failure(err)
                 }
@@ -177,7 +177,7 @@ class ShizukuBridge(
                     Result.success(detail)
                 },
                 onFailure = { err ->
-                    val msg = err.message ?: "Failed to connect local ADB on 127.0.0.1:$connectPort"
+                    val msg = "Failed to connect (ADB)"
                     _status.update {
                         it.copy(
                             embeddedAdbBusy = false,

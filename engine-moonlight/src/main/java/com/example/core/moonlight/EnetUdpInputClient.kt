@@ -164,6 +164,49 @@ class EnetUdpInputClient {
         }.getOrDefault(false)
     }
 
+    fun sendPadFrame(
+        spoof: MoonlightControllerSpoof,
+        pad: com.example.core.hid.PadFrame
+    ): Boolean {
+        val sock = socket ?: return false
+        val target = remoteAddress ?: return false
+        if (sock.isClosed) return false
+        return runCatching {
+            val lx8 = ((pad.lx.coerceIn(-32767, 32767) / 32767f) * 127f).toInt().coerceIn(-127, 127)
+            val ly8 = ((pad.ly.coerceIn(-32767, 32767) / 32767f) * 127f).toInt().coerceIn(-127, 127)
+            val rx8 = ((pad.rx.coerceIn(-32767, 32767) / 32767f) * 127f).toInt().coerceIn(-127, 127)
+            val ry8 = ((pad.ry.coerceIn(-32767, 32767) / 32767f) * 127f).toInt().coerceIn(-127, 127)
+            val lt8 = ((pad.lt.coerceIn(0, 65535) / 65535f) * 255f).toInt().coerceIn(0, 255)
+            val rt8 = ((pad.rt.coerceIn(0, 65535) / 65535f) * 255f).toInt().coerceIn(0, 255)
+            val payload = ByteBuffer.allocate(18).order(ByteOrder.LITTLE_ENDIAN)
+            payload.put(INPUT_MAGIC_CONTROLLER)
+            payload.put(spoof.ordinal.toByte())
+            payload.putShort((pad.buttons and 0xFFFF).toShort())
+            payload.put((pad.hat and 0x0F).toByte())
+            payload.put(lx8.toByte())
+            payload.put(ly8.toByte())
+            payload.put(rx8.toByte())
+            payload.put(ry8.toByte())
+            payload.put(lt8.toByte())
+            payload.put(rt8.toByte())
+            payload.put(0) // no gyro in atomic pad frame
+            payload.putShort(unseqGroup.incrementAndGet().toShort())
+            payload.putInt(((System.nanoTime() / 1_000L) and 0xFFFFFFFFL).toInt())
+            val packet = buildEnetCommandPacket(
+                command = CMD_SEND_UNSEQUENCED,
+                channelId = CHANNEL_INPUT,
+                reliableSequence = reliableSeq.get(),
+                payload = payload.array()
+            )
+            sock.send(DatagramPacket(packet, packet.size, target))
+            val sent = sentCount.incrementAndGet()
+            if (sent == 1L || sent % 20L == 0L) {
+                _state.update { it.copy(packetsSent = sent) }
+            }
+            true
+        }.getOrDefault(false)
+    }
+
     fun sendReliableAction(summary: String): Boolean {
         val sock = socket ?: return false
         val target = remoteAddress ?: return false

@@ -19,13 +19,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,15 +35,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.link.PeerDeviceTelemetry
 import com.example.core.model.SavedDeviceProfile
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SettingToggleChip
 import com.example.ui.components.TelemetryPill
+import com.example.ui.components.compactConnectionError
 import com.example.ui.components.iconVector
 import com.example.ui.icons.filled.BatteryChargingFull
 import com.example.ui.icons.filled.BatteryStd
@@ -99,7 +102,7 @@ fun DockLinkFleetTelemetryCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             SectionHeader(
-                title = "DockLink Devices",
+                title = stringResource(R.string.link_devices_title),
                 icon = Icons.Filled.Devices,
                 modifier = Modifier.weight(1f)
             )
@@ -118,22 +121,32 @@ fun DockLinkFleetTelemetryCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilledTonalButton(
+            AssistChip(
                 onClick = onRefreshAll,
                 enabled = !isRefreshing,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("link_fleet_refresh_all_btn")
-            ) {
-                if (isRefreshing) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                }
-                Spacer(Modifier.width(6.dp))
-                Text("Refresh All", maxLines = 1, softWrap = false)
-            }
+                leadingIcon = {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                },
+                label = {
+                    Text(
+                        text = stringResource(R.string.link_refresh_all),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                },
+                colors = AssistChipDefaults.assistChipColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ),
+                border = null,
+                modifier = Modifier.testTag("link_fleet_refresh_all_btn")
+            )
             SettingToggleChip(
                 label = "Share Telemetry",
                 selected = shareTelemetryEnabled,
@@ -167,7 +180,7 @@ fun DockLinkFleetTelemetryCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "No other DockLink devices discovered or saved yet. Tap Refresh All after pairing a device over Wi-Fi, Tailscale, or ADB to gather battery & network info concurrently.",
+                    text = "No other devices discovered or saved yet. Pull down or tap Refresh All after pairing a device over Wi-Fi, Tailscale, or ADB.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(12.dp)
@@ -332,7 +345,7 @@ private fun FleetDeviceTelemetryRow(
                 val errText = telemetry.error
                 if (!errText.isNullOrBlank() && !telemetry.isOnline) {
                     Text(
-                        text = errText,
+                        text = compactConnectionError(errText),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (!telemetry.permissionAllowed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.align(Alignment.CenterVertically)
@@ -362,27 +375,30 @@ private fun FleetDeviceTelemetryRow(
                             label = {
                                 Text(
                                     text = if (telemetry.permissionAllowed) "Allowed · Revoke" else "Revoked · Allow",
+                                    style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("fleet_perm_${telemetry.deviceKey}")
+                            modifier = Modifier.testTag("fleet_perm_${telemetry.deviceKey}")
                         )
                     }
                     if (onSaveProfile != null && !isSavedProfile) {
-                        OutlinedButton(
+                        AssistChip(
                             onClick = onSaveProfile,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("fleet_save_profile_${telemetry.deviceKey}")
-                        ) {
-                            Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Save Profile", maxLines = 1, softWrap = false)
-                        }
+                            leadingIcon = {
+                                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = "Save Profile",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("fleet_save_profile_${telemetry.deviceKey}")
+                        )
                     }
                 }
             }

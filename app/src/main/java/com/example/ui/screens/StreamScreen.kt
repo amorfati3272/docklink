@@ -162,6 +162,8 @@ import com.example.ui.components.MachinedCard
 import com.example.ui.components.RemoteKeyboardDeck
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StreamMiddleControlDeck
+import com.example.ui.components.StreamTransportFamily
+import com.example.ui.components.StreamTransportHeader
 import com.example.ui.components.TelemetryPill
 import com.example.ui.components.TrackpadSurface
 import com.example.ui.components.VirtualControllerPanel
@@ -185,6 +187,7 @@ private enum class FullScreenStreamOverlay {
 
 @Composable
 fun StreamScreen(
+    onMoonlightPad: (com.example.core.hid.PadFrame) -> Unit = {},
     uiState: DockUiState,
     streamTelemetry: StreamTelemetry,
     connectedEndpoint: String?,
@@ -298,7 +301,6 @@ fun StreamScreen(
     onEnterPipMode: () -> Unit = {},
     onSetSyncedBrightness: (Int) -> Unit = {},
     hostVolumeState: com.example.core.remotedesktop.HostVolumeState = com.example.core.remotedesktop.HostVolumeState(),
-    onSetRemoteHostOs: (com.example.core.remotedesktop.RemoteHostOs) -> Unit = {},
     onSetRemoteHostVolume: (Int) -> Unit = {},
     onToggleRemoteHostMute: () -> Unit = {},
     onRefreshRemoteHostVolume: () -> Unit = {},
@@ -401,6 +403,8 @@ fun StreamScreen(
 
     if (showGamepadCustomize) {
         GamepadCustomizeDialog(
+            bluetoothOptions = false,
+            analogOptions = isMoonlightMode && moonlightVPlusConfig.controllerSpoof.analogTriggers,
             initialScale = gamepadScale,
             initialOpacity = gamepadOpacity,
             initialHaptics = gamepadHapticsEnabled,
@@ -456,15 +460,22 @@ fun StreamScreen(
     }
 
     val gamepadState = rememberVirtualGamepadState(
-        isBluetoothHid = false,
+        isBluetoothHid = isMoonlightMode,
         digitalTriggerButtonsEnabled = gamepadDigitalTriggerButtonsEnabled,
-        onSendHidGamepad = { _, _, _, _, _, _, _, _ -> },
-        onResetHidGamepad = {},
+        onSendHidGamepad = { b, h, x, y, u, v, l, r ->
+            if (isMoonlightMode) onMoonlightPad(com.example.core.hid.PadFrame(b, h, x, y, u, v, l, r))
+        },
+        onResetHidGamepad = { if (isMoonlightMode) onMoonlightPad(com.example.core.hid.PadFrame()) },
         onSendAdbKey = onSendKey,
         onSendAdbKeyAction = onSendKeyAction,
         onSendAdbSwipe = onSendSwipe,
         onGamepadSnapshot = onUpdateDsuGamepadState
     )
+
+    DisposableEffect(isMoonlightMode, activeInput) {
+        val release = isMoonlightMode && activeInput == StreamInputMode.GAMEPAD
+        onDispose { if (release) onMoonlightPad(com.example.core.hid.PadFrame()) }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -546,6 +557,7 @@ fun StreamScreen(
                 },
                 onSendTouch = onSendTouch,
                 isFullScreen = true,
+                onEnterPipMode = onEnterPipMode,
                 showVirtualCursor = fullScreenOverlay == FullScreenStreamOverlay.TOUCHPAD,
                 cursorX = virtualCursorX,
                 cursorY = virtualCursorY,
@@ -604,10 +616,11 @@ fun StreamScreen(
                     layoutMode = gamepadLayoutMode,
                     touchpadVisibility = gamepadTouchpadVisibility,
                     showL3R3 = gamepadShowL3R3,
-                    gyroEnabled = gamepadGyroEnabled,
+                    gyroEnabled = isMoonlightMode && gamepadGyroEnabled,
                     gyroSensitivity = gamepadGyroSensitivity,
-                    gyroTarget = gamepadGyroTarget,
-                    analogTriggersEnabled = false,
+                    gyroTarget = com.example.data.GamepadGyroTarget.RIGHT_STICK,
+                    analogTriggersEnabled = isMoonlightMode && moonlightVPlusConfig.controllerSpoof.analogTriggers &&
+                        gamepadStyle != GamepadStyle.NINTENDO && gamepadAnalogTriggersEnabled,
                     freeSticksEnabled = gamepadFreeSticksEnabled,
                     abxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
                     stickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
@@ -616,7 +629,7 @@ fun StreamScreen(
                     editLayoutMode = gamepadEditLayoutMode,
                     onEditLayoutModeChange = { gamepadEditLayoutMode = it },
                     onControlOffsetsChange = onSetGamepadControlOffsets,
-                    hidProfile = gamepadHidProfile,
+                    hidProfile = HidControllerProfile.WINDOWS_DINPUT,
                     buttonBoxCount = gamepadButtonBoxCount,
                     buttonBoxLabels = gamepadButtonBoxLabels,
                     onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
@@ -641,10 +654,81 @@ fun StreamScreen(
 
     val isConnectedStreaming = streamTelemetry.isStreaming
     val showPipeline = !isConnectedStreaming && !keyboardOpen
+    val activeStreamFamily = if (uiState.streamConfig.mode.isPcRemote) {
+        StreamTransportFamily.REMOTE_DESKTOP
+    } else {
+        StreamTransportFamily.SCRCPY
+    }
+    var lastScrcpyMode by rememberSaveable { mutableStateOf(RemoteMode.VIRTUAL_DISPLAY) }
+    var lastRdMode by rememberSaveable { mutableStateOf(RemoteMode.MOONLIGHT) }
+    LaunchedEffect(uiState.streamConfig.mode) {
+        if (uiState.streamConfig.mode.isPcRemote) {
+            lastRdMode = uiState.streamConfig.mode
+        } else {
+            lastScrcpyMode = uiState.streamConfig.mode
+        }
+    }
+    val selectStreamFamily: (StreamTransportFamily) -> Unit = { targetFamily ->
+        if (targetFamily != activeStreamFamily) {
+            if (targetFamily == StreamTransportFamily.REMOTE_DESKTOP) {
+                val visibleRd = RemoteMode.entries.filter {
+                    it.isPcRemote && it.id !in hiddenModeIds
+                }
+                val nextMode = lastRdMode.takeIf { it in visibleRd } ?: visibleRd.firstOrNull() ?: RemoteMode.MOONLIGHT
+                onSelectMode(nextMode)
+            } else {
+                val visibleScrcpy = RemoteMode.entries.filter {
+                    !it.isPcRemote && it.id !in hiddenModeIds
+                }
+                val nextMode = lastScrcpyMode.takeIf { it in visibleScrcpy } ?: visibleScrcpy.firstOrNull() ?: RemoteMode.VIRTUAL_DISPLAY
+                onSelectMode(nextMode)
+            }
+        }
+    }
+    val headerTitle = if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
+        when (uiState.streamConfig.mode) {
+            RemoteMode.MOONLIGHT -> moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
+                ?: sunshineHost.ifBlank { uiState.streamConfig.mode.title }
+            else -> uiState.streamConfig.mode.title
+        }
+    } else {
+        activeDeviceName ?: uiState.streamConfig.mode.title
+    }
+    val headerSubtitle = buildString {
+        append(uiState.streamConfig.mode.shortLabel)
+        append(" · ")
+        if (isConnectedStreaming) {
+            append(streamTelemetry.transportLabel.ifBlank { "LIVE" })
+        } else if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
+            append("Tap to switch SCP / RD")
+        } else if (!connectedEndpoint.isNullOrBlank()) {
+            append(connectedEndpoint)
+        } else {
+            append("Ready")
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isWide = maxWidth >= 760.dp
+        Column(modifier = Modifier.fillMaxSize()) {
+            StreamTransportHeader(
+                activeFamily = activeStreamFamily,
+                activeMode = uiState.streamConfig.mode,
+                isStreaming = isConnectedStreaming,
+                statusTitle = headerTitle,
+                statusSubtitle = headerSubtitle,
+                onSelectFamily = selectStreamFamily,
+                onCycleFamily = {
+                    val next = if (activeStreamFamily == StreamTransportFamily.SCRCPY) {
+                        StreamTransportFamily.REMOTE_DESKTOP
+                    } else {
+                        StreamTransportFamily.SCRCPY
+                    }
+                    selectStreamFamily(next)
+                },
+                onOpenTerminal = { showTerminalOverlay = true }
+            )
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val isWide = maxWidth >= 760.dp
 
             if (isWide) {
                 // Side-by-side Landscape / Tablet Dock Layout
@@ -692,7 +776,8 @@ fun StreamScreen(
                                 topBarHidden = topBarHidden,
                                 onToggleTopBarHidden = { topBarHidden = !topBarHidden },
                                 onEnterFullScreen = enterFullScreenOverlay,
-                                onOpenTerminal = { showTerminalOverlay = true },
+                                onEnterPipMode = onEnterPipMode,
+                                onOpenTerminal = null,
                             sunshineHost = sunshineHost,
                             fallbackWireGuardIp = fallbackWireGuardIp,
                             moonlightVPlusConfig = moonlightVPlusConfig,
@@ -727,6 +812,9 @@ fun StreamScreen(
                             onPairSteamHost = onPairSteamHost,
                             onConnectSteamClient = onConnectSteamClient,
                             onDisconnectSteamClient = onDisconnectSteamClient,
+                            onLaunchChromeRemote = onLaunchChromeRemote,
+                            onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
+                            onOpenChromeRemoteStore = onOpenChromeRemoteStore,
                             modifier = Modifier.weight(1f)
                         )
                         if (isConnectedStreaming) {
@@ -880,10 +968,11 @@ fun StreamScreen(
                             gamepadLayoutMode = gamepadLayoutMode,
                             gamepadTouchpadVisibility = gamepadTouchpadVisibility,
                             gamepadShowL3R3 = gamepadShowL3R3,
-                            gamepadGyroEnabled = gamepadGyroEnabled,
+                            gamepadGyroEnabled = isMoonlightMode && gamepadGyroEnabled,
                             gamepadGyroSensitivity = gamepadGyroSensitivity,
-                            gamepadGyroTarget = gamepadGyroTarget,
-                            gamepadAnalogTriggersEnabled = gamepadAnalogTriggersEnabled,
+                            gamepadGyroTarget = com.example.data.GamepadGyroTarget.RIGHT_STICK,
+                            gamepadAnalogTriggersEnabled = isMoonlightMode && moonlightVPlusConfig.controllerSpoof.analogTriggers &&
+                                gamepadStyle != GamepadStyle.NINTENDO && gamepadAnalogTriggersEnabled,
                             gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
                             gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
                             gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
@@ -892,7 +981,7 @@ fun StreamScreen(
                             gamepadEditLayoutMode = gamepadEditLayoutMode,
                             onSetGamepadEditLayoutMode = { gamepadEditLayoutMode = it },
                             onUpdateGamepadControlOffsets = onSetGamepadControlOffsets,
-                            gamepadHidProfile = gamepadHidProfile,
+                            gamepadHidProfile = HidControllerProfile.WINDOWS_DINPUT,
                             gamepadButtonBoxCount = gamepadButtonBoxCount,
                             gamepadButtonBoxLabels = gamepadButtonBoxLabels,
                             onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
@@ -980,7 +1069,6 @@ fun StreamScreen(
                                     onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
                                     onSetSyncedBrightness = onSetSyncedBrightness,
                                     hostVolumeState = hostVolumeState,
-                                    onSetRemoteHostOs = onSetRemoteHostOs,
                                     onSetRemoteHostVolume = onSetRemoteHostVolume,
                                     onToggleRemoteHostMute = onToggleRemoteHostMute,
                                     onRefreshRemoteHostVolume = onRefreshRemoteHostVolume,
@@ -1078,6 +1166,7 @@ fun StreamScreen(
                             topBarHidden = topBarHidden,
                             onToggleTopBarHidden = { topBarHidden = !topBarHidden },
                             onEnterFullScreen = enterFullScreenOverlay,
+                            onEnterPipMode = onEnterPipMode,
                             onOpenTerminal = { showTerminalOverlay = true },
                             fillViewportHeight = false,
                             sunshineHost = sunshineHost,
@@ -1155,10 +1244,11 @@ fun StreamScreen(
                             gamepadLayoutMode = gamepadLayoutMode,
                             gamepadTouchpadVisibility = gamepadTouchpadVisibility,
                             gamepadShowL3R3 = gamepadShowL3R3,
-                            gamepadGyroEnabled = gamepadGyroEnabled,
+                            gamepadGyroEnabled = isMoonlightMode && gamepadGyroEnabled,
                             gamepadGyroSensitivity = gamepadGyroSensitivity,
-                            gamepadGyroTarget = gamepadGyroTarget,
-                            gamepadAnalogTriggersEnabled = gamepadAnalogTriggersEnabled,
+                            gamepadGyroTarget = com.example.data.GamepadGyroTarget.RIGHT_STICK,
+                            gamepadAnalogTriggersEnabled = isMoonlightMode && moonlightVPlusConfig.controllerSpoof.analogTriggers &&
+                                gamepadStyle != GamepadStyle.NINTENDO && gamepadAnalogTriggersEnabled,
                             gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
                             gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
                             gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
@@ -1167,7 +1257,7 @@ fun StreamScreen(
                             gamepadEditLayoutMode = gamepadEditLayoutMode,
                             onSetGamepadEditLayoutMode = { gamepadEditLayoutMode = it },
                             onUpdateGamepadControlOffsets = onSetGamepadControlOffsets,
-                            gamepadHidProfile = gamepadHidProfile,
+                            gamepadHidProfile = HidControllerProfile.WINDOWS_DINPUT,
                             gamepadButtonBoxCount = gamepadButtonBoxCount,
                             gamepadButtonBoxLabels = gamepadButtonBoxLabels,
                             onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
@@ -1195,7 +1285,7 @@ fun StreamScreen(
                 }
             } else LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "portrait_viewport_and_adb_bar") {
@@ -1231,7 +1321,8 @@ fun StreamScreen(
                             topBarHidden = topBarHidden,
                             onToggleTopBarHidden = { topBarHidden = !topBarHidden },
                             onEnterFullScreen = enterFullScreenOverlay,
-                            onOpenTerminal = { showTerminalOverlay = true },
+                            onEnterPipMode = onEnterPipMode,
+                            onOpenTerminal = null,
                             fillViewportHeight = false,
                             sunshineHost = sunshineHost,
                             fallbackWireGuardIp = fallbackWireGuardIp,
@@ -1267,6 +1358,9 @@ fun StreamScreen(
                             onPairSteamHost = onPairSteamHost,
                             onConnectSteamClient = onConnectSteamClient,
                             onDisconnectSteamClient = onDisconnectSteamClient,
+                            onLaunchChromeRemote = onLaunchChromeRemote,
+                            onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
+                            onOpenChromeRemoteStore = onOpenChromeRemoteStore,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(12.dp))
@@ -1418,7 +1512,6 @@ fun StreamScreen(
                                 onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
                                 onSetSyncedBrightness = onSetSyncedBrightness,
                                 hostVolumeState = hostVolumeState,
-                                onSetRemoteHostOs = onSetRemoteHostOs,
                                 onSetRemoteHostVolume = onSetRemoteHostVolume,
                                 onToggleRemoteHostMute = onToggleRemoteHostMute,
                                 onRefreshRemoteHostVolume = onRefreshRemoteHostVolume,
@@ -1478,6 +1571,7 @@ fun StreamScreen(
                     }
                 }
             }
+        }
         }
         }
 
