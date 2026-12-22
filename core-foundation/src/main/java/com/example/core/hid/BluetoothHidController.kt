@@ -133,6 +133,8 @@ class BluetoothHidController(private val context: Context) {
     @Volatile private var onBluetoothTurnedOnCallback: (() -> Unit)? = null
     @Volatile private var currentProtocol: Byte = BluetoothHidDevice.PROTOCOL_REPORT_MODE
     @Volatile private var lastSendErrorMs: Long = 0L
+    @Volatile private var userInitiatedDisconnect: Boolean = false
+    private val hidPrefs = context.getSharedPreferences("docklink_hid_prefs", Context.MODE_PRIVATE)
 
     private val btStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -426,10 +428,32 @@ class BluetoothHidController(private val context: Context) {
         }
     }
 
+    fun getLastConnectedHostAddress(): String? =
+        hidPrefs.getString("last_host_address", null)?.takeIf { it.isNotBlank() }
+
+    /**
+     * Auto-reconnects to the last bonded Bluetooth HID host if HID is registered and idle.
+     */
+    @SuppressLint("MissingPermission")
+    fun autoReconnectLastHostIfIdle(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
+        if (connectedDevice != null) return false
+        val proxy = hidDevice ?: return false
+        if (!_state.value.isRegistered) return false
+        val lastAddr = getLastConnectedHostAddress() ?: return false
+        val target = bluetoothAdapter?.bondedDevices?.firstOrNull { it.address == lastAddr } ?: return false
+        _state.update { it.copy(statusDetail = "Auto-reconnecting to ${target.name ?: target.address}...") }
+        return runCatching {
+            proxy.connect(target)
+            true
+        }.getOrDefault(false)
+    }
+
     @SuppressLint("MissingPermission")
     fun disconnectHost() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return
         val dev = connectedDevice ?: return
+        userInitiatedDisconnect = true
         releaseAllInputs()
         pidEngine.reset()
         runCatching { hidDevice?.disconnect(dev) }
@@ -1259,7 +1283,11 @@ class BluetoothHidController(private val context: Context) {
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     connectedDevice = device
+                    userInitiatedDisconnect = false
                     currentProtocol = BluetoothHidDevice.PROTOCOL_REPORT_MODE
+                    device?.address?.let { addr ->
+                        hidPrefs.edit().putString("last_host_address", addr).apply()
+                    }
                     val name = if (hasConnectPermission()) device?.name else null
                     _state.update {
                         it.copy(
@@ -1270,6 +1298,8 @@ class BluetoothHidController(private val context: Context) {
                     }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    val wasUnexpected = !userInitiatedDisconnect
+                    userInitiatedDisconnect = false
                     if (connectedDevice?.address == device?.address) {
                         connectedDevice = null
                         clearAllInternalInputState()
@@ -1281,7 +1311,11 @@ class BluetoothHidController(private val context: Context) {
                         it.copy(
                             connectedHostName = null,
                             connectedHostAddress = null,
-                            statusDetail = "HID Disconnected"
+                            statusDetail = if (wasUnexpected) {
+                                "HID socket dropped — disable battery optimization or re-pair host"
+                            } else {
+                                "HID Disconnected"
+                            }
                         )
                     }
                 }

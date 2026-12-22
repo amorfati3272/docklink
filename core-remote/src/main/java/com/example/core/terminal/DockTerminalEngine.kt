@@ -512,6 +512,8 @@ interface DockTerminalBridge {
     fun launchSteamEmbedded()
     fun probeExtraRemote(protocol: ExtraRemoteProtocol)
     fun openExternalTermux(): Boolean
+    fun openExternalApp(target: String): Result<String> =
+        Result.failure(UnsupportedOperationException("External app launcher unavailable in this context"))
 
     fun installModePackage(mode: RemoteMode)
     fun removeModePackage(mode: RemoteMode)
@@ -568,6 +570,7 @@ object DockTerminalInterpreter {
             cmd == "pkg" || cmd == "dockpkg" || cmd == "apt" -> handlePkg(args, bridge)
             cmd == "mode" || cmd == "use" -> handleModeSwitch(args, bridge)
             cmd == "termux" -> handleTermux(bridge)
+            cmd == "open" || cmd == "launch" || cmd == "app" -> handleOpenExternal(args, bridge)
             cmd == "scrcpy" -> handleScrcpy(args, bridge)
             cmd == "moonlight" -> handleMoonlight(args, bridge)
             cmd == "steamlink" || cmd == "steam" || trimmed.startsWith("steam://", ignoreCase = true) ->
@@ -635,7 +638,20 @@ object DockTerminalInterpreter {
                 bridge.appendLine("  wm size | wm density | dumpsys battery | pm list packages -3")
             }
         }
+        bridge.appendLine("  open <app|pkg|url>    Launch external app (moonlight, steam, tailscale, wireguard, bt, wifi, settings, or pkg)")
         bridge.appendLine("  termux | clear")
+    }
+
+    private fun handleOpenExternal(args: List<String>, bridge: DockTerminalBridge) {
+        val target = args.joinToString(" ").trim()
+        if (target.isBlank()) {
+            bridge.appendLine("usage: open <alias|package|url>")
+            bridge.appendLine("  aliases: moonlight, steam, tailscale, wireguard, syncthing, rustdesk, nomachine, vnc, rdp, crd, termux, bt, wifi, settings")
+            return
+        }
+        bridge.openExternalApp(target)
+            .onSuccess { msg -> bridge.appendLine("[ok] $msg") }
+            .onFailure { err -> bridge.appendLine("error: ${err.message ?: "could not open '$target'"}") }
     }
 
     private fun printStatus(bridge: DockTerminalBridge) {

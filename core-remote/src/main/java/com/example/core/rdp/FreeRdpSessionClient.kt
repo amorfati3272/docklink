@@ -178,6 +178,14 @@ class FreeRdpSessionClient {
         }
     }
 
+    /** Pure X.224 handshake does not carry encrypted RDP Fast-Path input without native FreeRDP JNI. */
+    fun isInputReady(): Boolean = false
+
+    fun sendInputEvent(summary: String, onLog: (String) -> Unit = {}): Boolean {
+        onLog("FreeRDP input requires native FreeRDP session ($summary) — use BT HID or VNC.")
+        return false
+    }
+
     fun disconnect(onLog: (String) -> Unit = {}) {
         connectGen.incrementAndGet()
         connectJob?.cancel()

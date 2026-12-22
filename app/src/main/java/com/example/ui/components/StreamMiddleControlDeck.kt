@@ -121,7 +121,7 @@ fun StreamMiddleControlDeck(
     val slotKey = if (mode.isPcRemote) mode else RemoteMode.VIRTUAL_DISPLAY
     AnimatedContent(
         targetState = slotKey,
-        transitionSpec = { DockMotion.panelEnter togetherWith DockMotion.panelExit },
+        transitionSpec = { DockMotion.contentSwitch },
         label = "stream_middle_control_deck",
         modifier = modifier
     ) { targetMode ->

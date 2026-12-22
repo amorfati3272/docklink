@@ -91,6 +91,7 @@ import com.example.data.AppThemeMode
 import com.example.ui.DockViewModel
 import com.example.ui.components.BrowserBookmark
 import com.example.ui.components.BuiltInWebBrowserOverlay
+import com.example.ui.components.DockMotion
 import com.example.ui.components.rememberIsAndroidTv
 import com.example.ui.components.rememberIsWearOs
 import com.example.ui.screens.ControlScreen
@@ -941,7 +942,11 @@ private fun DockLinkApp(
                 ) {
                     NavHost(
                         navController = navController,
-                        startDestination = DockDestination.DOCK.route
+                        startDestination = DockDestination.DOCK.route,
+                        enterTransition = { DockMotion.navEnter },
+                        exitTransition = { DockMotion.navExit },
+                        popEnterTransition = { DockMotion.navPopEnter },
+                        popExitTransition = { DockMotion.navPopExit }
                     ) {
                         composable(DockDestination.DOCK.route) {
                             DockScreen(
@@ -1328,6 +1333,15 @@ private fun DockLinkApp(
                                 onDispatchRemoteDesktopInput = viewModel::dispatchRemoteDesktopInput,
                                 onOpenRemoteDesktopTab = { navigateTo(DockDestination.WEB_HUB.route) },
                                 onResetGamepadCustomization = viewModel::resetGamepadCustomization,
+                                onConnectScrcpyControl = viewModel::startScrcpyControlOnly,
+                                onScrcpyMouseMove = viewModel::sendScrcpyRelativeMouse,
+                                onSetScrcpyMouseButton = viewModel::setScrcpyMouseButton,
+                                onScrcpyMouseClick = viewModel::sendScrcpyMouseClick,
+                                onScrcpyExpandNotifs = viewModel::scrcpyExpandNotifications,
+                                onScrcpyRotate = viewModel::scrcpyRotateDevice,
+                                onScrcpyBackOrWake = viewModel::scrcpyBackOrWake,
+                                onAutoReconnectHid = viewModel::autoReconnectHidIfIdle,
+                                onOpenBluetoothSettings = { viewModel.launchExternalAppFromTerminal("bt") },
                                 onExecuteMediaMacro = viewModel::executeMediaMacro,
                                 onAddMediaMacro = viewModel::addMediaMacro,
                                 onUpdateMediaMacro = viewModel::updateMediaMacro,

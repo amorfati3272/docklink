@@ -65,6 +65,7 @@ import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.SavedDeviceProfile
 import com.example.core.terminal.DockTerminalContext
 import com.example.data.local.TargetDeviceEntity
+import com.example.ui.components.DockMotion
 import com.example.ui.components.DockTerminalOverlay
 import com.example.ui.components.MachinedCard
 import com.example.core.link.PeerDeviceTelemetry
@@ -284,6 +285,7 @@ fun LinkScreen(
                     item {
                         AnimatedContent(
                             targetState = selectedCategory,
+                            transitionSpec = { DockMotion.contentSwitch },
                             label = "linkCategoryContent"
                         ) { category ->
                             when (category) {

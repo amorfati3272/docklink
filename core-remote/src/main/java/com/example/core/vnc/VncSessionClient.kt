@@ -29,12 +29,27 @@ class VncSessionClient {
     val state: StateFlow<VncSessionState> = _state.asStateFlow()
 
     private val socketLock = Any()
+    private val outputLock = Any()
     @Volatile
     private var activeSocket: Socket? = null
+    @Volatile
+    private var desktopWidth: Int = 1920
+    @Volatile
+    private var desktopHeight: Int = 1080
+    @Volatile
+    private var cursorX: Int = 960
+    @Volatile
+    private var cursorY: Int = 540
+    @Volatile
+    private var activeButtonMask: Int = 0
+    @Volatile
+    private var inputReady: Boolean = false
     private var connectJob: Job? = null
     private var probeJob: Job? = null
     private val connectGen = AtomicLong(0L)
     private val probeGen = AtomicLong(0L)
+
+    fun isInputReady(): Boolean = inputReady && activeSocket?.isClosed == false
 
     fun probeHost(
         rawHost: String,
@@ -143,6 +158,9 @@ class VncSessionClient {
                     if (!banner.startsWith("RFB ")) throw IllegalStateException("Unexpected banner: $banner")
                     val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
                     val secTypes = readAdvertisedSecurityTypes(banner, inp, socket)
+                    val negotiatedNone = secTypes.any { it == "None" } &&
+                        tryCompleteNoneAuthHandshake(banner, inp, socket)
+                    inputReady = negotiatedNone
                     Triple(banner, latency, secTypes)
                 }
                 val failure = res.exceptionOrNull()
@@ -150,6 +168,11 @@ class VncSessionClient {
                 if (gen != connectGen.get()) return@launch
                 res.onSuccess { (banner, latency, secTypes) ->
                     val secText = if (secTypes.isNotEmpty()) secTypes.joinToString("/") else "Negotiated"
+                    val inputHint = if (inputReady) {
+                        " · RFB Input ON (${desktopWidth}x${desktopHeight})"
+                    } else {
+                        " · Auth required for RFB input"
+                    }
                     _state.value = VncSessionState(
                         isConnecting = false,
                         isConnected = true,
@@ -158,10 +181,10 @@ class VncSessionClient {
                         rfbVersion = banner,
                         securityTypes = secTypes,
                         latencyMs = latency,
-                        statusDetail = "Connected · $banner · ${config.encoding.label} · ${config.colorDepth.label} · $secText",
+                        statusDetail = "Connected · $banner · ${config.encoding.label} · ${config.colorDepth.label} · $secText$inputHint",
                         error = null
                     )
-                    onLog("VNC connected to $host:$port ($banner, ${latency}ms, ${config.encoding.label})")
+                    onLog("VNC connected to $host:$port ($banner, ${latency}ms, ${config.encoding.label}$inputHint)")
                 }.onFailure { err ->
                     closeActiveSocket()
                     _state.value = VncSessionState(
@@ -181,10 +204,176 @@ class VncSessionClient {
         }
     }
 
+    /** Sends a real RFB PointerEvent (message type 5) over the active VNC TCP socket. */
+    fun sendPointerEvent(normX: Float, normY: Float, buttonMask: Int = activeButtonMask): Boolean {
+        val x = (normX.coerceIn(0f, 1f) * (desktopWidth - 1).coerceAtLeast(1)).toInt()
+        val y = (normY.coerceIn(0f, 1f) * (desktopHeight - 1).coerceAtLeast(1)).toInt()
+        cursorX = x
+        cursorY = y
+        activeButtonMask = buttonMask and 0xFF
+        return writeRfbPointer(cursorX, cursorY, activeButtonMask)
+    }
+
+    fun sendRelativePointerDelta(dx: Int, dy: Int, wheel: Int = 0): Boolean {
+        val w = (desktopWidth - 1).coerceAtLeast(1)
+        val h = (desktopHeight - 1).coerceAtLeast(1)
+        cursorX = (cursorX + dx * 2).coerceIn(0, w)
+        cursorY = (cursorY + dy * 2).coerceIn(0, h)
+        var ok = writeRfbPointer(cursorX, cursorY, activeButtonMask)
+        if (wheel != 0) {
+            val btn = if (wheel > 0) 0x08 else 0x10 // RFB buttons 4 (up) / 5 (down)
+            repeat(kotlin.math.abs(wheel).coerceIn(1, 3)) {
+                writeRfbPointer(cursorX, cursorY, activeButtonMask or btn)
+                ok = writeRfbPointer(cursorX, cursorY, activeButtonMask) && ok
+            }
+        }
+        return ok
+    }
+
+    fun setMouseButton(buttonBit: Int, pressed: Boolean): Boolean {
+        val rfbBit = when (buttonBit) {
+            0x01 -> 0x01 // Left
+            0x04 -> 0x02 // Middle
+            0x02 -> 0x04 // Right
+            else -> buttonBit
+        }
+        activeButtonMask = if (pressed) activeButtonMask or rfbBit else activeButtonMask and rfbBit.inv()
+        return writeRfbPointer(cursorX, cursorY, activeButtonMask)
+    }
+
+    /** Sends a real RFB KeyEvent (message type 4) using X11 keysym over the active VNC socket. */
+    fun sendKeyEvent(keysym: Int, pressed: Boolean): Boolean {
+        if (!isInputReady()) return false
+        val frame = byteArrayOf(
+            4,
+            if (pressed) 1 else 0,
+            0, 0,
+            ((keysym ushr 24) and 0xFF).toByte(),
+            ((keysym ushr 16) and 0xFF).toByte(),
+            ((keysym ushr 8) and 0xFF).toByte(),
+            (keysym and 0xFF).toByte()
+        )
+        return writeRfbFrame(frame)
+    }
+
+    fun sendKeyTap(keysym: Int): Boolean {
+        val down = sendKeyEvent(keysym, true)
+        val up = sendKeyEvent(keysym, false)
+        return down && up
+    }
+
+    fun sendText(text: String): Boolean {
+        if (!isInputReady() || text.isEmpty()) return false
+        var allOk = true
+        for (ch in text) {
+            val keysym = when (ch) {
+                '\n' -> 0xFF0D
+                '\t' -> 0xFF09
+                '\b' -> 0xFF08
+                else -> if (ch.code in 0x20..0x7E) ch.code else continue
+            }
+            allOk = sendKeyTap(keysym) && allOk
+        }
+        if (allOk) {
+            _state.update { it.copy(lastCommand = "RFB Text (${text.length} chars)") }
+        }
+        return allOk
+    }
+
     fun sendSpecialAction(action: String, onLog: (String) -> Unit = {}) {
         _state.update { it.copy(lastCommand = action) }
-        onLog("VNC action queued: $action")
+        if (isInputReady()) {
+            scope.launch {
+                when (action) {
+                    "Ctrl+Alt+Del" -> {
+                        sendKeyEvent(0xFFE3, true)
+                        sendKeyEvent(0xFFE9, true)
+                        sendKeyEvent(0xFFFF, true)
+                        sendKeyEvent(0xFFFF, false)
+                        sendKeyEvent(0xFFE9, false)
+                        sendKeyEvent(0xFFE3, false)
+                    }
+                    "Esc" -> sendKeyTap(0xFF1B)
+                    "Enter" -> sendKeyTap(0xFF0D)
+                    "Tab" -> sendKeyTap(0xFF09)
+                    "Win", "Super" -> sendKeyTap(0xFFEB)
+                }
+            }
+            onLog("VNC RFB action sent: $action")
+        } else {
+            onLog("VNC action skipped (open RFB session without auth or use BT HID): $action")
+        }
     }
+
+    private fun writeRfbPointer(x: Int, y: Int, mask: Int): Boolean {
+        if (!isInputReady()) return false
+        val frame = byteArrayOf(
+            5,
+            (mask and 0xFF).toByte(),
+            ((x ushr 8) and 0xFF).toByte(),
+            (x and 0xFF).toByte(),
+            ((y ushr 8) and 0xFF).toByte(),
+            (y and 0xFF).toByte()
+        )
+        return writeRfbFrame(frame)
+    }
+
+    private fun writeRfbFrame(bytes: ByteArray): Boolean {
+        val sock = activeSocket ?: return false
+        if (sock.isClosed) return false
+        return synchronized(outputLock) {
+            runCatching {
+                val out = sock.getOutputStream()
+                out.write(bytes)
+                out.flush()
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun tryCompleteNoneAuthHandshake(
+        banner: String,
+        inp: BufferedInputStream,
+        socket: Socket
+    ): Boolean = runCatching {
+        if (!banner.contains("003.003")) {
+            val out = socket.getOutputStream()
+            out.write(byteArrayOf(1)) // SecurityType = None
+            out.flush()
+            if (banner.contains("003.008")) {
+                val result = ByteArray(4)
+                if (readExact(inp, result) < 4) return@runCatching false
+                val status = ((result[0].toInt() and 0xFF) shl 24) or
+                    ((result[1].toInt() and 0xFF) shl 16) or
+                    ((result[2].toInt() and 0xFF) shl 8) or
+                    (result[3].toInt() and 0xFF)
+                if (status != 0) return@runCatching false
+            }
+        }
+        // ClientInit (shared flag = 1)
+        val out = socket.getOutputStream()
+        out.write(byteArrayOf(1))
+        out.flush()
+        // ServerInit header is 24 bytes + name length
+        val serverInit = ByteArray(24)
+        if (readExact(inp, serverInit) < 24) return@runCatching false
+        val w = ((serverInit[0].toInt() and 0xFF) shl 8) or (serverInit[1].toInt() and 0xFF)
+        val h = ((serverInit[2].toInt() and 0xFF) shl 8) or (serverInit[3].toInt() and 0xFF)
+        if (w in 160..8192 && h in 120..8192) {
+            desktopWidth = w
+            desktopHeight = h
+            cursorX = w / 2
+            cursorY = h / 2
+        }
+        val nameLen = ((serverInit[20].toInt() and 0xFF) shl 24) or
+            ((serverInit[21].toInt() and 0xFF) shl 16) or
+            ((serverInit[22].toInt() and 0xFF) shl 8) or
+            (serverInit[23].toInt() and 0xFF)
+        if (nameLen in 1..256) {
+            readExact(inp, ByteArray(nameLen))
+        }
+        true
+    }.getOrDefault(false)
 
     fun disconnect(onLog: (String) -> Unit = {}) {
         connectGen.incrementAndGet()
@@ -211,6 +400,8 @@ class VncSessionClient {
     }
 
     private fun closeActiveSocket() {
+        inputReady = false
+        activeButtonMask = 0
         synchronized(socketLock) {
             runCatching { activeSocket?.close() }
             activeSocket = null

@@ -1527,6 +1527,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 override fun probeExtraRemote(protocol: com.example.core.remotedesktop.ExtraRemoteProtocol) =
                     probeOrConnectExtraRemote(protocol)
                 override fun openExternalTermux(): Boolean = ecosystemLauncher.openTermux()
+                override fun openExternalApp(target: String): Result<String> =
+                    launchExternalAppFromTerminal(target)
 
                 override fun installModePackage(mode: RemoteMode) {
                     viewModelScope.launch(Dispatchers.IO) {
@@ -4015,6 +4017,89 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         moonlightSessionClient.setManualSyncedBrightness(host = host, pct = clamped, pushToHost = pushToHost)
     }
 
+    fun startScrcpyControlOnly() {
+        val host = connectedEndpoint.value?.substringBefore(':')?.trim().orEmpty()
+        val port = settings.value.defaultScrcpyPort
+        scrcpyClient.startControlOnlySession(host, port) { msg ->
+            logEvent("SCRCPY_CTRL", msg)
+            showBanner(msg)
+        }
+    }
+
+    fun sendScrcpyRelativeMouse(dx: Int, dy: Int, wheel: Int = 0) =
+        scrcpyClient.sendRelativeMouseDelta(dx, dy, wheel)
+
+    fun setScrcpyMouseButton(buttonBit: Int, pressed: Boolean) =
+        scrcpyClient.setVirtualMouseButton(buttonBit, pressed)
+
+    fun sendScrcpyMouseClick(buttonBit: Int) =
+        scrcpyClient.sendVirtualMouseClick(buttonBit)
+
+    fun scrcpyExpandNotifications() = scrcpyClient.expandNotificationPanel()
+    fun scrcpyRotateDevice() = scrcpyClient.rotateDevice()
+    fun scrcpyBackOrWake(pressed: Boolean) = scrcpyClient.sendBackOrScreenOn(pressed)
+
+    fun autoReconnectHidIfIdle() {
+        bluetoothHidController.autoReconnectLastHostIfIdle()
+    }
+
+    fun launchExternalAppFromTerminal(rawTarget: String): Result<String> {
+        val clean = rawTarget.trim()
+        if (clean.isBlank()) return Result.failure(IllegalArgumentException("Enter an app name, package, or URL"))
+        val key = clean.lowercase()
+        val pm = app.packageManager
+
+        fun startIntent(intent: android.content.Intent, label: String): Result<String> =
+            runCatching {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                app.startActivity(intent)
+                "Opened $label"
+            }
+
+        return when (key) {
+            "bt", "bluetooth" -> startIntent(android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS), "Bluetooth Settings")
+            "wifi", "wi-fi" -> startIntent(android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS), "Wi-Fi Settings")
+            "settings" -> startIntent(android.content.Intent(android.provider.Settings.ACTION_SETTINGS), "System Settings")
+            "termux" -> if (ecosystemLauncher.openTermux()) Result.success("Opened Termux") else Result.failure(IllegalStateException("Termux is not installed"))
+            "moonlight", "ml" -> {
+                val pkg = settings.value.preferredMoonlightPackage.ifBlank { _uiState.value.installedStatus.moonlightPackage }
+                if (ecosystemLauncher.launchPackageOrFallback(pkg, EcosystemLauncher.URL_MOONLIGHT_STORE)) Result.success("Opened Moonlight")
+                else Result.failure(IllegalStateException("Could not open Moonlight"))
+            }
+            "tailscale", "ts" -> if (ecosystemLauncher.launchPackageOrFallback(EcosystemLauncher.PKG_TAILSCALE, EcosystemLauncher.URL_TAILSCALE_STORE)) Result.success("Opened Tailscale") else Result.failure(IllegalStateException("Could not open Tailscale"))
+            "wireguard", "wg" -> if (ecosystemLauncher.launchPackageOrFallback("com.wireguard.android", "https://play.google.com/store/apps/details?id=com.wireguard.android")) Result.success("Opened WireGuard") else Result.failure(IllegalStateException("Could not open WireGuard"))
+            "steam", "steamlink", "steam-link" -> if (ecosystemLauncher.launchPackageOrFallback("com.valvesoftware.steamlink", "https://play.google.com/store/apps/details?id=com.valvesoftware.steamlink")) Result.success("Opened Steam Link") else Result.failure(IllegalStateException("Could not open Steam Link"))
+            "syncthing" -> if (ecosystemLauncher.launchPackageOrFallback("com.nutomic.syncthingandroid", "https://play.google.com/store/apps/details?id=com.nutomic.syncthingandroid")) Result.success("Opened Syncthing") else Result.failure(IllegalStateException("Could not open Syncthing"))
+            "rustdesk" -> if (ecosystemLauncher.launchPackageOrFallback("com.carriez.flutter_hbb", "https://github.com/rustdesk/rustdesk/releases")) Result.success("Opened RustDesk") else Result.failure(IllegalStateException("Could not open RustDesk"))
+            "nomachine", "nx" -> if (ecosystemLauncher.launchPackageOrFallback("com.nomachine.nxplayer", "https://play.google.com/store/apps/details?id=com.nomachine.nxplayer")) Result.success("Opened NoMachine") else Result.failure(IllegalStateException("Could not open NoMachine"))
+            "vnc" -> {
+                launchVncApp()
+                Result.success("Opened VNC client")
+            }
+            "rdp", "freerdp" -> {
+                launchRdpClient("")
+                Result.success("Opened RDP client")
+            }
+            "crd", "chrome-rd" -> {
+                launchChromeRemoteAppOrBrowser()
+                Result.success("Opened Chrome Remote Desktop")
+            }
+            else -> {
+                if (clean.contains("://")) {
+                    shortcutsAndMedia.openExternalUrl(clean, clean)
+                    Result.success("Opened URI $clean")
+                } else {
+                    val launchIntent = pm.getLaunchIntentForPackage(clean)
+                    if (launchIntent != null) {
+                        startIntent(launchIntent, clean)
+                    } else {
+                        Result.failure(IllegalStateException("App or alias '$clean' not found"))
+                    }
+                }
+            }
+        }
+    }
+
     fun dispatchGameStreamInput(summary: String) {
         val spoof = settings.value.moonlightVPlusConfig.controllerSpoof
         moonlightSessionClient.dispatchGameStreamInput(summary = summary, spoofType = spoof)
@@ -4024,22 +4109,38 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         when (mode) {
             RemoteMode.MOONLIGHT -> dispatchGameStreamInput(summary)
             RemoteMode.RDP -> {
-                logEvent("RS_CONTROL", "Windows RD → $summary")
-                if (summary.startsWith("Text: ")) {
-                    sendRemoteText(summary.removePrefix("Text: "))
-                }
+                freeRdpSessionClient.sendInputEvent(summary) { logEvent("RD_CONTROL", it) }
             }
             RemoteMode.VNC -> {
-                logEvent("RS_CONTROL", "VNC → $summary")
-                if (summary.startsWith("Text: ")) {
-                    sendRemoteText(summary.removePrefix("Text: "))
+                val handled = when {
+                    summary.startsWith("Text: ") -> vncSessionClient.sendText(summary.removePrefix("Text: "))
+                    summary == "Mouse left click" -> vncSessionClient.setMouseButton(0x01, true) && vncSessionClient.setMouseButton(0x01, false)
+                    summary == "Mouse right click" -> vncSessionClient.setMouseButton(0x02, true) && vncSessionClient.setMouseButton(0x02, false)
+                    summary == "Mouse middle click" -> vncSessionClient.setMouseButton(0x04, true) && vncSessionClient.setMouseButton(0x04, false)
+                    summary == "Mouse left down" -> vncSessionClient.setMouseButton(0x01, true)
+                    summary == "Mouse left up" -> vncSessionClient.setMouseButton(0x01, false)
+                    summary == "Mouse right down" -> vncSessionClient.setMouseButton(0x02, true)
+                    summary == "Mouse right up" -> vncSessionClient.setMouseButton(0x02, false)
+                    summary.startsWith("Mouse (") -> {
+                        val m = Regex("""Mouse \((-?\d+),(-?\d+)\)(?:\s+wheel=(-?\d+))?""").find(summary)
+                        if (m != null) {
+                            val dx = m.groupValues[1].toIntOrNull() ?: 0
+                            val dy = m.groupValues[2].toIntOrNull() ?: 0
+                            val wheel = m.groupValues[3].toIntOrNull() ?: 0
+                            vncSessionClient.sendRelativePointerDelta(dx, dy, wheel)
+                        } else false
+                    }
+                    else -> false
+                }
+                if (!handled && !vncSessionClient.isInputReady()) {
+                    logEvent("RD_CONTROL", "VNC RFB input inactive (open no-auth RFB session or use BT HID) → $summary")
                 }
             }
-            RemoteMode.CHROME_REMOTE -> {
-                logEvent("RS_CONTROL", "Chrome RD → $summary")
+            RemoteMode.CHROME_REMOTE, RemoteMode.STEAM_REMOTE -> {
+                logEvent("RD_CONTROL", "${mode.title} has no public third-party input socket — skipped.")
             }
             else -> {
-                logEvent("RS_CONTROL", "${mode.title} → $summary")
+                logEvent("RD_CONTROL", "${mode.title} → $summary")
             }
         }
     }

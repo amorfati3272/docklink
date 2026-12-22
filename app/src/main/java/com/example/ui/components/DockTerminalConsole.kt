@@ -73,6 +73,7 @@ private fun quickChipsForContext(
             add("wm size" to "wm size")
             add("battery" to "dumpsys battery | grep level")
         }
+        add("open bt" to "open bt")
         add("help" to "help")
     }
     DockTerminalContext.STREAM -> listOf(
@@ -81,12 +82,13 @@ private fun quickChipsForContext(
         "stop" to "stream stop",
         "60 fps" to "stream fps 60",
         "pkg list" to "pkg list",
-        "moonlight" to "mode moonlight",
-        "steamlink" to "mode steamlink",
+        "open moonlight" to "open moonlight",
+        "open steam" to "open steam",
         "help" to "help"
     )
     DockTerminalContext.CONTROL -> listOf(
         "hid status" to "hid status",
+        "open bt" to "open bt",
         "home" to "key home",
         "back" to "key back",
         "play/pause" to "media play",
@@ -98,6 +100,7 @@ private fun quickChipsForContext(
     DockTerminalContext.LINK -> buildList {
         add("link status" to "link status")
         add("refresh" to "link refresh")
+        add("open settings" to "open settings")
         add("play/pause" to "media play")
         add("find" to "find")
         if (isAdbConnected) {

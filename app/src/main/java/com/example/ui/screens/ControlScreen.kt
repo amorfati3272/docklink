@@ -191,6 +191,7 @@ import kotlinx.coroutines.launch
 private enum class ControlTransport(val label: String, val shortCode: String) {
     BLUETOOTH_HID("Bluetooth HID", "BT"),
     WIRELESS_ADB("Wireless ADB", "ADB"),
+    SCRCPY("scrcpy Control", "SCP"),
     REMOTE_DESKTOP("Remote Desktop Control", "RD")
 }
 
@@ -308,7 +309,16 @@ fun ControlScreen(
     terminalLines: List<String> = emptyList(),
     termuxInstalled: Boolean = false,
     onRunTerminalCommand: (String) -> Unit = {},
-    onOpenTermux: () -> Unit = {}
+    onOpenTermux: () -> Unit = {},
+    onConnectScrcpyControl: () -> Unit = {},
+    onScrcpyMouseMove: (dx: Int, dy: Int, wheel: Int) -> Unit = { _, _, _ -> },
+    onSetScrcpyMouseButton: (buttonBit: Int, pressed: Boolean) -> Unit = { _, _ -> },
+    onScrcpyMouseClick: (buttonBit: Int) -> Unit = {},
+    onScrcpyExpandNotifs: () -> Unit = {},
+    onScrcpyRotate: () -> Unit = {},
+    onScrcpyBackOrWake: (Boolean) -> Unit = {},
+    onAutoReconnectHid: () -> Unit = {},
+    onOpenBluetoothSettings: () -> Unit = {}
 ) {
     var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
     var selectedRdModeId by rememberSaveable { mutableStateOf(RemoteMode.MOONLIGHT.id) }
@@ -373,7 +383,16 @@ fun ControlScreen(
         }
     }
 
-    // Share Input (UHID passthrough) is ADB-only; Mouse/Trackpad is unavailable on ADB (no relative pointer)
+    var pendingHidProfileSwitch by remember { mutableStateOf<HidControllerProfile?>(null) }
+
+    // Auto-reconnect BT HID to last bonded host when switching into BT HID while idle
+    LaunchedEffect(transport) {
+        if (transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered && hidState.connectedHostName == null) {
+            onAutoReconnectHid()
+        }
+    }
+
+    // Share Input (UHID passthrough) is ADB-only; Mouse/Trackpad is unavailable only on raw ADB (use BT, RD, or scrcpy Control)
     LaunchedEffect(transport) {
         if (transport != ControlTransport.WIRELESS_ADB && activePane == ControlPane.PASSTHROUGH) {
             activePane = ControlPane.TRACKPAD
@@ -506,6 +525,9 @@ fun ControlScreen(
     val latestOnHidMove by rememberUpdatedState(onHidMouseMove)
     val latestOnHidClick by rememberUpdatedState(onHidMouseClick)
     val latestOnSetHidBtn by rememberUpdatedState(onSetHidMouseButton)
+    val latestOnScrcpyMove by rememberUpdatedState(onScrcpyMouseMove)
+    val latestOnScrcpyClick by rememberUpdatedState(onScrcpyMouseClick)
+    val latestOnSetScrcpyBtn by rememberUpdatedState(onSetScrcpyMouseButton)
     val latestOnAdbTap by rememberUpdatedState(onAdbTap)
     val latestOnAdbSwipe by rememberUpdatedState(onAdbSwipe)
     val latestOnAdbKey by rememberUpdatedState(onAdbKey)
@@ -515,11 +537,12 @@ fun ControlScreen(
     val latestNaturalScroll by rememberUpdatedState(settings.naturalScroll)
     val haptics = LocalHapticFeedback.current
 
-    val useRelativeMouse = transport == ControlTransport.BLUETOOTH_HID || transport == ControlTransport.REMOTE_DESKTOP
+    val useRelativeMouse = transport != ControlTransport.WIRELESS_ADB
 
     val effectiveMouseMove: (Int, Int, Int) -> Unit = { dx, dy, wheel ->
         when (transport) {
             ControlTransport.BLUETOOTH_HID -> onHidMouseMove(dx, dy, wheel)
+            ControlTransport.SCRCPY -> onScrcpyMouseMove(dx, dy, wheel)
             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Mouse ($dx,$dy) wheel=$wheel")
             ControlTransport.WIRELESS_ADB -> Unit
         }
@@ -527,6 +550,7 @@ fun ControlScreen(
     val effectiveMouseClick: (Int) -> Unit = { buttonBit ->
         when (transport) {
             ControlTransport.BLUETOOTH_HID -> onHidMouseClick(buttonBit)
+            ControlTransport.SCRCPY -> onScrcpyMouseClick(buttonBit)
             ControlTransport.REMOTE_DESKTOP -> {
                 val label = when (buttonBit) {
                     BluetoothHidController.MOUSE_RIGHT -> "right"
@@ -541,6 +565,7 @@ fun ControlScreen(
     val effectiveSetMouseButton: (Int, Boolean) -> Unit = { buttonBit, pressed ->
         when (transport) {
             ControlTransport.BLUETOOTH_HID -> onSetHidMouseButton(buttonBit, pressed)
+            ControlTransport.SCRCPY -> onSetScrcpyMouseButton(buttonBit, pressed)
             ControlTransport.REMOTE_DESKTOP -> {
                 val label = when (buttonBit) {
                     BluetoothHidController.MOUSE_RIGHT -> "right"
@@ -555,6 +580,7 @@ fun ControlScreen(
     val effectiveZoomWheel: (Int) -> Unit = { wheel ->
         when (transport) {
             ControlTransport.BLUETOOTH_HID -> onHidZoomWheel(wheel)
+            ControlTransport.SCRCPY -> onScrcpyMouseMove(0, 0, wheel)
             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Mouse zoom wheel=$wheel")
             ControlTransport.WIRELESS_ADB -> Unit
         }
@@ -566,6 +592,7 @@ fun ControlScreen(
             onPointerDelta = { dx, dy ->
                 when (latestTransport) {
                     ControlTransport.BLUETOOTH_HID -> latestOnHidMove(dx, dy, 0)
+                    ControlTransport.SCRCPY -> latestOnScrcpyMove(dx, dy, 0)
                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse ($dx,$dy)")
                     ControlTransport.WIRELESS_ADB -> Unit
                 }
@@ -573,6 +600,7 @@ fun ControlScreen(
             onDoublePinchClick = {
                 when (latestTransport) {
                     ControlTransport.BLUETOOTH_HID -> latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
+                    ControlTransport.SCRCPY -> latestOnScrcpyClick(BluetoothHidController.MOUSE_LEFT)
                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse left click")
                     ControlTransport.WIRELESS_ADB -> latestOnAdbTap(0.5f, 0.5f)
                 }
@@ -580,6 +608,7 @@ fun ControlScreen(
             onLeftButtonHoldChanged = { held ->
                 when (latestTransport) {
                     ControlTransport.BLUETOOTH_HID -> latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, held)
+                    ControlTransport.SCRCPY -> latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, held)
                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse left ${if (held) "down" else "up"}")
                     ControlTransport.WIRELESS_ADB -> Unit
                 }
@@ -662,6 +691,28 @@ fun ControlScreen(
                                         }
                                     }
                                 }
+                                ControlTransport.SCRCPY -> {
+                                    if (isDown) {
+                                        volumeLeftHoldJob?.cancel()
+                                        volumeLeftHoldActive = false
+                                        volumeLeftHoldJob = controlScope.launch {
+                                            delay(LEFT_CLICK_HOLD_DELAY_MS)
+                                            volumeLeftHoldActive = true
+                                            airMouseLeftHeld = true
+                                            latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, true)
+                                        }
+                                    } else {
+                                        volumeLeftHoldJob?.cancel()
+                                        volumeLeftHoldJob = null
+                                        if (volumeLeftHoldActive) {
+                                            volumeLeftHoldActive = false
+                                            airMouseLeftHeld = false
+                                            latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, false)
+                                        } else {
+                                            latestOnScrcpyClick(BluetoothHidController.MOUSE_LEFT)
+                                        }
+                                    }
+                                }
                                 ControlTransport.REMOTE_DESKTOP -> if (isDown) {
                                     latestOnDispatchRdInput(latestActiveRdMode, "Mouse left click")
                                 }
@@ -676,6 +727,7 @@ fun ControlScreen(
                             if (isDown) {
                                 when (latestTransport) {
                                     ControlTransport.BLUETOOTH_HID -> latestOnHidClick(BluetoothHidController.MOUSE_RIGHT)
+                                    ControlTransport.SCRCPY -> latestOnScrcpyClick(BluetoothHidController.MOUSE_RIGHT)
                                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse right click")
                                     ControlTransport.WIRELESS_ADB -> latestOnAdbKey(4)
                                 }
@@ -697,6 +749,8 @@ fun ControlScreen(
                 airMouseLeftHeld = false
                 if (latestTransport == ControlTransport.BLUETOOTH_HID) {
                     latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
+                } else if (latestTransport == ControlTransport.SCRCPY) {
+                    latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, false)
                 }
             }
             volumeLeftPressed = false
@@ -728,7 +782,7 @@ fun ControlScreen(
                 shiftHeld = false
                 metaHeld = false
             }
-            ControlTransport.WIRELESS_ADB -> {
+            ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> {
                 if (adbKeyCode != null) onAdbKey(adbKeyCode)
             }
         }
@@ -802,7 +856,40 @@ fun ControlScreen(
             activeRdMode.title
         }
         ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName ?: hidState.connectedHostName
-        ControlTransport.WIRELESS_ADB -> activeAdbProfile?.displayName ?: connectedEndpoint
+        ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> activeAdbProfile?.displayName ?: connectedEndpoint
+    }
+
+    pendingHidProfileSwitch?.let { targetProfile ->
+        AlertDialog(
+            onDismissRequest = { pendingHidProfileSwitch = null },
+            title = { Text("Switch Bluetooth HID Profile?") },
+            text = {
+                Text(
+                    "Switching to ${targetProfile.title} while connected to " +
+                        "${hidState.connectedHostName ?: "your host"} will briefly disconnect " +
+                        "and re-register the Bluetooth HID service."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingHidProfileSwitch = null
+                        onSetGamepadHidProfile(targetProfile)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Switch Profile")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingHidProfileSwitch = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showGamepadCustomize) {
@@ -845,7 +932,13 @@ fun ControlScreen(
             onSaveAbxyHoldLock = onSetGamepadAbxyHoldLock,
             onSaveStickClickL3R3 = onSetGamepadStickClickL3R3,
             onSaveDsuServerEnabled = onSetGamepadDsuServerEnabled,
-            onSaveHidProfile = onSetGamepadHidProfile,
+            onSaveHidProfile = { nextProfile ->
+                if (hidState.connectedHostName != null && nextProfile != settings.gamepadHidProfile) {
+                    pendingHidProfileSwitch = nextProfile
+                } else {
+                    onSetGamepadHidProfile(nextProfile)
+                }
+            },
             onSaveButtonBoxCount = onSetGamepadButtonBoxCount,
             onSaveShowReadouts = onSetGamepadShowReadouts,
             onAddMacro = onAddGamepadMacro,
@@ -911,7 +1004,7 @@ fun ControlScreen(
                                     when (transport) {
                                         ControlTransport.BLUETOOTH_HID -> onHidText(clip)
                                         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Text: $clip")
-                                        ControlTransport.WIRELESS_ADB -> onAdbText(clip)
+                                        ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> onAdbText(clip)
                                     }
                                     showMediaQuickKeyboard = false
                                 }
@@ -964,7 +1057,7 @@ fun ControlScreen(
                             when (transport) {
                                 ControlTransport.BLUETOOTH_HID -> onHidText(quickText)
                                 ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Text: $quickText")
-                                ControlTransport.WIRELESS_ADB -> onAdbText(quickText)
+                                ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> onAdbText(quickText)
                             }
                             quickText = ""
                         }
@@ -1122,14 +1215,14 @@ fun ControlScreen(
             else -> true
         }
         ControlTransport.BLUETOOTH_HID -> hidState.connectedHostName != null
-        ControlTransport.WIRELESS_ADB -> adbState == AdbConnectionState.CONNECTED
+        ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> adbState == AdbConnectionState.CONNECTED
     }
     val statusDotColor = when {
         transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.isStreaming -> MaterialTheme.colorScheme.secondary
         transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.hostInfo?.isPaired == true -> MaterialTheme.colorScheme.primary
         transport == ControlTransport.REMOTE_DESKTOP -> MaterialTheme.colorScheme.tertiary
         transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> MaterialTheme.colorScheme.secondary
-        transport == ControlTransport.WIRELESS_ADB && adbState == AdbConnectionState.CONNECTED -> MaterialTheme.colorScheme.primary
+        (transport == ControlTransport.WIRELESS_ADB || transport == ControlTransport.SCRCPY) && adbState == AdbConnectionState.CONNECTED -> MaterialTheme.colorScheme.primary
         transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.outline
     }
@@ -1146,6 +1239,11 @@ fun ControlScreen(
             ?: stringResource(
                 if (hidState.isRegistered) R.string.control_hid_ready_tap else R.string.control_hid_standby_tap
             )
+        ControlTransport.SCRCPY -> if (adbState == AdbConnectionState.CONNECTED) {
+            "scrcpy · ${activeAdbProfile?.displayName ?: connectedEndpoint ?: stringResource(R.string.action_connect)}"
+        } else {
+            "scrcpy · Connect ADB first"
+        }
         ControlTransport.WIRELESS_ADB -> if (adbState == AdbConnectionState.CONNECTED) {
             stringResource(
                 R.string.control_adb_connected,
@@ -1225,6 +1323,7 @@ fun ControlScreen(
                                             stringResource(R.string.control_gs_ready)
                                         transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> "HID LIVE"
                                         transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> "HID READY"
+                                        transport == ControlTransport.SCRCPY && adbState == AdbConnectionState.CONNECTED -> "SCP READY"
                                         transport == ControlTransport.WIRELESS_ADB && adbState == AdbConnectionState.CONNECTED -> "ADB LIVE"
                                         else -> stringResource(R.string.control_tap_pairing_hosts)
                                     },
@@ -1250,9 +1349,10 @@ fun ControlScreen(
                         accentColor = MaterialTheme.colorScheme.secondary
                     )
 
-                    // 3-way RS / BT / ADB cycle pill — tap to switch transport quickly
+                    // 4-way BT / ADB / SCP / RD cycle pill — tap to switch transport quickly
                     val isBtTransport = transport == ControlTransport.BLUETOOTH_HID
                     val isGsTransport = transport == ControlTransport.REMOTE_DESKTOP
+                    val isScpTransport = transport == ControlTransport.SCRCPY
                     Surface(
                         onClick = {
                             val entries = ControlTransport.entries
@@ -1262,6 +1362,7 @@ fun ControlScreen(
                         color = when {
                             isGsTransport -> MaterialTheme.colorScheme.tertiaryContainer
                             isBtTransport -> MaterialTheme.colorScheme.secondaryContainer
+                            isScpTransport -> MaterialTheme.colorScheme.primaryContainer
                             else -> MaterialTheme.colorScheme.primaryContainer
                         },
                         border = BorderStroke(
@@ -1269,6 +1370,7 @@ fun ControlScreen(
                             when {
                                 isGsTransport -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
                                 isBtTransport -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                                isScpTransport -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
                                 else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
                             }
                         ),
@@ -1290,6 +1392,7 @@ fun ControlScreen(
                                 imageVector = when {
                                     isGsTransport -> Icons.Filled.SportsEsports
                                     isBtTransport -> Icons.Filled.Bluetooth
+                                    isScpTransport -> Icons.Filled.Touchpad
                                     else -> Icons.Filled.Wifi
                                 },
                                 contentDescription = stringResource(R.string.control_toggle_transport_cd),
@@ -1321,7 +1424,7 @@ fun ControlScreen(
                     exit = DockMotion.panelExit
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // Direct 3-way Input Transport Selector Chips (BT / ADB / RD)
+                        // Direct 4-way Input Transport Selector Chips (BT / ADB / SCP / RD)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1337,6 +1440,7 @@ fun ControlScreen(
                                             imageVector = when (option) {
                                                 ControlTransport.REMOTE_DESKTOP -> Icons.Filled.DesktopWindows
                                                 ControlTransport.BLUETOOTH_HID -> Icons.Filled.Bluetooth
+                                                ControlTransport.SCRCPY -> Icons.Filled.Touchpad
                                                 ControlTransport.WIRELESS_ADB -> Icons.Filled.Wifi
                                             },
                                             contentDescription = null,
@@ -1578,6 +1682,26 @@ fun ControlScreen(
                                         },
                                         modifier = Modifier.testTag("hid_refresh_hosts_btn")
                                     )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onOpenBluetoothSettings,
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Tune,
+                                                contentDescription = "Open Bluetooth settings",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Open BT Settings",
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("hid_open_bt_settings_btn")
+                                    )
                                 }
                                 if (hidState.bondedHosts.isNotEmpty()) {
                                     Row(
@@ -1678,9 +1802,133 @@ fun ControlScreen(
                                         },
                                         modifier = Modifier.testTag("control_adb_status_chip")
                                     )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { transport = ControlTransport.SCRCPY },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Touchpad,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Use scrcpy (SCP) for Mouse",
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("control_adb_switch_scrcpy_chip")
+                                    )
                                 }
                                 Text(
                                     text = stringResource(R.string.control_adb_hint_switch_bt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            ControlTransport.SCRCPY -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FilterChip(
+                                        selected = adbState == AdbConnectionState.CONNECTED,
+                                        onClick = onConnectScrcpyControl,
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Touchpad,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Connect Control",
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("control_scrcpy_connect_chip")
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onScrcpyExpandNotifs,
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Notif Shade",
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("control_scrcpy_notifs_chip")
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onScrcpyRotate,
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.ScreenRotation,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Rotate",
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("control_scrcpy_rotate_chip")
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            onScrcpyBackOrWake(true)
+                                            onScrcpyBackOrWake(false)
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.PlayArrow,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Back/Wake",
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("control_scrcpy_back_wake_chip")
+                                    )
+                                }
+                                Text(
+                                    text = if (adbState == AdbConnectionState.CONNECTED) {
+                                        "scrcpy control-only socket (no video) • ${connectedEndpoint ?: ""}"
+                                    } else {
+                                        "Connect Wireless ADB first to start scrcpy control-only input"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -2102,6 +2350,8 @@ fun ControlScreen(
                                                                 val wheelSteps = if (latestNaturalScroll) -rawSteps else rawSteps
                                                                 if (latestTransport == ControlTransport.BLUETOOTH_HID) {
                                                                     latestOnHidMove(0, 0, wheelSteps.coerceIn(-6, 6))
+                                                                } else if (latestTransport == ControlTransport.SCRCPY) {
+                                                                    latestOnScrcpyMove(0, 0, wheelSteps.coerceIn(-6, 6))
                                                                 } else {
                                                                     latestOnDispatchRdInput(latestActiveRdMode, "Mouse wheel ${wheelSteps.coerceIn(-6, 6)}")
                                                                 }
@@ -2455,11 +2705,15 @@ fun ControlScreen(
                                 onTouchpadMove = { dx, dy ->
                                     if (transport == ControlTransport.BLUETOOTH_HID) {
                                         onHidMouseMove(dx, dy, 0)
+                                    } else if (transport == ControlTransport.SCRCPY) {
+                                        onScrcpyMouseMove(dx, dy, 0)
                                     }
                                 },
                                 onTouchpadClick = {
                                     if (transport == ControlTransport.BLUETOOTH_HID) {
                                         onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
+                                    } else if (transport == ControlTransport.SCRCPY) {
+                                        onScrcpyMouseClick(BluetoothHidController.MOUSE_LEFT)
                                     } else {
                                         gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, true)
                                         gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, false)
@@ -2483,7 +2737,7 @@ fun ControlScreen(
                                 when (transport) {
                                     ControlTransport.BLUETOOTH_HID -> onHidText(payload)
                                     ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Text: $payload")
-                                    ControlTransport.WIRELESS_ADB -> onAdbText(payload)
+                                    ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> onAdbText(payload)
                                 }
                             },
                             onSendKey = { hidUsage, hidMods, adbKey ->
@@ -2494,7 +2748,7 @@ fun ControlScreen(
                                     } else if (adbKey != null) {
                                         onDispatchRemoteDesktopInput(activeRdMode, "Key adb=$adbKey")
                                     }
-                                    ControlTransport.WIRELESS_ADB -> if (adbKey != null) onAdbKey(adbKey)
+                                    ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> if (adbKey != null) onAdbKey(adbKey)
                                 }
                             }
                         )
@@ -2523,7 +2777,7 @@ fun ControlScreen(
                                         when (transport) {
                                             ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_PREV_TRACK)
                                             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media PrevTrack")
-                                            ControlTransport.WIRELESS_ADB -> onAdbKey(88)
+                                            ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> onAdbKey(88)
                                         }
                                     },
                                     shape = RoundedCornerShape(24.dp),
@@ -2547,7 +2801,7 @@ fun ControlScreen(
                                         when (transport) {
                                             ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_PLAY_PAUSE)
                                             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media PlayPause")
-                                            ControlTransport.WIRELESS_ADB -> onAdbKey(85)
+                                            ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> onAdbKey(85)
                                         }
                                     },
                                     shape = RoundedCornerShape(24.dp),
@@ -2576,7 +2830,7 @@ fun ControlScreen(
                                         when (transport) {
                                             ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_NEXT_TRACK)
                                             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media NextTrack")
-                                            ControlTransport.WIRELESS_ADB -> onAdbKey(87)
+                                            ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> onAdbKey(87)
                                         }
                                     },
                                     shape = RoundedCornerShape(24.dp),
@@ -2897,7 +3151,7 @@ fun ControlScreen(
                                                         when (transport) {
                                                             ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_DOWN)
                                                             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media VolDown")
-                                                            ControlTransport.WIRELESS_ADB -> onAdbKey(25)
+                                                            ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> onAdbKey(25)
                                                         }
                                                     },
                                                     shape = RoundedCornerShape(20.dp),
@@ -2944,7 +3198,7 @@ fun ControlScreen(
                                                                 when (transport) {
                                                                     ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_MUTE)
                                                                     ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Mute")
-                                                                    ControlTransport.WIRELESS_ADB -> onAdbKey(164)
+                                                                    ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> onAdbKey(164)
                                                                 }
                                                             },
                                                             onLongClick = {
@@ -2988,7 +3242,7 @@ fun ControlScreen(
                                                         when (transport) {
                                                             ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_UP)
                                                             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media VolUp")
-                                                            ControlTransport.WIRELESS_ADB -> onAdbKey(24)
+                                                            ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> onAdbKey(24)
                                                         }
                                                     },
                                                     shape = RoundedCornerShape(20.dp),
@@ -3049,7 +3303,7 @@ fun ControlScreen(
                                         when (transport) {
                                             ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_BACK)
                                             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Back")
-                                            ControlTransport.WIRELESS_ADB -> onAdbKey(4)
+                                            ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> onAdbKey(4)
                                         }
                                     },
                                     shape = RoundedCornerShape(26.dp),
@@ -3075,7 +3329,7 @@ fun ControlScreen(
                                                 when (transport) {
                                                     ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_HOME)
                                                     ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Home")
-                                                    ControlTransport.WIRELESS_ADB -> onAdbKey(3)
+                                                    ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> onAdbKey(3)
                                                 }
                                             },
                                             onLongClick = {

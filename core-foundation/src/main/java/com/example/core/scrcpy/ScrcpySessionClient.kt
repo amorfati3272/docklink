@@ -81,6 +81,9 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     @Volatile private var adbDownY: Int = 0
     @Volatile private var adbDownTimeMs: Long = 0L
     @Volatile private var hasAdbDown: Boolean = false
+    @Volatile private var virtualCursorX: Float = 0.5f
+    @Volatile private var virtualCursorY: Float = 0.5f
+    @Volatile private var virtualLeftDown: Boolean = false
     @Volatile private var closed: Boolean = false
 
     private val _telemetry = MutableStateFlow(StreamTelemetry())
@@ -154,6 +157,109 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
             }
             _telemetry.update {
                 it.copy(isStreaming = false, transportLabel = "Idle", statusDetail = "Pass-through stopped")
+            }
+        }
+    }
+
+    fun isControlSocketConnected(): Boolean =
+        controlOut != null && controlSocket?.isClosed == false
+
+    /**
+     * Connects a lightweight scrcpy v2+ control-only socket (zero video/audio decoding overhead)
+     * when a scrcpy server is listening on [host]:[port], or falls back cleanly to ADB input bridge.
+     */
+    fun startControlOnlySession(
+        host: String,
+        port: Int,
+        onLog: (String) -> Unit
+    ) {
+        if (closed) return
+        if (isControlSocketConnected()) {
+            onLog("scrcpy control socket already active.")
+            return
+        }
+        scope.launch {
+            val cleanHost = host.trim()
+            if (cleanHost.isNotBlank()) {
+                val connected = runCatching {
+                    val ctrl = Socket()
+                    ctrl.tcpNoDelay = true
+                    ctrl.connect(InetSocketAddress(cleanHost, port), 1_600)
+                    controlSocket = ctrl
+                    controlOut = BufferedOutputStream(ctrl.getOutputStream(), 4096)
+                    startControlSocketReader(ctrl)
+                    true
+                }.getOrDefault(false)
+                if (connected) {
+                    _telemetry.update {
+                        it.copy(
+                            transportLabel = "scrcpy Control TCP",
+                            statusDetail = "Control socket ready ($cleanHost:$port)"
+                        )
+                    }
+                    onLog("scrcpy control socket connected -> $cleanHost:$port")
+                    return@launch
+                }
+            }
+            if (adbClient.isConnected()) {
+                _telemetry.update {
+                    it.copy(
+                        transportLabel = "scrcpy / ADB Input",
+                        statusDetail = "Direct ADB injection ready (no video overhead)"
+                    )
+                }
+                onLog("scrcpy port $port closed — using direct ADB input bridge.")
+            } else {
+                onLog("Connect Wireless ADB or expose scrcpy control on $cleanHost:$port.")
+            }
+        }
+    }
+
+    /**
+     * Translates relative trackpad/air-mouse deltas into normalized touch/drag/scroll events
+     * on the active scrcpy control socket (or ADB tap/swipe fallback).
+     */
+    fun sendRelativeMouseDelta(dx: Int, dy: Int, wheel: Int = 0) {
+        if (closed) return
+        val nx = (virtualCursorX + dx * 0.0022f).coerceIn(0.02f, 0.98f)
+        val ny = (virtualCursorY + dy * 0.0022f).coerceIn(0.02f, 0.98f)
+        virtualCursorX = nx
+        virtualCursorY = ny
+        if (wheel != 0) {
+            sendScrollNormalized(nx, ny, 0f, (wheel * 0.16f).coerceIn(-1f, 1f))
+        }
+        if (virtualLeftDown && (dx != 0 || dy != 0)) {
+            sendTouchNormalized(MotionEvent.ACTION_MOVE, nx, ny)
+        }
+    }
+
+    fun setVirtualMouseButton(buttonBit: Int, pressed: Boolean) {
+        if (closed) return
+        when (buttonBit) {
+            0x01 -> {
+                virtualLeftDown = pressed
+                sendTouchNormalized(
+                    if (pressed) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP,
+                    virtualCursorX,
+                    virtualCursorY
+                )
+            }
+            0x02 -> if (pressed) sendKeyEvent(4) // Android KEYCODE_BACK for right-click
+            0x04 -> if (pressed) sendKeyEvent(3) // Android KEYCODE_HOME for middle-click
+        }
+    }
+
+    fun sendVirtualMouseClick(buttonBit: Int) {
+        if (closed) return
+        scope.launch {
+            when (buttonBit) {
+                0x01 -> {
+                    sendTouchNormalized(MotionEvent.ACTION_DOWN, virtualCursorX, virtualCursorY)
+                    delay(40L)
+                    sendTouchNormalized(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
+                }
+                0x02 -> sendKeyEvent(4) // BACK
+                0x04 -> sendKeyEvent(3) // HOME
             }
         }
     }

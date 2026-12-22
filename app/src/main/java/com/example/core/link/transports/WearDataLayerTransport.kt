@@ -50,6 +50,9 @@ class WearDataLayerTransport(
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
 
+    private val _incomingStatePush = MutableStateFlow<JSONObject?>(null)
+    val incomingStatePush: StateFlow<JSONObject?> = _incomingStatePush.asStateFlow()
+
     private val pendingResponses = ConcurrentHashMap<String, CompletableDeferred<LinkRpcResponse>>()
     private val handledRequestTimestamps = ConcurrentHashMap<String, Long>()
     private val nodeNames = ConcurrentHashMap<String, String>()
@@ -249,6 +252,37 @@ class WearDataLayerTransport(
         }
     }
 
+    /**
+     * Broadcasts a live state snapshot (battery, ringer, DND, media metadata, brightness)
+     * directly over the Wear OS MessageClient push path so the peer stays synced without polling.
+     */
+    fun pushStateSnapshot(payload: JSONObject) {
+        val client = messageClientOrNull() ?: return
+        val targetIds = buildSet {
+            _connectedNodeId.value?.let { add(it) }
+            _peers.value.forEach { add(it.address) }
+        }
+        if (targetIds.isEmpty()) return
+        val bytes = payload.toString().toByteArray(Charsets.UTF_8)
+        scope.launch {
+            targetIds.forEach { nodeId ->
+                runCatching { client.sendMessage(nodeId, PATH_STATE_PUSH, bytes) }
+            }
+        }
+    }
+
+    /** Quick bidirectional action: ring the paired phone/watch. */
+    suspend fun requestFindPhone(ring: Boolean = true): Result<LinkRpcResponse> =
+        sendRequest("toggleFindDevice", JSONObject().put("ring", ring))
+
+    /** Quick bidirectional action: launch an app package on the paired phone/watch. */
+    suspend fun requestLaunchApp(packageName: String): Result<LinkRpcResponse> =
+        sendRequest("launchApp", JSONObject().put("package", packageName))
+
+    fun onIncomingStatePush(payload: JSONObject) {
+        _incomingStatePush.value = payload
+    }
+
     fun onIncomingMessage(sourceNodeId: String, path: String, data: ByteArray) {
         if (sourceNodeId.isNotBlank() && _connectedNodeId.value == null) {
             _connectedNodeId.value = sourceNodeId
@@ -256,6 +290,11 @@ class WearDataLayerTransport(
         }
         val raw = runCatching { String(data, Charsets.UTF_8) }.getOrNull() ?: return
         when (path) {
+            PATH_STATE_PUSH -> {
+                runCatching { JSONObject(raw) }.onSuccess { json ->
+                    _incomingStatePush.value = json
+                }
+            }
             PATH_RPC_RESP -> {
                 val resp = LinkRpcResponse.fromJsonString(raw) ?: return
                 pendingResponses.remove(resp.id)?.complete(resp)
@@ -295,6 +334,7 @@ class WearDataLayerTransport(
         const val CAPABILITY_WEAR_LINK = "docklink_wear_link"
         const val PATH_RPC_REQ = "/docklink/link_rpc/req"
         const val PATH_RPC_RESP = "/docklink/link_rpc/resp"
+        const val PATH_STATE_PUSH = "/docklink/state_push"
     }
 }
 

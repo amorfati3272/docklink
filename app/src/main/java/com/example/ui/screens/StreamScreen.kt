@@ -6,6 +6,7 @@ import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import com.example.ui.components.DockMotion
@@ -648,7 +649,11 @@ fun StreamScreen(
                             .fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .animateContentSize(animationSpec = DockMotion.sizeSpring)
+                        ) {
                             StreamViewportCard(
                                 uiState = uiState,
                                 telemetry = streamTelemetry,
@@ -1172,7 +1177,11 @@ fun StreamScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "portrait_viewport_and_adb_bar") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(animationSpec = DockMotion.sizeSpring)
+                    ) {
                         StreamViewportCard(
                             uiState = uiState,
                             telemetry = streamTelemetry,
