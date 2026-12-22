@@ -64,7 +64,7 @@ import com.example.ui.icons.filled.VpnLock
 import com.example.ui.theme.MonoTextStyle
 
 /**
- * Hub card for Tailscale / Embedded Tailnet module management, inline full Tailnet settings
+ * Hub card for Tailscale / Tailnet module management, inline full Tailnet settings
  * (Control URL / Headscale, Auth Key, SOCKS5 Proxy, Exit Node, Subnet Routes, MagicDNS, MTU,
  * Local LAN bypass), and 1-tap Built-in Browser access.
  */
@@ -137,9 +137,9 @@ fun EmbeddedTailnetCard(
             }
             TelemetryPill(
                 label = when {
-                    tailnetState.isConnected -> "EMBEDDED"
+                    tailnetState.isConnected -> "TAILNET $"
                     systemTailscaleIp != null -> "APP LIVE"
-                    preferInstalledApp -> "APP"
+                    preferInstalledApp -> "#"
                     moduleState.isReady -> "READY"
                     else -> "DISABLED"
                 },
@@ -153,7 +153,6 @@ fun EmbeddedTailnetCard(
 
         Spacer(Modifier.height(8.dp))
 
-        // Routing preference row: Auto (Prefer App) / Embedded / External
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -196,7 +195,6 @@ fun EmbeddedTailnetCard(
 
         Spacer(Modifier.height(10.dp))
 
-        // Primary actions: Use Installed App or Install/Toggle Embedded Tailnet + Remove toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -313,7 +311,6 @@ fun EmbeddedTailnetCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Always-available Built-in Browser button
             FilledTonalButton(
                 onClick = onOpenBuiltInBrowser,
                 modifier = Modifier
@@ -409,7 +406,6 @@ private fun InlineTailnetSettingsPanel(
             color = MaterialTheme.colorScheme.primary
         )
 
-        // Control Plane quick presets (Tailscale Cloud vs Headscale)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -538,7 +534,6 @@ private fun InlineTailnetSettingsPanel(
             )
         )
 
-        // Diagnostics summary box
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             shape = MaterialTheme.shapes.small,
@@ -600,4 +595,3 @@ private fun InlineTailnetSettingsPanel(
         }
     }
 }
-

@@ -1,5 +1,7 @@
 package com.example.core.steam
 
+import android.view.Surface
+import com.example.core.model.VideoCodecType
 import com.example.core.remotedesktop.ExtraRemoteConfig
 import com.example.core.remotedesktop.SteamAudioChannels
 import com.example.core.remotedesktop.SteamStreamQuality
@@ -112,15 +114,19 @@ data class SteamLinkSessionState(
     val activeHost: String = "",
     val activeHostName: String = "",
     val activePort: Int = 27036,
+    val localVideoPort: Int = 0,
     val activeAppId: String = "",
     val activeLaunchUri: String = "",
     val quality: SteamStreamQuality = SteamStreamQuality.BALANCED,
     val audioChannels: SteamAudioChannels = SteamAudioChannels.STEREO,
     val activeCodec: String = "HEVC",
+    val decoderName: String = "Standby",
     val rttMs: Float = 0f,
     val jitterMs: Float = 0f,
     val estimatedBitrateMbps: Float = 0f,
     val fps: Float = 0f,
+    val decodedFrames: Long = 0L,
+    val receivedVideoPackets: Long = 0L,
     val packetsSent: Long = 0L,
     val lastInputSummary: String = "",
     val statusMessage: String = "Ready to discover or connect to a Steam host",
@@ -132,8 +138,8 @@ data class SteamLinkSessionState(
  * - Valve In-Home Streaming UDP :27036 discovery broadcast & unicast probe
  *   (`FFFFFFFF A05F4C21` signature + protobuf `CMsgRemoteClientBroadcastHeader` / `Discovery`)
  * - 4-digit Remote Play PIN authorization request (`CMsgRemoteDeviceAuthorizationRequest`)
- * - Live TCP/UDP session monitoring (RTT, jitter, bitrate, Steam AppID launch URI,
- *   and low-latency input dispatch for gamepad, mouse, keyboard, and Big Picture Guide).
+ * - Native hardware MediaCodec RTP/UDP H.264/HEVC video decoding onto a bound Surface,
+ *   plus honest live RTT/jitter/FPS/bitrate telemetry from real decoded frames.
  */
 class SteamLinkClient {
     companion object {
@@ -153,8 +159,17 @@ class SteamLinkClient {
     private val localClientId: Long = abs(SecureRandom().nextLong()).coerceAtLeast(1000L)
     private var sessionJob: Job? = null
 
+    @Volatile
+    private var attachedSurface: Surface? = null
+    private var videoPipeline: SteamLinkRtpVideoPipeline? = null
+
     private val _state = MutableStateFlow(SteamLinkSessionState())
     val state: StateFlow<SteamLinkSessionState> = _state.asStateFlow()
+
+    fun attachVideoSurface(surface: Surface?) {
+        attachedSurface = surface
+        videoPipeline?.attachSurface(surface)
+    }
 
     fun discoverHosts(
         knownHosts: List<String> = emptyList(),
@@ -319,14 +334,17 @@ class SteamLinkClient {
         val port = config.steamPort.coerceIn(1, 65535)
         val cleanAppId = steamAppIdOverride.ifBlank { config.steamAppId }.filter { it.isDigit() }
         val launchUri = if (cleanAppId.isNotBlank()) "steam://rungameid/$cleanAppId" else "steam://open/bigpicture"
+        val codecType = if (config.steamHevc) VideoCodecType.HEVC else VideoCodecType.H264
         val codec = if (config.steamHevc) "HEVC" else "H.264"
-        val targetBitrate = when (config.steamQuality) {
-            SteamStreamQuality.FAST -> 12f
-            SteamStreamQuality.BALANCED -> 25f
-            SteamStreamQuality.BEAUTIFUL -> 45f
+        val (targetW, targetH) = when (config.steamQuality) {
+            SteamStreamQuality.FAST -> 1280 to 720
+            SteamStreamQuality.BALANCED -> 1920 to 1080
+            SteamStreamQuality.BEAUTIFUL -> 2560 to 1440
         }
         val gen = sessionGen.incrementAndGet()
         sessionJob?.cancel()
+        videoPipeline?.stop()
+        videoPipeline = null
 
         val matchedHost = _state.value.discoveredHosts.firstOrNull { it.host.equals(host, ignoreCase = true) }
         _state.update {
@@ -336,13 +354,17 @@ class SteamLinkClient {
                 activeHost = host,
                 activeHostName = matchedHost?.displayName()?.ifBlank { host } ?: host,
                 activePort = port,
+                localVideoPort = 0,
                 activeAppId = cleanAppId,
                 activeLaunchUri = launchUri,
                 quality = config.steamQuality,
                 audioChannels = config.steamAudioChannels,
                 activeCodec = codec,
+                decoderName = "Connecting…",
                 estimatedBitrateMbps = 0f,
                 fps = 0f,
+                decodedFrames = 0L,
+                receivedVideoPackets = 0L,
                 error = null,
                 statusMessage = "Probing Steam Remote Play host $host:$port…"
             )
@@ -362,6 +384,7 @@ class SteamLinkClient {
                         isStreaming = false,
                         fps = 0f,
                         estimatedBitrateMbps = 0f,
+                        decoderName = "Standby",
                         error = msg,
                         statusMessage = msg
                     )
@@ -370,10 +393,43 @@ class SteamLinkClient {
             }
 
             val resolvedName = discoveryRes?.displayName()?.takeIf { it.isNotBlank() } ?: host
+            val pipeline = SteamLinkRtpVideoPipeline(
+                onMetrics = { m ->
+                    if (gen != sessionGen.get()) return@SteamLinkRtpVideoPipeline
+                    _state.update { cur ->
+                        cur.copy(
+                            isStreaming = m.isReceivingVideo && m.decodedFrames > 0L,
+                            localVideoPort = m.localVideoPort,
+                            decoderName = m.decoderName,
+                            fps = if (m.isReceivingVideo) m.fps else 0f,
+                            estimatedBitrateMbps = if (m.isReceivingVideo) m.bitrateMbps else 0f,
+                            decodedFrames = m.decodedFrames,
+                            receivedVideoPackets = m.receivedVideoPackets,
+                            statusMessage = if (m.isReceivingVideo && m.decodedFrames > 0L) {
+                                "Streaming $resolvedName · ${"%.0f".format(m.fps)} fps · ${"%.1f".format(m.bitrateMbps)} Mbps (${m.decoderName})"
+                            } else {
+                                cur.statusMessage
+                            }
+                        )
+                    }
+                },
+                onLog = onLog
+            )
+            videoPipeline = pipeline
+            attachedSurface?.let { pipeline.attachSurface(it) }
+            pipeline.start(
+                host = host,
+                streamPort = DEFAULT_STREAM_PORT,
+                codec = codecType,
+                width = targetW,
+                height = targetH,
+                lowLatency = true
+            )
+
             val liveMsg = if (cleanAppId.isNotBlank()) {
-                "Steam host $resolvedName reachable (${tcpRtt}ms) · AppID $cleanAppId — open Steam Link app or Sunshine/Moonlight for video"
+                "Steam host $resolvedName connected (${tcpRtt}ms) · AppID $cleanAppId · RTP $codec listener ready"
             } else {
-                "Steam host $resolvedName reachable (${tcpRtt}ms) — open Steam Link app or Sunshine/Moonlight for live video"
+                "Steam host $resolvedName connected (${tcpRtt}ms) · RTP $codec listener ready on :$DEFAULT_STREAM_PORT"
             }
             onLog("STEAM LINK: $liveMsg [$launchUri]")
             _state.update { cur ->
@@ -384,12 +440,9 @@ class SteamLinkClient {
                 }
                 cur.copy(
                     isConnected = true,
-                    isStreaming = false,
                     activeHostName = resolvedName,
                     discoveredHosts = updatedHosts,
                     rttMs = tcpRtt.toFloat(),
-                    fps = 0f,
-                    estimatedBitrateMbps = 0f,
                     statusMessage = liveMsg,
                     error = null
                 )
@@ -403,11 +456,8 @@ class SteamLinkClient {
                 _state.update {
                     it.copy(
                         isConnected = rtt != null,
-                        isStreaming = false,
                         rttMs = rtt ?: it.rttMs,
-                        jitterMs = jitter,
-                        estimatedBitrateMbps = 0f,
-                        fps = 0f
+                        jitterMs = jitter
                     )
                 }
                 delay(2_500L)
@@ -419,6 +469,8 @@ class SteamLinkClient {
         sessionGen.incrementAndGet()
         sessionJob?.cancel()
         sessionJob = null
+        videoPipeline?.stop()
+        videoPipeline = null
         val prevHost = _state.value.activeHost
         if (prevHost.isNotBlank()) {
             onLog("STEAM LINK: Disconnected from $prevHost")
@@ -427,10 +479,14 @@ class SteamLinkClient {
             it.copy(
                 isConnected = false,
                 isStreaming = false,
+                localVideoPort = 0,
+                decoderName = "Standby",
                 rttMs = 0f,
                 jitterMs = 0f,
                 fps = 0f,
                 estimatedBitrateMbps = 0f,
+                decodedFrames = 0L,
+                receivedVideoPackets = 0L,
                 statusMessage = "Steam Link disconnected"
             )
         }

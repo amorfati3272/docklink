@@ -705,59 +705,14 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         // Clean any stale scrcpy-server we previously spawned before launching a fresh instance
         stopManagedRemoteScrcpyServer()
 
-        val maxSize = maxOf(config.width, config.height).coerceIn(480, 3840)
-        val effectiveMbps = if (config.bitrateMbps <= 0f) 8f else config.bitrateMbps.coerceIn(1f, 60f)
-        val bitRateBps = (effectiveMbps * 1_000_000f).toInt()
-        val codecArg = when (config.videoCodec) {
-            VideoCodecType.HEVC -> "h265"
-            VideoCodecType.AV1 -> "av1"
-            else -> "h264"
-        }
-        val isAudioOnly = !controlOnly && config.mode == RemoteMode.MIC_AUDIO
-        val enableVideo = !controlOnly && !isAudioOnly
-        val args = buildList {
-            add("2.4")
-            add("log_level=info")
-            add("tunnel_forward=true")
-            add("send_dummy_byte=true")
-            add("send_device_meta=true")
-            add("send_codec_meta=true")
-            add("send_frame_meta=true")
-            add("control=${!isAudioOnly}")
-            add("video=$enableVideo")
-            add("audio=$isAudioOnly")
-            if (enableVideo) {
-                add("max_size=$maxSize")
-                if (config.maxFps > 0) {
-                    add("max_fps=${config.maxFps.coerceIn(15, 144)}")
-                }
-                add("video_bit_rate=$bitRateBps")
-                add("video_codec=$codecArg")
-                when (config.mode) {
-                    RemoteMode.REMOTE_CAM -> {
-                        add("video_source=camera")
-                        add("camera_facing=${config.cameraFacing.id}")
-                        add("camera_size=${config.width}x${config.height}")
-                        add("camera_fps=${config.maxFps.coerceIn(15, 60)}")
-                    }
-                    RemoteMode.VIRTUAL_DISPLAY -> {
-                        val dpi = config.dpi.coerceIn(120, 480)
-                        add("new_display=${config.width}x${config.height}/$dpi")
-                    }
-                    RemoteMode.GAME_MODE -> {
-                        add("stay_awake=true")
-                        add("power_off_on_close=false")
-                    }
-                    else -> Unit
-                }
-            } else if (isAudioOnly) {
-                add("audio_codec=raw")
-                add("audio_source=${config.audioSource.scrcpyArg}")
-            }
-            add("cleanup=true")
-        }.joinToString(" ")
+        val serverVersion = detectScrcpyServerVersion(probe)
+        val args = buildManagedServerArgs(
+            config = config,
+            controlOnly = controlOnly,
+            serverVersion = serverVersion
+        ).joinToString(" ")
 
-        onLog("Found $probe on target — launching managed scrcpy-server (${if (controlOnly) "UHID control-only" else config.mode.title})...")
+        onLog("Found $probe (v$serverVersion) on target — launching managed scrcpy-server (${if (controlOnly) "UHID control-only" else config.mode.title})...")
         managedRemoteServerStarted = true
         remoteServerJob?.cancel()
         remoteServerJob = scope.launch {
@@ -1268,7 +1223,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
             } else {
                 "--ei android.intent.extras.CAMERA_FACING 0"
             }
-            onLog("Opening target ${config.cameraFacing.label} viewfinder (install scrcpy-server 2.4+ for raw sensor stream)...")
+            onLog("Opening target ${config.cameraFacing.label} viewfinder (install scrcpy-server $SCRCPY_SERVER_VERSION for raw sensor stream)...")
             adbClient.shell("am start -a android.media.action.VIDEO_CAMERA $frontExtra 2>/dev/null || am start -a android.media.action.STILL_IMAGE_CAMERA $frontExtra 2>/dev/null || true", timeoutMs = 3_000L)
         }
 
@@ -1594,7 +1549,85 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         }
     }
 
+    private suspend fun detectScrcpyServerVersion(serverPath: String): String {
+        val fromFileName = Regex("""(\d+\.\d+(?:\.\d+)?)""").find(serverPath.substringAfterLast('/'))?.groupValues?.getOrNull(1)
+        if (!fromFileName.isNullOrBlank()) return fromFileName
+        val detected = adbClient.shell(
+            "unzip -p \"$serverPath\" META-INF/MANIFEST.MF 2>/dev/null | grep -i -E 'Implementation-Version|Scrcpy-Version' | head -n 1 || true",
+            timeoutMs = 1_500L
+        ).getOrNull().orEmpty()
+        val fromManifest = Regex("""(\d+\.\d+(?:\.\d+)?)""").find(detected)?.groupValues?.getOrNull(1)
+        return fromManifest?.takeIf { it.isNotBlank() } ?: SCRCPY_SERVER_VERSION
+    }
+
     companion object {
+        const val SCRCPY_SERVER_VERSION = "3.3.4"
+
+        /**
+         * Builds the CLI argument vector for `com.genymobile.scrcpy.Server` targeting scrcpy 3.x (3.3.4).
+         * Supports scrcpy 3.0+ virtual display (`new_display=WxH/DPI`, `vd_destroy_content=true`,
+         * `display_ime_policy=local`), camera sensor capture, UHID control-only, and raw audio streaming.
+         */
+        fun buildManagedServerArgs(
+            config: StreamConfig,
+            controlOnly: Boolean,
+            serverVersion: String = SCRCPY_SERVER_VERSION
+        ): List<String> {
+            val maxSize = maxOf(config.width, config.height).coerceIn(480, 3840)
+            val effectiveMbps = if (config.bitrateMbps <= 0f) 8f else config.bitrateMbps.coerceIn(1f, 60f)
+            val bitRateBps = (effectiveMbps * 1_000_000f).toInt()
+            val codecArg = when (config.videoCodec) {
+                VideoCodecType.HEVC -> "h265"
+                VideoCodecType.AV1 -> "av1"
+                else -> "h264"
+            }
+            val isAudioOnly = !controlOnly && config.mode == RemoteMode.MIC_AUDIO
+            val enableVideo = !controlOnly && !isAudioOnly
+            return buildList {
+                add(serverVersion.trim().ifBlank { SCRCPY_SERVER_VERSION })
+                add("log_level=info")
+                add("tunnel_forward=true")
+                add("send_dummy_byte=true")
+                add("send_device_meta=true")
+                add("send_codec_meta=true")
+                add("send_frame_meta=true")
+                add("control=${!isAudioOnly}")
+                add("video=$enableVideo")
+                add("audio=$isAudioOnly")
+                if (enableVideo) {
+                    add("max_size=$maxSize")
+                    if (config.maxFps > 0) {
+                        add("max_fps=${config.maxFps.coerceIn(15, 144)}")
+                    }
+                    add("video_bit_rate=$bitRateBps")
+                    add("video_codec=$codecArg")
+                    when (config.mode) {
+                        RemoteMode.REMOTE_CAM -> {
+                            add("video_source=camera")
+                            add("camera_facing=${config.cameraFacing.id}")
+                            add("camera_size=${config.width}x${config.height}")
+                            add("camera_fps=${config.maxFps.coerceIn(15, 60)}")
+                        }
+                        RemoteMode.VIRTUAL_DISPLAY -> {
+                            val dpi = config.dpi.coerceIn(120, 480)
+                            add("new_display=${config.width}x${config.height}/$dpi")
+                            add("vd_destroy_content=true")
+                            add("display_ime_policy=local")
+                        }
+                        RemoteMode.GAME_MODE -> {
+                            add("stay_awake=true")
+                            add("power_off_on_close=false")
+                        }
+                        else -> Unit
+                    }
+                } else if (isAudioOnly) {
+                    add("audio_codec=raw")
+                    add("audio_source=${config.audioSource.scrcpyArg}")
+                }
+                add("cleanup=true")
+            }
+        }
+
         private const val CODEC_ID_H264 = 0x68323634 // "h264"
         private const val CODEC_ID_H265 = 0x68323635 // "h265"
         private const val CODEC_ID_AV1 = 0x00617631  // "\0av1"

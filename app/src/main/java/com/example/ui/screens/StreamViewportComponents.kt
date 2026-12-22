@@ -267,6 +267,8 @@ internal fun StreamViewportCard(
     val isDeskflowKvmStreaming = uiState.streamConfig.mode == RemoteMode.DESKFLOW && telemetry.isStreaming
     val isSteamLinkClientStreaming = uiState.streamConfig.mode == RemoteMode.STEAM_REMOTE &&
         (steamLinkState.isStreaming || steamLinkState.isConnected)
+    val isSteamLinkVideoLive = uiState.streamConfig.mode == RemoteMode.STEAM_REMOTE &&
+        steamLinkState.isStreaming && steamLinkState.decodedFrames > 0L
 
     // Effective rotation applied to the incoming remote stream viewport
     val effectiveRemoteRotationDeg = remember(
@@ -512,10 +514,10 @@ internal fun StreamViewportCard(
             }
 
             // Pure unobstructed video viewport
-            val showStandby = !telemetry.isStreaming ||
+            val showStandby = (!telemetry.isStreaming && !isSteamLinkVideoLive) ||
                 uiState.streamConfig.mode == RemoteMode.MIC_AUDIO ||
                 isDeskflowKvmStreaming ||
-                isSteamLinkClientStreaming
+                (isSteamLinkClientStreaming && !isSteamLinkVideoLive)
             val viewportBoxModifier = when {
                 fillViewportHeight -> Modifier
                     .fillMaxWidth()
@@ -592,7 +594,7 @@ internal fun StreamViewportCard(
                             }
                             .testTag("stream_vnc_framebuffer")
                     )
-                } else if (isVideoMode && telemetry.isStreaming && !isDeskflowKvmStreaming && !isSteamLinkClientStreaming) {
+                } else if (isVideoMode && ((telemetry.isStreaming && !isDeskflowKvmStreaming) || isSteamLinkClientStreaming)) {
                     AndroidView(
                         factory = { ctx ->
                             TextureView(ctx).apply {
@@ -755,8 +757,8 @@ internal fun StreamViewportCard(
                             val hostTitle = info?.hostName?.takeIf { probeMatchesHost && it.isNotBlank() }
                                 ?: activeSavedHost?.displayLabel()?.takeIf { it.isNotBlank() }
                                 ?: activeHost.ifBlank { "MOONLIGHT" }
-                            val preferExternalApp = moonlightAppInstalled &&
-                                moonlightRoutingPreference != ClientRoutingPreference.EMBEDDED
+                            val preferExternalApp =
+                                moonlightRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -784,7 +786,7 @@ internal fun StreamViewportCard(
                                     label = when {
                                         moonlightSessionState.activePairPin != null ->
                                             "PIN ${moonlightSessionState.activePairPin}"
-                                        preferExternalApp -> "APP"
+                                        preferExternalApp -> "#"
                                         isHostPaired -> "PAIRED"
                                         probeMatchesHost && info?.isPaired == false -> "UNPAIRED"
                                         else -> "STANDBY"
@@ -919,7 +921,7 @@ internal fun StreamViewportCard(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = telemetry.statusDetail.ifBlank { "Embedded FreeRDP or Windows App" },
+                                text = telemetry.statusDetail.ifBlank { "RDP $ or RDP #" },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Center,
@@ -943,7 +945,7 @@ internal fun StreamViewportCard(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = telemetry.statusDetail.ifBlank { "Embedded RFB or external VNC app" },
+                                text = telemetry.statusDetail.ifBlank { "VNC $ or VNC #" },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Center,
@@ -1007,7 +1009,8 @@ internal fun StreamViewportCard(
                                 TelemetryPill(
                                     label = when {
                                         isDisabled -> "DISABLED"
-                                        isSteamLinkClientStreaming -> "LIVE · ${steamLinkState.rttMs}ms"
+                                        isSteamLinkVideoLive -> "${"%.0f".format(steamLinkState.fps)} FPS · ${"%.0f".format(steamLinkState.rttMs)}ms"
+                                        isSteamLinkClientStreaming -> "RTP :${steamLinkState.localVideoPort.takeIf { it > 0 } ?: 27031} · ${"%.0f".format(steamLinkState.rttMs)}ms"
                                         extraProto == ExtraRemoteProtocol.STEAM_REMOTE && steamLinkState.activePairPin != null ->
                                             "PIN ${steamLinkState.activePairPin}"
                                         extraProto == ExtraRemoteProtocol.STEAM_REMOTE && steamLinkState.discoveredHosts.isNotEmpty() ->
@@ -1127,10 +1130,8 @@ internal fun StreamViewportCard(
                                 ExtraRemoteProtocol.STEAM_REMOTE -> steamLinkInstalled
                                 else -> false
                             }
-                            val preferExternal = extraProto.hasExternalApp && (
-                                extraRemoteConfig.routingPreference == ClientRoutingPreference.EXTERNAL_APP ||
-                                    (extraRemoteConfig.routingPreference == ClientRoutingPreference.AUTO_PREFER_APP && appInstalled)
-                                )
+                            val preferExternal = extraProto.hasExternalApp &&
+                                extraRemoteConfig.routingPreference == ClientRoutingPreference.EXTERNAL_APP
                             if (isDisabled) {
                                 Button(
                                     onClick = { onToggleRemoteAppDisabled(uiState.streamConfig.mode) },
@@ -1194,7 +1195,7 @@ internal fun StreamViewportCard(
                                             ) {
                                                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text("Embed Web", fontWeight = FontWeight.Bold, maxLines = 1)
+                                                Text("${extraProto.label} $", fontWeight = FontWeight.Bold, maxLines = 1)
                                             }
                                         }
                                         ExtraRemoteProtocol.RUSTDESK,
@@ -1216,7 +1217,7 @@ internal fun StreamViewportCard(
                                                 )
                                                 Spacer(Modifier.width(6.dp))
                                                 Text(
-                                                    text = if (preferExternal) "Open ${extraProto.label}" else "Embed Web",
+                                                    text = if (preferExternal) "${extraProto.label} #" else "${extraProto.label} $",
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1
                                                 )
@@ -1238,7 +1239,7 @@ internal fun StreamViewportCard(
                                                 )
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
-                                                    text = if (preferExternal) "Embed" else if (appInstalled) "App" else "Get App",
+                                                    text = if (preferExternal) "${extraProto.label} $" else if (appInstalled) "${extraProto.label} #" else "Get #",
                                                     maxLines = 1
                                                 )
                                             }
@@ -1307,7 +1308,7 @@ internal fun StreamViewportCard(
                                                     )
                                                     Spacer(Modifier.width(6.dp))
                                                     Text(
-                                                        text = if (preferExternalSteam) "Steam Link App" else "Connect Steam Link",
+                                                        text = if (preferExternalSteam) "Steam Link #" else "Steam Link $",
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1
                                                     )

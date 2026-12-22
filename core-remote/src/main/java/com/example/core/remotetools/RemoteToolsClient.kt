@@ -17,13 +17,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.Credentials
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FilterInputStream
+import java.io.FilterOutputStream
+import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URLDecoder
@@ -108,6 +116,11 @@ data class RemoteToolsState(
     val fileEntries: List<RemoteFileEntry> = emptyList(),
     val lastCommandOutput: String = "",
     val lastTransferStatus: String = "",
+    val transferProgress: Float? = null,
+    val transferredBytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    val verifiedHostFingerprint: String = "",
+    val pendingHostKeyMismatch: SshHostKeyMismatch? = null,
     val latencyMs: Long? = null,
     val statusDetail: String = "Idle",
     val error: String? = null
@@ -115,19 +128,41 @@ data class RemoteToolsState(
 
 /**
  * Full-featured client for:
- * - **SSH**: real authenticated command execution via JSch (`ChannelExec`) + TCP banner probe
- * - **SFTP**: real authenticated directory listing, upload, download, mkdir, and delete via JSch (`ChannelSftp`)
- * - **FTP**: full RFC 959 passive file management (`LIST`, `RETR`, `STOR`, `MKD`, `DELE`, `RMD`)
- * - **WebDAV**: full HTTP/HTTPS file management (`PROPFIND`, `GET`, `PUT`, `MKCOL`, `DELETE`) via OkHttp
+ * - **SSH**: real authenticated command execution via JSch (`ChannelExec`) with persistent TOFU SHA-256 host key verification
+ * - **SFTP**: real authenticated directory listing, streaming upload/download, mkdir, and delete via JSch (`ChannelSftp`)
+ * - **FTP**: full RFC 959 passive streaming file management (`LIST`, `RETR`, `STOR`, `MKD`, `DELE`, `RMD`)
+ * - **WebDAV**: full HTTP/HTTPS streaming file management (`PROPFIND`, `GET`, `PUT`, `MKCOL`, `DELETE`) via OkHttp
  */
-class RemoteToolsClient {
+class RemoteToolsClient(
+    knownHostsFile: File? = null
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val knownHostsStore = SshKnownHostsStore(knownHostsFile)
 
     private val _state = MutableStateFlow(RemoteToolsState())
     val state: StateFlow<RemoteToolsState> = _state.asStateFlow()
 
     private var activeJob: Job? = null
     private val requestGen = AtomicLong(0L)
+
+    fun trustPendingHostKey(onLog: (String) -> Unit = {}) {
+        val mismatch = _state.value.pendingHostKeyMismatch ?: return
+        knownHostsStore.trustHostKey(mismatch)
+        _state.update {
+            it.copy(
+                pendingHostKeyMismatch = null,
+                verifiedHostFingerprint = mismatch.actualFingerprint,
+                error = null,
+                statusDetail = "Trusted new SSH host key (${mismatch.actualFingerprint.take(24)}…)"
+            )
+        }
+        onLog("SSH: Trusted updated host key for ${mismatch.host}:${mismatch.port} (${mismatch.actualFingerprint})")
+    }
+
+    fun clearKnownHost(host: String, port: Int = 22) {
+        knownHostsStore.removeHost(host, port)
+        _state.update { it.copy(verifiedHostFingerprint = "", pendingHostKeyMismatch = null) }
+    }
 
     fun connectOrList(
         config: RemoteToolsConfig,
@@ -178,12 +213,14 @@ class RemoteToolsClient {
                     _state.value = next
                     onLog("${config.protocol.label} OK: $host:${config.port} (${next.statusDetail})")
                 }.onFailure { err ->
+                    val mismatch = (err as? SshHostKeyMismatchException)?.mismatch
                     _state.update {
                         it.copy(
                             isBusy = false,
                             isReachable = false,
                             protocol = config.protocol,
-                            statusDetail = "Connection failed",
+                            pendingHostKeyMismatch = mismatch,
+                            statusDetail = if (mismatch != null) "SSH host key mismatch!" else "Connection failed",
                             error = err.message ?: "${config.protocol.label} failed"
                         )
                     }
@@ -228,11 +265,13 @@ class RemoteToolsClient {
                 _state.value = next
                 onLog("SSH exec OK: $cleanCmd")
             }.onFailure { err ->
+                val mismatch = (err as? SshHostKeyMismatchException)?.mismatch
                 _state.update {
                     it.copy(
                         isBusy = false,
+                        pendingHostKeyMismatch = mismatch,
                         error = err.message ?: "SSH command failed",
-                        statusDetail = "SSH exec failed"
+                        statusDetail = if (mismatch != null) "SSH host key mismatch!" else "SSH exec failed"
                     )
                 }
                 onLog("SSH exec failed: ${err.message}")
@@ -240,11 +279,12 @@ class RemoteToolsClient {
         }
     }
 
-    /** Uploads raw bytes to the remote server over SFTP, FTP, or WebDAV and refreshes the listing. */
-    fun uploadFile(
+    /** Streams a file in 32 KB chunks directly to SFTP, FTP, or WebDAV without buffering it in RAM. */
+    fun uploadFileStream(
         config: RemoteToolsConfig,
         fileName: String,
-        bytes: ByteArray,
+        contentLength: Long = -1L,
+        openInputStream: () -> InputStream?,
         fallbackLan: String = "",
         fallbackTailnet: String = "",
         fallbackWg: String = "",
@@ -257,25 +297,67 @@ class RemoteToolsClient {
             return
         }
         val targetPath = joinRemotePath(config.remotePath, safeName)
-        runFileOp(config, "Uploading $safeName (${bytes.size} B)…", onLog) {
-            when (config.protocol) {
-                RemoteToolProtocol.SFTP -> uploadSftpInternal(host, config, targetPath, bytes)
-                RemoteToolProtocol.FTP -> uploadFtpInternal(host, config, targetPath, bytes)
-                RemoteToolProtocol.WEBDAV -> uploadWebDavInternal(host, config, targetPath, bytes)
+        runFileOp(config, "Uploading $safeName…", onLog, fallbackLan, fallbackTailnet, fallbackWg) {
+            val onProgress: (Long, Long) -> Unit = { done, total ->
+                val pct = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+                _state.update {
+                    it.copy(
+                        transferProgress = pct,
+                        transferredBytes = done,
+                        totalBytes = total,
+                        statusDetail = "Uploading $safeName (${formatBytes(done)}${if (total > 0L) " / ${formatBytes(total)}" else ""})"
+                    )
+                }
+            }
+            val uploadedBytes = when (config.protocol) {
+                RemoteToolProtocol.SFTP -> {
+                    val src = openInputStream() ?: error("Unable to open selected file stream")
+                    src.use { uploadSftpStreamInternal(host, config, targetPath, it, contentLength, onProgress) }
+                }
+                RemoteToolProtocol.FTP -> {
+                    val src = openInputStream() ?: error("Unable to open selected file stream")
+                    src.use { uploadFtpStreamInternal(host, config, targetPath, it, contentLength, onProgress) }
+                }
+                RemoteToolProtocol.WEBDAV -> {
+                    uploadWebDavStreamInternal(host, config, targetPath, contentLength, openInputStream, onProgress)
+                }
                 RemoteToolProtocol.SSH -> error("Switch protocol to SFTP, FTP, or WebDAV to upload files")
             }
-            "Uploaded $safeName (${bytes.size} bytes)"
+            "Uploaded $safeName (${formatBytes(uploadedBytes)})"
         }
     }
 
-    /** Downloads a remote file over SFTP, FTP, or WebDAV and invokes [onDownloaded] with the bytes. */
-    fun downloadFile(
+    /** Uploads raw bytes by delegating to [uploadFileStream]. */
+    fun uploadFile(
         config: RemoteToolsConfig,
-        entry: RemoteFileEntry,
+        fileName: String,
+        bytes: ByteArray,
         fallbackLan: String = "",
         fallbackTailnet: String = "",
         fallbackWg: String = "",
-        onDownloaded: (fileName: String, bytes: ByteArray) -> Unit,
+        onLog: (String) -> Unit = {}
+    ) {
+        uploadFileStream(
+            config = config,
+            fileName = fileName,
+            contentLength = bytes.size.toLong(),
+            openInputStream = { ByteArrayInputStream(bytes) },
+            fallbackLan = fallbackLan,
+            fallbackTailnet = fallbackTailnet,
+            fallbackWg = fallbackWg,
+            onLog = onLog
+        )
+    }
+
+    /** Streams a remote file in 32 KB chunks directly into the destination [OutputStream] without buffering in RAM. */
+    fun downloadFileStream(
+        config: RemoteToolsConfig,
+        entry: RemoteFileEntry,
+        openOutputStream: () -> OutputStream?,
+        fallbackLan: String = "",
+        fallbackTailnet: String = "",
+        fallbackWg: String = "",
+        onCompleted: (bytesWritten: Long) -> Unit = {},
         onLog: (String) -> Unit = {}
     ) {
         if (entry.isDirectory) return
@@ -286,39 +368,93 @@ class RemoteToolsClient {
         }
         activeJob?.cancel()
         val gen = requestGen.incrementAndGet()
-        _state.update { it.copy(isBusy = true, error = null, statusDetail = "Downloading ${entry.name}…") }
+        _state.update {
+            it.copy(
+                isBusy = true,
+                transferProgress = 0f,
+                transferredBytes = 0L,
+                totalBytes = entry.sizeBytes,
+                error = null,
+                statusDetail = "Downloading ${entry.name}…"
+            )
+        }
         activeJob = scope.launch {
+            val onProgress: (Long, Long) -> Unit = { done, total ->
+                val effectiveTotal = if (total > 0L) total else entry.sizeBytes
+                val pct = if (effectiveTotal > 0L) (done.toFloat() / effectiveTotal.toFloat()).coerceIn(0f, 1f) else null
+                _state.update {
+                    it.copy(
+                        transferProgress = pct,
+                        transferredBytes = done,
+                        totalBytes = effectiveTotal,
+                        statusDetail = "Downloading ${entry.name} (${formatBytes(done)}${if (effectiveTotal > 0L) " / ${formatBytes(effectiveTotal)}" else ""})"
+                    )
+                }
+            }
             val res = runCatching {
-                when (config.protocol) {
-                    RemoteToolProtocol.SFTP -> downloadSftpInternal(host, config, entry.fullPath)
-                    RemoteToolProtocol.FTP -> downloadFtpInternal(host, config, entry.fullPath)
-                    RemoteToolProtocol.WEBDAV -> downloadWebDavInternal(host, config, entry.fullPath)
-                    RemoteToolProtocol.SSH -> error("Switch protocol to SFTP, FTP, or WebDAV to download files")
+                val out = openOutputStream() ?: error("Unable to open destination output stream")
+                out.use { sink ->
+                    when (config.protocol) {
+                        RemoteToolProtocol.SFTP -> downloadSftpStreamInternal(host, config, entry.fullPath, sink, entry.sizeBytes, onProgress)
+                        RemoteToolProtocol.FTP -> downloadFtpStreamInternal(host, config, entry.fullPath, sink, entry.sizeBytes, onProgress)
+                        RemoteToolProtocol.WEBDAV -> downloadWebDavStreamInternal(host, config, entry.fullPath, sink, onProgress)
+                        RemoteToolProtocol.SSH -> error("Switch protocol to SFTP, FTP, or WebDAV to download files")
+                    }
                 }
             }
             if (gen != requestGen.get()) return@launch
-            res.onSuccess { bytes ->
+            res.onSuccess { written ->
+                val summary = "Downloaded ${entry.name} (${formatBytes(written)})"
                 _state.update {
                     it.copy(
                         isBusy = false,
-                        lastTransferStatus = "Downloaded ${entry.name} (${bytes.size} B)",
-                        statusDetail = "Downloaded ${entry.name} (${bytes.size} B)",
+                        transferProgress = null,
+                        transferredBytes = written,
+                        totalBytes = written,
+                        lastTransferStatus = summary,
+                        statusDetail = summary,
                         error = null
                     )
                 }
-                onDownloaded(entry.name, bytes)
-                onLog("${config.protocol.label} downloaded ${entry.fullPath} (${bytes.size} B)")
+                onCompleted(written)
+                onLog("${config.protocol.label} $summary")
             }.onFailure { err ->
+                val mismatch = (err as? SshHostKeyMismatchException)?.mismatch
                 _state.update {
                     it.copy(
                         isBusy = false,
+                        transferProgress = null,
+                        pendingHostKeyMismatch = mismatch,
                         error = err.message ?: "Download failed",
-                        statusDetail = "Download failed"
+                        statusDetail = if (mismatch != null) "SSH host key mismatch!" else "Download failed"
                     )
                 }
                 onLog("${config.protocol.label} download failed: ${err.message}")
             }
         }
+    }
+
+    /** Downloads a remote file to an in-memory [ByteArray] by delegating to [downloadFileStream]. */
+    fun downloadFile(
+        config: RemoteToolsConfig,
+        entry: RemoteFileEntry,
+        fallbackLan: String = "",
+        fallbackTailnet: String = "",
+        fallbackWg: String = "",
+        onDownloaded: (fileName: String, bytes: ByteArray) -> Unit,
+        onLog: (String) -> Unit = {}
+    ) {
+        val baos = ByteArrayOutputStream()
+        downloadFileStream(
+            config = config,
+            entry = entry,
+            openOutputStream = { baos },
+            fallbackLan = fallbackLan,
+            fallbackTailnet = fallbackTailnet,
+            fallbackWg = fallbackWg,
+            onCompleted = { onDownloaded(entry.name, baos.toByteArray()) },
+            onLog = onLog
+        )
     }
 
     /** Creates a remote directory over SFTP, FTP, or WebDAV and refreshes the directory listing. */
@@ -338,7 +474,7 @@ class RemoteToolsClient {
             return
         }
         val targetPath = joinRemotePath(config.remotePath, clean)
-        runFileOp(config, "Creating folder $clean…", onLog) {
+        runFileOp(config, "Creating folder $clean…", onLog, fallbackLan, fallbackTailnet, fallbackWg) {
             when (config.protocol) {
                 RemoteToolProtocol.SFTP -> mkdirSftpInternal(host, config, targetPath)
                 RemoteToolProtocol.FTP -> mkdirFtpInternal(host, config, targetPath)
@@ -363,7 +499,7 @@ class RemoteToolsClient {
             _state.update { it.copy(error = "Enter a host first") }
             return
         }
-        runFileOp(config, "Deleting ${entry.name}…", onLog) {
+        runFileOp(config, "Deleting ${entry.name}…", onLog, fallbackLan, fallbackTailnet, fallbackWg) {
             when (config.protocol) {
                 RemoteToolProtocol.SFTP -> deleteSftpInternal(host, config, entry)
                 RemoteToolProtocol.FTP -> deleteFtpInternal(host, config, entry)
@@ -378,19 +514,35 @@ class RemoteToolsClient {
         config: RemoteToolsConfig,
         progressLabel: String,
         onLog: (String) -> Unit,
+        fallbackLan: String = "",
+        fallbackTailnet: String = "",
+        fallbackWg: String = "",
         block: () -> String
     ) {
         activeJob?.cancel()
         val gen = requestGen.incrementAndGet()
-        _state.update { it.copy(isBusy = true, error = null, statusDetail = progressLabel) }
+        _state.update {
+            it.copy(
+                isBusy = true,
+                transferProgress = null,
+                error = null,
+                statusDetail = progressLabel
+            )
+        }
         activeJob = scope.launch {
             val res = runCatching(block)
             if (gen != requestGen.get()) return@launch
             res.onSuccess { msg ->
-                _state.update { it.copy(lastTransferStatus = msg, statusDetail = msg, error = null) }
+                _state.update {
+                    it.copy(
+                        transferProgress = null,
+                        lastTransferStatus = msg,
+                        statusDetail = msg,
+                        error = null
+                    )
+                }
                 onLog("${config.protocol.label}: $msg")
-                // Auto-refresh listing after mutation
-                val host = config.resolveHost()
+                val host = config.resolveHost(fallbackLan, fallbackTailnet, fallbackWg)
                 if (host.isNotBlank()) {
                     val refreshed = when (config.protocol) {
                         RemoteToolProtocol.SFTP -> listSftpInternal(host, config)
@@ -405,11 +557,14 @@ class RemoteToolsClient {
                     _state.update { it.copy(isBusy = false) }
                 }
             }.onFailure { err ->
+                val mismatch = (err as? SshHostKeyMismatchException)?.mismatch
                 _state.update {
                     it.copy(
                         isBusy = false,
+                        transferProgress = null,
+                        pendingHostKeyMismatch = mismatch,
                         error = err.message ?: "Operation failed",
-                        statusDetail = "Operation failed"
+                        statusDetail = if (mismatch != null) "SSH host key mismatch!" else "Operation failed"
                     )
                 }
                 onLog("${config.protocol.label} failed: ${err.message}")
@@ -429,16 +584,27 @@ class RemoteToolsClient {
     private fun openJschSession(host: String, config: RemoteToolsConfig): Session {
         val user = config.username.trim()
         require(user.isNotBlank()) { "Username is required for ${config.protocol.label}" }
+        val port = config.port.coerceIn(1, 65535)
         val jsch = JSch()
-        val session = jsch.getSession(user, host, config.port.coerceIn(1, 65535))
+        jsch.hostKeyRepository = knownHostsStore
+        val session = jsch.getSession(user, host, port)
         if (config.password.isNotEmpty()) {
             session.setPassword(config.password)
         }
+        session.userInfo = knownHostsStore.createTofuUserInfo()
         val props = Properties()
-        props["StrictHostKeyChecking"] = "no"
+        props["StrictHostKeyChecking"] = "ask"
         props["PreferredAuthentications"] = "password,keyboard-interactive,publickey"
         session.setConfig(props)
-        session.connect(6_000)
+        try {
+            session.connect(6_000)
+        } catch (t: Throwable) {
+            val mismatch = knownHostsStore.lastMismatch
+            if (mismatch != null && mismatch.host.equals(host, ignoreCase = true) && mismatch.port == port) {
+                throw SshHostKeyMismatchException(mismatch)
+            }
+            throw t
+        }
         return session
     }
 
@@ -492,6 +658,7 @@ class RemoteToolsClient {
                 currentPath = config.remotePath,
                 entries = combined.lines().take(24),
                 lastCommandOutput = combined.take(4096),
+                verifiedHostFingerprint = knownHostsStore.lastVerifiedFingerprint,
                 latencyMs = latency,
                 statusDetail = "SSH OK (exit $exitCode · ${latency}ms)"
             )
@@ -537,6 +704,7 @@ class RemoteToolsClient {
                 currentPath = resolvedDir,
                 entries = files.map { formatEntryLine(it) },
                 fileEntries = files,
+                verifiedHostFingerprint = knownHostsStore.lastVerifiedFingerprint,
                 latencyMs = latency,
                 statusDetail = "SFTP OK · ${files.size} items · ${latency}ms"
             )
@@ -545,27 +713,44 @@ class RemoteToolsClient {
         }
     }
 
-    private fun uploadSftpInternal(host: String, config: RemoteToolsConfig, remotePath: String, bytes: ByteArray) {
+    private fun uploadSftpStreamInternal(
+        host: String,
+        config: RemoteToolsConfig,
+        remotePath: String,
+        input: InputStream,
+        totalBytes: Long,
+        onProgress: (Long, Long) -> Unit
+    ): Long {
         val session = openJschSession(host, config)
         try {
             val sftp = session.openChannel("sftp") as ChannelSftp
             sftp.connect(5_000)
-            sftp.put(ByteArrayInputStream(bytes), remotePath, ChannelSftp.OVERWRITE)
+            val counter = CountingInputStream(input, totalBytes, onProgress)
+            sftp.put(counter, remotePath, ChannelSftp.OVERWRITE)
             sftp.disconnect()
+            return counter.bytesRead
         } finally {
             session.disconnect()
         }
     }
 
-    private fun downloadSftpInternal(host: String, config: RemoteToolsConfig, remotePath: String): ByteArray {
+    private fun downloadSftpStreamInternal(
+        host: String,
+        config: RemoteToolsConfig,
+        remotePath: String,
+        output: OutputStream,
+        totalBytes: Long,
+        onProgress: (Long, Long) -> Unit
+    ): Long {
         val session = openJschSession(host, config)
         try {
             val sftp = session.openChannel("sftp") as ChannelSftp
             sftp.connect(5_000)
-            val out = ByteArrayOutputStream()
-            sftp.get(remotePath, out)
+            val counter = CountingOutputStream(output, totalBytes, onProgress)
+            sftp.get(remotePath, counter)
+            counter.flush()
             sftp.disconnect()
-            return out.toByteArray()
+            return counter.bytesWritten
         } finally {
             session.disconnect()
         }
@@ -701,42 +886,58 @@ class RemoteToolsClient {
         }
     }
 
-    private fun uploadFtpInternal(host: String, config: RemoteToolsConfig, remotePath: String, bytes: ByteArray) {
-        withFtpSession(host, config.port, config.username, config.password) { out, reader, send, _ ->
-            val pasvResp = send("PASV")
-            val (rawPasvHost, dp) = parsePasvEndpoint(pasvResp) ?: error("FTP PASV failed: $pasvResp")
-            val dh = if (rawPasvHost == "0.0.0.0" || rawPasvHost.startsWith("127.")) host else rawPasvHost
-            Socket().use { data ->
-                data.soTimeout = 10_000
-                data.connect(InetSocketAddress(dh, dp), 4_000)
-                out.write("STOR $remotePath\r\n".toByteArray(Charsets.ISO_8859_1))
-                out.flush()
-                val startResp = reader.readMultiLineFtp()
-                if (!startResp.startsWith("1")) error("FTP STOR rejected: $startResp")
-                data.getOutputStream().use { it.write(bytes); it.flush() }
+    private fun uploadFtpStreamInternal(
+        host: String,
+        config: RemoteToolsConfig,
+        remotePath: String,
+        input: InputStream,
+        totalBytes: Long,
+        onProgress: (Long, Long) -> Unit
+    ): Long = withFtpSession(host, config.port, config.username, config.password) { out, reader, send, _ ->
+        val pasvResp = send("PASV")
+        val (rawPasvHost, dp) = parsePasvEndpoint(pasvResp) ?: error("FTP PASV failed: $pasvResp")
+        val dh = if (rawPasvHost == "0.0.0.0" || rawPasvHost.startsWith("127.")) host else rawPasvHost
+        val written = Socket().use { data ->
+            data.soTimeout = 15_000
+            data.connect(InetSocketAddress(dh, dp), 4_000)
+            out.write("STOR $remotePath\r\n".toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+            val startResp = reader.readMultiLineFtp()
+            if (!startResp.startsWith("1")) error("FTP STOR rejected: $startResp")
+            data.getOutputStream().use { dataOut ->
+                copyStreamWithProgress(input, dataOut, totalBytes, STREAM_BUFFER_BYTES, onProgress)
             }
-            val doneResp = reader.readMultiLineFtp()
-            if (!doneResp.startsWith("2")) error("FTP upload failed: $doneResp")
         }
+        val doneResp = reader.readMultiLineFtp()
+        if (!doneResp.startsWith("2")) error("FTP upload failed: $doneResp")
+        written
     }
 
-    private fun downloadFtpInternal(host: String, config: RemoteToolsConfig, remotePath: String): ByteArray =
-        withFtpSession(host, config.port, config.username, config.password) { out, reader, send, _ ->
-            val pasvResp = send("PASV")
-            val (rawPasvHost, dp) = parsePasvEndpoint(pasvResp) ?: error("FTP PASV failed: $pasvResp")
-            val dh = if (rawPasvHost == "0.0.0.0" || rawPasvHost.startsWith("127.")) host else rawPasvHost
-            val payload = Socket().use { data ->
-                data.soTimeout = 10_000
-                data.connect(InetSocketAddress(dh, dp), 4_000)
-                out.write("RETR $remotePath\r\n".toByteArray(Charsets.ISO_8859_1))
-                out.flush()
-                val startResp = reader.readMultiLineFtp()
-                if (!startResp.startsWith("1")) error("FTP RETR rejected: $startResp")
-                data.getInputStream().readBytes()
+    private fun downloadFtpStreamInternal(
+        host: String,
+        config: RemoteToolsConfig,
+        remotePath: String,
+        output: OutputStream,
+        totalBytes: Long,
+        onProgress: (Long, Long) -> Unit
+    ): Long = withFtpSession(host, config.port, config.username, config.password) { out, reader, send, _ ->
+        val pasvResp = send("PASV")
+        val (rawPasvHost, dp) = parsePasvEndpoint(pasvResp) ?: error("FTP PASV failed: $pasvResp")
+        val dh = if (rawPasvHost == "0.0.0.0" || rawPasvHost.startsWith("127.")) host else rawPasvHost
+        val written = Socket().use { data ->
+            data.soTimeout = 15_000
+            data.connect(InetSocketAddress(dh, dp), 4_000)
+            out.write("RETR $remotePath\r\n".toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+            val startResp = reader.readMultiLineFtp()
+            if (!startResp.startsWith("1")) error("FTP RETR rejected: $startResp")
+            data.getInputStream().use { dataIn ->
+                copyStreamWithProgress(dataIn, output, totalBytes, STREAM_BUFFER_BYTES, onProgress)
             }
-            reader.readMultiLineFtp() // 226
-            payload
         }
+        reader.readMultiLineFtp() // 226
+        written
+    }
 
     private fun mkdirFtpInternal(host: String, config: RemoteToolsConfig, remotePath: String) {
         withFtpSession(host, config.port, config.username, config.password) { _, _, send, _ ->
@@ -800,19 +1001,46 @@ class RemoteToolsClient {
         }
     }
 
-    private fun uploadWebDavInternal(host: String, config: RemoteToolsConfig, remotePath: String, bytes: ByteArray) {
+    private fun uploadWebDavStreamInternal(
+        host: String,
+        config: RemoteToolsConfig,
+        remotePath: String,
+        contentLength: Long,
+        openInputStream: () -> InputStream?,
+        onProgress: (Long, Long) -> Unit
+    ): Long {
         val url = buildWebDavUrl(host, config, remotePath)
+        val written = AtomicLong(0L)
+        val streamingBody = object : RequestBody() {
+            override fun contentType(): MediaType = "application/octet-stream".toMediaType()
+            override fun contentLength(): Long = if (contentLength >= 0L) contentLength else -1L
+            override fun writeTo(sink: BufferedSink) {
+                val src = openInputStream() ?: error("Unable to open upload stream")
+                src.use { input ->
+                    val copied = copyStreamWithProgress(input, sink.outputStream(), contentLength, STREAM_BUFFER_BYTES, onProgress)
+                    sink.flush()
+                    written.set(copied)
+                }
+            }
+        }
         val req = Request.Builder()
             .url(url)
-            .put(bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .put(streamingBody)
             .withOptionalBasicAuth(config)
             .build()
         DockHttpClients.shared.newCall(req).execute().use { res ->
             if (res.code !in 200..299) error("WebDAV PUT failed: HTTP ${res.code}")
         }
+        return written.get()
     }
 
-    private fun downloadWebDavInternal(host: String, config: RemoteToolsConfig, remotePath: String): ByteArray {
+    private fun downloadWebDavStreamInternal(
+        host: String,
+        config: RemoteToolsConfig,
+        remotePath: String,
+        output: OutputStream,
+        onProgress: (Long, Long) -> Unit
+    ): Long {
         val url = buildWebDavUrl(host, config, remotePath)
         val req = Request.Builder()
             .url(url)
@@ -821,7 +1049,11 @@ class RemoteToolsClient {
             .build()
         DockHttpClients.shared.newCall(req).execute().use { res ->
             if (res.code !in 200..299) error("WebDAV GET failed: HTTP ${res.code}")
-            return res.body?.bytes() ?: ByteArray(0)
+            val body = res.body ?: return 0L
+            val total = body.contentLength()
+            return body.byteStream().use { input ->
+                copyStreamWithProgress(input, output, total, STREAM_BUFFER_BYTES, onProgress)
+            }
         }
     }
 
@@ -874,7 +1106,93 @@ class RemoteToolsClient {
         return ip to port
     }
 
+    private class CountingInputStream(
+        input: InputStream,
+        private val totalBytes: Long,
+        private val onProgress: (Long, Long) -> Unit
+    ) : FilterInputStream(input) {
+        var bytesRead: Long = 0L
+            private set
+        private var lastReported: Long = 0L
+
+        override fun read(): Int {
+            val b = super.read()
+            if (b >= 0) record(1)
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = super.read(b, off, len)
+            if (n > 0) record(n.toLong())
+            return n
+        }
+
+        private fun record(delta: Long) {
+            bytesRead += delta
+            if (bytesRead - lastReported >= STREAM_BUFFER_BYTES || (totalBytes > 0L && bytesRead >= totalBytes)) {
+                lastReported = bytesRead
+                onProgress(bytesRead, totalBytes)
+            }
+        }
+    }
+
+    private class CountingOutputStream(
+        output: OutputStream,
+        private val totalBytes: Long,
+        private val onProgress: (Long, Long) -> Unit
+    ) : FilterOutputStream(output) {
+        var bytesWritten: Long = 0L
+            private set
+        private var lastReported: Long = 0L
+
+        override fun write(b: Int) {
+            out.write(b)
+            record(1)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            out.write(b, off, len)
+            if (len > 0) record(len.toLong())
+        }
+
+        private fun record(delta: Long) {
+            bytesWritten += delta
+            if (bytesWritten - lastReported >= STREAM_BUFFER_BYTES || (totalBytes > 0L && bytesWritten >= totalBytes)) {
+                lastReported = bytesWritten
+                onProgress(bytesWritten, totalBytes)
+            }
+        }
+    }
+
     companion object {
+        const val STREAM_BUFFER_BYTES = 32 * 1024
+
+        /** Streams [input] into [output] in bounded chunks, reporting live byte progress without buffering in RAM. */
+        fun copyStreamWithProgress(
+            input: InputStream,
+            output: OutputStream,
+            totalBytes: Long = -1L,
+            bufferSize: Int = STREAM_BUFFER_BYTES,
+            onProgress: (bytesTransferred: Long, totalBytes: Long) -> Unit = { _, _ -> }
+        ): Long {
+            val buf = ByteArray(bufferSize.coerceIn(4096, 256 * 1024))
+            var copied = 0L
+            var lastReported = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                output.write(buf, 0, n)
+                copied += n
+                if (copied - lastReported >= buf.size) {
+                    lastReported = copied
+                    onProgress(copied, totalBytes)
+                }
+            }
+            output.flush()
+            onProgress(copied, totalBytes)
+            return copied
+        }
+
         fun joinRemotePath(baseDir: String, child: String): String {
             val cleanBase = baseDir.trim().ifBlank { "/" }.trimEnd('/')
             val cleanChild = child.trim().trimStart('/')
@@ -894,7 +1212,7 @@ class RemoteToolsClient {
             return "$prefix${entry.name}$sizeTag"
         }
 
-        private fun formatBytes(bytes: Long): String = when {
+        fun formatBytes(bytes: Long): String = when {
             bytes >= 1024L * 1024L -> "${"%.1f".format(bytes / (1024f * 1024f))} MB"
             bytes >= 1024L -> "${bytes / 1024L} KB"
             else -> "$bytes B"

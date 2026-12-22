@@ -47,7 +47,6 @@ import com.example.core.rdp.RdpColorDepth
 import com.example.core.rdp.RdpHostRoute
 import com.example.core.rdp.RdpSecurityMode
 import com.example.ui.icons.automirrored.filled.OpenInNew
-import com.example.ui.icons.filled.Computer
 import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.Download
 import com.example.ui.icons.filled.LinkOff
@@ -62,11 +61,11 @@ import com.example.ui.theme.MonoTextStyle
 
 /**
  * Middle control slot in Stream screen for Windows RD
- * with embedded FreeRDP X.224/NLA negotiation and external app routing (aFreeRDP / Windows App).
+ * with internal FreeRDP X.224/NLA negotiation ($) and external app routing (#).
  * Matches MoonlightSetupSection's 2-row compact chip layout and styling.
  */
 @Composable
-fun WindowsRdpSetupCard(
+fun RdpPipelinePanel(
     rdpInstalled: Boolean,
     freeRdpAppInstalled: Boolean,
     routingPreference: ClientRoutingPreference,
@@ -97,7 +96,7 @@ fun WindowsRdpSetupCard(
     val effectiveTn = rdpConfig.tailnetHost.ifBlank { fallbackTailnetIp }
     val effectiveWg = rdpConfig.wireguardHost.ifBlank { fallbackWireGuardIp }
     val resolvedHost = rdpConfig.resolveEndpoint(fallbackLanIp, fallbackTailnetIp, fallbackWireGuardIp)
-    val preferExternal = rdpInstalled && routingPreference != ClientRoutingPreference.EMBEDDED
+    val preferExternal = routingPreference == ClientRoutingPreference.EXTERNAL_APP
 
     Column(
         modifier = modifier
@@ -105,12 +104,12 @@ fun WindowsRdpSetupCard(
             .animateContentSize(animationSpec = DockMotion.sizeSpring),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // Rows 1-2: Client routing + merged LAN/Tailnet/WireGuard route chips + actions (tight -10dp overlap matching Moonlight)
+        // Rows 1-2: Client routing + merged LAN/Tailnet/WireGuard route chips + actions
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy((-10).dp)
         ) {
-            // Row 1: Client Routing Chips (Auto / Embedded / External) + Merged IP Route Chips
+            // Row 1: Client Routing Chips ($ / #) + Merged IP Route Chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -185,7 +184,7 @@ fun WindowsRdpSetupCard(
                 }
             }
 
-            // Row 2: Client Action + External + Copy xfreerdp + Ping (matches Moonlight's PipelineActionChip strip)
+            // Row 2: Client Action + External (#) + Copy xfreerdp + Ping
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -195,7 +194,7 @@ fun WindowsRdpSetupCard(
             ) {
                 if (preferExternal) {
                     PipelineActionChip(
-                        label = if (freeRdpAppInstalled) "Open aFreeRDP" else "Open Windows RD",
+                        label = if (freeRdpAppInstalled) "aFreeRDP #" else "Windows RD #",
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         emphasized = true,
                         onClick = { onOpenExternalRdp(resolvedHost) },
@@ -212,7 +211,7 @@ fun WindowsRdpSetupCard(
                     }
                 } else if (!moduleState.isReady) {
                     PipelineActionChip(
-                        label = "Enable FreeRDP",
+                        label = "Enable RDP $",
                         icon = Icons.Filled.Download,
                         emphasized = true,
                         enabled = !moduleState.isInstalling,
@@ -220,7 +219,7 @@ fun WindowsRdpSetupCard(
                         testTag = "rdp_enable_freerdp_btn"
                     )
                     PipelineActionChip(
-                        label = "External",
+                        label = "RDP #",
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         onClick = { onOpenExternalRdp(resolvedHost) },
                         testTag = "rdp_open_external_btn"
@@ -237,7 +236,7 @@ fun WindowsRdpSetupCard(
                         )
                     } else {
                         PipelineActionChip(
-                            label = if (rdpState.isConnecting) "Negotiating…" else "Connect FreeRDP",
+                            label = if (rdpState.isConnecting) "Negotiating…" else "RDP $",
                             icon = Icons.Filled.PlayArrow,
                             emphasized = true,
                             enabled = !rdpState.isConnecting,
@@ -246,7 +245,7 @@ fun WindowsRdpSetupCard(
                         )
                     }
                     PipelineActionChip(
-                        label = "External",
+                        label = "RDP #",
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         onClick = { onOpenExternalRdp(resolvedHost) },
                         testTag = "rdp_open_external_btn"
@@ -328,7 +327,7 @@ fun WindowsRdpSetupCard(
             )
         }
 
-        // Expandable inline host editor (matches Moonlight's inline LAN/Tailnet editor)
+        // Expandable inline host editor
         AnimatedVisibility(
             visible = editingRoute != null,
             enter = DockMotion.rowEnter,
@@ -384,7 +383,7 @@ fun WindowsRdpSetupCard(
             }
         }
 
-        // Show compact status/error line only when relevant (keeps idle height identical to Moonlight)
+        // Show compact status/error line only when relevant
         AnimatedVisibility(
             visible = rdpState.error != null ||
                 rdpState.isConnecting ||
@@ -426,7 +425,7 @@ fun FreeRdpDisplaySettingsSection(
     onUpdateConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val showEmbeddedControls = moduleState.isReady || routingPreference == ClientRoutingPreference.EMBEDDED
+    val showEmbeddedControls = moduleState.isReady || routingPreference != ClientRoutingPreference.EXTERNAL_APP
     AnimatedVisibility(
         visible = showEmbeddedControls,
         enter = DockMotion.panelEnter,

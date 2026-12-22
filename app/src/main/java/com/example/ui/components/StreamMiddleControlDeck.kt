@@ -192,7 +192,7 @@ fun StreamMiddleControlDeck(
                     MachinedCard(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        WindowsRdpSetupCard(
+                        RdpPipelinePanel(
                             rdpInstalled = rdpInstalled,
                             freeRdpAppInstalled = freeRdpAppInstalled,
                             routingPreference = freeRdpRoutingPreference,

@@ -429,6 +429,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var deskflowCursorX: Int = 540
     @Volatile private var deskflowCursorY: Int = 960
     @Volatile private var deskflowPrimaryDown: Boolean = false
+    @Volatile private var lastDeskflowClipboardText: String = ""
 
     init {
         deviceLink.onProfileConnected = { profile -> maybePromptTelemetryPermission(profile) }
@@ -1705,6 +1706,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun attachVideoSurface(surface: Surface?) {
         scrcpyClient.attachSurface(surface)
         moonlightSessionClient.attachSurface(surface)
+        steamLinkClient.attachVideoSurface(surface)
     }
 
     fun startStreamSession() {
@@ -1713,8 +1715,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         )
         if (cfg.mode == RemoteMode.MOONLIGHT) {
             val s = settings.value
-            val installed = _uiState.value.installedStatus.moonlightInstalled
-            val preferInstalledApp = installed && s.moonlightRoutingPreference != ClientRoutingPreference.EMBEDDED
+            val preferInstalledApp = s.moonlightRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
             if (preferInstalledApp) {
                 launchInstalledMoonlightApp()
                 return
@@ -1728,8 +1729,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (cfg.mode == RemoteMode.RDP) {
             val s = settings.value
-            val installed = _uiState.value.installedStatus.rdpInstalled
-            val preferExternal = installed && s.freeRdpRoutingPreference != ClientRoutingPreference.EMBEDDED
+            val preferExternal = s.freeRdpRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
             if (preferExternal) {
                 launchRdpClient(resolveFreeRdpTargetHost())
                 return
@@ -1743,8 +1743,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (cfg.mode == RemoteMode.VNC) {
             val s = settings.value
-            val installed = _uiState.value.installedStatus.vncInstalled
-            val preferExternal = installed && s.vncRoutingPreference != ClientRoutingPreference.EMBEDDED
+            val preferExternal = s.vncRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
             if (preferExternal) {
                 launchVncApp()
                 return
@@ -1761,7 +1760,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 showBanner("Chrome RD is disabled — tap Enable Chrome RD")
                 return
             }
-            launchChromeRemoteAppOrBrowser()
+            if (settings.value.extraRemoteConfig.chromeRemoteRouting == ClientRoutingPreference.EXTERNAL_APP) {
+                launchChromeRemoteAppOrBrowser()
+            } else {
+                openChromeRemoteInBrowser()
+            }
             return
         }
         val extraProto = cfg.mode.toExtraRemoteProtocolOrNull()
@@ -1773,14 +1776,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             when (extraProto) {
-                com.example.core.remotedesktop.ExtraRemoteProtocol.RUSTDESK -> {
-                    val preferApp = extraCfg.routingPreference == ClientRoutingPreference.EXTERNAL_APP ||
-                        (extraCfg.routingPreference == ClientRoutingPreference.AUTO_PREFER_APP && _uiState.value.installedStatus.rustdeskInstalled)
-                    if (preferApp) openExtraRemoteExternalApp(extraProto) else startExtraRemoteEmbeddedWeb(extraProto)
-                }
+                com.example.core.remotedesktop.ExtraRemoteProtocol.RUSTDESK,
                 com.example.core.remotedesktop.ExtraRemoteProtocol.NOMACHINE -> {
-                    val preferApp = extraCfg.routingPreference == ClientRoutingPreference.EXTERNAL_APP ||
-                        (extraCfg.routingPreference == ClientRoutingPreference.AUTO_PREFER_APP && _uiState.value.installedStatus.nomachineInstalled)
+                    val preferApp = extraCfg.routingPreference == ClientRoutingPreference.EXTERNAL_APP
                     if (preferApp) openExtraRemoteExternalApp(extraProto) else startExtraRemoteEmbeddedWeb(extraProto)
                 }
                 com.example.core.remotedesktop.ExtraRemoteProtocol.XPRA,
@@ -1794,10 +1792,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     probeOrConnectExtraRemote(extraProto)
                 }
                 com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE -> {
-                    if (extraCfg.routingPreference == ClientRoutingPreference.EMBEDDED) {
-                        launchSteamBigPictureEmbedded()
-                    } else {
+                    if (extraCfg.routingPreference == ClientRoutingPreference.EXTERNAL_APP) {
                         openExtraRemoteExternalApp(extraProto)
+                    } else {
+                        launchSteamBigPictureEmbedded()
                     }
                 }
             }
@@ -3543,6 +3541,36 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun uploadRemoteToolsUri(uri: Uri) {
+        val s = settings.value
+        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
+        val cr = app.contentResolver
+        var fileName = "upload.bin"
+        var fileSize = -1L
+        runCatching {
+            cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                    if (nameIdx >= 0) fileName = c.getString(nameIdx) ?: fileName
+                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) fileSize = c.getLong(sizeIdx)
+                }
+            }
+        }
+        remoteToolsClient.uploadFileStream(
+            config = s.remoteToolsConfig,
+            fileName = fileName,
+            contentLength = fileSize,
+            openInputStream = { cr.openInputStream(uri) },
+            fallbackLan = lanIp,
+            fallbackTailnet = tnIp,
+            fallbackWg = wgIp
+        ) { msg ->
+            logEvent("REMOTE_TOOLS", msg)
+            showBanner(msg)
+        }
+    }
+
     fun downloadRemoteToolsFile(
         entry: com.example.core.remotetools.RemoteFileEntry,
         onDownloaded: (fileName: String, bytes: ByteArray) -> Unit
@@ -3557,6 +3585,30 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             fallbackWg = wgIp,
             onDownloaded = onDownloaded
         ) { msg ->
+            logEvent("REMOTE_TOOLS", msg)
+            showBanner(msg)
+        }
+    }
+
+    fun downloadRemoteToolsToUri(entry: com.example.core.remotetools.RemoteFileEntry, uri: Uri) {
+        val s = settings.value
+        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
+        val cr = app.contentResolver
+        remoteToolsClient.downloadFileStream(
+            config = s.remoteToolsConfig,
+            entry = entry,
+            openOutputStream = { cr.openOutputStream(uri) },
+            fallbackLan = lanIp,
+            fallbackTailnet = tnIp,
+            fallbackWg = wgIp
+        ) { msg ->
+            logEvent("REMOTE_TOOLS", msg)
+            showBanner(msg)
+        }
+    }
+
+    fun trustPendingSshHostKey() {
+        remoteToolsClient.trustPendingHostKey { msg ->
             logEvent("REMOTE_TOOLS", msg)
             showBanner(msg)
         }
@@ -4645,9 +4697,38 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             is com.example.core.remotedesktop.DeskflowInputEvent.ClipboardText -> {
-                logEvent("DESKFLOW", "Received clipboard (${event.text.length} chars)")
+                val incoming = event.text
+                if (incoming.isNotEmpty() && incoming != lastDeskflowClipboardText) {
+                    lastDeskflowClipboardText = incoming
+                    val applied = runCatching {
+                        val cm = app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Deskflow", incoming))
+                        cm != null
+                    }.getOrDefault(false)
+                    if (applied) {
+                        logEvent("DESKFLOW", "Applied remote clipboard (${incoming.length} chars)")
+                        showBanner("Deskflow clipboard synced (${incoming.length} chars)")
+                    } else {
+                        logEvent("DESKFLOW", "Received clipboard (${incoming.length} chars), ClipboardManager unavailable")
+                    }
+                }
             }
         }
+    }
+
+    fun pushLocalClipboardToDeskflow() {
+        val text = runCatching {
+            val cm = app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cm?.primaryClip?.getItemAt(0)?.coerceToText(app)?.toString().orEmpty()
+        }.getOrDefault("")
+        if (text.isBlank()) {
+            showBanner("Local clipboard is empty")
+            return
+        }
+        lastDeskflowClipboardText = text
+        extraRemoteClient.sendDeskflowClipboard(text)
+        logEvent("DESKFLOW", "Sent local clipboard (${text.length} chars)")
+        showBanner("Sent clipboard to Deskflow (${text.length} chars)")
     }
 
     private fun androidKeyToDeskflowKeyId(code: Int): Int? = when (code) {

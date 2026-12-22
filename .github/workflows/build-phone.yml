@@ -1,10 +1,11 @@
-name: Build Phone APK
+name: Build Phone & Wear APKs
 
 on:
   push:
     branches: [main, dev]
     paths:
       - 'app/**'
+      - 'wear/**'
       - 'core-foundation/**'
       - 'core-link/**'
       - 'core-remote/**'
@@ -18,6 +19,7 @@ on:
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'gradle.properties'
+      - 'gradle/libs.versions.toml'
   pull_request:
     branches: [main, dev]
   workflow_dispatch:
@@ -26,12 +28,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-phone-${{ github.ref }}
+  group: build-phone-wear-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-phone:
-    name: Build Phone/Tablet/TV APK
+  build-phone-and-wear:
+    name: Build Phone & Wear OS APKs (Shared Signing Key)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,9 +46,13 @@ jobs:
           packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
       - run: yes | sdkmanager --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v4
-      - name: Configure debug keystore
+      - name: Configure shared debug keystore (Phone + Wear OS Data Layer)
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+          elif [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           elif [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
@@ -59,11 +65,41 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:|SHA1:" || true
       - run: chmod +x gradlew
-      - run: ./gradlew :app:assembleGithubDebug --stacktrace
+      - name: Assemble matching Phone & Wear APKs in one signing pass
+        run: ./gradlew :app:assembleGithubDebug :wear:assembleGithubDebug --stacktrace
+      - name: Verify Phone & Wear APK signing certificates match
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          PHONE_APK=$(ls app/build/outputs/apk/github/debug/*.apk | head -n 1)
+          WEAR_APK=$(ls wear/build/outputs/apk/github/debug/*.apk | head -n 1)
+          PHONE_SHA=$("$APKSIGNER" verify --print-certs "$PHONE_APK" | grep "certificate SHA-256 digest" | head -n 1)
+          WEAR_SHA=$("$APKSIGNER" verify --print-certs "$WEAR_APK" | grep "certificate SHA-256 digest" | head -n 1)
+          echo "Phone APK: $PHONE_SHA"
+          echo "Wear  APK: $WEAR_SHA"
+          if [ -z "$PHONE_SHA" ] || [ "$PHONE_SHA" != "$WEAR_SHA" ]; then
+            echo "ERROR: Phone and Wear APK signing certificates do not match! Wear OS Data Layer requires identical signatures."
+            exit 1
+          fi
+          mkdir -p dist-debug
+          cp "$PHONE_APK" dist-debug/docklink-phone-debug.apk
+          cp "$WEAR_APK" dist-debug/docklink-wear-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: docklink-phone-debug-apk
           path: app/build/outputs/apk/github/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docklink-wear-debug-apk
+          path: wear/build/outputs/apk/github/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docklink-paired-phone-and-wear-apks
+          path: dist-debug/*.apk
           if-no-files-found: error
           retention-days: 14

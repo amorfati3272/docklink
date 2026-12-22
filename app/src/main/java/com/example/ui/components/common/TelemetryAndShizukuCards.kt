@@ -123,7 +123,6 @@ fun LiveTargetTelemetryCard(
                 )
             }
 
-            // RAM & Uptime row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -314,7 +313,6 @@ fun ShizukuStatusCard(
 
         Spacer(Modifier.height(10.dp))
 
-        // Embedded Local ADB (127.0.0.1) connect/disconnect row
         if (status.embeddedAdbConnected) {
             androidx.compose.material3.OutlinedButton(
                 onClick = onDisconnectEmbeddedLocalAdb,

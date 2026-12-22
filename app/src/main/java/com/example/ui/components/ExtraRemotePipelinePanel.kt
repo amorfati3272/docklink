@@ -66,7 +66,7 @@ import com.example.ui.theme.MonoTextStyle
 
 /**
  * Middle control slot in Stream screen when RustDesk, Xpra, Selkies, NoMachine, Deskflow,
- * or Steam Link is selected. Matches MoonlightSetupSection, VncSetupSection, and WindowsRdpSetupCard.
+ * or Steam Link is selected. Matches MoonlightSetupSection, VncSetupSection, and RdpPipelinePanel.
  */
 @Composable
 fun ExtraRemoteSetupSection(
@@ -115,10 +115,8 @@ fun ExtraRemoteSetupSection(
         ExtraRemoteProtocol.STEAM_REMOTE -> steamLinkInstalled
         else -> false
     }
-    val preferExternal = protocol.hasExternalApp && (
-        config.routingPreference == ClientRoutingPreference.EXTERNAL_APP ||
-            (config.routingPreference == ClientRoutingPreference.AUTO_PREFER_APP && appInstalled)
-        )
+    val preferExternal = protocol.hasExternalApp &&
+        config.routingPreference == ClientRoutingPreference.EXTERNAL_APP
 
     Column(
         modifier = modifier
@@ -240,7 +238,7 @@ fun ExtraRemoteSetupSection(
                         ExtraRemoteProtocol.NOMACHINE -> {
                             if (isInlineWebActive) {
                                 PipelineActionChip(
-                                    label = "Stop Web",
+                                    label = "Stop $",
                                     icon = Icons.Filled.LinkOff,
                                     emphasized = true,
                                     destructive = true,
@@ -249,28 +247,28 @@ fun ExtraRemoteSetupSection(
                                 )
                             } else if (preferExternal) {
                                 PipelineActionChip(
-                                    label = if (appInstalled) "Open ${protocol.label}" else "Get ${protocol.label}",
+                                    label = if (appInstalled) "${protocol.label} #" else "Get ${protocol.label} #",
                                     icon = Icons.AutoMirrored.Filled.OpenInNew,
                                     emphasized = true,
                                     onClick = { onOpenExternalApp(protocol) },
                                     testTag = "extra_remote_stream_open_app_btn"
                                 )
                                 PipelineActionChip(
-                                    label = "Embed Web",
+                                    label = "${protocol.label} $",
                                     icon = Icons.Filled.Monitor,
                                     onClick = { onEmbedWebClient(protocol) },
                                     testTag = "extra_remote_stream_embed_web_btn"
                                 )
                             } else {
                                 PipelineActionChip(
-                                    label = "Embed Web",
+                                    label = "${protocol.label} $",
                                     icon = Icons.Filled.PlayArrow,
                                     emphasized = true,
                                     onClick = { onEmbedWebClient(protocol) },
                                     testTag = "extra_remote_stream_embed_web_btn"
                                 )
                                 PipelineActionChip(
-                                    label = if (appInstalled) "Open App" else "Get App",
+                                    label = if (appInstalled) "${protocol.label} #" else "Get #",
                                     icon = Icons.AutoMirrored.Filled.OpenInNew,
                                     onClick = { onOpenExternalApp(protocol) },
                                     testTag = "extra_remote_stream_open_app_btn"
@@ -287,7 +285,7 @@ fun ExtraRemoteSetupSection(
                         ExtraRemoteProtocol.SELKIES -> {
                             if (isInlineWebActive) {
                                 PipelineActionChip(
-                                    label = "Stop Embed",
+                                    label = "Stop $",
                                     icon = Icons.Filled.LinkOff,
                                     emphasized = true,
                                     destructive = true,
@@ -296,7 +294,7 @@ fun ExtraRemoteSetupSection(
                                 )
                             } else {
                                 PipelineActionChip(
-                                    label = if (protocol == ExtraRemoteProtocol.XPRA) "Embed HTML5" else "Embed WebRTC",
+                                    label = if (protocol == ExtraRemoteProtocol.XPRA) "HTML5 $" else "WebRTC $",
                                     icon = Icons.Filled.PlayArrow,
                                     emphasized = true,
                                     onClick = { onEmbedWebClient(protocol) },
@@ -332,30 +330,30 @@ fun ExtraRemoteSetupSection(
                             }
                         }
                         ExtraRemoteProtocol.STEAM_REMOTE -> {
-                            if (config.routingPreference == ClientRoutingPreference.EMBEDDED) {
+                            if (config.routingPreference != ClientRoutingPreference.EXTERNAL_APP) {
                                 PipelineActionChip(
-                                    label = "Embed Big Picture",
+                                    label = "Big Picture $",
                                     icon = Icons.Filled.SportsEsports,
                                     emphasized = true,
                                     onClick = onEmbedSteamBigPicture,
                                     testTag = "extra_remote_stream_steam_embed_btn"
                                 )
                                 PipelineActionChip(
-                                    label = if (steamLinkInstalled) "Steam Link" else "Get App",
+                                    label = if (steamLinkInstalled) "Steam Link #" else "Get #",
                                     icon = Icons.AutoMirrored.Filled.OpenInNew,
                                     onClick = { onOpenExternalApp(ExtraRemoteProtocol.STEAM_REMOTE) },
                                     testTag = "extra_remote_stream_open_app_btn"
                                 )
                             } else {
                                 PipelineActionChip(
-                                    label = if (steamLinkInstalled) "Open Steam Link" else "Get Steam Link",
+                                    label = if (steamLinkInstalled) "Steam Link #" else "Get Steam Link #",
                                     icon = Icons.AutoMirrored.Filled.OpenInNew,
                                     emphasized = true,
                                     onClick = { onOpenExternalApp(ExtraRemoteProtocol.STEAM_REMOTE) },
                                     testTag = "extra_remote_stream_open_app_btn"
                                 )
                                 PipelineActionChip(
-                                    label = "Embed Big Picture",
+                                    label = "Big Picture $",
                                     icon = Icons.Filled.SportsEsports,
                                     onClick = onEmbedSteamBigPicture,
                                     testTag = "extra_remote_stream_steam_embed_btn"
@@ -495,7 +493,7 @@ fun ExtraRemoteSetupSection(
         ) {
             val statusLine = when {
                 stateMatches && !state.error.isNullOrBlank() -> state.error
-                isInlineWebActive -> "Embedded · $endpointSummary"
+                isInlineWebActive -> "$ · $endpointSummary"
                 stateMatches -> buildString {
                     append(endpointSummary)
                     if (state.latencyMs != null) append(" · ${state.latencyMs}ms")

@@ -108,9 +108,9 @@ fun MoonlightSetupSection(
         tailnetHost = tailnetDraft,
         wireguardHost = effectiveWireGuardDraft
     )
-    val preferInstalledApp = moonlightAppInstalled &&
-        routingPreference != ClientRoutingPreference.EMBEDDED
-    val showEmbeddedControls = moduleState.isReady || routingPreference == ClientRoutingPreference.EMBEDDED
+    val preferInstalledApp =
+        routingPreference == ClientRoutingPreference.EXTERNAL_APP
+    val showEmbeddedControls = moduleState.isReady || routingPreference != ClientRoutingPreference.EXTERNAL_APP
 
     val activeSavedHost = vPlusConfig.activeSavedHost()
     val probeMatchesCurrentHost = sessionState.hostInfo?.let { info ->

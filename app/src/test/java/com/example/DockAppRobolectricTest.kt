@@ -13,7 +13,7 @@ import org.robolectric.annotation.ConscryptMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 @ConscryptMode(ConscryptMode.Mode.OFF)
-class ExampleRobolectricTest {
+class DockAppRobolectricTest {
 
     @Test
     fun `read string from context`() {

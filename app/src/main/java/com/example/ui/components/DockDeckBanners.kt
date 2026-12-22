@@ -1166,8 +1166,8 @@ fun TerminalDeckBanner(
     val launchOptions = remember(termuxInstalled, termuxApps, termuxDeckModeScope) {
         val embeddedOption = TerminalLaunchOption(
             id = "embedded",
-            label = "Embedded",
-            badge = if (isAdbLive) "ADB LIVE" else "EMBEDDED",
+            label = "Terminal $",
+            badge = if (isAdbLive) "ADB LIVE" else "$",
             isEmbedded = true,
             isInstalled = true
         )
@@ -1176,8 +1176,8 @@ fun TerminalDeckBanner(
                 val isOfficial = app.packageName == EcosystemLauncher.PKG_TERMUX
                 TerminalLaunchOption(
                     id = "pkg:${app.packageName}",
-                    label = app.appName,
-                    badge = if (isOfficial) "EXTERNAL" else "FORK",
+                    label = "${app.appName} #",
+                    badge = if (isOfficial) "#" else "FORK #",
                     isEmbedded = false,
                     packageName = app.packageName,
                     isInstalled = true
@@ -1186,8 +1186,8 @@ fun TerminalDeckBanner(
             termuxInstalled -> listOf(
                 TerminalLaunchOption(
                     id = "pkg:${EcosystemLauncher.PKG_TERMUX}",
-                    label = "Termux",
-                    badge = "EXTERNAL",
+                    label = "Termux #",
+                    badge = "#",
                     isEmbedded = false,
                     packageName = EcosystemLauncher.PKG_TERMUX,
                     isInstalled = true
@@ -1196,8 +1196,8 @@ fun TerminalDeckBanner(
             else -> listOf(
                 TerminalLaunchOption(
                     id = "get_termux",
-                    label = "Get Termux",
-                    badge = "EXTERNAL",
+                    label = "Get Termux #",
+                    badge = "#",
                     isEmbedded = false,
                     packageName = null,
                     isInstalled = false

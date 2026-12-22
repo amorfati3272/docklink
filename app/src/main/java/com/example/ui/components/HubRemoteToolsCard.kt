@@ -26,6 +26,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -84,7 +85,10 @@ fun HubRemoteToolsCard(
     onExecuteSshCommand: (String) -> Unit = {},
     onNavigatePath: (String) -> Unit = {},
     onUploadFile: (fileName: String, bytes: ByteArray) -> Unit = { _, _ -> },
+    onUploadFileUri: ((android.net.Uri) -> Unit)? = null,
     onDownloadFile: (entry: RemoteFileEntry, onDownloaded: (String, ByteArray) -> Unit) -> Unit = { _, _ -> },
+    onDownloadFileToUri: ((entry: RemoteFileEntry, uri: android.net.Uri) -> Unit)? = null,
+    onTrustPendingHostKey: () -> Unit = {},
     onCreateFolder: (String) -> Unit = {},
     onDeleteEntry: (RemoteFileEntry) -> Unit = {},
     onNotify: (String) -> Unit = {},
@@ -102,27 +106,38 @@ fun HubRemoteToolsCard(
     var sshCommandInput by rememberSaveable { mutableStateOf("") }
     var newFolderName by rememberSaveable { mutableStateOf("") }
     var showMkdirRow by rememberSaveable { mutableStateOf(false) }
+    var pendingDownloadEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
     var pendingDownloadBytes by remember { mutableStateOf<ByteArray?>(null) }
 
     val uploadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            val cr = context.contentResolver
-            var name = "upload.bin"
-            cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) name = c.getString(idx) ?: name
+        if (onUploadFileUri != null) {
+            onUploadFileUri(uri)
+        } else {
+            runCatching {
+                val cr = context.contentResolver
+                var name = "upload.bin"
+                cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) name = c.getString(idx) ?: name
+                    }
                 }
+                val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching
+                onUploadFile(name, bytes)
+            }.onFailure {
+                onNotify(it.message ?: "Unable to read selected file")
             }
-            val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching
-            onUploadFile(name, bytes)
-        }.onFailure {
-            onNotify(it.message ?: "Unable to read selected file")
         }
     }
 
     val saveFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        val streamEntry = pendingDownloadEntry
+        pendingDownloadEntry = null
+        if (uri != null && streamEntry != null && onDownloadFileToUri != null) {
+            onDownloadFileToUri(streamEntry, uri)
+            return@rememberLauncherForActivityResult
+        }
         val payload = pendingDownloadBytes
         pendingDownloadBytes = null
         if (uri == null || payload == null) return@rememberLauncherForActivityResult
@@ -365,6 +380,45 @@ fun HubRemoteToolsCard(
             }
         }
 
+        // Streaming transfer progress indicator
+        val transferProgress = state.transferProgress
+        if (stateMatchesCard && state.isBusy && transferProgress != null) {
+            LinearProgressIndicator(
+                progress = { transferProgress.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        // SSH Host Key Mismatch warning banner with explicit Trust New Key override
+        val mismatch = if (stateMatchesCard) state.pendingHostKeyMismatch else null
+        if (mismatch != null) {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "SSH Host Key Changed (${mismatch.host}:${mismatch.port})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Text(
+                        "Expected: ${mismatch.expectedFingerprint}\nReceived: ${mismatch.actualFingerprint}",
+                        style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    OutlinedButton(
+                        onClick = onTrustPendingHostKey,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("${testTagPrefix}_trust_ssh_key_btn")
+                    ) {
+                        Text("Trust New Key & Retry")
+                    }
+                }
+            }
+        }
+
         // Interactive File Browser (SFTP / FTP / WebDAV) OR Console Output (SSH)
         if (stateMatchesCard && (state.banner.isNotBlank() || state.fileEntries.isNotEmpty() || state.entries.isNotEmpty() || state.error != null)) {
             Surface(
@@ -381,6 +435,15 @@ fun HubRemoteToolsCard(
                             state.banner,
                             style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
                             color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (state.verifiedHostFingerprint.isNotBlank() && (activeProtocol == RemoteToolProtocol.SSH || activeProtocol == RemoteToolProtocol.SFTP)) {
+                        Text(
+                            "Host Key Verified: ${state.verifiedHostFingerprint}",
+                            style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                            color = MaterialTheme.colorScheme.secondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -441,9 +504,14 @@ fun HubRemoteToolsCard(
                                     if (!entry.isDirectory) {
                                         IconButton(
                                             onClick = {
-                                                onDownloadFile(entry) { fileName, bytes ->
-                                                    pendingDownloadBytes = bytes
-                                                    saveFileLauncher.launch(fileName)
+                                                if (onDownloadFileToUri != null) {
+                                                    pendingDownloadEntry = entry
+                                                    saveFileLauncher.launch(entry.name)
+                                                } else {
+                                                    onDownloadFile(entry) { fileName, bytes ->
+                                                        pendingDownloadBytes = bytes
+                                                        saveFileLauncher.launch(fileName)
+                                                    }
                                                 }
                                             }
                                         ) {

@@ -103,7 +103,7 @@ fun VncSetupSection(
     val effectiveTn = vncConfig.tailnetHost.ifBlank { fallbackTailnetIp }
     val effectiveWg = vncConfig.wireguardHost.ifBlank { fallbackWireGuardIp }
     val resolvedHost = vncConfig.resolveEndpoint(fallbackLanIp, fallbackTailnetIp, fallbackWireGuardIp)
-    val preferExternal = vncInstalled && routingPreference != ClientRoutingPreference.EMBEDDED
+    val preferExternal = routingPreference == ClientRoutingPreference.EXTERNAL_APP
 
     val knownAppName = remember(vncPackage, vncApps) {
         vncApps.firstOrNull { it.packageName == vncPackage }?.appName
@@ -213,7 +213,7 @@ fun VncSetupSection(
             ) {
                 if (preferExternal) {
                     PipelineActionChip(
-                        label = "Open $knownAppName",
+                        label = "$knownAppName #",
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         emphasized = true,
                         onClick = onOpenVncApp,
@@ -230,7 +230,7 @@ fun VncSetupSection(
                     }
                 } else if (!moduleState.isReady) {
                     PipelineActionChip(
-                        label = "Enable VNC",
+                        label = "Enable VNC $",
                         icon = Icons.Filled.Download,
                         emphasized = true,
                         enabled = !moduleState.isInstalling,
@@ -238,7 +238,7 @@ fun VncSetupSection(
                         testTag = "vnc_enable_module_btn"
                     )
                     PipelineActionChip(
-                        label = "External",
+                        label = "VNC #",
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         onClick = onOpenVncApp,
                         testTag = "vnc_open_app_btn"
@@ -255,7 +255,7 @@ fun VncSetupSection(
                         )
                     } else {
                         PipelineActionChip(
-                            label = if (vncState.isConnecting) "Connecting…" else "Connect RFB",
+                            label = if (vncState.isConnecting) "Connecting…" else "VNC $",
                             icon = Icons.Filled.PlayArrow,
                             emphasized = true,
                             enabled = !vncState.isConnecting,
@@ -264,7 +264,7 @@ fun VncSetupSection(
                         )
                     }
                     PipelineActionChip(
-                        label = "External",
+                        label = "VNC #",
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         onClick = onOpenVncApp,
                         testTag = "vnc_open_app_btn"

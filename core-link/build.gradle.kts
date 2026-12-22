@@ -26,4 +26,7 @@ dependencies {
     api(project(":data"))
     implementation(libs.play.services.nearby)
     implementation(libs.play.services.wearable)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

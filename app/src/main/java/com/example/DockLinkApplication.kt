@@ -118,7 +118,7 @@ class DockLinkApplication : Application(), LinkTransportHost {
         vncSessionClient = VncSessionClient()
         freeRdpSessionClient = FreeRdpSessionClient(this)
         syncthingClient = SyncthingClient()
-        remoteToolsClient = RemoteToolsClient()
+        remoteToolsClient = RemoteToolsClient(knownHostsFile = java.io.File(filesDir, "ssh_known_hosts.txt"))
         extraRemoteClient = ExtraRemoteClient()
         steamLinkClient = SteamLinkClient()
         moonlightHostServer = MoonlightHostServer(this, shizukuBridge)
