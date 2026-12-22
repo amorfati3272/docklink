@@ -286,8 +286,172 @@ data class ExtraRemoteState(
     val banner: String = "",
     val latencyMs: Long? = null,
     val statusDetail: String = "Ready",
-    val error: String? = null
+    val error: String? = null,
+    val kvmEventsReceived: Long = 0L,
+    val kvmEventsSent: Long = 0L,
+    val kvmCursorOnScreen: Boolean = false,
+    val kvmLastClipboard: String = ""
 )
+
+sealed interface DeskflowInputEvent {
+    data class ScreenEnter(val x: Int, val y: Int, val seqNum: Int, val modifierMask: Int) : DeskflowInputEvent
+    data object ScreenLeave : DeskflowInputEvent
+    data class MouseMove(val x: Int, val y: Int) : DeskflowInputEvent
+    data class MouseRelMove(val dx: Int, val dy: Int) : DeskflowInputEvent
+    data class MouseButton(val buttonId: Int, val pressed: Boolean) : DeskflowInputEvent
+    data class MouseWheel(val xDelta: Int, val yDelta: Int) : DeskflowInputEvent
+    data class KeyEvent(val keyId: Int, val modifierMask: Int, val buttonCode: Int, val pressed: Boolean) : DeskflowInputEvent
+    data class ClipboardText(val text: String) : DeskflowInputEvent
+}
+
+/**
+ * Pure-Kotlin Synergy / Deskflow 1.6 wire-format packet codec.
+ * Supports `QINF`/`DINF`, `CALV`, `CINN`, `COUT`, `DMMV`, `DMRM`, `DMDN`, `DMUP`, `DMWM`,
+ * `DKDN`, `DKUP`, `DKRP`, and `DCLP`.
+ */
+object DeskflowProtocolCodec {
+    fun buildClientHello(screenName: String): ByteArray {
+        val nameBytes = screenName.toByteArray(Charsets.UTF_8)
+        val bb = java.nio.ByteBuffer.allocate(7 + 2 + 2 + 4 + nameBytes.size)
+        bb.put("Synergy".toByteArray(Charsets.US_ASCII))
+        bb.putShort(1)
+        bb.putShort(6)
+        bb.putInt(nameBytes.size)
+        bb.put(nameBytes)
+        return bb.array()
+    }
+
+    fun buildScreenInfo(width: Int, height: Int, cursorX: Int = 0, cursorY: Int = 0): ByteArray {
+        val bb = java.nio.ByteBuffer.allocate(4 + 14)
+        bb.put("DINF".toByteArray(Charsets.US_ASCII))
+        bb.putShort(0) // left
+        bb.putShort(0) // top
+        bb.putShort(width.coerceIn(320, 7680).toShort())
+        bb.putShort(height.coerceIn(240, 4320).toShort())
+        bb.putShort(0) // warp size
+        bb.putShort(cursorX.coerceIn(0, width).toShort())
+        bb.putShort(cursorY.coerceIn(0, height).toShort())
+        return bb.array()
+    }
+
+    fun buildKeepAlive(): ByteArray = "CALV".toByteArray(Charsets.US_ASCII)
+
+    fun buildMouseMove(x: Int, y: Int): ByteArray = java.nio.ByteBuffer.allocate(8).apply {
+        put("DMMV".toByteArray(Charsets.US_ASCII))
+        putShort(x.toShort())
+        putShort(y.toShort())
+    }.array()
+
+    fun buildMouseRelMove(dx: Int, dy: Int): ByteArray = java.nio.ByteBuffer.allocate(8).apply {
+        put("DMRM".toByteArray(Charsets.US_ASCII))
+        putShort(dx.toShort())
+        putShort(dy.toShort())
+    }.array()
+
+    fun buildMouseButton(buttonId: Int, pressed: Boolean): ByteArray = java.nio.ByteBuffer.allocate(5).apply {
+        put((if (pressed) "DMDN" else "DMUP").toByteArray(Charsets.US_ASCII))
+        put(buttonId.coerceIn(1, 5).toByte())
+    }.array()
+
+    fun buildMouseWheel(xDelta: Int, yDelta: Int): ByteArray = java.nio.ByteBuffer.allocate(8).apply {
+        put("DMWM".toByteArray(Charsets.US_ASCII))
+        putShort(xDelta.toShort())
+        putShort(yDelta.toShort())
+    }.array()
+
+    fun buildKeyEvent(keyId: Int, modifierMask: Int, buttonCode: Int, pressed: Boolean): ByteArray =
+        java.nio.ByteBuffer.allocate(10).apply {
+            put((if (pressed) "DKDN" else "DKUP").toByteArray(Charsets.US_ASCII))
+            putShort(keyId.toShort())
+            putShort(modifierMask.toShort())
+            putShort(buttonCode.toShort())
+        }.array()
+
+    fun buildClipboardData(text: String, seqNum: Int = 1): ByteArray {
+        val utf8 = text.toByteArray(Charsets.UTF_8)
+        // Synergy clipboard format: [numFormats:4][formatId=0(text):4][len:4][utf8]
+        val fmtPayload = java.nio.ByteBuffer.allocate(12 + utf8.size).apply {
+            putInt(1)
+            putInt(0) // kText
+            putInt(utf8.size)
+            put(utf8)
+        }.array()
+        return java.nio.ByteBuffer.allocate(4 + 1 + 4 + 1 + 4 + fmtPayload.size).apply {
+            put("DCLP".toByteArray(Charsets.US_ASCII))
+            put(0) // clipboard id 0
+            putInt(seqNum)
+            put(0) // mark: single chunk
+            putInt(fmtPayload.size)
+            put(fmtPayload)
+        }.array()
+    }
+
+    fun parseServerPacket(payload: ByteArray): DeskflowInputEvent? {
+        if (payload.size < 4) return null
+        val tag = String(payload, 0, 4, Charsets.US_ASCII)
+        val bb = java.nio.ByteBuffer.wrap(payload, 4, payload.size - 4)
+        return when (tag) {
+            "CINN" -> if (bb.remaining() >= 10) {
+                DeskflowInputEvent.ScreenEnter(
+                    x = bb.short.toInt(),
+                    y = bb.short.toInt(),
+                    seqNum = bb.int,
+                    modifierMask = bb.short.toInt() and 0xFFFF
+                )
+            } else null
+            "COUT" -> DeskflowInputEvent.ScreenLeave
+            "DMMV" -> if (bb.remaining() >= 4) {
+                DeskflowInputEvent.MouseMove(bb.short.toInt(), bb.short.toInt())
+            } else null
+            "DMRM" -> if (bb.remaining() >= 4) {
+                DeskflowInputEvent.MouseRelMove(bb.short.toInt(), bb.short.toInt())
+            } else null
+            "DMDN" -> if (bb.remaining() >= 1) {
+                DeskflowInputEvent.MouseButton(bb.get().toInt() and 0xFF, pressed = true)
+            } else null
+            "DMUP" -> if (bb.remaining() >= 1) {
+                DeskflowInputEvent.MouseButton(bb.get().toInt() and 0xFF, pressed = false)
+            } else null
+            "DMWM" -> if (bb.remaining() >= 4) {
+                DeskflowInputEvent.MouseWheel(bb.short.toInt(), bb.short.toInt())
+            } else null
+            "DKDN", "DKRP" -> if (bb.remaining() >= 6) {
+                val keyId = bb.short.toInt() and 0xFFFF
+                val mod = bb.short.toInt() and 0xFFFF
+                val btn = bb.short.toInt() and 0xFFFF
+                DeskflowInputEvent.KeyEvent(keyId, mod, btn, pressed = true)
+            } else null
+            "DKUP" -> if (bb.remaining() >= 6) {
+                val keyId = bb.short.toInt() and 0xFFFF
+                val mod = bb.short.toInt() and 0xFFFF
+                val btn = bb.short.toInt() and 0xFFFF
+                DeskflowInputEvent.KeyEvent(keyId, mod, btn, pressed = false)
+            } else null
+            "DCLP" -> {
+                // Skip [id:1][seq:4][mark:1][dataLen:4] and extract first UTF-8 text entry
+                if (bb.remaining() >= 10) {
+                    bb.get() // id
+                    bb.int // seq
+                    bb.get() // mark
+                    val dataLen = bb.int
+                    if (dataLen in 12..bb.remaining()) {
+                        val fmtCount = bb.int
+                        if (fmtCount >= 1 && bb.remaining() >= 8) {
+                            bb.int // fmtId
+                            val txtLen = bb.int
+                            if (txtLen in 1..bb.remaining()) {
+                                val txtBytes = ByteArray(txtLen)
+                                bb.get(txtBytes)
+                                DeskflowInputEvent.ClipboardText(String(txtBytes, Charsets.UTF_8))
+                            } else null
+                        } else null
+                    } else null
+                } else null
+            }
+            else -> null
+        }
+    }
+}
 
 /**
  * Clean-room Kotlin handler for RustDesk, Xpra, Selkies, NoMachine, and Deskflow:
@@ -295,7 +459,8 @@ data class ExtraRemoteState(
  * - Xpra: HTTP/HTTPS HTML5 endpoint probe + parameterized HTML5 launcher URL builder.
  * - Selkies: HTTP/HTTPS WebRTC endpoint probe + low-latency WebRTC URL builder.
  * - NoMachine: NX TCP (:4000) + Web Player (:4443) probe.
- * - Deskflow: clean-room Synergy/Deskflow TCP (:24800) length-prefixed KVM handshake + keepalive (`CALV`).
+ * - Deskflow: clean-room Synergy/Deskflow 1.6 TCP/TLS KVM client with bidirectional mouse,
+ *   keyboard, wheel, screen enter/leave, clipboard sync, and keepalive (`CALV`).
  */
 class ExtraRemoteClient {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -304,10 +469,56 @@ class ExtraRemoteClient {
     val state: StateFlow<ExtraRemoteState> = _state.asStateFlow()
 
     private val socketLock = Any()
+    private val writeLock = Any()
     @Volatile
     private var kvmSocket: Socket? = null
+    @Volatile
+    private var kvmOut: DataOutputStream? = null
     private var activeJob: Job? = null
     private val genCounter = AtomicLong(0L)
+
+    /** Callback invoked whenever the Deskflow server sends mouse, keyboard, wheel, or clipboard input to this device. */
+    @Volatile var onDeskflowInput: ((DeskflowInputEvent) -> Unit)? = null
+
+    /** Screen dimensions reported to the Deskflow server in `DINF`. */
+    @Volatile var deskflowScreenWidth: Int = 1080
+    @Volatile var deskflowScreenHeight: Int = 2400
+
+    private fun writeKvmPacket(payload: ByteArray): Boolean {
+        val ok = synchronized(writeLock) {
+            val out = kvmOut ?: return@synchronized false
+            runCatching {
+                out.writeInt(payload.size)
+                out.write(payload)
+                out.flush()
+                true
+            }.getOrDefault(false)
+        }
+        if (ok) {
+            _state.update { it.copy(kvmEventsSent = it.kvmEventsSent + 1L) }
+        }
+        return ok
+    }
+
+    fun sendDeskflowMouseMove(x: Int, y: Int): Boolean =
+        writeKvmPacket(DeskflowProtocolCodec.buildMouseMove(x, y))
+
+    fun sendDeskflowMouseRelMove(dx: Int, dy: Int): Boolean =
+        writeKvmPacket(DeskflowProtocolCodec.buildMouseRelMove(dx, dy))
+
+    fun sendDeskflowMouseButton(buttonId: Int, pressed: Boolean): Boolean =
+        writeKvmPacket(DeskflowProtocolCodec.buildMouseButton(buttonId, pressed))
+
+    fun sendDeskflowMouseWheel(xDelta: Int, yDelta: Int): Boolean =
+        writeKvmPacket(DeskflowProtocolCodec.buildMouseWheel(xDelta, yDelta))
+
+    fun sendDeskflowKey(keyId: Int, modifierMask: Int = 0, buttonCode: Int = 0, pressed: Boolean): Boolean =
+        writeKvmPacket(DeskflowProtocolCodec.buildKeyEvent(keyId, modifierMask, buttonCode, pressed))
+
+    fun sendDeskflowClipboard(text: String): Boolean {
+        if (text.isBlank()) return false
+        return writeKvmPacket(DeskflowProtocolCodec.buildClipboardData(text))
+    }
 
     fun probeOrConnect(
         config: ExtraRemoteConfig,
@@ -622,22 +833,14 @@ class ExtraRemoteClient {
             else -> throw IllegalStateException("Host on :$port is not a Deskflow/Synergy server")
         }
 
-        // Send clean-room Synergy/Deskflow client hello: "Synergy" + maj(1) + min(6) + screenName
-        val nameBytes = screenName.toByteArray(Charsets.UTF_8)
-        val replyPayload = ByteArray(7 + 2 + 2 + 4 + nameBytes.size)
-        "Synergy".toByteArray(Charsets.US_ASCII).copyInto(replyPayload, 0)
-        // Major = 1, Minor = 6 (widely compatible with Deskflow / Input Leap / Synergy servers)
-        replyPayload[7] = 0; replyPayload[8] = 1
-        replyPayload[9] = 0; replyPayload[10] = 6
-        replyPayload[11] = ((nameBytes.size ushr 24) and 0xFF).toByte()
-        replyPayload[12] = ((nameBytes.size ushr 16) and 0xFF).toByte()
-        replyPayload[13] = ((nameBytes.size ushr 8) and 0xFF).toByte()
-        replyPayload[14] = (nameBytes.size and 0xFF).toByte()
-        nameBytes.copyInto(replyPayload, 15)
-
-        out.writeInt(replyPayload.size)
-        out.write(replyPayload)
-        out.flush()
+        // Send clean-room Synergy/Deskflow 1.6 client hello
+        val replyPayload = DeskflowProtocolCodec.buildClientHello(screenName)
+        synchronized(writeLock) {
+            kvmOut = out
+            out.writeInt(replyPayload.size)
+            out.write(replyPayload)
+            out.flush()
+        }
 
         if (gen != genCounter.get()) return
         val statusMsg = "$protoTag KVM live ($screenName @ $host:$port · ${rtt}ms)"
@@ -650,37 +853,67 @@ class ExtraRemoteClient {
                 resolvedEndpoint = "$host:$port",
                 banner = protoTag,
                 latencyMs = rtt,
+                kvmEventsReceived = 0L,
+                kvmEventsSent = 0L,
+                kvmCursorOnScreen = false,
                 statusDetail = statusMsg,
                 error = null
             )
         }
         onLog(statusMsg)
 
-        // Lightweight keepalive loop: answer server `CALV` heartbeats & detect disconnect cleanly
+        // Full bidirectional Synergy/Deskflow 1.6 packet loop
         while (scope.isActive && gen == genCounter.get() && !sock.isClosed) {
             val pktLen = runCatching { inp.readInt() }.getOrElse { break }
-            if (pktLen !in 1..65_536) break
+            if (pktLen !in 1..524_288) break
             val payload = ByteArray(pktLen)
             val readOk = runCatching { inp.readFully(payload); true }.getOrDefault(false)
             if (!readOk) break
-            if (pktLen >= 4 && payload[0] == 'C'.code.toByte() && payload[1] == 'A'.code.toByte() &&
-                payload[2] == 'L'.code.toByte() && payload[3] == 'V'.code.toByte()
-            ) {
-                runCatching {
-                    out.writeInt(4)
-                    out.write(byteArrayOf('C'.code.toByte(), 'A'.code.toByte(), 'L'.code.toByte(), 'V'.code.toByte()))
-                    out.flush()
-                }.getOrElse { break }
+            if (pktLen < 4) continue
+
+            val tag = String(payload, 0, 4, Charsets.US_ASCII)
+            when (tag) {
+                "QINF" -> {
+                    val dinf = DeskflowProtocolCodec.buildScreenInfo(deskflowScreenWidth, deskflowScreenHeight)
+                    if (!writeKvmPacket(dinf)) break
+                }
+                "CALV" -> {
+                    if (!writeKvmPacket(DeskflowProtocolCodec.buildKeepAlive())) break
+                }
+                "CIAK", "CROP", "DSOP", "CNOP" -> {
+                    // Info acknowledged / reset options / set options / noop
+                }
+                "CBYE" -> break
+                else -> {
+                    val event = DeskflowProtocolCodec.parseServerPacket(payload)
+                    if (event != null) {
+                        _state.update { cur ->
+                            val nextOnScreen = when (event) {
+                                is DeskflowInputEvent.ScreenEnter -> true
+                                is DeskflowInputEvent.ScreenLeave -> false
+                                else -> cur.kvmCursorOnScreen
+                            }
+                            val nextClip = if (event is DeskflowInputEvent.ClipboardText) event.text else cur.kvmLastClipboard
+                            cur.copy(
+                                kvmEventsReceived = cur.kvmEventsReceived + 1L,
+                                kvmCursorOnScreen = nextOnScreen,
+                                kvmLastClipboard = nextClip
+                            )
+                        }
+                        onDeskflowInput?.invoke(event)
+                    }
+                }
             }
-            delay(10)
         }
 
+        synchronized(writeLock) { kvmOut = null }
         closeKvmSocketOnly()
         if (gen == genCounter.get()) {
             _state.update {
                 it.copy(
                     isBusy = false,
                     isKvmConnected = false,
+                    kvmCursorOnScreen = false,
                     statusDetail = "Deskflow KVM session ended"
                 )
             }

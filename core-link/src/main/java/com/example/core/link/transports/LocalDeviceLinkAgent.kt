@@ -67,7 +67,8 @@ import kotlin.math.roundToInt
  */
 class LocalDeviceLinkAgent(
     context: Context,
-    val securityPolicy: LinkSecurityPolicy = LinkSecurityPolicy(context)
+    val securityPolicy: LinkSecurityPolicy = LinkSecurityPolicy(context),
+    injectedShizukuBridge: ShizukuBridge? = null
 ) {
 
     private val appContext = context.applicationContext
@@ -83,7 +84,11 @@ class LocalDeviceLinkAgent(
     private val connectivityManager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val telephonyManager = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
     private val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-    private val shizukuBridge = ShizukuBridge(appContext)
+    private val ownsShizukuBridge: Boolean = injectedShizukuBridge == null
+    private val shizukuBridge: ShizukuBridge = injectedShizukuBridge ?: ShizukuBridge(appContext)
+
+    @Volatile private var wearCursorX: Int = (appContext.resources.displayMetrics.widthPixels / 2).coerceAtLeast(100)
+    @Volatile private var wearCursorY: Int = (appContext.resources.displayMetrics.heightPixels / 2).coerceAtLeast(100)
 
     @Volatile
     private var torchEnabled: Boolean = false
@@ -124,7 +129,9 @@ class LocalDeviceLinkAgent(
             runCatching { cameraManager?.unregisterTorchCallback(torchCallback) }
             torchCallbackRegistered = false
         }
-        runCatching { shizukuBridge.release() }
+        if (ownsShizukuBridge) {
+            runCatching { shizukuBridge.release() }
+        }
     }
 
     suspend fun handleRequest(req: LinkRpcRequest): LinkRpcResponse = withContext(Dispatchers.IO) {
@@ -355,6 +362,36 @@ class LocalDeviceLinkAgent(
                     val msg = applyQuickToggle(key, enabled)
                     val updated = readQuickTogglesState()
                     LinkRpcCodec.encodeQuickToggles(updated).put("output", msg)
+                }
+
+                "wear_pointer_delta" -> {
+                    val dx = args.optInt("dx", 0)
+                    val dy = args.optInt("dy", 0)
+                    val wheel = args.optInt("wheel", 0)
+                    val dm = appContext.resources.displayMetrics
+                    val w = dm.widthPixels.coerceAtLeast(320)
+                    val h = dm.heightPixels.coerceAtLeast(320)
+                    val prevX = wearCursorX
+                    val prevY = wearCursorY
+                    wearCursorX = (wearCursorX + dx * 4).coerceIn(0, w - 1)
+                    wearCursorY = (wearCursorY + dy * 4).coerceIn(0, h - 1)
+                    if (wheel != 0) {
+                        val scrollDy = (wheel * 160).coerceIn(-480, 480)
+                        shizukuBridge.injectSwipe(wearCursorX, wearCursorY, wearCursorX, (wearCursorY + scrollDy).coerceIn(0, h - 1), 90)
+                    } else if (dx != 0 || dy != 0) {
+                        shizukuBridge.injectSwipe(prevX, prevY, wearCursorX, wearCursorY, 40)
+                    }
+                    JSONObject().put("x", wearCursorX).put("y", wearCursorY).put("status", "ok")
+                }
+
+                "wear_mouse_click" -> {
+                    val button = args.optInt("button", 1)
+                    when (button) {
+                        1 -> shizukuBridge.injectTap(wearCursorX, wearCursorY)
+                        2 -> shizukuBridge.injectKeyEvent(KeyEvent.KEYCODE_BACK)
+                        else -> shizukuBridge.injectKeyEvent(KeyEvent.KEYCODE_HOME)
+                    }
+                    JSONObject().put("status", "ok")
                 }
 
                 else -> error("Unsupported Link op: ${req.op}")

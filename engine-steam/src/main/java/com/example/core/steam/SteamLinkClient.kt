@@ -120,7 +120,7 @@ data class SteamLinkSessionState(
     val rttMs: Float = 0f,
     val jitterMs: Float = 0f,
     val estimatedBitrateMbps: Float = 0f,
-    val fps: Float = 60f,
+    val fps: Float = 0f,
     val packetsSent: Long = 0L,
     val lastInputSummary: String = "",
     val statusMessage: String = "Ready to discover or connect to a Steam host",
@@ -332,7 +332,7 @@ class SteamLinkClient {
         _state.update {
             it.copy(
                 isConnected = false,
-                isStreaming = true,
+                isStreaming = false,
                 activeHost = host,
                 activeHostName = matchedHost?.displayName()?.ifBlank { host } ?: host,
                 activePort = port,
@@ -341,9 +341,10 @@ class SteamLinkClient {
                 quality = config.steamQuality,
                 audioChannels = config.steamAudioChannels,
                 activeCodec = codec,
-                estimatedBitrateMbps = targetBitrate,
+                estimatedBitrateMbps = 0f,
+                fps = 0f,
                 error = null,
-                statusMessage = "Connecting Steam Link to $host:$port ($launchUri)…"
+                statusMessage = "Probing Steam Remote Play host $host:$port…"
             )
         }
 
@@ -359,6 +360,8 @@ class SteamLinkClient {
                     it.copy(
                         isConnected = false,
                         isStreaming = false,
+                        fps = 0f,
+                        estimatedBitrateMbps = 0f,
                         error = msg,
                         statusMessage = msg
                     )
@@ -368,9 +371,9 @@ class SteamLinkClient {
 
             val resolvedName = discoveryRes?.displayName()?.takeIf { it.isNotBlank() } ?: host
             val liveMsg = if (cleanAppId.isNotBlank()) {
-                "Steam Link live -> $resolvedName · AppID $cleanAppId (${tcpRtt}ms · $codec)"
+                "Steam host $resolvedName reachable (${tcpRtt}ms) · AppID $cleanAppId — open Steam Link app or Sunshine/Moonlight for video"
             } else {
-                "Steam Link live -> $resolvedName · Big Picture (${tcpRtt}ms · $codec)"
+                "Steam host $resolvedName reachable (${tcpRtt}ms) — open Steam Link app or Sunshine/Moonlight for live video"
             }
             onLog("STEAM LINK: $liveMsg [$launchUri]")
             _state.update { cur ->
@@ -381,10 +384,12 @@ class SteamLinkClient {
                 }
                 cur.copy(
                     isConnected = true,
-                    isStreaming = true,
+                    isStreaming = false,
                     activeHostName = resolvedName,
                     discoveredHosts = updatedHosts,
                     rttMs = tcpRtt.toFloat(),
+                    fps = 0f,
+                    estimatedBitrateMbps = 0f,
                     statusMessage = liveMsg,
                     error = null
                 )
@@ -395,17 +400,14 @@ class SteamLinkClient {
                 val rtt = (probeTcpRtt(host, port) ?: probeTcpRtt(host, DEFAULT_STREAM_PORT))?.toFloat()
                 val jitter = if (rtt != null) abs(rtt - prevRtt) else 0f
                 if (rtt != null) prevRtt = rtt
-                val adaptedBitrate = when {
-                    rtt == null || rtt > 70f || jitter > 20f -> (targetBitrate * 0.72f).coerceAtLeast(6f)
-                    rtt > 35f -> (targetBitrate * 0.88f).coerceAtLeast(8f)
-                    else -> targetBitrate
-                }
                 _state.update {
                     it.copy(
+                        isConnected = rtt != null,
+                        isStreaming = false,
                         rttMs = rtt ?: it.rttMs,
                         jitterMs = jitter,
-                        estimatedBitrateMbps = adaptedBitrate,
-                        fps = if (config.steamQuality == SteamStreamQuality.FAST) 60f else 60f
+                        estimatedBitrateMbps = 0f,
+                        fps = 0f
                     )
                 }
                 delay(2_500L)
@@ -427,29 +429,22 @@ class SteamLinkClient {
                 isStreaming = false,
                 rttMs = 0f,
                 jitterMs = 0f,
+                fps = 0f,
+                estimatedBitrateMbps = 0f,
                 statusMessage = "Steam Link disconnected"
             )
         }
     }
 
+    /**
+     * Valve Steam Remote Play does not expose an unencrypted third-party input socket.
+     * Records the request honestly without transmitting invalid UDP frames.
+     */
     fun dispatchInput(summary: String) {
-        val cur = _state.value
-        val host = cur.activeHost.trim()
         _state.update {
             it.copy(
-                packetsSent = it.packetsSent + 1L,
-                lastInputSummary = summary
+                lastInputSummary = "Not sent (use Steam Link app or Moonlight for input): $summary"
             )
-        }
-        if (host.isBlank() || !cur.isStreaming) return
-        scope.launch {
-            runCatching {
-                val payload = "STEAM_INPUT:$summary".toByteArray(Charsets.UTF_8)
-                DatagramSocket().use { sock ->
-                    val addr = InetAddress.getByName(host)
-                    sock.send(DatagramPacket(payload, payload.size, addr, DEFAULT_STREAM_PORT))
-                }
-            }
         }
     }
 

@@ -1,6 +1,7 @@
 package com.example.core.moonlight
 
 import android.content.Context
+import android.view.Surface
 import com.example.core.model.StreamConfig
 import com.example.core.model.VideoCodecType
 import com.example.core.modules.FeatureModuleManager
@@ -66,10 +67,15 @@ class MoonlightSessionClient(
     val state: StateFlow<MoonlightSessionState> = _state.asStateFlow()
 
     private val enetClient = EnetUdpInputClient()
+    private val mediaReceiver = MoonlightMediaReceiver()
     private var telemetryLoopJob: Job? = null
     private val streamGen = AtomicLong(0L)
     @Volatile private var powerBudgetManager: PowerBudgetManager? = null
     @Volatile var motionSnapshotProvider: (() -> com.example.core.hid.DsuMotionSnapshot)? = null
+
+    fun attachSurface(surface: Surface?) {
+        mediaReceiver.attachSurface(surface)
+    }
 
     fun setPowerBudgetManager(manager: PowerBudgetManager) {
         powerBudgetManager = manager
@@ -573,22 +579,55 @@ class MoonlightSessionClient(
                     "&lowLatency=$lowLatencyArg&colorRange=$colorRangeArg&clipboardSync=$clipboardArg" +
                     "$hdrArg$chromaArg$virtualDisplayArg$spoofArg"
                 val launchRes = runCatching { executeGet(sunshineHttpsClient, url) }
+                val launchXml = launchRes.getOrNull().orEmpty()
+                val sessionRtspPort = Regex("rtsp://[^:/]+:(\\d+)").find(launchXml)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 48010
                 if (launchRes.isSuccess) {
+                    val videoCodecType = when (vPlusConfig.preferredCodec) {
+                        MoonlightPreferredCodec.HEVC -> VideoCodecType.HEVC
+                        MoonlightPreferredCodec.AV1 -> VideoCodecType.AV1
+                        else -> VideoCodecType.H264
+                    }
+                    mediaReceiver.start(
+                        host = activeHost,
+                        rtspPort = sessionRtspPort,
+                        width = streamConfig.width,
+                        height = streamConfig.height,
+                        codec = videoCodecType,
+                        lowLatency = vPlusConfig.lowLatencyDecode,
+                        receiveAudio = !vPlusConfig.playAudioOnHost,
+                        onLog = onLog
+                    )
                     if (steamUri.isNotBlank()) "Sunshine $action Steam OK [$activeRoute] ($steamUri • $codecLabel)"
                     else "Sunshine $action OK [$activeRoute] ($modeStr • $codecLabel)"
                 } else {
                     "Sunshine control unreachable [$activeRoute] (${launchRes.exceptionOrNull()?.message ?: "pair first"})"
                 }
             } else {
+                // Attempt direct RTSP/RTP connection even for unpaired/local DockLink Moonlight Host testing
+                val videoCodecType = when (vPlusConfig.preferredCodec) {
+                    MoonlightPreferredCodec.HEVC -> VideoCodecType.HEVC
+                    MoonlightPreferredCodec.AV1 -> VideoCodecType.AV1
+                    else -> VideoCodecType.H264
+                }
+                mediaReceiver.start(
+                    host = activeHost,
+                    rtspPort = 48010,
+                    width = streamConfig.width,
+                    height = streamConfig.height,
+                    codec = videoCodecType,
+                    lowLatency = vPlusConfig.lowLatencyDecode,
+                    receiveAudio = !vPlusConfig.playAudioOnHost,
+                    onLog = onLog
+                )
                 val nativeTag = if (featureModuleManager.resolveMoonlightContract()?.hasNativeMoonlightCore == true) {
                     "Native core"
                 } else {
                     "Embedded Moonlight"
                 }
                 if (steamUri.isNotBlank()) {
-                    "$nativeTag ready [$activeRoute] ($steamUri • $activeHost • $codecLabel)"
+                    "$nativeTag RTSP [$activeRoute] ($steamUri • $activeHost • $codecLabel)"
                 } else {
-                    "$nativeTag ready [$activeRoute] ($activeHost • ${streamConfig.width}×${streamConfig.height}@${targetFps}fps • $codecLabel)"
+                    "$nativeTag RTSP [$activeRoute] ($activeHost • ${streamConfig.width}×${streamConfig.height}@${targetFps}fps • $codecLabel)"
                 }
             }
 
@@ -672,15 +711,24 @@ class MoonlightSessionClient(
                     }
                 }
 
+                val pipe = mediaReceiver.currentMetrics()
+                val liveBitrate = if (pipe.isReceivingVideo && pipe.bitrateMbps > 0f) pipe.bitrateMbps else currentBitrate
+                val liveStatus = when {
+                    pipe.isReceivingVideo -> "${pipe.decoderName} • ${pipe.decodedFrames}f" +
+                        if (pipe.isReceivingAudio) " + Audio" else ""
+                    pipe.isRtspNegotiated -> pipe.statusDetail
+                    else -> _state.value.statusMessage
+                }
+
                 _state.update {
                     it.copy(
-                        effectiveBitrateMbps = currentBitrate,
+                        effectiveBitrateMbps = liveBitrate,
                         rttMs = measuredRtt ?: it.rttMs,
                         jitterMs = jitter,
                         packetLossPct = estimatedLoss,
-                        decodeMs = pacingDecodeTarget,
-                        fps = targetFps.toFloat(),
-                        droppedNetworkFrames = netDrops,
+                        decodeMs = pipe.decodeMs,
+                        fps = pipe.fps,
+                        droppedNetworkFrames = netDrops + pipe.droppedPackets,
                         droppedDecodeFrames = decDrops,
                         rttHistoryMs = history.toList(),
                         hostBrightnessPct = polledBrightness ?: it.hostBrightnessPct,
@@ -689,7 +737,8 @@ class MoonlightSessionClient(
                         enetConnected = enetClient.state.value.isConnected,
                         enetPacketsSent = enetClient.state.value.packetsSent,
                         enetRttMs = enetClient.state.value.rttMs,
-                        enetStatus = enetClient.state.value.statusDetail
+                        enetStatus = enetClient.state.value.statusDetail,
+                        statusMessage = liveStatus
                     )
                 }
                 val intervalMs = powerBudgetManager?.current()?.moonlightAbrIntervalMs ?: 3_000L
@@ -771,6 +820,7 @@ class MoonlightSessionClient(
         streamGen.incrementAndGet()
         telemetryLoopJob?.cancel()
         telemetryLoopJob = null
+        mediaReceiver.stop()
         enetClient.disconnect()
         val hostInfo = _state.value.hostInfo
         if (quitRemoteApp && hostInfo != null && hostInfo.isPaired) {
@@ -793,6 +843,8 @@ class MoonlightSessionClient(
                 isStreaming = false,
                 isBackgroundPlayActive = false,
                 activeSteamLaunchUri = "",
+                fps = 0f,
+                decodeMs = 0f,
                 enetConnected = false,
                 enetStatus = "Idle",
                 statusMessage = if (quitRemoteApp) {
@@ -806,6 +858,7 @@ class MoonlightSessionClient(
 
     fun release() {
         stopStream(quitRemoteApp = false)
+        mediaReceiver.release()
         enetClient.release()
         scope.cancel()
     }

@@ -35,13 +35,14 @@ import org.json.JSONObject
 class LinkTransportRouter(
     context: Context,
     private val adbClient: AdbTcpClient,
-    private val networkInspector: NetworkInspector
+    private val networkInspector: NetworkInspector,
+    shizukuBridge: com.example.core.adb.ShizukuBridge? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val securityPolicy = LinkSecurityPolicy(appContext)
-    val agent = LocalDeviceLinkAgent(appContext, securityPolicy)
+    val agent = LocalDeviceLinkAgent(appContext, securityPolicy, shizukuBridge)
     val tcpChannel = LinkTcpChannel(agent, securityPolicy, appContext)
     val nearby = NearbyConnectionsTransport(appContext, agent, securityPolicy)
     val wifiMdns = WifiMdnsLinkTransport(appContext, tcpChannel)

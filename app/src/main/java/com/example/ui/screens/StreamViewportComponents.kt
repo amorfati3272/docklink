@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.view.MotionEvent
 import android.view.Surface
@@ -12,10 +13,16 @@ import com.example.ui.components.DockMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -244,6 +251,7 @@ internal fun StreamViewportCard(
     onPairSteamHost: (String) -> Unit = {},
     onConnectSteamClient: (String, String) -> Unit = { _, _ -> },
     onDisconnectSteamClient: () -> Unit = {},
+    vncFramebuffer: Bitmap? = null,
     modifier: Modifier = Modifier
 ) {
     var quickOverlayOpen by remember { mutableStateOf(false) }
@@ -535,6 +543,54 @@ internal fun StreamViewportCard(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("stream_inline_webview")
+                    )
+                } else if (uiState.streamConfig.mode == RemoteMode.VNC && telemetry.isStreaming && vncFramebuffer != null) {
+                    val vncImg = remember(vncFramebuffer) { vncFramebuffer.asImageBitmap() }
+                    Image(
+                        bitmap = vncImg,
+                        contentDescription = "Live VNC desktop framebuffer",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(vncFramebuffer.width, vncFramebuffer.height) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val vw = size.width.toFloat().coerceAtLeast(1f)
+                                    val vh = size.height.toFloat().coerceAtLeast(1f)
+                                    val fbAspect = vncFramebuffer.width.toFloat().coerceAtLeast(1f) /
+                                        vncFramebuffer.height.toFloat().coerceAtLeast(1f)
+                                    val viewAspect = vw / vh
+                                    val drawW = if (viewAspect > fbAspect) vh * fbAspect else vw
+                                    val drawH = if (viewAspect > fbAspect) vh else vw / fbAspect
+                                    val offX = (vw - drawW) * 0.5f
+                                    val offY = (vh - drawH) * 0.5f
+                                    fun toNorm(pos: Offset): Pair<Float, Float> =
+                                        ((pos.x - offX) / drawW.coerceAtLeast(1f)).coerceIn(0f, 1f) to
+                                            ((pos.y - offY) / drawH.coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+                                    val (dx, dy) = toNorm(down.position)
+                                    latestOnSendTouch(MotionEvent.ACTION_DOWN, dx, dy)
+                                    var lastX = dx
+                                    var lastY = dy
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull() ?: break
+                                        val (nx, ny) = toNorm(change.position)
+                                        lastX = nx
+                                        lastY = ny
+                                        if (change.pressed) {
+                                            latestOnSendTouch(MotionEvent.ACTION_MOVE, nx, ny)
+                                        } else {
+                                            latestOnSendTouch(MotionEvent.ACTION_UP, nx, ny)
+                                            break
+                                        }
+                                    }
+                                    if (!currentEvent.changes.any { it.pressed }) {
+                                        latestOnSendTouch(MotionEvent.ACTION_UP, lastX, lastY)
+                                    }
+                                }
+                            }
+                            .testTag("stream_vnc_framebuffer")
                     )
                 } else if (isVideoMode && telemetry.isStreaming && !isDeskflowKvmStreaming && !isSteamLinkClientStreaming) {
                     AndroidView(

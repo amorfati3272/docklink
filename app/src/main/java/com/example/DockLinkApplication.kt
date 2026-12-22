@@ -105,7 +105,8 @@ class DockLinkApplication : Application(), LinkTransportHost {
         networkInspector = NetworkInspector(this)
         ecosystemLauncher = EcosystemLauncher(this)
         bluetoothHidController = BluetoothHidController(this)
-        linkTransportRouter = LinkTransportRouter(this, adbClient, networkInspector).apply {
+        shizukuBridge = ShizukuBridge(this, adbKeyManager)
+        linkTransportRouter = LinkTransportRouter(this, adbClient, networkInspector, shizukuBridge).apply {
             setPowerBudgetManager(powerBudgetManager)
         }
         featureModuleManager = FeatureModuleManager(this)
@@ -120,7 +121,6 @@ class DockLinkApplication : Application(), LinkTransportHost {
         remoteToolsClient = RemoteToolsClient()
         extraRemoteClient = ExtraRemoteClient()
         steamLinkClient = SteamLinkClient()
-        shizukuBridge = ShizukuBridge(this, adbKeyManager)
         moonlightHostServer = MoonlightHostServer(this, shizukuBridge)
     }
 }

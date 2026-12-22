@@ -7,7 +7,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 0 } }
 
     defaultConfig {
-        minSdk = 24
+        minSdk = 29
     }
 
     compileOptions {
@@ -22,4 +22,5 @@ android {
 
 dependencies {
     api(project(":core-foundation"))
+    testImplementation(libs.junit)
 }

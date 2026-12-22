@@ -515,7 +515,9 @@ data class DockSettings(
     val shareTelemetryWithPeers: Boolean = true,
     val backgroundTelemetryEnabled: Boolean = true,
     val revokedTelemetryPeerIds: Set<String> = emptySet(),
-    val cachedPeerTelemetryRaw: String = ""
+    val cachedPeerTelemetryRaw: String = "",
+    val automationRoutines: List<com.example.core.automation.AutomationRoutine> =
+        com.example.core.automation.AutomationRoutineCodec.BUILT_IN_ROUTINES
 )
 
 class DockPreferences(private val context: Context) {
@@ -667,7 +669,11 @@ class DockPreferences(private val context: Context) {
             revokedTelemetryPeerIds = prefs[KEY_REVOKED_TELEMETRY_PEERS]
                 ?.split('\n')?.map { it.trim() }?.filter { it.isNotBlank() }?.toSet()
                 ?: emptySet(),
-            cachedPeerTelemetryRaw = prefs[KEY_CACHED_PEER_TELEMETRY] ?: ""
+            cachedPeerTelemetryRaw = prefs[KEY_CACHED_PEER_TELEMETRY] ?: "",
+            automationRoutines = com.example.core.automation.AutomationRoutineCodec.BUILT_IN_ROUTINES +
+                com.example.core.automation.AutomationRoutineCodec.deserializeCustomRoutines(
+                    prefs[KEY_AUTOMATION_ROUTINES] ?: ""
+                )
         )
     }
 
@@ -1442,6 +1448,13 @@ class DockPreferences(private val context: Context) {
         context.dockDataStore.edit { it[KEY_REMOTE_TOOLS_CONFIG] = encodeRemoteToolsConfig(config) }
     }
 
+    suspend fun setCustomAutomationRoutines(routines: List<com.example.core.automation.AutomationRoutine>) {
+        context.dockDataStore.edit {
+            it[KEY_AUTOMATION_ROUTINES] =
+                com.example.core.automation.AutomationRoutineCodec.serializeCustomRoutines(routines)
+        }
+    }
+
     suspend fun setExtraRemoteConfig(config: com.example.core.remotedesktop.ExtraRemoteConfig) {
         context.dockDataStore.edit { it[KEY_EXTRA_REMOTE_CONFIG] = encodeExtraRemoteConfig(config) }
     }
@@ -1643,6 +1656,7 @@ class DockPreferences(private val context: Context) {
         private val KEY_BACKGROUND_TELEMETRY_ENABLED = booleanPreferencesKey("background_telemetry_enabled")
         private val KEY_REVOKED_TELEMETRY_PEERS = stringPreferencesKey("revoked_telemetry_peers")
         private val KEY_CACHED_PEER_TELEMETRY = stringPreferencesKey("cached_peer_telemetry")
+        private val KEY_AUTOMATION_ROUTINES = stringPreferencesKey("automation_routines_v1")
 
         private fun encodeTailnetConfig(cfg: EmbeddedTailnetConfig): String = JSONObject().apply {
             put("controlUrl", cfg.controlUrl)

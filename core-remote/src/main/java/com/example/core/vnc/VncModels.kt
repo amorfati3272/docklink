@@ -119,6 +119,11 @@ data class VncSessionState(
     val securityTypes: List<String> = emptyList(),
     val latencyMs: Long? = null,
     val inputReady: Boolean = false,
+    val framebufferWidth: Int = 0,
+    val framebufferHeight: Int = 0,
+    val framesRendered: Long = 0L,
+    val measuredFps: Float = 0f,
+    val remoteClipboard: String = "",
     val lastCommand: String = "",
     val statusDetail: String = "Idle",
     val error: String? = null

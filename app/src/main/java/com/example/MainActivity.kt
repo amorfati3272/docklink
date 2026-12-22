@@ -147,6 +147,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var uhidGamepadButtonsMask: Int = 0
+    private var lastUhidMouseX: Float = Float.NaN
+    private var lastUhidMouseY: Float = Float.NaN
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
@@ -166,7 +170,95 @@ class MainActivity : ComponentActivity() {
                 return true
             }
         }
+
+        val scrcpy = (application as? DockLinkApplication)?.scrcpyClient
+        if (scrcpy != null && scrcpy.isInputPassthroughActive()) {
+            val pressed = event.action == KeyEvent.ACTION_DOWN
+            val isAction = event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP
+            val isGamepadSource = (event.source and android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD ||
+                (event.source and android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK
+            if (isAction && isGamepadSource) {
+                val bit = mapGamepadKeyCodeToBit(code)
+                if (bit != 0) {
+                    uhidGamepadButtonsMask = if (pressed) {
+                        uhidGamepadButtonsMask or bit
+                    } else {
+                        uhidGamepadButtonsMask and bit.inv()
+                    }
+                    if (scrcpy.forwardHardwareGamepadReport(uhidGamepadButtonsMask, 8, 0, 0, 0, 0, 0, 0)) {
+                        return true
+                    }
+                }
+            } else if (isAction && code != KeyEvent.KEYCODE_BACK && code != KeyEvent.KEYCODE_HOME && code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
+                if (scrcpy.forwardHardwareKeyEvent(code, pressed, event.metaState)) {
+                    return true
+                }
+            }
+        }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
+        val scrcpy = (application as? DockLinkApplication)?.scrcpyClient
+        if (scrcpy != null && scrcpy.isInputPassthroughActive()) {
+            val isJoystick = (ev.source and android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK
+            val isMouse = (ev.source and android.view.InputDevice.SOURCE_MOUSE) == android.view.InputDevice.SOURCE_MOUSE
+            if (isJoystick && ev.action == android.view.MotionEvent.ACTION_MOVE) {
+                val lx = (ev.getAxisValue(android.view.MotionEvent.AXIS_X) * 127f).toInt().coerceIn(-127, 127)
+                val ly = (ev.getAxisValue(android.view.MotionEvent.AXIS_Y) * 127f).toInt().coerceIn(-127, 127)
+                val rx = (ev.getAxisValue(android.view.MotionEvent.AXIS_Z) * 127f).toInt().coerceIn(-127, 127)
+                val ry = (ev.getAxisValue(android.view.MotionEvent.AXIS_RZ) * 127f).toInt().coerceIn(-127, 127)
+                val lt = (ev.getAxisValue(android.view.MotionEvent.AXIS_LTRIGGER) * 255f).toInt().coerceIn(0, 255)
+                val rt = (ev.getAxisValue(android.view.MotionEvent.AXIS_RTRIGGER) * 255f).toInt().coerceIn(0, 255)
+                val hatX = ev.getAxisValue(android.view.MotionEvent.AXIS_HAT_X)
+                val hatY = ev.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y)
+                val hat = when {
+                    hatY < -0.5f && hatX < -0.5f -> 7
+                    hatY < -0.5f && hatX > 0.5f -> 1
+                    hatY < -0.5f -> 0
+                    hatY > 0.5f && hatX > 0.5f -> 3
+                    hatY > 0.5f && hatX < -0.5f -> 5
+                    hatY > 0.5f -> 4
+                    hatX > 0.5f -> 2
+                    hatX < -0.5f -> 6
+                    else -> 8
+                }
+                if (scrcpy.forwardHardwareGamepadReport(uhidGamepadButtonsMask, hat, lx, ly, rx, ry, lt, rt)) {
+                    return true
+                }
+            } else if (isMouse) {
+                val wheel = (ev.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL) * 3f).toInt().coerceIn(-127, 127)
+                val dx = if (lastUhidMouseX.isNaN()) 0 else (ev.x - lastUhidMouseX).toInt().coerceIn(-127, 127)
+                val dy = if (lastUhidMouseY.isNaN()) 0 else (ev.y - lastUhidMouseY).toInt().coerceIn(-127, 127)
+                lastUhidMouseX = ev.x
+                lastUhidMouseY = ev.y
+                var btnMask = 0
+                if ((ev.buttonState and android.view.MotionEvent.BUTTON_PRIMARY) != 0) btnMask = btnMask or 0x01
+                if ((ev.buttonState and android.view.MotionEvent.BUTTON_SECONDARY) != 0) btnMask = btnMask or 0x02
+                if ((ev.buttonState and android.view.MotionEvent.BUTTON_TERTIARY) != 0) btnMask = btnMask or 0x04
+                if (dx != 0 || dy != 0 || wheel != 0 || btnMask != 0) {
+                    if (scrcpy.forwardHardwareMouseDelta(dx, dy, wheel, btnMask)) {
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    private fun mapGamepadKeyCodeToBit(keyCode: Int): Int = when (keyCode) {
+        KeyEvent.KEYCODE_BUTTON_A -> 1 shl 0
+        KeyEvent.KEYCODE_BUTTON_B -> 1 shl 1
+        KeyEvent.KEYCODE_BUTTON_X -> 1 shl 2
+        KeyEvent.KEYCODE_BUTTON_Y -> 1 shl 3
+        KeyEvent.KEYCODE_BUTTON_L1 -> 1 shl 4
+        KeyEvent.KEYCODE_BUTTON_R1 -> 1 shl 5
+        KeyEvent.KEYCODE_BUTTON_SELECT -> 1 shl 6
+        KeyEvent.KEYCODE_BUTTON_START -> 1 shl 7
+        KeyEvent.KEYCODE_BUTTON_THUMBL -> 1 shl 8
+        KeyEvent.KEYCODE_BUTTON_THUMBR -> 1 shl 9
+        KeyEvent.KEYCODE_BUTTON_MODE -> 1 shl 10
+        else -> 0
     }
 
     override fun onPause() {
@@ -326,9 +418,11 @@ private fun DockLinkApp(
     val embeddedWireGuardState by viewModel.embeddedWireGuardState.collectAsStateWithLifecycle()
     val moonlightSessionState by viewModel.moonlightSessionState.collectAsStateWithLifecycle()
     val vncSessionState by viewModel.vncSessionState.collectAsStateWithLifecycle()
+    val vncFramebuffer by viewModel.vncFramebuffer.collectAsStateWithLifecycle()
     val freeRdpSessionState by viewModel.freeRdpSessionState.collectAsStateWithLifecycle()
     val syncthingState by viewModel.syncthingState.collectAsStateWithLifecycle()
     val remoteToolsState by viewModel.remoteToolsState.collectAsStateWithLifecycle()
+    val automationRunState by viewModel.automationRunState.collectAsStateWithLifecycle()
     val extraRemoteState by viewModel.extraRemoteState.collectAsStateWithLifecycle()
     val steamLinkState by viewModel.steamLinkState.collectAsStateWithLifecycle()
     val embeddedStreamWebSession by viewModel.embeddedStreamWebSession.collectAsStateWithLifecycle()
@@ -398,6 +492,9 @@ private fun DockLinkApp(
                     isStreaming = vncSessionState.isConnected,
                     activeMode = RemoteMode.VNC,
                     transportLabel = if (vncSessionState.isConnected) "VNC • ${vncSessionState.rfbVersion}" else "VNC",
+                    fps = vncSessionState.measuredFps,
+                    videoWidth = vncSessionState.framebufferWidth,
+                    videoHeight = vncSessionState.framebufferHeight,
                     decodeLatencyMs = vncSessionState.latencyMs?.toFloat() ?: streamTelemetry.decodeLatencyMs,
                     statusDetail = when {
                         !vncErr.isNullOrBlank() -> vncErr
@@ -1420,6 +1517,7 @@ private fun DockLinkApp(
                             StreamScreen(
                                 uiState = uiState,
                                 streamTelemetry = effectiveStreamTelemetry,
+                                vncFramebuffer = vncFramebuffer,
                                 connectedEndpoint = connectedEndpoint,
                                 resolutionLabelStyle = settings.resolutionLabelStyle,
                                 activeDeviceName = activeDeviceName,
@@ -1712,7 +1810,18 @@ private fun DockLinkApp(
                                 onUpdateSelfHostedAltIps = viewModel::updateSelfHostedAltIps,
                                 onUpdateRemoteToolsConfig = viewModel::updateRemoteToolsConfig,
                                 onRunRemoteToolAction = viewModel::runRemoteToolAction,
+                                onExecuteRemoteSshCommand = viewModel::executeRemoteSshCommand,
+                                onNavigateRemoteToolsPath = viewModel::navigateRemoteToolsPath,
+                                onUploadRemoteToolsFile = viewModel::uploadRemoteToolsFile,
+                                onDownloadRemoteToolsFile = viewModel::downloadRemoteToolsFile,
+                                onCreateRemoteToolsFolder = viewModel::createRemoteToolsFolder,
+                                onDeleteRemoteToolsEntry = viewModel::deleteRemoteToolsEntry,
                                 onLaunchExternalSshApp = viewModel::launchExternalSshApp,
+                                automationRunState = automationRunState,
+                                onRunAutomationRoutine = viewModel::runAutomationRoutine,
+                                onCancelAutomationRoutine = viewModel::cancelAutomationRoutine,
+                                onAddAutomationRoutine = viewModel::addCustomAutomationRoutine,
+                                onDeleteAutomationRoutine = viewModel::deleteCustomAutomationRoutine,
                                 extraRemoteState = extraRemoteState,
                                 onUpdateExtraRemoteConfig = viewModel::updateExtraRemoteConfig,
                                 onProbeOrConnectExtraRemote = viewModel::probeOrConnectExtraRemote,

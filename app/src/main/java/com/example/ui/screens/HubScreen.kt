@@ -72,6 +72,10 @@ import com.example.core.rdp.FreeRdpConfig
 import com.example.core.remotedesktop.ExtraRemoteConfig
 import com.example.core.remotedesktop.ExtraRemoteProtocol
 import com.example.core.remotedesktop.ExtraRemoteState
+import com.example.core.automation.AutomationRoutine
+import com.example.core.automation.AutomationRunState
+import com.example.core.automation.AutomationStep
+import com.example.core.remotetools.RemoteFileEntry
 import com.example.core.remotetools.RemoteToolProtocol
 import com.example.core.remotetools.RemoteToolsConfig
 import com.example.core.remotetools.RemoteToolsState
@@ -92,6 +96,7 @@ import com.example.ui.components.ChipGroupSeparator
 import com.example.ui.components.DockMotion
 import com.example.ui.components.EmbeddedTailnetCard
 import com.example.ui.components.EmbeddedWireGuardCard
+import com.example.ui.components.HubAutomationRoutinesCard
 import com.example.ui.components.HubClipboardShareCard
 import com.example.ui.components.HubFileTransferCard
 import com.example.ui.components.HubRemoteToolsCard
@@ -229,7 +234,18 @@ fun HubScreen(
     onUpdateSelfHostedAltIps: ((SelfHostedAltIpsConfig) -> SelfHostedAltIpsConfig) -> Unit = {},
     onUpdateRemoteToolsConfig: ((RemoteToolsConfig) -> RemoteToolsConfig) -> Unit = {},
     onRunRemoteToolAction: (RemoteToolProtocol?) -> Unit = {},
+    onExecuteRemoteSshCommand: (String) -> Unit = {},
+    onNavigateRemoteToolsPath: (String) -> Unit = {},
+    onUploadRemoteToolsFile: (fileName: String, bytes: ByteArray) -> Unit = { _, _ -> },
+    onDownloadRemoteToolsFile: (entry: RemoteFileEntry, onDownloaded: (String, ByteArray) -> Unit) -> Unit = { _, _ -> },
+    onCreateRemoteToolsFolder: (String) -> Unit = {},
+    onDeleteRemoteToolsEntry: (RemoteFileEntry) -> Unit = {},
     onLaunchExternalSshApp: () -> Unit = {},
+    automationRunState: AutomationRunState = AutomationRunState(),
+    onRunAutomationRoutine: (AutomationRoutine) -> Unit = {},
+    onCancelAutomationRoutine: () -> Unit = {},
+    onAddAutomationRoutine: (name: String, description: String, steps: List<AutomationStep>) -> Unit = { _, _, _ -> },
+    onDeleteAutomationRoutine: (String) -> Unit = {},
     extraRemoteState: ExtraRemoteState = ExtraRemoteState(),
     onUpdateExtraRemoteConfig: ((ExtraRemoteConfig) -> ExtraRemoteConfig) -> Unit = {},
     onProbeOrConnectExtraRemote: (ExtraRemoteProtocol) -> Unit = {},
@@ -923,6 +939,12 @@ fun HubScreen(
                         onUpdateConfig = onUpdateRemoteToolsConfig,
                         onRunAction = { onRunRemoteToolAction(null) },
                         onOpenExternalSshApp = onLaunchExternalSshApp,
+                        onExecuteSshCommand = onExecuteRemoteSshCommand,
+                        onNavigatePath = onNavigateRemoteToolsPath,
+                        onUploadFile = onUploadRemoteToolsFile,
+                        onDownloadFile = onDownloadRemoteToolsFile,
+                        onCreateFolder = onCreateRemoteToolsFolder,
+                        onDeleteEntry = onDeleteRemoteToolsEntry,
                         onNotify = onNotify,
                         title = "SFTP / FTP / WebDAV",
                         allowedProtocols = listOf(
@@ -1090,7 +1112,7 @@ fun HubScreen(
                     testTag = "hub_section_toggle_administration"
                 ) {
 
-                    // SSH Probe + URI + External SSH Launcher
+                    // SSH Remote Shell + Command Execution + External SSH Launcher
                     HubRemoteToolsCard(
                         moduleState = featureModulesState.remoteTools,
                         config = settings.remoteToolsConfig,
@@ -1102,6 +1124,7 @@ fun HubScreen(
                         onUpdateConfig = onUpdateRemoteToolsConfig,
                         onRunAction = { onRunRemoteToolAction(RemoteToolProtocol.SSH) },
                         onOpenExternalSshApp = onLaunchExternalSshApp,
+                        onExecuteSshCommand = onExecuteRemoteSshCommand,
                         onNotify = onNotify,
                         title = "SSH Remote Shell",
                         allowedProtocols = listOf(RemoteToolProtocol.SSH),
@@ -1118,6 +1141,16 @@ fun HubScreen(
                         onPairEmbeddedLocalAdb = onPairEmbeddedLocalAdb,
                         onConnectEmbeddedLocalAdb = onConnectEmbeddedLocalAdb,
                         onDisconnectEmbeddedLocalAdb = onDisconnectEmbeddedLocalAdb
+                    )
+
+                    // Multi-Step Automation Macros & Routines
+                    HubAutomationRoutinesCard(
+                        routines = settings.automationRoutines,
+                        runState = automationRunState,
+                        onRunRoutine = onRunAutomationRoutine,
+                        onCancelRoutine = onCancelAutomationRoutine,
+                        onAddRoutine = onAddAutomationRoutine,
+                        onDeleteRoutine = onDeleteAutomationRoutine
                     )
                 }
             }

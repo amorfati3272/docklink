@@ -84,6 +84,13 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     @Volatile private var virtualCursorX: Float = 0.5f
     @Volatile private var virtualCursorY: Float = 0.5f
     @Volatile private var virtualLeftDown: Boolean = false
+    @Volatile private var activeUhidSubset: InputSubset? = null
+    @Volatile private var activeUhidCursorMode: CursorMode = CursorMode.ANDROID_UHID
+    @Volatile private var createdUhidIds: Set<Int> = emptySet()
+    @Volatile private var uhidEventsForwarded: Long = 0L
+    @Volatile private var managedOverlayDisplayCreated: Boolean = false
+    @Volatile private var activeVirtualDisplayId: Int? = null
+    private val pressedHidUsages = LinkedHashSet<Int>()
     @Volatile private var closed: Boolean = false
 
     private val _telemetry = MutableStateFlow(StreamTelemetry())
@@ -123,6 +130,10 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         return attachedSurface?.takeIf { it.isValid }
     }
 
+    fun isInputPassthroughActive(): Boolean = activeUhidSubset != null
+
+    fun activeInputPassthroughSubset(): InputSubset? = activeUhidSubset
+
     fun startInputPassthrough(
         host: String,
         subset: InputSubset,
@@ -131,9 +142,16 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     ) {
         if (closed) return
         stopSession()
+        activeUhidSubset = subset
+        activeUhidCursorMode = cursorMode
+        uhidEventsForwarded = 0L
+        synchronized(pressedHidUsages) { pressedHidUsages.clear() }
+
         streamJob = scope.launch {
-            if (!adbClient.isConnected()) {
-                onLog("Device pass-through requires an active Wireless ADB connection.")
+            val cleanHost = host.trim()
+            if (!adbClient.isConnected() && cleanHost.isBlank()) {
+                activeUhidSubset = null
+                onLog("UHID Share requires Wireless ADB or a reachable scrcpy control endpoint.")
                 _telemetry.update {
                     it.copy(
                         isStreaming = false,
@@ -143,22 +161,246 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                 }
                 return@launch
             }
+
+            // Try to establish a real scrcpy v2.4+ control socket so we can create kernel UHID devices
+            var uhidChannelReady = false
+            if (cleanHost.isNotBlank()) {
+                val ctrlPort = activeConfig.scrcpyPort
+                uhidChannelReady = tryConnectControlOnlySocket(cleanHost, ctrlPort)
+                if (!uhidChannelReady && adbClient.isConnected()) {
+                    val launched = tryStartManagedRemoteScrcpyServer(
+                        config = activeConfig.copy(mode = RemoteMode.MIRROR),
+                        controlOnly = true,
+                        onLog = onLog
+                    )
+                    if (launched) {
+                        repeat(5) { attempt ->
+                            if (!isActive || uhidChannelReady) return@repeat
+                            delay(if (attempt == 0) 260L else 240L)
+                            uhidChannelReady = tryConnectControlOnlySocket(cleanHost, ctrlPort)
+                        }
+                    }
+                }
+            }
+
+            if (uhidChannelReady && cursorMode == CursorMode.ANDROID_UHID) {
+                registerUhidDevicesForSubset(subset)
+            }
+
+            val backendLabel = when {
+                uhidChannelReady && createdUhidIds.isNotEmpty() -> "UHID Kernel HID (${subset.label})"
+                uhidChannelReady -> "scrcpy Control (${subset.label})"
+                adbClient.isConnected() -> "ADB Input Bridge (${subset.label})"
+                else -> "Unavailable"
+            }
+
+            if (!uhidChannelReady && !adbClient.isConnected()) {
+                activeUhidSubset = null
+                _telemetry.update {
+                    it.copy(
+                        isStreaming = false,
+                        transportLabel = "Offline",
+                        statusDetail = "No scrcpy control socket or ADB connection available"
+                    )
+                }
+                onLog("UHID Share could not connect to $cleanHost.")
+                return@launch
+            }
+
             _telemetry.update {
                 it.copy(
                     isStreaming = true,
-                    transportLabel = "UHID Share (${subset.label})",
+                    transportLabel = backendLabel,
                     codecName = cursorMode.label,
-                    statusDetail = "Forwarding ${subset.label} to $host"
+                    statusDetail = "Forwarding ${subset.label} -> $cleanHost (0 events)"
                 )
             }
-            onLog("Input pass-through active (${subset.label}, ${cursorMode.label}) -> $host")
-            while (isActive && adbClient.isConnected()) {
+            onLog("UHID Share active [$backendLabel] -> $cleanHost")
+
+            while (isActive && (isControlSocketConnected() || adbClient.isConnected())) {
                 delay(500L)
             }
+
+            destroyCreatedUhidDevices()
+            activeUhidSubset = null
             _telemetry.update {
-                it.copy(isStreaming = false, transportLabel = "Idle", statusDetail = "Pass-through stopped")
+                it.copy(isStreaming = false, transportLabel = "Idle", statusDetail = "UHID Share stopped")
             }
         }
+    }
+
+    private fun tryConnectControlOnlySocket(host: String, port: Int): Boolean = runCatching {
+        val ctrl = Socket()
+        ctrl.tcpNoDelay = true
+        ctrl.connect(InetSocketAddress(host, port), 1_200)
+        controlSocket = ctrl
+        controlOut = BufferedOutputStream(ctrl.getOutputStream(), 4096)
+        startControlSocketReader(ctrl)
+        true
+    }.getOrDefault(false)
+
+    private suspend fun registerUhidDevicesForSubset(subset: InputSubset) {
+        val out = controlOut ?: return
+        val ids = LinkedHashSet<Int>()
+        if (subset == InputSubset.ALL || subset == InputSubset.KEYBOARD) {
+            sendRawControlPacket(
+                out,
+                ScrcpyUhidCodec.buildUhidCreatePacket(
+                    id = ScrcpyUhidCodec.UHID_ID_KEYBOARD,
+                    name = "DockLink UHID Keyboard",
+                    reportDesc = ScrcpyUhidCodec.KEYBOARD_REPORT_DESC
+                )
+            )
+            ids += ScrcpyUhidCodec.UHID_ID_KEYBOARD
+        }
+        if (subset == InputSubset.ALL || subset == InputSubset.MOUSE) {
+            sendRawControlPacket(
+                out,
+                ScrcpyUhidCodec.buildUhidCreatePacket(
+                    id = ScrcpyUhidCodec.UHID_ID_MOUSE,
+                    name = "DockLink UHID Mouse",
+                    reportDesc = ScrcpyUhidCodec.MOUSE_REPORT_DESC
+                )
+            )
+            ids += ScrcpyUhidCodec.UHID_ID_MOUSE
+        }
+        if (subset == InputSubset.ALL || subset == InputSubset.CONTROLLER) {
+            sendRawControlPacket(
+                out,
+                ScrcpyUhidCodec.buildUhidCreatePacket(
+                    id = ScrcpyUhidCodec.UHID_ID_GAMEPAD,
+                    name = "DockLink UHID Gamepad",
+                    reportDesc = ScrcpyUhidCodec.GAMEPAD_REPORT_DESC
+                )
+            )
+            ids += ScrcpyUhidCodec.UHID_ID_GAMEPAD
+        }
+        createdUhidIds = ids
+    }
+
+    private suspend fun destroyCreatedUhidDevices() {
+        val out = controlOut
+        val ids = createdUhidIds
+        createdUhidIds = emptySet()
+        synchronized(pressedHidUsages) { pressedHidUsages.clear() }
+        if (out != null && controlSocket?.isClosed == false) {
+            ids.forEach { id ->
+                sendRawControlPacket(out, ScrcpyUhidCodec.buildUhidDestroyPacket(id))
+            }
+        }
+    }
+
+    private suspend fun sendRawControlPacket(out: BufferedOutputStream, bytes: ByteArray) {
+        controlWriteMutex.withLock {
+            runCatching {
+                out.write(bytes)
+                out.flush()
+            }
+        }
+    }
+
+    private fun recordUhidEvent(kind: String) {
+        val count = ++uhidEventsForwarded
+        if (activeUhidSubset != null && (count <= 5L || count % 10L == 0L)) {
+            _telemetry.update {
+                if (!it.isStreaming) it
+                else it.copy(statusDetail = "Forwarded $count events (last: $kind)")
+            }
+        }
+    }
+
+    /**
+     * Forwards a physical USB/Bluetooth keyboard event over UHID (or scrcpy key / ADB fallback).
+     * Returns true if UHID Share accepted the event.
+     */
+    fun forwardHardwareKeyEvent(keyCode: Int, pressed: Boolean, metaState: Int = 0): Boolean {
+        val subset = activeUhidSubset ?: return false
+        if (subset != InputSubset.ALL && subset != InputSubset.KEYBOARD) return false
+        if (closed) return false
+
+        val usage = ScrcpyUhidCodec.androidKeyCodeToHidUsage(keyCode)
+        val out = controlOut
+        if (out != null && controlSocket?.isClosed == false &&
+            ScrcpyUhidCodec.UHID_ID_KEYBOARD in createdUhidIds &&
+            usage != 0
+        ) {
+            val report = synchronized(pressedHidUsages) {
+                if (pressed) pressedHidUsages.add(usage) else pressedHidUsages.remove(usage)
+                ScrcpyUhidCodec.buildKeyboardReport(
+                    modifierMask = ScrcpyUhidCodec.androidMetaToHidModifierMask(metaState),
+                    pressedUsages = pressedHidUsages
+                )
+            }
+            scope.launch {
+                sendRawControlPacket(out, ScrcpyUhidCodec.buildUhidInputPacket(ScrcpyUhidCodec.UHID_ID_KEYBOARD, report))
+            }
+            recordUhidEvent("key#$keyCode")
+            return true
+        }
+        sendKeyAction(keyCode, pressed)
+        recordUhidEvent("key#$keyCode")
+        return true
+    }
+
+    /**
+     * Forwards a relative mouse delta / scroll / button mask over UHID (or scrcpy/ADB fallback).
+     */
+    fun forwardHardwareMouseDelta(dx: Int, dy: Int, wheel: Int = 0, buttonsMask: Int = 0): Boolean {
+        val subset = activeUhidSubset ?: return false
+        if (subset != InputSubset.ALL && subset != InputSubset.MOUSE) return false
+        if (closed) return false
+
+        val out = controlOut
+        if (out != null && controlSocket?.isClosed == false && ScrcpyUhidCodec.UHID_ID_MOUSE in createdUhidIds) {
+            val report = ScrcpyUhidCodec.buildMouseReport(buttonsMask, dx, dy, wheel)
+            scope.launch {
+                sendRawControlPacket(out, ScrcpyUhidCodec.buildUhidInputPacket(ScrcpyUhidCodec.UHID_ID_MOUSE, report))
+            }
+            recordUhidEvent("mouse($dx,$dy)")
+            return true
+        }
+        sendRelativeMouseDelta(dx, dy, wheel)
+        recordUhidEvent("mouse($dx,$dy)")
+        return true
+    }
+
+    /**
+     * Forwards a full gamepad report over UHID (active in UHID Share OR scrcpy Game Mode).
+     */
+    fun forwardHardwareGamepadReport(
+        buttonsMask: Int,
+        hat: Int,
+        leftX: Int,
+        leftY: Int,
+        rightX: Int,
+        rightY: Int,
+        leftTrigger: Int = 0,
+        rightTrigger: Int = 0
+    ): Boolean {
+        val subset = activeUhidSubset
+        val gameModeActive = activeConfig.mode == RemoteMode.GAME_MODE && _telemetry.value.isStreaming
+        val allowed = gameModeActive || subset == InputSubset.ALL || subset == InputSubset.CONTROLLER
+        if (!allowed || closed) return false
+
+        val out = controlOut
+        if (out != null && controlSocket?.isClosed == false && ScrcpyUhidCodec.UHID_ID_GAMEPAD in createdUhidIds) {
+            val report = ScrcpyUhidCodec.buildGamepadReport(
+                buttonsMask = buttonsMask,
+                hat = hat,
+                leftX = leftX,
+                leftY = leftY,
+                rightX = rightX,
+                rightY = rightY,
+                leftTrigger = leftTrigger,
+                rightTrigger = rightTrigger
+            )
+            scope.launch {
+                sendRawControlPacket(out, ScrcpyUhidCodec.buildUhidInputPacket(ScrcpyUhidCodec.UHID_ID_GAMEPAD, report))
+            }
+            recordUhidEvent("gamepad")
+            return true
+        }
+        return false
     }
 
     fun isControlSocketConnected(): Boolean =
@@ -290,9 +532,16 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         streamJob = scope.launch {
             var endedNaturally = false
             try {
-                if (config.mode == RemoteMode.GAME_MODE && adbClient.isConnected() && config.launchAppPackage.isNotBlank()) {
-                    onLog("Launching ${config.launchAppPackage} on target...")
-                    adbClient.launchTargetApp(config.launchAppPackage)
+                if (config.mode == RemoteMode.GAME_MODE && adbClient.isConnected()) {
+                    if (config.launchAppPackage.isNotBlank()) {
+                        onLog("Game Mode: launching ${config.launchAppPackage} on target...")
+                        adbClient.launchTargetApp(config.launchAppPackage)
+                    }
+                    // Best-effort game performance mode & keep-awake on target
+                    adbClient.shell(
+                        "svc power stayon true 2>/dev/null; cmd power set-fixed-performance-mode-enabled true 2>/dev/null || true",
+                        timeoutMs = 2_000L
+                    )
                 }
 
                 // Step 1: Attempt direct connection to an already-running scrcpy server socket
@@ -304,7 +553,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                 // Step 2: If Wireless ADB is connected and a scrcpy-server binary exists on the target,
                 // manage its full lifecycle (launch -> connect -> teardown on stop).
                 if (adbClient.isConnected()) {
-                    val launchedManaged = tryStartManagedRemoteScrcpyServer(config, onLog)
+                    val launchedManaged = tryStartManagedRemoteScrcpyServer(config = config, onLog = onLog)
                     if (launchedManaged) {
                         var connected = false
                         repeat(6) { attempt ->
@@ -376,6 +625,9 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     }
 
     fun stopSession() {
+        activeUhidSubset = null
+        createdUhidIds = emptySet()
+        synchronized(pressedHidUsages) { pressedHidUsages.clear() }
         streamJob?.cancel()
         streamJob = null
         telemetryJob?.cancel()
@@ -383,8 +635,11 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         closeActiveSockets()
         decoder.stop()
         releaseAudioTrack()
-        if (managedRemoteServerStarted && !closed) {
-            scope.launch { stopManagedRemoteScrcpyServer() }
+        if ((managedRemoteServerStarted || managedOverlayDisplayCreated) && !closed) {
+            scope.launch {
+                stopManagedRemoteScrcpyServer()
+                cleanupManagedOverlayDisplay()
+            }
         }
         _telemetry.update {
             it.copy(
@@ -436,6 +691,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
 
     private suspend fun tryStartManagedRemoteScrcpyServer(
         config: StreamConfig,
+        controlOnly: Boolean = false,
         onLog: (String) -> Unit
     ): Boolean {
         val probe = adbClient.shell(
@@ -457,7 +713,8 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
             VideoCodecType.AV1 -> "av1"
             else -> "h264"
         }
-        val isAudioOnly = config.mode == RemoteMode.MIC_AUDIO
+        val isAudioOnly = !controlOnly && config.mode == RemoteMode.MIC_AUDIO
+        val enableVideo = !controlOnly && !isAudioOnly
         val args = buildList {
             add("2.4")
             add("log_level=info")
@@ -467,26 +724,40 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
             add("send_codec_meta=true")
             add("send_frame_meta=true")
             add("control=${!isAudioOnly}")
-            add("video=${!isAudioOnly}")
+            add("video=$enableVideo")
             add("audio=$isAudioOnly")
-            if (!isAudioOnly) {
+            if (enableVideo) {
                 add("max_size=$maxSize")
                 if (config.maxFps > 0) {
                     add("max_fps=${config.maxFps.coerceIn(15, 144)}")
                 }
                 add("video_bit_rate=$bitRateBps")
                 add("video_codec=$codecArg")
-                if (config.mode == RemoteMode.REMOTE_CAM) {
-                    add("video_source=camera")
+                when (config.mode) {
+                    RemoteMode.REMOTE_CAM -> {
+                        add("video_source=camera")
+                        add("camera_facing=${config.cameraFacing.id}")
+                        add("camera_size=${config.width}x${config.height}")
+                        add("camera_fps=${config.maxFps.coerceIn(15, 60)}")
+                    }
+                    RemoteMode.VIRTUAL_DISPLAY -> {
+                        val dpi = config.dpi.coerceIn(120, 480)
+                        add("new_display=${config.width}x${config.height}/$dpi")
+                    }
+                    RemoteMode.GAME_MODE -> {
+                        add("stay_awake=true")
+                        add("power_off_on_close=false")
+                    }
+                    else -> Unit
                 }
-            } else {
+            } else if (isAudioOnly) {
                 add("audio_codec=raw")
                 add("audio_source=${config.audioSource.scrcpyArg}")
             }
             add("cleanup=true")
         }.joinToString(" ")
 
-        onLog("Found $probe on target — launching managed scrcpy-server...")
+        onLog("Found $probe on target — launching managed scrcpy-server (${if (controlOnly) "UHID control-only" else config.mode.title})...")
         managedRemoteServerStarted = true
         remoteServerJob?.cancel()
         remoteServerJob = scope.launch {
@@ -504,6 +775,46 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
             timeoutMs = 2_000L
         ).getOrNull()?.trim()?.split(Regex("\\s+"))?.lastOrNull()?.takeIf { it.all(Char::isDigit) }
         return true
+    }
+
+    private suspend fun ensureAdbVirtualDisplayIfNeeded(config: StreamConfig, onLog: (String) -> Unit): Int? {
+        if (config.mode != RemoteMode.VIRTUAL_DISPLAY || !adbClient.isConnected()) return null
+        val w = config.width.coerceIn(640, 1920)
+        val h = config.height.coerceIn(480, 1920)
+        val dpi = config.dpi.coerceIn(120, 480)
+        onLog("Creating Android overlay virtual display (${w}x${h}/${dpi}dpi) via ADB...")
+        adbClient.shell("settings put global overlay_display_devices \"${w}x${h}/$dpi\"", timeoutMs = 3_000L)
+        managedOverlayDisplayCreated = true
+        delay(450L)
+        val dump = adbClient.shell(
+            "dumpsys display 2>/dev/null | grep -E 'mDisplayId=|uniqueId=\"overlay:' | head -n 20",
+            timeoutMs = 3_000L
+        ).getOrNull().orEmpty()
+        val displayId = Regex("mDisplayId=(\\d+)").findAll(dump)
+            .mapNotNull { it.groupValues.getOrNull(1)?.toIntOrNull() }
+            .firstOrNull { it > 0 }
+        activeVirtualDisplayId = displayId
+        if (displayId != null) {
+            onLog("Virtual display #$displayId ready (${w}x${h}/${dpi}dpi).")
+            if (config.launchAppPackage.isNotBlank()) {
+                adbClient.shell(
+                    "am start --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p ${config.launchAppPackage} 2>/dev/null || true",
+                    timeoutMs = 3_000L
+                )
+            }
+        } else {
+            onLog("Overlay display ID not reported by dumpsys; streaming primary display at ${w}x${h}.")
+        }
+        return displayId
+    }
+
+    private suspend fun cleanupManagedOverlayDisplay() {
+        val hadOverlay = managedOverlayDisplayCreated
+        managedOverlayDisplayCreated = false
+        activeVirtualDisplayId = null
+        if (hadOverlay && adbClient.isConnected()) {
+            adbClient.shell("settings put global overlay_display_devices null 2>/dev/null || settings delete global overlay_display_devices 2>/dev/null || true", timeoutMs = 2_500L)
+        }
     }
 
     private suspend fun stopManagedRemoteScrcpyServer() {
@@ -842,6 +1153,9 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                     controlSocket = ctrl
                     controlOut = BufferedOutputStream(ctrl.getOutputStream(), 4096)
                     startControlSocketReader(ctrl)
+                    if (config.mode == RemoteMode.GAME_MODE) {
+                        registerUhidDevicesForSubset(InputSubset.CONTROLLER)
+                    }
                 }
             }
 
@@ -947,23 +1261,52 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         }
         val bitRateBps = (effectiveMbps * 1_000_000f).toInt()
 
+        val virtualDisplayId = ensureAdbVirtualDisplayIfNeeded(config, onLog)
+        if (config.mode == RemoteMode.REMOTE_CAM && adbClient.isConnected()) {
+            val frontExtra = if (config.cameraFacing == com.example.core.model.CameraFacing.FRONT) {
+                "--ei android.intent.extras.CAMERA_FACING 1 --ez android.intent.extra.USE_FRONT_CAMERA true"
+            } else {
+                "--ei android.intent.extras.CAMERA_FACING 0"
+            }
+            onLog("Opening target ${config.cameraFacing.label} viewfinder (install scrcpy-server 2.4+ for raw sensor stream)...")
+            adbClient.shell("am start -a android.media.action.VIDEO_CAMERA $frontExtra 2>/dev/null || am start -a android.media.action.STILL_IMAGE_CAMERA $frontExtra 2>/dev/null || true", timeoutMs = 3_000L)
+        }
+
         val decoderName = decoder.start(surface, VideoCodecType.H264, w, h, config.lowLatencyDecoder)
             .getOrThrow()
+
+        val transportTag = when {
+            config.mode == RemoteMode.VIRTUAL_DISPLAY && virtualDisplayId != null -> "Virtual Display #$virtualDisplayId"
+            config.mode == RemoteMode.REMOTE_CAM -> "Camera Viewfinder (${config.cameraFacing.label})"
+            config.mode == RemoteMode.GAME_MODE -> "ADB Game Stream"
+            else -> "ADB H.264 Stream"
+        }
+        val detailTag = when {
+            config.mode == RemoteMode.VIRTUAL_DISPLAY && virtualDisplayId != null ->
+                "Overlay virtual display #$virtualDisplayId (${w}x${h}@${config.dpi}dpi)"
+            config.mode == RemoteMode.REMOTE_CAM ->
+                "Camera viewfinder mirror (${config.cameraFacing.label}) — push scrcpy-server for raw sensor"
+            config.mode == RemoteMode.GAME_MODE ->
+                "Game Mode H.264 (${StreamConfig.formatBitrateLabel(config.bitrateMbps)})"
+            else ->
+                "Streaming H.264 (${StreamConfig.formatBitrateLabel(config.bitrateMbps)}) over ADB"
+        }
 
         _telemetry.update {
             it.copy(
                 isStreaming = true,
-                transportLabel = "ADB H.264 Stream",
+                transportLabel = transportTag,
                 videoWidth = w,
                 videoHeight = h,
                 codecName = decoderName,
-                statusDetail = "Streaming H.264 (${StreamConfig.formatBitrateLabel(config.bitrateMbps)}) over ADB"
+                statusDetail = detailTag
             )
         }
-        onLog("Decoder $decoderName initialized (lowLatency=${config.lowLatencyDecoder}).")
+        onLog("Decoder $decoderName initialized ($transportTag, lowLatency=${config.lowLatencyDecoder}).")
 
         val nalBuffer = ByteArrayOutputStream(65536)
-        val cmd = "shell:screenrecord --output-format=h264 --bit-rate=$bitRateBps --size=${w}x${h} -"
+        val displayFlag = virtualDisplayId?.let { "--display-id=$it " }.orEmpty()
+        val cmd = "shell:screenrecord $displayFlag--output-format=h264 --bit-rate=$bitRateBps --size=${w}x${h} -"
         var quickFailures = 0
 
         while (streamJob?.isActive == true && adbClient.isConnected()) {

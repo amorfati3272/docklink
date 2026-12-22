@@ -7,7 +7,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 0 } }
 
     defaultConfig {
-        minSdk = 24
+        minSdk = 29
     }
 
     compileOptions {
@@ -24,4 +24,5 @@ dependencies {
     api(project(":core-foundation"))
     api(project(":core-controller"))
     api(project(":engine-steam"))
+    testImplementation(libs.junit)
 }

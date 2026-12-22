@@ -10,10 +10,10 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.docklink.v7k2mx"
-    minSdk = 24
+    minSdk = 29
     targetSdk = 37
-    versionCode = 26
-    versionName = "26.0"
+    versionCode = 27
+    versionName = "27.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

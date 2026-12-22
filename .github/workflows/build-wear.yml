@@ -6,6 +6,10 @@ on:
     paths:
       - 'wear/**'
       - 'core-foundation/**'
+      - 'core-link/**'
+      - 'core-controller/**'
+      - 'core-automation/**'
+      - 'data/**'
       - 'ui-icons/**'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
@@ -16,6 +20,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: build-wear-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-wear:
@@ -32,10 +40,26 @@ jobs:
           packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
       - run: yes | sdkmanager --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v4
+      - name: Configure debug keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
       - run: chmod +x gradlew
       - run: ./gradlew :wear:assembleGithubDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: docklink-wear-debug-apk
           path: wear/build/outputs/apk/github/debug/*.apk
+          if-no-files-found: error
           retention-days: 14

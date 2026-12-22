@@ -1,8 +1,15 @@
 package com.example.core.moonlight
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -12,6 +19,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import androidx.core.content.ContextCompat
 import com.example.core.adb.ShizukuBridge
 import com.example.core.crypto.SelfSignedX509Generator
 import kotlinx.coroutines.CoroutineScope
@@ -43,13 +51,18 @@ import java.nio.ByteBuffer
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.cert.X509Certificate
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -64,12 +77,14 @@ data class MoonlightHostConfig(
     val httpsPort: Int = 47984,
     val rtspPort: Int = 48010,
     val videoPort: Int = 47998,
+    val audioPort: Int = 48000,
     val controlPort: Int = 47999
 )
 
 data class MoonlightHostState(
     val isRunning: Boolean = false,
     val isStreamingVideo: Boolean = false,
+    val isStreamingAudio: Boolean = false,
     val config: MoonlightHostConfig = MoonlightHostConfig(),
     val lanIp: String = "0.0.0.0",
     val pinCode: String = "0000",
@@ -116,14 +131,22 @@ class MoonlightHostServer(
     )
     val state: StateFlow<MoonlightHostState> = _state.asStateFlow()
 
+    private data class PairSession(
+        val aesKey: ByteArray,
+        val serverChallenge: ByteArray = ByteArray(16),
+        val serverSecret: ByteArray = ByteArray(16)
+    )
+
     private val pairedClients = ConcurrentHashMap<String, String>()
-    private val pendingPairSalts = ConcurrentHashMap<String, String>()
+    private val pendingPairSessions = ConcurrentHashMap<String, PairSession>()
 
     @Volatile private var httpServerSocket: ServerSocket? = null
     @Volatile private var httpsServerSocket: SSLServerSocket? = null
     @Volatile private var rtspServerSocket: ServerSocket? = null
     @Volatile private var controlSocket: DatagramSocket? = null
     @Volatile private var videoUdpSocket: DatagramSocket? = null
+    @Volatile private var audioUdpSocket: DatagramSocket? = null
+    @Volatile private var audioRecord: AudioRecord? = null
 
     @Volatile private var mediaProjection: MediaProjection? = null
     @Volatile private var virtualDisplay: VirtualDisplay? = null
@@ -134,11 +157,19 @@ class MoonlightHostServer(
     @Volatile private var nsdRegistrationListener: NsdManager.RegistrationListener? = null
     @Volatile private var activeClientAddress: InetAddress? = null
     @Volatile private var activeClientVideoPort: Int = 47998
+    @Volatile private var activeClientAudioPort: Int = 48000
+
+    @Volatile private var hostCert: X509Certificate? = null
+    @Volatile private var hostPrivateKey: PrivateKey? = null
+    @Volatile private var cachedHostCertHex: String? = null
 
     private var encoderJob: Job? = null
-    private val rtpSeq = AtomicInteger(1)
+    private var audioCaptureJob: Job? = null
+    private val rtpAudioSeq = AtomicInteger(1)
     private val encodedFrameCounter = AtomicLong(0L)
     private val ssrc = secureRandom.nextInt()
+    private val audioSsrc = secureRandom.nextInt()
+    private val h264Packetizer = RtpH264Packetizer(ssrc = ssrc)
 
     fun updateConfig(transform: (MoonlightHostConfig) -> MoonlightHostConfig) {
         _state.update { current ->
@@ -212,12 +243,15 @@ class MoonlightHostServer(
         }
 
         startHardwareVideoPipeline(projection, cfg)
+        startInternalAudioPipeline(projection, cfg)
     }
 
     fun stop() {
         val wasRunning = _state.value.isRunning
         encoderJob?.cancel()
         encoderJob = null
+        audioCaptureJob?.cancel()
+        audioCaptureJob = null
         scope.coroutineContext.cancelChildren()
 
         unregisterMdnsService()
@@ -232,6 +266,13 @@ class MoonlightHostServer(
         controlSocket = null
         runCatching { videoUdpSocket?.close() }
         videoUdpSocket = null
+        runCatching { audioUdpSocket?.close() }
+        audioUdpSocket = null
+        runCatching {
+            audioRecord?.stop()
+            audioRecord?.release()
+        }
+        audioRecord = null
 
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
@@ -258,6 +299,7 @@ class MoonlightHostServer(
             it.copy(
                 isRunning = false,
                 isStreamingVideo = false,
+                isStreamingAudio = false,
                 activeClientIp = null,
                 activeFps = 0,
                 mdnsAdvertised = false,
@@ -386,7 +428,7 @@ class MoonlightHostServer(
         val clientPairingSecret = query["clientpairingsecret"]
         val pinParam = query["pin"]
 
-        // Simple direct PIN verification (DockLink client) or multi-stage GameStream handshake
+        // Simple direct PIN verification (DockLink client fast-path)
         if (!pinParam.isNullOrBlank()) {
             val matched = pinParam.trim() == _state.value.pinCode
             if (matched) {
@@ -402,29 +444,63 @@ class MoonlightHostServer(
             return """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>${if (matched) 1 else 0}</paired></root>"""
         }
 
+        // Full 5-stage GameStream / Sunshine AES-128-ECB + SHA-256 + RSA pairing protocol
         return when {
             phrase == "getservercert" && !salt.isNullOrBlank() -> {
-                pendingPairSalts[uniqueId] = salt
                 val certHex = getOrGenerateHostCertPemHex()
+                val saltBytes = hexToBytes(salt)
+                val pinBytes = _state.value.pinCode.toByteArray(Charsets.UTF_8)
+                val aesKey = sha256(saltBytes, pinBytes).copyOf(16)
+                val serverChallenge = ByteArray(16).also { secureRandom.nextBytes(it) }
+                val serverSecret = ByteArray(16).also { secureRandom.nextBytes(it) }
+                pendingPairSessions[uniqueId] = PairSession(
+                    aesKey = aesKey,
+                    serverChallenge = serverChallenge,
+                    serverSecret = serverSecret
+                )
                 """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>1</paired><plaincert>$certHex</plaincert></root>"""
             }
             !clientChallenge.isNullOrBlank() -> {
-                val digest = MessageDigest.getInstance("SHA-256")
-                    .digest((clientChallenge + _state.value.pinCode).toByteArray(Charsets.UTF_8))
-                val respHex = digest.joinToString("") { "%02X".format(it) }
+                val session = pendingPairSessions[uniqueId]
+                    ?: return """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>0</paired></root>"""
+                val encChallenge = hexToBytes(clientChallenge)
+                val decChallenge = aes128EcbNoPadding(Cipher.DECRYPT_MODE, session.aesKey, encChallenge)
+                val certSig = hostCert?.signature ?: ByteArray(0)
+                val challengeHash = sha256(decChallenge, certSig, session.serverSecret)
+                val responsePlain = ByteArray(challengeHash.size + session.serverChallenge.size)
+                System.arraycopy(challengeHash, 0, responsePlain, 0, challengeHash.size)
+                System.arraycopy(session.serverChallenge, 0, responsePlain, challengeHash.size, session.serverChallenge.size)
+                val encryptedResp = aes128EcbNoPadding(Cipher.ENCRYPT_MODE, session.aesKey, padTo16(responsePlain))
+                val respHex = encryptedResp.joinToString("") { "%02X".format(it) }
                 """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>1</paired><challengeresponse>$respHex</challengeresponse></root>"""
             }
             !serverChallengeResp.isNullOrBlank() -> {
-                val secret = ByteArray(16).also { secureRandom.nextBytes(it) }
-                val secretHex = secret.joinToString("") { "%02X".format(it) }
+                val session = pendingPairSessions[uniqueId]
+                    ?: return """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>0</paired></root>"""
+                val privKey = hostPrivateKey
+                val signatureBytes = if (privKey != null) {
+                    runCatching {
+                        Signature.getInstance("SHA256withRSA").apply {
+                            initSign(privKey)
+                            update(session.serverSecret)
+                        }.sign()
+                    }.getOrDefault(ByteArray(256))
+                } else {
+                    ByteArray(256)
+                }
+                val pairingSecret = ByteArray(session.serverSecret.size + signatureBytes.size)
+                System.arraycopy(session.serverSecret, 0, pairingSecret, 0, session.serverSecret.size)
+                System.arraycopy(signatureBytes, 0, pairingSecret, session.serverSecret.size, signatureBytes.size)
+                val secretHex = pairingSecret.joinToString("") { "%02X".format(it) }
                 """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>1</paired><pairingsecret>$secretHex</pairingsecret></root>"""
             }
             !clientPairingSecret.isNullOrBlank() || phrase == "pairchallenge" -> {
                 pairedClients[uniqueId] = clientCert ?: "gamestream-paired"
-                pendingPairSalts.remove(uniqueId)
+                pendingPairSessions.remove(uniqueId)
                 _state.update {
                     it.copy(
                         pairedClientsCount = pairedClients.size,
+                        pinCode = generateFourDigitPin(),
                         statusDetail = "Paired Moonlight client ($uniqueId)"
                     )
                 }
@@ -524,6 +600,7 @@ class MoonlightHostServer(
                     }
                     val cseq = headers["cseq"] ?: "1"
 
+                    val targetUri = tokens.getOrNull(1).orEmpty()
                     when (method) {
                         "OPTIONS" -> {
                             writer.write("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nPublic: OPTIONS, DESCRIBE, SETUP, ANNOUNCE, PLAY, TEARDOWN\r\n\r\n")
@@ -539,26 +616,39 @@ class MoonlightHostServer(
                                 append("a=x-nv-video[0].clientViewportWd:${cfg.width}\r\n")
                                 append("a=x-nv-video[0].clientViewportHt:${cfg.height}\r\n")
                                 append("a=x-nv-video[0].maxFPS:${cfg.fps}\r\n")
+                                append("m=audio ${cfg.audioPort} RTP/AVP 97\r\n")
+                                append("a=rtpmap:97 L16/48000/2\r\n")
                             }
                             writer.write("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nContent-Type: application/sdp\r\nContent-Length: ${sdp.length}\r\n\r\n$sdp")
                         }
                         "SETUP" -> {
                             val transport = headers["transport"].orEmpty()
-                            val portMatch = Regex("client_port=(\\d+)").find(transport)
-                            val clientVideoPort = portMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: cfg.videoPort
-                            activeClientVideoPort = clientVideoPort
-                            activeClientAddress = s.inetAddress
-                            _state.update {
-                                it.copy(
-                                    activeClientIp = clientIp,
-                                    activeClientVideoPort = clientVideoPort,
-                                    statusDetail = "RTSP negotiated with $clientIp:$clientVideoPort"
+                            val portMatch = Regex("(?:client_port|X-GS-ClientPort)=(\\d+)", RegexOption.IGNORE_CASE).find(transport)
+                            val isAudioSetup = targetUri.contains("audio", ignoreCase = true)
+                            if (isAudioSetup) {
+                                val clientAudioPort = portMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: cfg.audioPort
+                                activeClientAudioPort = clientAudioPort
+                                activeClientAddress = s.inetAddress
+                                writer.write(
+                                    "RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nSession: $sessionId;timeout=60\r\n" +
+                                        "Transport: unicast;client_port=$clientAudioPort;server_port=${cfg.audioPort}\r\n\r\n"
+                                )
+                            } else {
+                                val clientVideoPort = portMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: cfg.videoPort
+                                activeClientVideoPort = clientVideoPort
+                                activeClientAddress = s.inetAddress
+                                _state.update {
+                                    it.copy(
+                                        activeClientIp = clientIp,
+                                        activeClientVideoPort = clientVideoPort,
+                                        statusDetail = "RTSP negotiated with $clientIp:$clientVideoPort"
+                                    )
+                                }
+                                writer.write(
+                                    "RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nSession: $sessionId;timeout=60\r\n" +
+                                        "Transport: unicast;client_port=$clientVideoPort;server_port=${cfg.videoPort}\r\n\r\n"
                                 )
                             }
-                            writer.write(
-                                "RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nSession: $sessionId;timeout=60\r\n" +
-                                    "Transport: unicast;client_port=$clientVideoPort;server_port=${cfg.videoPort}\r\n\r\n"
-                            )
                         }
                         "ANNOUNCE" -> {
                             writer.write("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nSession: $sessionId\r\n\r\n")
@@ -697,30 +787,84 @@ class MoonlightHostServer(
         payload: ByteArray,
         ptsUs: Long
     ) {
-        val rtpTimestamp = ((ptsUs * 90L) / 1000L).toInt()
-        val mtu = 1200
-        var offset = 0
-        while (offset < payload.size) {
-            val chunkLen = (payload.size - offset).coerceAtMost(mtu)
-            val isLast = (offset + chunkLen) >= payload.size
-            val packet = ByteArray(12 + chunkLen)
-            val bb = ByteBuffer.wrap(packet)
-            bb.put(0x80.toByte()) // RTP v2
-            bb.put((if (isLast) (0x80 or 96) else 96).toByte()) // Marker + PT 96 (H264)
-            bb.putShort((rtpSeq.getAndIncrement() and 0xFFFF).toShort())
-            bb.putInt(rtpTimestamp)
-            bb.putInt(ssrc)
-            System.arraycopy(payload, offset, packet, 12, chunkLen)
+        val packets = h264Packetizer.packetizeAnnexB(payload, ptsUs)
+        for (packet in packets) {
             runCatching {
                 udp.send(DatagramPacket(packet, packet.size, target, port))
             }
-            offset += chunkLen
         }
     }
 
     /**
-     * Listens for remote input/control datagrams on `controlPort` and executes them through
-     * DockLink's local privileged bridge (`ShizukuBridge`: Embedded Local ADB or External Shizuku).
+     * Captures Android internal media/game audio on API 29+ via [AudioPlaybackCaptureConfiguration]
+     * (when RECORD_AUDIO is granted) and streams 48kHz stereo 16-bit PCM over RTP/UDP (PT 97).
+     */
+    @SuppressLint("MissingPermission")
+    private fun startInternalAudioPipeline(projection: MediaProjection, cfg: MoonlightHostConfig) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+        audioCaptureJob = scope.launch {
+            runCatching {
+                val sampleRate = 48_000
+                val captureCfg = AudioPlaybackCaptureConfiguration.Builder(projection)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .build()
+                val audioFormat = AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                    .build()
+                val minBuf = AudioRecord.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_STEREO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(3840)
+
+                val recorder = AudioRecord.Builder()
+                    .setAudioFormat(audioFormat)
+                    .setBufferSizeInBytes(minBuf * 2)
+                    .setAudioPlaybackCaptureConfig(captureCfg)
+                    .build()
+                audioRecord = recorder
+
+                val udp = DatagramSocket()
+                audioUdpSocket = udp
+                recorder.startRecording()
+                _state.update { it.copy(isStreamingAudio = true) }
+
+                // 5ms stereo 48kHz PCM frame = 240 samples * 4 bytes = 960 bytes (fits cleanly in 1 MTU)
+                val pcmChunk = ByteArray(960)
+                var sampleTimestamp = 0
+                while (isActive) {
+                    val read = recorder.read(pcmChunk, 0, pcmChunk.size)
+                    if (read <= 0) continue
+                    val target = activeClientAddress
+                    if (target != null) {
+                        val packet = ByteArray(12 + read)
+                        val bb = ByteBuffer.wrap(packet)
+                        bb.put(0x80.toByte())
+                        bb.put(97.toByte()) // PT 97 = 48kHz stereo 16-bit PCM
+                        bb.putShort((rtpAudioSeq.getAndIncrement() and 0xFFFF).toShort())
+                        bb.putInt(sampleTimestamp)
+                        bb.putInt(audioSsrc)
+                        System.arraycopy(pcmChunk, 0, packet, 12, read)
+                        runCatching {
+                            udp.send(DatagramPacket(packet, packet.size, target, activeClientAudioPort))
+                        }
+                    }
+                    sampleTimestamp += (read / 4)
+                }
+            }
+        }
+    }
+
+    /**
+     * Listens for remote input/control datagrams on `controlPort` (JSON or binary ENet/DockLink
+     * control frames) and executes them through DockLink's local privileged bridge (`ShizukuBridge`).
      */
     private fun startControlInputServer(cfg: MoonlightHostConfig) {
         scope.launch {
@@ -734,9 +878,31 @@ class MoonlightHostServer(
                     val raw = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8).trim()
                     if (raw.startsWith("{")) {
                         handleJsonInputCommand(raw)
+                    } else if (pkt.length >= 6) {
+                        handleBinaryInputDatagram(pkt.data, pkt.offset, pkt.length)
                     }
                 }
             }
+        }
+    }
+
+    private suspend fun handleBinaryInputDatagram(data: ByteArray, offset: Int, length: Int) {
+        if (!shizukuBridge.refreshStatus().isReady) {
+            refreshInputBackend()
+            return
+        }
+        // Check for embedded UTF-8 command payload inside ENet reliable action packets ("Mouse ...", "Key ...", "Text: ...")
+        val ascii = String(data, offset, length, Charsets.UTF_8)
+        val idxKey = ascii.indexOf("keyevent ")
+        if (idxKey >= 0) {
+            val code = ascii.substring(idxKey + 9).trim().takeWhile(Char::isDigit).toIntOrNull()
+            if (code != null) shizukuBridge.injectKeyEvent(code)
+            return
+        }
+        val idxText = ascii.indexOf("Text: ")
+        if (idxText >= 0) {
+            val txt = ascii.substring(idxText + 6).trim().take(120)
+            if (txt.isNotBlank()) shizukuBridge.injectText(txt)
         }
     }
 
@@ -804,8 +970,6 @@ class MoonlightHostServer(
         }
     }
 
-    @Volatile private var cachedHostCertHex: String? = null
-
     private fun buildHostSslContext(hostName: String): SSLContext {
         val kpg = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
         val keyPair = kpg.generateKeyPair()
@@ -817,6 +981,8 @@ class MoonlightHostServer(
             notAfter = Date(now + 3650L * 86_400_000L),
             rdns = listOf("CN" to hostName.ifBlank { "DockLink-Host" }, "O" to "DockLink")
         )
+        hostCert = cert
+        hostPrivateKey = keyPair.private
         val pem = buildString {
             append("-----BEGIN CERTIFICATE-----\n")
             val b64 = android.util.Base64.encodeToString(cert.encoded, android.util.Base64.NO_WRAP)
@@ -841,6 +1007,31 @@ class MoonlightHostServer(
         cachedHostCertHex?.let { return it }
         buildHostSslContext(_state.value.config.hostName)
         return cachedHostCertHex.orEmpty()
+    }
+
+    private fun sha256(vararg chunks: ByteArray): ByteArray {
+        val md = MessageDigest.getInstance("SHA-256")
+        chunks.forEach { md.update(it) }
+        return md.digest()
+    }
+
+    private fun padTo16(data: ByteArray): ByteArray {
+        val rem = data.size % 16
+        return if (rem == 0) data else data.copyOf(data.size + (16 - rem))
+    }
+
+    private fun aes128EcbNoPadding(mode: Int, key16: ByteArray, data: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/ECB/NoPadding")
+        cipher.init(mode, SecretKeySpec(key16, "AES"))
+        return cipher.doFinal(data)
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val clean = hex.filter { !it.isWhitespace() }
+        if (clean.length % 2 != 0) return ByteArray(0)
+        return ByteArray(clean.length / 2) { i ->
+            clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
     }
 
     private fun resolveInputBackendLabel(): String {

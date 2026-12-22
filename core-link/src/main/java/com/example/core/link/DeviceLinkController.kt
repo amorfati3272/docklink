@@ -15,12 +15,27 @@ import kotlin.math.roundToInt
  */
 class DeviceLinkController(
     private val adbClient: AdbTcpClient,
-    private val transportRouter: LinkTransportRouter? = null
+    private val transportRouter: LinkTransportRouter? = null,
+    private val localShizukuBridge: com.example.core.adb.ShizukuBridge? = null
 ) {
     private fun directRouterOrNull(): LinkTransportRouter? =
         transportRouter?.takeIf { it.isUsingDirectPeerTransport() }
 
     private fun useDirectPeer(): Boolean = directRouterOrNull() != null
+
+    private fun hasShellBackend(): Boolean =
+        adbClient.isConnected() || (localShizukuBridge?.refreshStatus()?.isReady == true)
+
+    private suspend fun runShell(cmd: String, timeoutMs: Long = 5_000L): Result<String> {
+        if (adbClient.isConnected()) {
+            return adbClient.shell(cmd, timeoutMs)
+        }
+        val bridge = localShizukuBridge
+        if (bridge != null && bridge.refreshStatus().isReady) {
+            return bridge.runShell(cmd)
+        }
+        return Result.failure(IllegalStateException("No device connected (connect Peer/ADB or activate Shizuku / Embedded Local ADB)"))
+    }
 
     private suspend fun sendRpcOk(op: String, args: JSONObject = JSONObject()): Result<String> {
         val router = transportRouter ?: return Result.failure(IllegalStateException("Router unavailable"))
@@ -35,7 +50,7 @@ class DeviceLinkController(
                 LinkRpcCodec.decodeSoundMedia(resp.data, previous)
             }
         }
-        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("No device connected"))
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
 
         val script = buildString {
             append("echo '===VOL==='; ")
@@ -52,7 +67,7 @@ class DeviceLinkController(
             append("dumpsys audio 2>/dev/null | grep -E 'Ringer mode|STREAM_MUSIC|STREAM_RING|STREAM_NOTIFICATION|STREAM_ALARM|STREAM_VOICE_CALL|Devices:|mConnectedDevices|Active device|A2DP|SCO|WIRED|USB|SPEAKER' | head -n 90")
         }
 
-        val raw = adbClient.shell(script, timeoutMs = 8_000L).getOrElse { return Result.failure(it) }
+        val raw = runShell(script, timeoutMs = 8_000L).getOrElse { return Result.failure(it) }
         val sections = splitSections(raw)
 
         val volumes = parseVolumes(sections["VOL"].orEmpty(), sections["AUDIO"].orEmpty(), previous.volumes)
@@ -83,7 +98,7 @@ class DeviceLinkController(
             return sendRpcOk("set_volume", JSONObject().put("streamId", stream.streamId).put("value", safeVal))
         }
         val cmd = "cmd media_session volume --stream ${stream.streamId} --set $safeVal"
-        return adbClient.shell(cmd, 3_500L)
+        return runShell(cmd, 3_500L)
     }
 
     suspend fun setRingerMode(mode: RingerMode): Result<String> {
@@ -91,7 +106,7 @@ class DeviceLinkController(
             return sendRpcOk("set_ringer", JSONObject().put("mode", mode.value))
         }
         val cmd = "cmd audio set-ringer-mode ${mode.cmdArg} 2>/dev/null || settings put global mode_ringer ${mode.value}"
-        return adbClient.shell(cmd, 3_500L)
+        return runShell(cmd, 3_500L)
     }
 
     suspend fun setDndMode(mode: DndMode): Result<String> {
@@ -99,7 +114,7 @@ class DeviceLinkController(
             return sendRpcOk("set_dnd", JSONObject().put("zen", mode.zenValue))
         }
         val cmd = "cmd notification set_dnd ${mode.cmdArg} 2>/dev/null || settings put global zen_mode ${mode.zenValue}"
-        return adbClient.shell(cmd, 3_500L)
+        return runShell(cmd, 3_500L)
     }
 
     suspend fun sendMediaAction(action: String): Result<String> {
@@ -117,7 +132,7 @@ class DeviceLinkController(
             "rewind" -> "rewind" to 89
             else -> return Result.failure(IllegalArgumentException("Unknown media action"))
         }
-        return adbClient.shell("cmd media_session dispatch $dispatchCmd 2>/dev/null || input keyevent $keyCode", 3_500L)
+        return runShell("cmd media_session dispatch $dispatchCmd 2>/dev/null || input keyevent $keyCode", 3_500L)
     }
 
     suspend fun seekMediaRelative(deltaMs: Long): Result<String> {
@@ -135,7 +150,7 @@ class DeviceLinkController(
                 append("(cmd media_session dispatch $dispatch 2>/dev/null || input keyevent $keyCode)")
             }
         }
-        return adbClient.shell(cmd, 4_500L)
+        return runShell(cmd, 4_500L)
     }
 
     suspend fun toggleShuffle(packageName: String): Result<String> {
@@ -148,7 +163,7 @@ class DeviceLinkController(
         } else {
             "am broadcast -a com.android.music.musicservicecommand --es command togglesf 2>/dev/null || true"
         }
-        return adbClient.shell(cmd, 3_500L)
+        return runShell(cmd, 3_500L)
     }
 
     suspend fun cycleRepeat(packageName: String): Result<String> {
@@ -161,7 +176,7 @@ class DeviceLinkController(
         } else {
             "am broadcast -a com.android.music.musicservicecommand --es command togglerepeat 2>/dev/null || true"
         }
-        return adbClient.shell(cmd, 3_500L)
+        return runShell(cmd, 3_500L)
     }
 
     suspend fun selectMediaApp(packageName: String): Result<String> {
@@ -171,7 +186,7 @@ class DeviceLinkController(
         if (useDirectPeer()) {
             return sendRpcOk("select_media_app", JSONObject().put("pkg", packageName))
         }
-        return adbClient.shell(
+        return runShell(
             "monkey -p $packageName -c android.intent.category.LAUNCHER 1 && sleep 0.4 && (cmd media_session dispatch play 2>/dev/null || input keyevent 126)",
             6_000L
         )
@@ -184,7 +199,7 @@ class DeviceLinkController(
         val cmd = "am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG 2>/dev/null || " +
             "am broadcast -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG 2>/dev/null || " +
             "am start -a android.settings.SOUND_SETTINGS"
-        return adbClient.shell(cmd, 4_000L)
+        return runShell(cmd, 4_000L)
     }
 
     suspend fun setAudioOutputRoute(route: AudioOutputRoute): Result<String> {
@@ -196,7 +211,7 @@ class DeviceLinkController(
             "BLUETOOTH" -> "cmd audio set-force-use 1 0 2>/dev/null || am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
             else -> "cmd audio set-force-use 1 0 2>/dev/null || am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
         }
-        return adbClient.shell(cmd, 4_000L)
+        return runShell(cmd, 4_000L)
     }
 
     suspend fun triggerFindDevicePulse(maxNotificationVol: Int, maxMediaVol: Int): Result<String> {
@@ -214,7 +229,7 @@ class DeviceLinkController(
             append("cmd notification post -t 'Find My Device' 'docklink_find' 'DockLink is ringing this device!' 2>/dev/null; ")
             append("(cmd vibrator_manager synced -d 'DockLinkFind' waveform 0 400 150 400 2>/dev/null || cmd vibrator waveform 400 150 400 2>/dev/null || true)")
         }
-        return adbClient.shell(cmd, 5_000L)
+        return runShell(cmd, 5_000L)
     }
 
     suspend fun stopFindDeviceAlert(): Result<String> {
@@ -222,7 +237,7 @@ class DeviceLinkController(
             return sendRpcOk("stop_find_device")
         }
         val cmd = "cmd notification cancel 'docklink_find' 2>/dev/null; (cmd vibrator_manager cancel 2>/dev/null || cmd vibrator cancel 2>/dev/null || true)"
-        return adbClient.shell(cmd, 3_500L)
+        return runShell(cmd, 3_500L)
     }
 
     // --- Display Fetch & Controls ---
@@ -233,7 +248,7 @@ class DeviceLinkController(
                 LinkRpcCodec.decodeDisplay(resp.data, previous)
             }
         }
-        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("No device connected"))
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
 
         val script = buildString {
             append("echo '===BRIGHT==='; settings get system screen_brightness 2>/dev/null; ")
@@ -255,7 +270,7 @@ class DeviceLinkController(
             append("echo '===DISPHZ==='; dumpsys display 2>/dev/null | grep -E 'fps=|mActiveMode|DisplayModeRecord|supportedModes' | head -n 30")
         }
 
-        val raw = adbClient.shell(script, timeoutMs = 8_000L).getOrElse { return Result.failure(it) }
+        val raw = runShell(script, timeoutMs = 8_000L).getOrElse { return Result.failure(it) }
         val s = splitSections(raw)
 
         val brightness = s["BRIGHT"]?.trim()?.toIntOrNull()?.coerceIn(0, 255) ?: previous.brightness
@@ -339,28 +354,28 @@ class DeviceLinkController(
     suspend fun setBrightness(value: Int): Result<String> {
         val v = value.coerceIn(1, 255)
         if (useDirectPeer()) return sendRpcOk("set_brightness", JSONObject().put("value", v))
-        return adbClient.shell("settings put system screen_brightness_mode 0 && settings put system screen_brightness $v", 3_500L)
+        return runShell("settings put system screen_brightness_mode 0 && settings put system screen_brightness $v", 3_500L)
     }
 
     suspend fun setAutoBrightness(enabled: Boolean): Result<String> {
         if (useDirectPeer()) return sendRpcOk("set_auto_brightness", JSONObject().put("enabled", enabled))
-        return adbClient.shell("settings put system screen_brightness_mode ${if (enabled) 1 else 0}", 3_000L)
+        return runShell("settings put system screen_brightness_mode ${if (enabled) 1 else 0}", 3_000L)
     }
 
     suspend fun setScreenTimeout(timeoutMs: Long): Result<String> {
         val safeMs = timeoutMs.coerceIn(15_000L, 1_800_000L)
         if (useDirectPeer()) return sendRpcOk("set_screen_timeout", JSONObject().put("timeoutMs", safeMs))
-        return adbClient.shell("settings put system screen_off_timeout $safeMs", 3_000L)
+        return runShell("settings put system screen_off_timeout $safeMs", 3_000L)
     }
 
     suspend fun setAutoRotation(enabled: Boolean): Result<String> {
         if (useDirectPeer()) return sendRpcOk("set_auto_rotation", JSONObject().put("enabled", enabled))
-        return adbClient.shell("settings put system accelerometer_rotation ${if (enabled) 1 else 0}", 3_000L)
+        return runShell("settings put system accelerometer_rotation ${if (enabled) 1 else 0}", 3_000L)
     }
 
     suspend fun setForcedOrientation(orientation: ForcedOrientation): Result<String> {
         if (useDirectPeer()) return sendRpcOk("set_forced_orientation", JSONObject().put("rotation", orientation.rotationValue))
-        return adbClient.shell(
+        return runShell(
             "settings put system accelerometer_rotation 0 && settings put system user_rotation ${orientation.rotationValue}",
             3_500L
         )
@@ -368,12 +383,12 @@ class DeviceLinkController(
 
     suspend fun setDarkMode(mode: DarkModeState): Result<String> {
         if (useDirectPeer()) return sendRpcOk("set_dark_mode", JSONObject().put("mode", mode.cmdArg))
-        return adbClient.shell("cmd uimode night ${mode.cmdArg}", 3_500L)
+        return runShell("cmd uimode night ${mode.cmdArg}", 3_500L)
     }
 
     suspend fun setNightLight(enabled: Boolean): Result<String> {
         if (useDirectPeer()) return sendRpcOk("set_night_light", JSONObject().put("enabled", enabled))
-        return adbClient.shell("settings put secure night_display_activated ${if (enabled) 1 else 0}", 3_000L)
+        return runShell("settings put secure night_display_activated ${if (enabled) 1 else 0}", 3_000L)
     }
 
     suspend fun setResolution(resolution: String?): Result<String> {
@@ -381,27 +396,27 @@ class DeviceLinkController(
             return Result.failure(IllegalArgumentException("Invalid resolution format"))
         }
         if (useDirectPeer()) return sendRpcOk("set_resolution", JSONObject().put("resolution", resolution.orEmpty()))
-        if (resolution.isNullOrBlank()) return adbClient.shell("wm size reset", 3_500L)
-        return adbClient.shell("wm size $resolution", 3_500L)
+        if (resolution.isNullOrBlank()) return runShell("wm size reset", 3_500L)
+        return runShell("wm size $resolution", 3_500L)
     }
 
     suspend fun setDensity(dpi: Int?): Result<String> {
         if (useDirectPeer()) return sendRpcOk("set_density", JSONObject().put("dpi", dpi ?: 0))
-        if (dpi == null) return adbClient.shell("wm density reset", 3_500L)
+        if (dpi == null) return runShell("wm density reset", 3_500L)
         val safe = dpi.coerceIn(120, 720)
-        return adbClient.shell("wm density $safe", 3_500L)
+        return runShell("wm density $safe", 3_500L)
     }
 
     suspend fun setRefreshRate(hz: Int?): Result<String> {
         if (useDirectPeer()) return sendRpcOk("set_refresh_rate", JSONObject().put("hz", hz ?: 0))
         return if (hz == null || hz <= 0) {
-            adbClient.shell(
+            runShell(
                 "settings delete system min_refresh_rate 2>/dev/null; settings delete system peak_refresh_rate 2>/dev/null; true",
                 3_500L
             )
         } else {
             val safe = hz.coerceIn(24, 240)
-            adbClient.shell(
+            runShell(
                 "settings put system peak_refresh_rate $safe.0 && settings put system min_refresh_rate $safe.0",
                 3_500L
             )
@@ -410,12 +425,12 @@ class DeviceLinkController(
 
     suspend fun setScreenAwake(wake: Boolean): Result<String> {
         if (useDirectPeer()) return sendRpcOk("set_screen_awake", JSONObject().put("wake", wake))
-        return adbClient.shell("input keyevent ${if (wake) 224 else 223}", 3_000L)
+        return runShell("input keyevent ${if (wake) 224 else 223}", 3_000L)
     }
 
     suspend fun setKeepScreenAwake(enabled: Boolean): Result<String> {
         if (useDirectPeer()) return sendRpcOk("set_keep_screen_awake", JSONObject().put("enabled", enabled))
-        return adbClient.shell(
+        return runShell(
             "svc power stayon ${if (enabled) "true" else "false"} 2>/dev/null || settings put global stay_on_while_plugged_in ${if (enabled) 7 else 0}",
             3_500L
         )
@@ -433,12 +448,12 @@ class DeviceLinkController(
                 append(" && settings put secure reduce_bright_colors_level ${intensity.coerceIn(0, 100)}")
             }
         }
-        return adbClient.shell(cmd, 3_500L)
+        return runShell(cmd, 3_500L)
     }
 
     suspend fun setAlwaysOnDisplay(enabled: Boolean): Result<String> {
         if (useDirectPeer()) return sendRpcOk("set_aod", JSONObject().put("enabled", enabled))
-        return adbClient.shell("settings put secure doze_always_on ${if (enabled) 1 else 0}", 3_000L)
+        return runShell("settings put secure doze_always_on ${if (enabled) 1 else 0}", 3_000L)
     }
 
     // --- Power & System Fetch & Controls ---
@@ -449,7 +464,7 @@ class DeviceLinkController(
                 LinkRpcCodec.decodePowerSystem(resp.data, previous)
             }
         }
-        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("No device connected"))
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
 
         val script = buildString {
             append("echo '===BATT==='; dumpsys battery 2>/dev/null; ")
@@ -462,7 +477,7 @@ class DeviceLinkController(
             append("echo '===UPTIME==='; cat /proc/uptime 2>/dev/null")
         }
 
-        val raw = adbClient.shell(script, timeoutMs = 8_000L).getOrElse { return Result.failure(it) }
+        val raw = runShell(script, timeoutMs = 8_000L).getOrElse { return Result.failure(it) }
         val s = splitSections(raw)
 
         val batt = s["BATT"].orEmpty()
@@ -550,7 +565,7 @@ class DeviceLinkController(
     suspend fun setBatterySaver(enabled: Boolean): Result<String> {
         if (useDirectPeer()) return sendRpcOk("set_battery_saver", JSONObject().put("enabled", enabled))
         val v = if (enabled) 1 else 0
-        return adbClient.shell(
+        return runShell(
             "settings put global low_power $v && (cmd power set-mode $v 2>/dev/null || true)",
             3_500L
         )
@@ -562,14 +577,14 @@ class DeviceLinkController(
                 LinkRpcCodec.decodeQuickToggles(resp.data, previous)
             }
         }
-        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("No device connected"))
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
         val script = buildString {
             append("echo '===WIFI==='; settings get global wifi_on 2>/dev/null; ")
             append("echo '===BT==='; settings get global bluetooth_on 2>/dev/null; ")
             append("echo '===DATA==='; settings get global mobile_data 2>/dev/null; ")
             append("echo '===AP==='; dumpsys wifi 2>/dev/null | grep -E 'SoftApManager|mWifiApState|curState=Started' | head -n 10")
         }
-        val raw = adbClient.shell(script, timeoutMs = 5_000L).getOrElse { return Result.failure(it) }
+        val raw = runShell(script, timeoutMs = 5_000L).getOrElse { return Result.failure(it) }
         val s = splitSections(raw)
         val wifi = (s["WIFI"]?.trim()?.toIntOrNull() ?: 0) > 0
         val bt = (s["BT"]?.trim()?.toIntOrNull() ?: 0) > 0
@@ -598,7 +613,7 @@ class DeviceLinkController(
                 state to msg
             }
         }
-        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("No device connected"))
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
         val hotspotPass = transportRouter?.securityPolicy?.getOrCreateHotspotPassphrase()
             ?: java.util.UUID.randomUUID().toString().replace("-", "").take(14)
         val cmd = when (key) {
@@ -613,7 +628,7 @@ class DeviceLinkController(
             "flashlight" -> "am start -a android.settings.QUICK_LAUNCH_SETTINGS 2>/dev/null || true"
             else -> return Result.failure(IllegalArgumentException("Unsupported toggle: $key"))
         }
-        return adbClient.shell(cmd, 4_500L).mapCatching {
+        return runShell(cmd, 4_500L).mapCatching {
             val state = fetchQuickTogglesState(QuickTogglesState()).getOrDefault(
                 QuickTogglesState(
                     wifiEnabled = if (key == "wifi") enabled else false,
@@ -641,12 +656,12 @@ class DeviceLinkController(
             "bootloader" -> "svc power reboot bootloader || reboot bootloader"
             else -> "svc power reboot || reboot"
         }
-        return adbClient.shell(safeCmd, 5_000L)
+        return runShell(safeCmd, 5_000L)
     }
 
     suspend fun shutdownDevice(): Result<String> {
         if (useDirectPeer()) return sendRpcOk("shutdown")
-        return adbClient.shell("svc power shutdown || reboot -p", 5_000L)
+        return runShell("svc power shutdown || reboot -p", 5_000L)
     }
 
     suspend fun fetchManagedApps(includeSystem: Boolean = false): Result<List<ManagedAppInfo>> {
@@ -656,10 +671,10 @@ class DeviceLinkController(
                     LinkRpcCodec.decodeManagedApps(resp.data.optJSONArray("apps") ?: JSONArray())
                 }
         }
-        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("No device connected"))
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
         val flag = if (includeSystem) "" else "-3"
         val script = "echo '===ALL==='; pm list packages $flag 2>/dev/null; echo '===DIS==='; pm list packages -d $flag 2>/dev/null"
-        val raw = adbClient.shell(script, 8_000L).getOrElse { return Result.failure(it) }
+        val raw = runShell(script, 8_000L).getOrElse { return Result.failure(it) }
         val sections = splitSections(raw)
 
         val disabled = sections["DIS"].orEmpty().lineSequence()
@@ -688,32 +703,33 @@ class DeviceLinkController(
     suspend fun launchPackage(packageName: String): Result<String> {
         if (!PACKAGE_REGEX.matches(packageName)) return Result.failure(IllegalArgumentException("Invalid package"))
         if (useDirectPeer()) return sendRpcOk("launch_app", JSONObject().put("pkg", packageName))
-        return adbClient.launchTargetApp(packageName)
+        if (adbClient.isConnected()) return adbClient.launchTargetApp(packageName)
+        return runShell("monkey -p $packageName -c android.intent.category.LAUNCHER 1", 5_000L)
     }
 
     suspend fun forceStopPackage(packageName: String): Result<String> {
         if (!PACKAGE_REGEX.matches(packageName)) return Result.failure(IllegalArgumentException("Invalid package"))
         if (useDirectPeer()) return sendRpcOk("force_stop", JSONObject().put("pkg", packageName))
-        return adbClient.shell("am force-stop $packageName", 4_000L)
+        return runShell("am force-stop $packageName", 4_000L)
     }
 
     suspend fun clearAppData(packageName: String): Result<String> {
         if (!PACKAGE_REGEX.matches(packageName)) return Result.failure(IllegalArgumentException("Invalid package"))
         if (useDirectPeer()) return sendRpcOk("clear_data", JSONObject().put("pkg", packageName))
-        return adbClient.shell("pm clear $packageName", 5_000L)
+        return runShell("pm clear $packageName", 5_000L)
     }
 
     suspend fun setAppEnabled(packageName: String, enabled: Boolean): Result<String> {
         if (!PACKAGE_REGEX.matches(packageName)) return Result.failure(IllegalArgumentException("Invalid package"))
         if (useDirectPeer()) return sendRpcOk("set_app_enabled", JSONObject().put("pkg", packageName).put("enabled", enabled))
         val cmd = if (enabled) "pm enable $packageName" else "pm disable-user --user 0 $packageName"
-        return adbClient.shell(cmd, 5_000L)
+        return runShell(cmd, 5_000L)
     }
 
     suspend fun uninstallPackage(packageName: String): Result<String> {
         if (!PACKAGE_REGEX.matches(packageName)) return Result.failure(IllegalArgumentException("Invalid package"))
         if (useDirectPeer()) return sendRpcOk("uninstall_app", JSONObject().put("pkg", packageName))
-        return adbClient.shell("pm uninstall --user 0 $packageName", 10_000L)
+        return runShell("pm uninstall --user 0 $packageName", 10_000L)
     }
 
     suspend fun fetchRunningServices(): Result<List<RunningServiceInfo>> {
@@ -723,8 +739,8 @@ class DeviceLinkController(
                     LinkRpcCodec.decodeRunningServices(resp.data.optJSONArray("services") ?: JSONArray())
                 }
         }
-        if (!adbClient.isConnected()) return Result.failure(IllegalStateException("No device connected"))
-        val raw = adbClient.shell(
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
+        val raw = runShell(
             "dumpsys activity services 2>/dev/null | grep -E 'ServiceRecord\\{|app=ProcessRecord\\{|isForeground=' | head -n 220",
             7_000L
         ).getOrElse { return Result.failure(it) }

@@ -1,5 +1,7 @@
 package com.example.core.vnc
 
+import android.graphics.Bitmap
+import android.view.MotionEvent
 import com.example.core.network.NetworkEndpointUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
+import java.io.DataInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -30,6 +33,9 @@ class VncSessionClient {
 
     private val _state = MutableStateFlow(VncSessionState())
     val state: StateFlow<VncSessionState> = _state.asStateFlow()
+
+    private val _framebuffer = MutableStateFlow<Bitmap?>(null)
+    val framebuffer: StateFlow<Bitmap?> = _framebuffer.asStateFlow()
 
     private val socketLock = Any()
     private val outputLock = Any()
@@ -166,12 +172,14 @@ class VncSessionClient {
                         banner = banner,
                         secTypes = secTypes,
                         password = config.password,
+                        sharedSession = config.sharedSession,
                         inp = inp,
                         socket = socket
                     )
                     inputReady = negotiated
                     if (negotiated) {
-                        startDrainLoop(gen, socket, inp)
+                        configureFramebufferSession(config)
+                        startFramebufferLoop(gen, socket, inp, config)
                     }
                     Triple(banner, latency, secTypes)
                 }
@@ -181,9 +189,9 @@ class VncSessionClient {
                 res.onSuccess { (banner, latency, secTypes) ->
                     val secText = if (secTypes.isNotEmpty()) secTypes.joinToString("/") else "Negotiated"
                     val inputHint = when {
-                        inputReady -> " · RFB Input ON (${desktopWidth}x${desktopHeight})"
-                        secTypes.contains("VNC Auth") && config.password.isBlank() -> " · Enter VNC password for RFB input"
-                        else -> " · Unsupported auth for direct RFB input"
+                        inputReady -> " · RFB Live (${desktopWidth}x${desktopHeight})"
+                        secTypes.contains("VNC Auth") && config.password.isBlank() -> " · Enter VNC password for RFB framebuffer & input"
+                        else -> " · Unsupported auth for direct RFB framebuffer"
                     }
                     _state.value = VncSessionState(
                         isConnecting = false,
@@ -194,6 +202,8 @@ class VncSessionClient {
                         securityTypes = secTypes,
                         latencyMs = latency,
                         inputReady = inputReady,
+                        framebufferWidth = if (inputReady) desktopWidth else 0,
+                        framebufferHeight = if (inputReady) desktopHeight else 0,
                         statusDetail = "Connected · $banner · ${config.encoding.label} · ${config.colorDepth.label} · $secText$inputHint",
                         error = null
                     )
@@ -225,6 +235,17 @@ class VncSessionClient {
         cursorY = y
         activeButtonMask = buttonMask and 0xFF
         return writeRfbPointer(cursorX, cursorY, activeButtonMask)
+    }
+
+    /** Maps an Android viewport touch event directly to RFB pointer coordinates and left-click state. */
+    fun sendNormalizedTouch(action: Int, normX: Float, normY: Float): Boolean {
+        if (!isInputReady()) return false
+        val mask = when (action) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> activeButtonMask or 0x01
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> activeButtonMask and 0x01.inv()
+            else -> activeButtonMask
+        }
+        return sendPointerEvent(normX, normY, mask)
     }
 
     fun sendRelativePointerDelta(dx: Int, dy: Int, wheel: Int = 0): Boolean {
@@ -468,6 +489,7 @@ class VncSessionClient {
         banner: String,
         secTypes: List<String>,
         password: String,
+        sharedSession: Boolean,
         inp: BufferedInputStream,
         socket: Socket
     ): Boolean = runCatching {
@@ -496,15 +518,15 @@ class VncSessionClient {
             if (status != 0) return@runCatching false
         }
 
-        // ClientInit (shared flag = 1)
-        out.write(byteArrayOf(1))
+        // ClientInit (shared flag)
+        out.write(byteArrayOf(if (sharedSession) 1 else 0))
         out.flush()
         // ServerInit header is 24 bytes + desktop name length
         val serverInit = ByteArray(24)
         if (readExact(inp, serverInit) < 24) return@runCatching false
         val w = ((serverInit[0].toInt() and 0xFF) shl 8) or (serverInit[1].toInt() and 0xFF)
         val h = ((serverInit[2].toInt() and 0xFF) shl 8) or (serverInit[3].toInt() and 0xFF)
-        if (w in 160..8192 && h in 120..8192) {
+        if (w in 160..4096 && h in 120..4096) {
             desktopWidth = w
             desktopHeight = h
             cursorX = w / 2
@@ -520,41 +542,164 @@ class VncSessionClient {
         true
     }.getOrDefault(false)
 
-    private fun startDrainLoop(gen: Long, socket: Socket, inp: BufferedInputStream) {
+    private fun configureFramebufferSession(config: VncConfig) {
+        writeRfbFrame(VncRfbFramebufferDecoder.buildSetPixelFormat32Bpp())
+        val encodings = when (config.encoding) {
+            VncEncoding.RAW -> intArrayOf(
+                VncRfbFramebufferDecoder.ENCODING_RAW,
+                VncRfbFramebufferDecoder.ENCODING_COPYRECT,
+                VncRfbFramebufferDecoder.ENCODING_DESKTOP_SIZE
+            )
+            VncEncoding.HEXTILE -> intArrayOf(
+                VncRfbFramebufferDecoder.ENCODING_HEXTILE,
+                VncRfbFramebufferDecoder.ENCODING_COPYRECT,
+                VncRfbFramebufferDecoder.ENCODING_ZLIB,
+                VncRfbFramebufferDecoder.ENCODING_RRE,
+                VncRfbFramebufferDecoder.ENCODING_RAW,
+                VncRfbFramebufferDecoder.ENCODING_DESKTOP_SIZE
+            )
+            else -> intArrayOf(
+                VncRfbFramebufferDecoder.ENCODING_ZLIB,
+                VncRfbFramebufferDecoder.ENCODING_HEXTILE,
+                VncRfbFramebufferDecoder.ENCODING_COPYRECT,
+                VncRfbFramebufferDecoder.ENCODING_RRE,
+                VncRfbFramebufferDecoder.ENCODING_RAW,
+                VncRfbFramebufferDecoder.ENCODING_DESKTOP_SIZE
+            )
+        }
+        writeRfbFrame(VncRfbFramebufferDecoder.buildSetEncodings(encodings))
+        // Request initial full non-incremental framebuffer
+        writeRfbFrame(
+            VncRfbFramebufferDecoder.buildFramebufferUpdateRequest(
+                incremental = false,
+                x = 0,
+                y = 0,
+                width = desktopWidth,
+                height = desktopHeight
+            )
+        )
+    }
+
+    private fun startFramebufferLoop(
+        gen: Long,
+        socket: Socket,
+        inp: BufferedInputStream,
+        config: VncConfig
+    ) {
         drainJob?.cancel()
         drainJob = scope.launch {
-            runCatching { socket.soTimeout = 15_000 }
-            val discard = ByteArray(1024)
-            while (gen == connectGen.get() && !socket.isClosed) {
-                try {
-                    val n = inp.read(discard)
-                    if (n < 0) {
-                        if (gen == connectGen.get()) {
-                            closeActiveSocket()
-                            _state.update {
-                                it.copy(
-                                    isConnected = false,
-                                    inputReady = false,
-                                    statusDetail = "Server closed connection"
-                                )
-                            }
-                        }
-                        break
+            runCatching { socket.soTimeout = 10_000 }
+            val data = DataInputStream(inp)
+            val decoder = VncRfbFramebufferDecoder(desktopWidth, desktopHeight)
+            var fpsWindowStart = System.currentTimeMillis()
+            var framesInWindow = 0
+            var totalFrames = 0L
+            try {
+                while (gen == connectGen.get() && !socket.isClosed) {
+                    val msgType = try {
+                        inp.read()
+                    } catch (_: SocketTimeoutException) {
+                        // Re-request incremental update to keep idle desktops responsive.
+                        writeRfbFrame(
+                            VncRfbFramebufferDecoder.buildFramebufferUpdateRequest(
+                                incremental = true,
+                                x = 0,
+                                y = 0,
+                                width = decoder.width,
+                                height = decoder.height
+                            )
+                        )
+                        continue
                     }
-                } catch (_: SocketTimeoutException) {
-                    // Normal when no server-to-client framebuffer updates are requested.
-                } catch (_: Exception) {
-                    if (gen == connectGen.get()) {
-                        closeActiveSocket()
-                        _state.update {
-                            it.copy(
-                                isConnected = false,
-                                inputReady = false,
-                                statusDetail = "Disconnected"
+                    if (msgType < 0) break
+
+                    when (msgType) {
+                        0 -> { // FramebufferUpdate
+                            val rectCount = decoder.decodeFramebufferUpdate(data)
+                            desktopWidth = decoder.width
+                            desktopHeight = decoder.height
+                            if (rectCount > 0) {
+                                val pixels = decoder.snapshotPixels()
+                                val bmp = Bitmap.createBitmap(
+                                    pixels,
+                                    decoder.width,
+                                    decoder.height,
+                                    Bitmap.Config.ARGB_8888
+                                )
+                                _framebuffer.value = bmp
+                                totalFrames++
+                                framesInWindow++
+                                val now = System.currentTimeMillis()
+                                val elapsed = now - fpsWindowStart
+                                val fps = if (elapsed >= 1000L) {
+                                    val measured = (framesInWindow * 1000f) / elapsed.coerceAtLeast(1L)
+                                    framesInWindow = 0
+                                    fpsWindowStart = now
+                                    measured
+                                } else {
+                                    _state.value.measuredFps
+                                }
+                                _state.update {
+                                    it.copy(
+                                        framebufferWidth = decoder.width,
+                                        framebufferHeight = decoder.height,
+                                        framesRendered = totalFrames,
+                                        measuredFps = fps
+                                    )
+                                }
+                            }
+                            writeRfbFrame(
+                                VncRfbFramebufferDecoder.buildFramebufferUpdateRequest(
+                                    incremental = true,
+                                    x = 0,
+                                    y = 0,
+                                    width = decoder.width,
+                                    height = decoder.height
+                                )
                             )
                         }
+                        1 -> { // SetColourMapEntries
+                            data.readUnsignedByte() // pad
+                            data.readUnsignedShort() // first-colour
+                            val count = data.readUnsignedShort()
+                            if (count > 0) {
+                                data.skipBytes(count * 6)
+                            }
+                        }
+                        2 -> { // Bell
+                            if (!config.ignoreBell) {
+                                _state.update { it.copy(lastCommand = "Server Bell") }
+                            }
+                        }
+                        3 -> { // ServerCutText
+                            data.skipBytes(3)
+                            val len = data.readInt().coerceIn(0, 65_536)
+                            if (len > 0) {
+                                val bytes = ByteArray(len)
+                                data.readFully(bytes)
+                                if (config.clipboardSync) {
+                                    val text = String(bytes, Charsets.ISO_8859_1)
+                                    _state.update { it.copy(remoteClipboard = text) }
+                                }
+                            }
+                        }
+                        else -> break
                     }
-                    break
+                }
+            } catch (_: Exception) {
+                // Socket closed or protocol desync; update state below
+            } finally {
+                decoder.release()
+                if (gen == connectGen.get()) {
+                    closeActiveSocket()
+                    _state.update {
+                        it.copy(
+                            isConnected = false,
+                            inputReady = false,
+                            measuredFps = 0f,
+                            statusDetail = "Disconnected"
+                        )
+                    }
                 }
             }
         }
@@ -600,11 +745,13 @@ class VncSessionClient {
         drainJob = null
         val wasConnected = _state.value.isConnected || _state.value.isConnecting
         closeActiveSocket()
+        _framebuffer.value = null
         _state.update {
             it.copy(
                 isConnecting = false,
                 isConnected = false,
                 inputReady = false,
+                measuredFps = 0f,
                 statusDetail = "Disconnected"
             )
         }

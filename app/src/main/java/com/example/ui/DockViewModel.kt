@@ -393,6 +393,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         preferences = preferences,
         displayRecovery = displayRecovery,
         profileCoordinator = profileCoordinator,
+        localShizukuBridge = shizukuBridge,
         logEvent = ::logEvent,
         showBanner = ::showBanner
     )
@@ -416,15 +417,30 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val embeddedWireGuardState: StateFlow<com.example.core.wireguard.EmbeddedWireGuardState> = embeddedWireGuardManager.state
     val moonlightSessionState: StateFlow<MoonlightSessionState> = moonlightSessionClient.state
     val vncSessionState: StateFlow<com.example.core.vnc.VncSessionState> = vncSessionClient.state
+    val vncFramebuffer: StateFlow<android.graphics.Bitmap?> = vncSessionClient.framebuffer
     val freeRdpSessionState: StateFlow<com.example.core.rdp.FreeRdpSessionState> = freeRdpSessionClient.state
     val syncthingState: StateFlow<com.example.core.syncthing.SyncthingState> = syncthingClient.state
     val remoteToolsState: StateFlow<com.example.core.remotetools.RemoteToolsState> = remoteToolsClient.state
     val extraRemoteState: StateFlow<com.example.core.remotedesktop.ExtraRemoteState> = extraRemoteClient.state
     val steamLinkState: StateFlow<com.example.core.steam.SteamLinkSessionState> = steamLinkClient.state
+    private val automationRunner = com.example.core.automation.AutomationRoutineRunner(viewModelScope)
+    val automationRunState: StateFlow<com.example.core.automation.AutomationRunState> = automationRunner.state
+
+    @Volatile private var deskflowCursorX: Int = 540
+    @Volatile private var deskflowCursorY: Int = 960
+    @Volatile private var deskflowPrimaryDown: Boolean = false
 
     init {
         deviceLink.onProfileConnected = { profile -> maybePromptTelemetryPermission(profile) }
         moonlightSessionClient.motionSnapshotProvider = { gamepadHid.latestMotionSnapshot() }
+        val dm = app.resources.displayMetrics
+        extraRemoteClient.deskflowScreenWidth = dm.widthPixels.coerceAtLeast(320)
+        extraRemoteClient.deskflowScreenHeight = dm.heightPixels.coerceAtLeast(320)
+        deskflowCursorX = extraRemoteClient.deskflowScreenWidth / 2
+        deskflowCursorY = extraRemoteClient.deskflowScreenHeight / 2
+        extraRemoteClient.onDeskflowInput = { event ->
+            handleIncomingDeskflowEvent(event)
+        }
         viewModelScope.launch(Dispatchers.IO) {
             repository.seedBuiltInShortcutsIfNeeded()
             val pin = preferences.ensureAccessPin()
@@ -1688,6 +1704,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun attachVideoSurface(surface: Surface?) {
         scrcpyClient.attachSurface(surface)
+        moonlightSessionClient.attachSurface(surface)
     }
 
     fun startStreamSession() {
@@ -1871,8 +1888,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendRemoteTouch(action: Int, normX: Float, normY: Float) =
+    fun sendRemoteTouch(action: Int, normX: Float, normY: Float) {
+        if (uiState.value.streamConfig.mode == RemoteMode.VNC && vncSessionClient.isInputReady()) {
+            vncSessionClient.sendNormalizedTouch(action, normX, normY)
+            return
+        }
         scrcpyClient.sendTouchNormalized(action, normX, normY)
+    }
 
     fun sendRemoteSwipe(x1: Float, y1: Float, x2: Float, y2: Float) =
         scrcpyClient.sendSwipeNormalized(x1, y1, x2, y2)
@@ -1889,6 +1911,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             logEvent("MOONLIGHT", "Sent keyevent $keyCode")
             return
         }
+        if (uiState.value.streamConfig.mode == RemoteMode.VNC && vncSessionClient.isInputReady()) {
+            vncSessionClient.sendAdbKey(keyCode)
+            logEvent("VNC", "Sent keyevent $keyCode")
+            return
+        }
         scrcpyClient.sendKeyEvent(keyCode)
         logEvent("SCRCPY", "Sent keyevent $keyCode")
     }
@@ -1897,6 +1924,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         scrcpyClient.sendKeyAction(keyCode, pressed)
 
     fun sendRemoteText(text: String) {
+        if (uiState.value.streamConfig.mode == RemoteMode.VNC && vncSessionClient.isInputReady()) {
+            vncSessionClient.sendText(text)
+            logEvent("VNC", "Sent text input")
+            return
+        }
         scrcpyClient.sendText(text)
         logEvent("SCRCPY", "Sent text input")
     }
@@ -1934,7 +1966,23 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         rightY: Int,
         leftTrigger: Int = 0,
         rightTrigger: Int = 0
-    ) = gamepadHid.sendHidGamepadReport(buttonsMask, hat, leftX, leftY, rightX, rightY, leftTrigger, rightTrigger)
+    ) {
+        gamepadHid.sendHidGamepadReport(buttonsMask, hat, leftX, leftY, rightX, rightY, leftTrigger, rightTrigger)
+        if (scrcpyClient.isInputPassthroughActive() ||
+            (scrcpyClient.telemetry.value.isStreaming && uiState.value.streamConfig.mode == RemoteMode.GAME_MODE)
+        ) {
+            scrcpyClient.forwardHardwareGamepadReport(
+                buttonsMask = buttonsMask,
+                hat = hat,
+                leftX = leftX,
+                leftY = leftY,
+                rightX = rightX,
+                rightY = rightY,
+                leftTrigger = leftTrigger,
+                rightTrigger = rightTrigger
+            )
+        }
+    }
 
     fun sendHidGamepadReport16(
         buttonsMask: Int,
@@ -1945,9 +1993,25 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         rightY16: Int,
         leftTrigger16: Int = 0,
         rightTrigger16: Int = 0
-    ) = gamepadHid.sendHidGamepadReport16(
-        buttonsMask, hat, leftX16, leftY16, rightX16, rightY16, leftTrigger16, rightTrigger16
-    )
+    ) {
+        gamepadHid.sendHidGamepadReport16(
+            buttonsMask, hat, leftX16, leftY16, rightX16, rightY16, leftTrigger16, rightTrigger16
+        )
+        if (scrcpyClient.isInputPassthroughActive() ||
+            (scrcpyClient.telemetry.value.isStreaming && uiState.value.streamConfig.mode == RemoteMode.GAME_MODE)
+        ) {
+            scrcpyClient.forwardHardwareGamepadReport(
+                buttonsMask = buttonsMask,
+                hat = hat,
+                leftX = (leftX16 shr 8).coerceIn(-127, 127),
+                leftY = (leftY16 shr 8).coerceIn(-127, 127),
+                rightX = (rightX16 shr 8).coerceIn(-127, 127),
+                rightY = (rightY16 shr 8).coerceIn(-127, 127),
+                leftTrigger = (leftTrigger16 ushr 8).coerceIn(0, 255),
+                rightTrigger = (rightTrigger16 ushr 8).coerceIn(0, 255)
+            )
+        }
+    }
 
     fun updateHidAdvancedAxesOnly(slider16: Int, dial16: Int) =
         gamepadHid.updateHidAdvancedAxesOnly(slider16, dial16)
@@ -3448,6 +3512,195 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         if (!ok) showBanner("Install ConnectBot or Termux")
     }
 
+    fun executeRemoteSshCommand(command: String) {
+        val s = settings.value
+        val activeCfg = s.remoteToolsConfig.copy(
+            protocol = com.example.core.remotetools.RemoteToolProtocol.SSH,
+            port = if (s.remoteToolsConfig.protocol == com.example.core.remotetools.RemoteToolProtocol.SSH) s.remoteToolsConfig.port else 22
+        )
+        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
+        remoteToolsClient.executeSshCommand(activeCfg, command, lanIp, tnIp, wgIp) { msg ->
+            logEvent("REMOTE_TOOLS", msg)
+        }
+    }
+
+    fun navigateRemoteToolsPath(newPath: String) {
+        val s = settings.value
+        val updated = s.remoteToolsConfig.copy(remotePath = newPath.ifBlank { "/" })
+        viewModelScope.launch(Dispatchers.IO) { preferences.setRemoteToolsConfig(updated) }
+        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
+        remoteToolsClient.connectOrList(updated, lanIp, tnIp, wgIp) { msg ->
+            logEvent("REMOTE_TOOLS", msg)
+        }
+    }
+
+    fun uploadRemoteToolsFile(fileName: String, bytes: ByteArray) {
+        val s = settings.value
+        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
+        remoteToolsClient.uploadFile(s.remoteToolsConfig, fileName, bytes, lanIp, tnIp, wgIp) { msg ->
+            logEvent("REMOTE_TOOLS", msg)
+            showBanner(msg)
+        }
+    }
+
+    fun downloadRemoteToolsFile(
+        entry: com.example.core.remotetools.RemoteFileEntry,
+        onDownloaded: (fileName: String, bytes: ByteArray) -> Unit
+    ) {
+        val s = settings.value
+        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
+        remoteToolsClient.downloadFile(
+            config = s.remoteToolsConfig,
+            entry = entry,
+            fallbackLan = lanIp,
+            fallbackTailnet = tnIp,
+            fallbackWg = wgIp,
+            onDownloaded = onDownloaded
+        ) { msg ->
+            logEvent("REMOTE_TOOLS", msg)
+            showBanner(msg)
+        }
+    }
+
+    fun createRemoteToolsFolder(folderName: String) {
+        val s = settings.value
+        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
+        remoteToolsClient.createDirectory(s.remoteToolsConfig, folderName, lanIp, tnIp, wgIp) { msg ->
+            logEvent("REMOTE_TOOLS", msg)
+            showBanner(msg)
+        }
+    }
+
+    fun deleteRemoteToolsEntry(entry: com.example.core.remotetools.RemoteFileEntry) {
+        val s = settings.value
+        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
+        remoteToolsClient.deleteEntry(s.remoteToolsConfig, entry, lanIp, tnIp, wgIp) { msg ->
+            logEvent("REMOTE_TOOLS", msg)
+            showBanner(msg)
+        }
+    }
+
+    // --- Automation Routines Engine ---
+
+    fun runAutomationRoutine(routine: com.example.core.automation.AutomationRoutine) {
+        automationRunner.runRoutine(
+            routine = routine,
+            executor = { step -> executeAutomationStep(step) },
+            onComplete = { _, summary ->
+                logEvent("AUTOMATION", summary)
+                showBanner(summary)
+            }
+        )
+    }
+
+    fun cancelAutomationRoutine() {
+        automationRunner.cancel()
+        showBanner("Automation routine cancelled")
+    }
+
+    fun addCustomAutomationRoutine(
+        name: String,
+        description: String,
+        steps: List<com.example.core.automation.AutomationStep>
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank() || steps.isEmpty()) return
+        val routine = com.example.core.automation.AutomationRoutine(
+            id = "custom_${System.currentTimeMillis()}",
+            name = cleanName,
+            description = description.trim(),
+            steps = steps,
+            isBuiltIn = false
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = settings.value.automationRoutines.filterNot { it.isBuiltIn }
+            preferences.setCustomAutomationRoutines(current + routine)
+            logEvent("AUTOMATION", "Saved routine '$cleanName' (${steps.size} steps)")
+            showBanner("Saved routine '$cleanName'")
+        }
+    }
+
+    fun deleteCustomAutomationRoutine(routineId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = settings.value.automationRoutines
+                .filterNot { it.isBuiltIn || it.id == routineId }
+            preferences.setCustomAutomationRoutines(updated)
+            showBanner("Deleted custom routine")
+        }
+    }
+
+    private suspend fun executeAutomationStep(step: com.example.core.automation.AutomationStep): Result<String> {
+        return when (step.type) {
+            com.example.core.automation.AutomationStepType.WAKE_ON_LAN -> {
+                val mac = step.arg1.trim().ifBlank { settings.value.homePcMacAddress }
+                val bcast = step.arg2.trim().ifBlank { settings.value.homePcBroadcastIp }
+                if (mac.isBlank()) {
+                    Result.failure(IllegalStateException("Configure Home PC MAC in Settings or routine step"))
+                } else {
+                    WakeOnLanClient.sendMagicPacket(mac, bcast, settings.value.homePcWolPort)
+                        .map { "Sent Wake-on-LAN to $mac" }
+                }
+            }
+            com.example.core.automation.AutomationStepType.SHELL_COMMAND -> {
+                val cmd = step.arg1.trim()
+                if (cmd.isBlank()) Result.failure(IllegalArgumentException("Empty shell command"))
+                else if (adbClient.isConnected()) adbClient.shell(cmd, 8_000L)
+                else if (shizukuBridge.refreshStatus().isReady) shizukuBridge.runShell(cmd)
+                else Result.failure(IllegalStateException("Connect Wireless ADB or activate Shizuku / Embedded Local ADB"))
+            }
+            com.example.core.automation.AutomationStepType.LAUNCH_APP -> {
+                val pkg = step.arg1.trim()
+                if (pkg.isBlank()) Result.failure(IllegalArgumentException("Package name required"))
+                else {
+                    deviceLink.launchApp(pkg)
+                    Result.success("Launched $pkg")
+                }
+            }
+            com.example.core.automation.AutomationStepType.SET_VOLUME -> {
+                val vol = step.arg1.trim().toIntOrNull()?.coerceIn(0, 15) ?: 8
+                deviceLink.setVolume(com.example.core.link.VolumeStreamType.MEDIA, vol)
+                Result.success("Media volume -> $vol")
+            }
+            com.example.core.automation.AutomationStepType.SET_DARK_MODE -> {
+                val mode = when (step.arg1.trim().lowercase(Locale.US)) {
+                    "yes", "on", "dark", "true" -> com.example.core.link.DarkModeState.YES
+                    "no", "off", "light", "false" -> com.example.core.link.DarkModeState.NO
+                    else -> com.example.core.link.DarkModeState.AUTO
+                }
+                deviceLink.setDarkMode(mode)
+                Result.success("Dark mode -> ${mode.label}")
+            }
+            com.example.core.automation.AutomationStepType.SET_DND -> {
+                val dnd = when (step.arg1.trim().lowercase(Locale.US)) {
+                    "priority" -> com.example.core.link.DndMode.PRIORITY
+                    "alarms" -> com.example.core.link.DndMode.ALARMS
+                    "silence", "none" -> com.example.core.link.DndMode.SILENCE
+                    else -> com.example.core.link.DndMode.OFF
+                }
+                deviceLink.setDndMode(dnd)
+                Result.success("DND -> ${dnd.label}")
+            }
+            com.example.core.automation.AutomationStepType.QUICK_TOGGLE -> {
+                val key = step.arg1.trim().lowercase(Locale.US)
+                val enable = step.arg2.trim().lowercase(Locale.US) !in setOf("off", "false", "0")
+                deviceLink.toggleQuickSetting(key, enable)
+                Result.success("Toggle $key -> ${if (enable) "ON" else "OFF"}")
+            }
+            com.example.core.automation.AutomationStepType.HID_KEY_COMBO -> {
+                val usage = step.arg1.trim().toIntOrNull()?.toByte() ?: 0x28.toByte()
+                val mods = step.arg2.trim().toIntOrNull()?.toByte() ?: 0.toByte()
+                sendHidKeyTap(usage, mods)
+                Result.success("Sent HID key usage=$usage mod=$mods")
+            }
+            com.example.core.automation.AutomationStepType.START_REMOTE_MODE -> {
+                val mode = RemoteMode.fromId(step.arg1.trim())
+                selectRemoteMode(mode)
+                Result.success("Selected mode ${mode.title}")
+            }
+            com.example.core.automation.AutomationStepType.DELAY_MS -> Result.success("Waited")
+        }
+    }
+
     // --- RustDesk, Xpra, Selkies, NoMachine, Deskflow, Steam Link ---
     fun updateExtraRemoteConfig(transform: (com.example.core.remotedesktop.ExtraRemoteConfig) -> com.example.core.remotedesktop.ExtraRemoteConfig) {
         val next = transform(settings.value.extraRemoteConfig)
@@ -4242,6 +4495,69 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     logEvent("RD_CONTROL", "VNC RFB input inactive (connect with None or VNC Auth password) → $summary")
                 }
             }
+            RemoteMode.DESKFLOW -> {
+                if (!extraRemoteClient.state.value.isKvmConnected) {
+                    logEvent("RD_CONTROL", "Deskflow KVM not connected — skipped $summary")
+                    return
+                }
+                val handled = when {
+                    summary.startsWith("Text: ") -> {
+                        val txt = summary.removePrefix("Text: ")
+                        var sentAny = extraRemoteClient.sendDeskflowClipboard(txt)
+                        for (ch in txt) {
+                            val keyId = when (ch) {
+                                '\n' -> 0xEF0D
+                                '\t' -> 0xEF09
+                                '\b' -> 0xEF08
+                                else -> if (ch.code in 0x20..0x7E) ch.code else continue
+                            }
+                            extraRemoteClient.sendDeskflowKey(keyId = keyId, pressed = true)
+                            extraRemoteClient.sendDeskflowKey(keyId = keyId, pressed = false)
+                            sentAny = true
+                        }
+                        sentAny
+                    }
+                    summary == "Mouse left click" ->
+                        extraRemoteClient.sendDeskflowMouseButton(1, true) && extraRemoteClient.sendDeskflowMouseButton(1, false)
+                    summary == "Mouse right click" ->
+                        extraRemoteClient.sendDeskflowMouseButton(3, true) && extraRemoteClient.sendDeskflowMouseButton(3, false)
+                    summary == "Mouse middle click" ->
+                        extraRemoteClient.sendDeskflowMouseButton(2, true) && extraRemoteClient.sendDeskflowMouseButton(2, false)
+                    summary == "Mouse left down" -> extraRemoteClient.sendDeskflowMouseButton(1, true)
+                    summary == "Mouse left up" -> extraRemoteClient.sendDeskflowMouseButton(1, false)
+                    summary == "Mouse right down" -> extraRemoteClient.sendDeskflowMouseButton(3, true)
+                    summary == "Mouse right up" -> extraRemoteClient.sendDeskflowMouseButton(3, false)
+                    summary == "Mouse middle down" -> extraRemoteClient.sendDeskflowMouseButton(2, true)
+                    summary == "Mouse middle up" -> extraRemoteClient.sendDeskflowMouseButton(2, false)
+                    summary.startsWith("Mouse (") -> {
+                        val m = Regex("""Mouse \((-?\d+),(-?\d+)\)(?:\s+wheel=(-?\d+))?""").find(summary)
+                        if (m != null) {
+                            val dx = m.groupValues[1].toIntOrNull() ?: 0
+                            val dy = m.groupValues[2].toIntOrNull() ?: 0
+                            val wheel = m.groupValues[3].toIntOrNull() ?: 0
+                            var ok = if (dx != 0 || dy != 0) extraRemoteClient.sendDeskflowMouseRelMove(dx, dy) else true
+                            if (wheel != 0) ok = extraRemoteClient.sendDeskflowMouseWheel(0, wheel * 120) && ok
+                            ok
+                        } else false
+                    }
+                    summary.startsWith("Mouse wheel ") -> {
+                        val w = summary.removePrefix("Mouse wheel ").trim().toIntOrNull() ?: 0
+                        extraRemoteClient.sendDeskflowMouseWheel(0, w * 120)
+                    }
+                    summary.startsWith("Key adb=") -> {
+                        val code = summary.removePrefix("Key adb=").trim().toIntOrNull() ?: 0
+                        val deskflowKey = androidKeyToDeskflowKeyId(code)
+                        if (deskflowKey != null) {
+                            extraRemoteClient.sendDeskflowKey(deskflowKey, pressed = true)
+                            extraRemoteClient.sendDeskflowKey(deskflowKey, pressed = false)
+                        } else false
+                    }
+                    else -> false
+                }
+                if (!handled) {
+                    logEvent("RD_CONTROL", "Deskflow KVM unhandled command → $summary")
+                }
+            }
             RemoteMode.CHROME_REMOTE, RemoteMode.STEAM_REMOTE -> {
                 logEvent("RD_CONTROL", "${mode.title} has no public third-party input socket — skipped.")
             }
@@ -4249,6 +4565,103 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 logEvent("RD_CONTROL", "${mode.title} → $summary")
             }
         }
+    }
+
+    private fun handleIncomingDeskflowEvent(event: com.example.core.remotedesktop.DeskflowInputEvent) {
+        val w = extraRemoteClient.deskflowScreenWidth.coerceAtLeast(1)
+        val h = extraRemoteClient.deskflowScreenHeight.coerceAtLeast(1)
+        when (event) {
+            is com.example.core.remotedesktop.DeskflowInputEvent.ScreenEnter -> {
+                deskflowCursorX = event.x.coerceIn(0, w - 1)
+                deskflowCursorY = event.y.coerceIn(0, h - 1)
+                logEvent("DESKFLOW", "Cursor entered screen at (${deskflowCursorX}, ${deskflowCursorY})")
+            }
+            is com.example.core.remotedesktop.DeskflowInputEvent.ScreenLeave -> {
+                if (deskflowPrimaryDown) {
+                    deskflowPrimaryDown = false
+                    viewModelScope.launch(Dispatchers.IO) {
+                        shizukuBridge.injectMotionEvent("UP", deskflowCursorX, deskflowCursorY)
+                    }
+                }
+            }
+            is com.example.core.remotedesktop.DeskflowInputEvent.MouseMove -> {
+                deskflowCursorX = event.x.coerceIn(0, w - 1)
+                deskflowCursorY = event.y.coerceIn(0, h - 1)
+                if (deskflowPrimaryDown) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        shizukuBridge.injectMotionEvent("MOVE", deskflowCursorX, deskflowCursorY)
+                    }
+                }
+            }
+            is com.example.core.remotedesktop.DeskflowInputEvent.MouseRelMove -> {
+                deskflowCursorX = (deskflowCursorX + event.dx).coerceIn(0, w - 1)
+                deskflowCursorY = (deskflowCursorY + event.dy).coerceIn(0, h - 1)
+                if (deskflowPrimaryDown) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        shizukuBridge.injectMotionEvent("MOVE", deskflowCursorX, deskflowCursorY)
+                    }
+                }
+            }
+            is com.example.core.remotedesktop.DeskflowInputEvent.MouseButton -> {
+                viewModelScope.launch(Dispatchers.IO) {
+                    when (event.buttonId) {
+                        1 -> {
+                            deskflowPrimaryDown = event.pressed
+                            shizukuBridge.injectMotionEvent(
+                                if (event.pressed) "DOWN" else "UP",
+                                deskflowCursorX,
+                                deskflowCursorY
+                            )
+                        }
+                        3 -> if (event.pressed) shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_BACK)
+                        2 -> if (event.pressed) shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_HOME)
+                    }
+                }
+            }
+            is com.example.core.remotedesktop.DeskflowInputEvent.MouseWheel -> {
+                val dy = if (event.yDelta > 0) 240 else if (event.yDelta < 0) -240 else 0
+                if (dy != 0) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val targetY = (deskflowCursorY + dy).coerceIn(0, h - 1)
+                        shizukuBridge.injectSwipe(deskflowCursorX, deskflowCursorY, deskflowCursorX, targetY, 90)
+                    }
+                }
+            }
+            is com.example.core.remotedesktop.DeskflowInputEvent.KeyEvent -> {
+                if (!event.pressed) return
+                viewModelScope.launch(Dispatchers.IO) {
+                    when (event.keyId) {
+                        0xEF08 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_DEL)
+                        0xEF09 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_TAB)
+                        0xEF0D -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_ENTER)
+                        0xEF1B -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_BACK)
+                        0xEF51 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
+                        0xEF52 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_DPAD_UP)
+                        0xEF53 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+                        0xEF54 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+                        0xEFFF -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_FORWARD_DEL)
+                        in 0x20..0x7E -> shizukuBridge.injectText(event.keyId.toChar().toString())
+                    }
+                }
+            }
+            is com.example.core.remotedesktop.DeskflowInputEvent.ClipboardText -> {
+                logEvent("DESKFLOW", "Received clipboard (${event.text.length} chars)")
+            }
+        }
+    }
+
+    private fun androidKeyToDeskflowKeyId(code: Int): Int? = when (code) {
+        android.view.KeyEvent.KEYCODE_DEL -> 0xEF08
+        android.view.KeyEvent.KEYCODE_TAB -> 0xEF09
+        android.view.KeyEvent.KEYCODE_ENTER -> 0xEF0D
+        android.view.KeyEvent.KEYCODE_ESCAPE, android.view.KeyEvent.KEYCODE_BACK -> 0xEF1B
+        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> 0xEF51
+        android.view.KeyEvent.KEYCODE_DPAD_UP -> 0xEF52
+        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 0xEF53
+        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> 0xEF54
+        android.view.KeyEvent.KEYCODE_SPACE -> 0x0020
+        android.view.KeyEvent.KEYCODE_FORWARD_DEL -> 0xEFFF
+        else -> null
     }
 
     fun clearLogs() {
@@ -4306,6 +4719,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         gamepadHid.release()
         mdnsDiscovery.stopDiscovery()
         scrcpyClient.attachSurface(null)
+        moonlightSessionClient.attachSurface(null)
         scrcpyClient.stopSession()
         shizukuBridge.release()
         moonlightSessionClient.release()
@@ -4315,6 +4729,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         embeddedWireGuardManager.release()
         syncthingClient.release()
         remoteToolsClient.release()
+        automationRunner.cancel()
         extraRemoteClient.release()
         steamLinkClient.stopSession()
         webHubBridge.shutdown()

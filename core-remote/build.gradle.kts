@@ -8,7 +8,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    minSdk = 24
+    minSdk = 29
   }
 
   compileOptions {
@@ -27,4 +27,6 @@ dependencies {
   api(project(":engine-moonlight"))
   api(project(":engine-tailnet"))
   api(project(":engine-steam"))
+  implementation(libs.jsch)
+  testImplementation(libs.junit)
 }

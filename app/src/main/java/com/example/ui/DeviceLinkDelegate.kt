@@ -41,10 +41,14 @@ class DeviceLinkDelegate(
     private val preferences: DockPreferences,
     private val displayRecovery: DisplayRecoveryManager,
     private val profileCoordinator: DeviceProfileCoordinator? = null,
+    private val localShizukuBridge: com.example.core.adb.ShizukuBridge? = null,
     private val logEvent: (category: String, message: String) -> Unit,
     private val showBanner: (String) -> Unit
 ) {
-    private val controller = DeviceLinkController(adbClient, transportRouter)
+    private val controller = DeviceLinkController(adbClient, transportRouter, localShizukuBridge)
+
+    private fun hasControlBackend(): Boolean =
+        transportRouter.isAnyLinkConnected() || (localShizukuBridge?.status?.value?.isReady == true)
 
     private val _state = MutableStateFlow(DeviceLinkState())
     val state: StateFlow<DeviceLinkState> = _state.asStateFlow()
@@ -364,7 +368,7 @@ class DeviceLinkDelegate(
     }
 
     fun refreshCategory(category: LinkCategory, force: Boolean = false) {
-        if (!transportRouter.isAnyLinkConnected()) {
+        if (!hasControlBackend()) {
             _state.update { it.copy(isRefreshing = false, lastError = null) }
             return
         }
@@ -394,7 +398,7 @@ class DeviceLinkDelegate(
     }
 
     fun refreshAll() {
-        if (!transportRouter.isAnyLinkConnected()) return
+        if (!hasControlBackend()) return
         scope.launch(Dispatchers.IO) {
             _state.update { it.copy(isRefreshing = true, lastError = null) }
             controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
@@ -414,7 +418,7 @@ class DeviceLinkDelegate(
     }
 
     fun refreshWatchQuickStatus() {
-        if (!transportRouter.isAnyLinkConnected()) return
+        if (!hasControlBackend()) return
         scope.launch(Dispatchers.IO) {
             controller.fetchPowerSystemState(_state.value.powerSystem).onSuccess { pwr ->
                 _state.update { it.copy(powerSystem = pwr) }
@@ -429,7 +433,7 @@ class DeviceLinkDelegate(
     }
 
     fun toggleQuickSetting(key: String, enabled: Boolean, onResultFeedback: (String) -> Unit = {}) {
-        if (!transportRouter.isAnyLinkConnected()) {
+        if (!hasControlBackend()) {
             onResultFeedback("Connect phone in Link first")
             return
         }
@@ -819,7 +823,7 @@ class DeviceLinkDelegate(
     }
 
     fun loadManagedApps(includeSystem: Boolean = false) {
-        if (!transportRouter.isAnyLinkConnected()) return
+        if (!hasControlBackend()) return
         scope.launch(Dispatchers.IO) {
             _state.update { it.copy(powerSystem = it.powerSystem.copy(isLoadingApps = true)) }
             controller.fetchManagedApps(includeSystem)
@@ -910,7 +914,7 @@ class DeviceLinkDelegate(
     }
 
     fun loadRunningServices() {
-        if (!transportRouter.isAnyLinkConnected()) return
+        if (!hasControlBackend()) return
         scope.launch(Dispatchers.IO) {
             _state.update { it.copy(powerSystem = it.powerSystem.copy(isLoadingServices = true)) }
             controller.fetchRunningServices()
@@ -928,7 +932,7 @@ class DeviceLinkDelegate(
 
     fun resetOnDisconnect() {
         stopFindDeviceRinging()
-        if (!transportRouter.isAnyLinkConnected()) {
+        if (!hasControlBackend()) {
             _state.value = DeviceLinkState()
         }
     }
