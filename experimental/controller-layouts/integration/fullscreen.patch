@@ -1,0 +1,253 @@
+--- a/app/src/main/java/com/example/ui/components/FullScreenVirtualController.kt
++++ b/app/src/main/java/com/example/ui/components/FullScreenVirtualController.kt
+@@ -1,5 +1,14 @@
+ package com.example.ui.components
+ 
++import com.example.experimental.controller.*
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.horizontalScroll
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.gestures.detectDragGestures
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.input.pointer.pointerInput
++import androidx.compose.ui.draw.alpha
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+@@ -43,7 +52,6 @@
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+-import androidx.compose.ui.draw.alpha
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.platform.testTag
+@@ -150,6 +158,127 @@
+     CompositionLocalProvider(
+         LocalControllerVibrationIntensity provides vibrationIntensity.coerceIn(0.2f, 1.0f)
+     ) {
++        val mode = if (overlayMode) FullscreenContext.STREAM else FullscreenContext.CONTROL
++        val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("layoutLab", 0)
++        val slot = "$mode.$gamepadStyle.$hidProfile"
++        var selected by remember(slot) { mutableStateOf(prefs.getString(slot, "CLASSIC")) }
++        var hidden by remember(slot) { mutableStateOf(false) }
++        var editing by remember(slot, selected) { mutableStateOf(false) }
++        var menu by remember { mutableStateOf(false) }
++        val preset = LayoutPreset.values().firstOrNull { it.name == selected }
++        if (!isSpecialistStage && hidProfile != HidControllerProfile.ADVANCED_GAMEPAD && preset != null && !editLayoutMode) {
++            val family = if (selected == "RETRO") ControllerFamily.PLATFORMER
++                else ControllerFamily.values().firstOrNull { it.name == gamepadStyle.name } ?: ControllerFamily.XBOX
++            val layout = remember(slot, preset, useAsymmetricLayout, showTouchpad, showL3R3) {
++                ControllerLayouts.create(family, mode, preset, useAsymmetricLayout, showTouchpad, showL3R3)
++            }
++            val group = "$slot.$preset.$useAsymmetricLayout."
++            val moved = remember(group) { mutableStateMapOf<String, androidx.compose.ui.geometry.Offset>() }
++            DisposableEffect(gamepadState, group, editing, hidden) {
++                onDispose { gamepadState.resetAll() }
++            }
++            Column(Modifier.fillMaxSize().background(bgColor).safeDrawingPadding()) {
++                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
++                    verticalAlignment = Alignment.CenterVertically) {
++                    Box {
++                        TextButton(onClick = { menu = true }) {
++                            Text(family.displayName + " ▾")
++                        }
++                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
++                            (LayoutPreset.values().map { it.name } + "Legacy").forEach { name ->
++                                DropdownMenuItem(text = { Text(if (name == "RETRO") "Platformer" else name.replace('_',' ')) },
++                                    onClick = {
++                                        selected = name
++                                        prefs.edit().putString(slot, name).apply()
++                                        menu = false
++                                        hidden = false
++                                    })
++                            }
++                        }
++                    }
++                    TextButton(onClick = { hidden = !hidden }) { Text(if (hidden) "Restore" else "Hide") }
++                    if (!hidden) {
++                        TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Move") }
++                        if (editing) TextButton(onClick = {
++                            val editor = prefs.edit()
++                            prefs.all.keys.filter { it.startsWith(group) }.forEach { editor.remove(it) }
++                            editor.apply()
++                            moved.clear()
++                            editing = false
++                        }) { Text("Reset") }
++                        TextButton(onClick = onCycleStyle) { Text("Style") }
++                        TextButton(onClick = onOpenCustomize) { Text("Settings") }
++                    }
++                    TextButton(onClick = onExitFullScreen) { Text("Exit") }
++                }
++                if (overlayMode) overlayHeaderContent?.invoke()
++                if (!hidden) BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
++                    val w = maxWidth
++                    val h = maxHeight
++                    val px = constraints.maxWidth.coerceAtLeast(1)
++                    val py = constraints.maxHeight.coerceAtLeast(1)
++                    layout.controls.forEach { base -> key(group, base.id) {
++                        val id = base.id
++                        val pos = moved[id] ?: androidx.compose.ui.geometry.Offset(
++                            prefs.getFloat(group+id+"x", base.x), prefs.getFloat(group+id+"y", base.y))
++                        val c = ControllerLayouts.adjust(base,pos.x,pos.y,1f,safeOpacity * layout.opacity,
++                            false,overlayMode)
++                        val size = minOf(w*c.width,h*c.height) * safeScale.coerceIn(.65f,1f)
++                        val left = id.startsWith("L")
++                        val accent = if (left) palette.leftAccent else palette.rightAccent
++                        val place = Modifier.absoluteOffset(w*c.x,h*c.y).size(w*c.width,h*c.height)
++                        if (editing) {
++                            Box(place.background(accent.copy(alpha=.55f)).pointerInput(px,py) {
++                                var x = c.x
++                                var y = c.y
++                                fun save() {
++                                    val p = ControllerLayouts.adjust(base,x,y,1f,1f,true,overlayMode)
++                                    x = p.x
++                                    y = p.y
++                                    moved[id] = androidx.compose.ui.geometry.Offset(x,y)
++                                    prefs.edit().putFloat(group+id+"x",x).putFloat(group+id+"y",y).apply()
++                                }
++                                detectDragGestures(onDragEnd = { save() }, onDragCancel = { save() }) { change, delta ->
++                                    change.consume()
++                                    x += delta.x/px
++                                    y += delta.y/py
++                                    moved[id] = androidx.compose.ui.geometry.Offset(x,y)
++                                }
++                            },contentAlignment = Alignment.Center) { Text(id) }
++                        } else Box(place.alpha(c.opacity),contentAlignment = Alignment.Center) {
++                            when {
++                                id == "D-pad" -> DpadCluster(hat=gamepadState.hat,onHatChanged={gamepadState.updateHat(it)},
++                                    buttonSize=size/2.7f,hapticsEnabled=hapticsEnabled,accent=palette.leftAccent,armCornerDp=palette.dpadCornerDp)
++                                id == "ABXY" -> AbxyCluster(buttonsMask=gamepadState.buttonsMask,onAbxyMaskChanged={gamepadState.updateAbxyMask(it)},
++                                    buttonSize=size/2.7f,hapticsEnabled=hapticsEnabled,gamepadStyle=gamepadStyle,holdLockEnabled=abxyHoldLockEnabled)
++                                id.startsWith("Touch") -> DualSenseTouchpadSurface(hapticsEnabled=hapticsEnabled,
++                                    onMove=onTouchpadMove,onClick=onTouchpadClick,modifier=Modifier.fillMaxSize())
++                                id == "LS" || id == "RS" -> AnalogStickPad(label=id,accent=accent,size=size,
++                                    freeStick=freeSticksEnabled,hapticsEnabled=hapticsEnabled,
++                                    stickClickEnabled=stickClickL3R3Enabled,
++                                    stickClickLocked=if(left) gamepadState.l3StickyLocked else gamepadState.r3StickyLocked,
++                                    onStickClickTap={pulseStickClick(left)},onStickClickDoubleTap={gamepadState.toggleStickClickSticky(left)},
++                                    onAxisChanged={x,y -> if(left) gamepadState.updateLeftStick(x,y) else gamepadState.updateRightStick(x,y)})
++                                else -> {
++                                    val index = listOf("A","B","X","Y","L1","R1","L2","R2","Select","Start","L3","R3","Home").indexOf(id)
++                                    val bit = 1 shl index
++                                    val adb = listOf(96,97,99,100,102,103,104,105,109,108,106,107,3)[index]
++                                    val label = with(gamepadStyle) { listOf(bottomLabel,rightLabel,leftLabel,topLabel,l1Label,r1Label,
++                                        l2Label,r2Label,selectShortLabel,startShortLabel,"L3","R3","Home")[index] }
++                                    if (effectiveAnalogTriggers && index in 6..7)
++                                        AnalogTriggerSlider(label=label,value=(if(left) gamepadState.leftTrigger16 else gamepadState.rightTrigger16)/65535f,
++                                            fillFromRight=left,accent=accent,hapticsEnabled=hapticsEnabled,
++                                            onValueChanged={gamepadState.setAnalogTrigger(left,it)},modifier=Modifier.fillMaxSize())
++                                    else HoldablePadButton(label=label,pressed=(gamepadState.buttonsMask and bit)!=0,accent=accent,
++                                        onPressChanged={gamepadState.setButton(bit,adb,it)},modifier=Modifier.fillMaxSize(),hapticsEnabled=hapticsEnabled)
++                                }
++                            }
++                        }
++                    } }
++                }
++            }
++            return@CompositionLocalProvider
++        }
+         Column(
+             modifier = Modifier
+                 .fillMaxSize()
+@@ -234,6 +363,9 @@
+                             }
+                         }
+                     }
++                    if (selected == "Legacy" && !isSpecialistStage) {
++                        TextButton(onClick = { selected = "CLASSIC"; prefs.edit().remove(slot).apply() }) { Text("Layouts") }
++                    }
+                     if (overlayMode && overlayHeaderContent != null) {
+                         overlayHeaderContent()
+                     }
+@@ -247,7 +379,7 @@
+                         hidProfile = hidProfile,
+                         isFullScreen = true,
+                         hapticsEnabled = hapticsEnabled,
+-                        showReadouts = showReadouts,
++                        showReadouts = showReadouts && !overlayMode,
+                         gyroSensitivity = gyroSensitivity,
+                         buttonBoxCount = buttonBoxCount,
+                         buttonBoxLabels = buttonBoxLabels,
+--- a/app/src/main/java/com/example/ui/components/SpecializedControllerViews.kt
++++ b/app/src/main/java/com/example/ui/components/SpecializedControllerViews.kt
+@@ -391,6 +391,18 @@
+                         .testTag("wheel_pedal_gas")
+                 )
+             }
++            Row(Modifier.fillMaxWidth()) {
++                listOf("N","1","2","3","4","5","6","R").forEachIndexed { i, gear ->
++                    val mask = 127 shl 6
++                    val bit = if (i == 0) 0 else 1 shl (5 + i)
++                    TextButton(modifier = Modifier.weight(1f),
++                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
++                        onClick = {
++                            buttonsMask = (buttonsMask and mask.inv()) or bit
++                            dispatch(priority = true)
++                        }) { Text(if ((buttonsMask and mask) == bit) "[$gear]" else gear) }
++                }
++            }
+             if (showReadouts) {
+                 val deg = (steeringNorm * 450f).roundToInt()
+                 Text(
+@@ -687,6 +699,7 @@
+     val latestSend by rememberUpdatedState(onSendFlightReport)
+     val latestReset by rememberUpdatedState(onReset)
+ 
++    var precision by remember { mutableStateOf(false) }
+     var rollNorm by remember { mutableFloatStateOf(0f) }      // -1..1
+     var pitchNorm by remember { mutableFloatStateOf(0f) }     // -1..1
+     var yawNorm by remember { mutableFloatStateOf(0f) }       // -1..1
+@@ -697,9 +710,9 @@
+         latestSend(
+             buttonsMask,
+             BluetoothHidController.GAMEPAD_HAT_CENTER,
+-            (rollNorm.coerceIn(-1f, 1f) * 32767f).roundToInt(),
+-            (pitchNorm.coerceIn(-1f, 1f) * 32767f).roundToInt(),
+-            (yawNorm.coerceIn(-1f, 1f) * 32767f).roundToInt(),
++            (rollNorm.coerceIn(-1f, 1f) * (if (precision) 16383f else 32767f)).roundToInt(),
++            (pitchNorm.coerceIn(-1f, 1f) * (if (precision) 16383f else 32767f)).roundToInt(),
++            (yawNorm.coerceIn(-1f, 1f) * (if (precision) 16383f else 32767f)).roundToInt(),
+             (throttleNorm.coerceIn(0f, 1f) * 65535f).roundToInt(),
+             priority
+         )
+@@ -869,6 +882,9 @@
+                     .height(48.dp)
+                     .testTag("flight_yaw_slider")
+             )
++            TextButton(onClick = { precision = !precision; dispatch(priority = true) }) {
++                Text(if (precision) "Precision 50%" else "Full range")
++            }
+             if (showReadouts) {
+                 Text(
+                     text = "R ${(rollNorm * 100).roundToInt()}  P ${(pitchNorm * 100).roundToInt()}  Y ${(yawNorm * 100).roundToInt()}  THR ${(throttleNorm * 100).roundToInt()}%",
+@@ -1651,7 +1667,8 @@
+ 
+         // Bank selector strip (up to 8 banks for 128 buttons — split cleanly into 1 or 2 fitted rows)
+         val banks = (0 until bankCount).toList()
+-        val bankRows = if (banks.size <= 4) listOf(banks) else banks.chunked(4)
++        val columns = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 720) 8 else 4
++        val bankRows = if (banks.size <= columns) listOf(banks) else banks.chunked(4)
+         bankRows.forEach { rowBanks ->
+             Row(
+                 modifier = Modifier.fillMaxWidth(),
+@@ -1695,15 +1712,15 @@
+                 .weight(1f),
+             verticalArrangement = Arrangement.spacedBy(6.dp)
+         ) {
+-            for (row in 0 until 4) {
++            for (row in 0 until (16 / columns)) {
+                 Row(
+                     modifier = Modifier
+                         .fillMaxWidth()
+                         .weight(1f),
+                     horizontalArrangement = Arrangement.spacedBy(6.dp)
+                 ) {
+-                    for (col in 0 until 4) {
+-                        val btnIdx = activeBank * 16 + row * 4 + col + 1
++                    for (col in 0 until columns) {
++                        val btnIdx = activeBank * 16 + row * columns + col + 1
+                         val isActive = btnIdx in pressedSet
+                         val note = btnIdx - 1
+                         val label = customLabels[btnIdx] ?: if (noteLabels) {
