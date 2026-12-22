@@ -94,6 +94,16 @@ fun LinkScreen(
     onDisconnectLink: () -> Unit,
     onSwitchToWatch: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    autoConnectLinkEnabled: Boolean = true,
+    onSetAutoConnectLink: (Boolean) -> Unit = {},
+    onToggleLinkHostServer: (Boolean) -> Unit = {},
+    onRequestLinkPermissions: () -> Unit = {},
+    onConnectManualTailscale: (String, String) -> Unit = { _, _ -> },
+    onOpenWearPreview: () -> Unit = {},
+    allowDestructiveLinkOps: Boolean = false,
+    onSetAllowDestructiveLinkOps: (Boolean) -> Unit = {},
+    onClearTrustedLinkPeers: () -> Unit = {},
+    configuredWireGuardIp: String = "",
     onRefreshCategory: (LinkCategory, Boolean) -> Unit,
     // Sound & Media
     onSetVolume: (VolumeStreamType, Int) -> Unit,
@@ -159,6 +169,7 @@ fun LinkScreen(
 ) {
     var selectedCategoryId by rememberSaveable { mutableStateOf(LinkCategory.SOUND_MEDIA.id) }
     var connectionExpanded by rememberSaveable { mutableStateOf(false) }
+    var showLinkSettings by rememberSaveable { mutableStateOf(false) }
     var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
     val selectedCategory = LinkCategory.entries.firstOrNull { it.id == selectedCategoryId } ?: LinkCategory.SOUND_MEDIA
     val isConnected = transportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
@@ -201,7 +212,22 @@ fun LinkScreen(
                     savedDevices = savedDevices,
                     savedDeviceProfiles = savedDeviceProfiles,
                     drawerExpanded = connectionExpanded,
-                    onDrawerExpandedChange = { connectionExpanded = it },
+                    onDrawerExpandedChange = { expanded ->
+                        connectionExpanded = expanded
+                        if (!expanded) showLinkSettings = false
+                    },
+                    settingsExpanded = showLinkSettings,
+                    onSettingsExpandedChange = { showLinkSettings = it },
+                    autoConnectEnabled = autoConnectLinkEnabled,
+                    onSetAutoConnect = onSetAutoConnectLink,
+                    onToggleHostServer = onToggleLinkHostServer,
+                    onRequestLinkPermissions = onRequestLinkPermissions,
+                    onConnectManualTailscale = onConnectManualTailscale,
+                    onOpenWearPreview = onOpenWearPreview,
+                    allowDestructiveLinkOps = allowDestructiveLinkOps,
+                    onSetAllowDestructiveLinkOps = onSetAllowDestructiveLinkOps,
+                    onClearTrustedLinkPeers = onClearTrustedLinkPeers,
+                    configuredWireGuardIp = configuredWireGuardIp,
                     onCycleTransport = onCycleTransport,
                     onSelectTransport = onSelectTransport,
                     onScanPeers = onScanPeers,
@@ -248,7 +274,10 @@ fun LinkScreen(
                             onStopScan = onStopScan,
                             onConnectPeer = onConnectPeer,
                             onConnectDevice = onConnectDevice,
-                            onOpenSettings = onOpenSettings
+                            onOpenSettings = {
+                                connectionExpanded = true
+                                showLinkSettings = true
+                            }
                         )
                     }
                 } else {

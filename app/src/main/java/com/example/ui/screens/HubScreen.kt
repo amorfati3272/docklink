@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.core.adb.ShizukuStatus
 import com.example.core.integrations.HomeServerClient
@@ -99,6 +100,7 @@ import com.example.ui.components.HubSettingsToggleButton
 import com.example.ui.components.HubSyncthingCard
 import com.example.ui.components.HubWakeOnLanCard
 import com.example.ui.components.MachinedCard
+import com.example.ui.components.OpenSourceLicensesDialog
 import com.example.ui.components.QrCodeCard
 import com.example.ui.components.REMOTE_DESKTOP_SOLUTIONS
 import com.example.ui.components.RemoteDesktopSolutionsSection
@@ -107,6 +109,8 @@ import com.example.ui.components.shortRemoteSolutionLabel
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.components.TelemetryPill
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
 import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Apps
 import com.example.ui.icons.filled.ContentCopy
@@ -115,6 +119,7 @@ import com.example.ui.icons.filled.Download
 import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.FolderOpen
+import com.example.ui.icons.filled.Gavel
 import com.example.ui.icons.filled.Hub
 import com.example.ui.icons.filled.Lan
 import com.example.ui.icons.filled.Language
@@ -263,6 +268,7 @@ fun HubScreen(
     onRequestShizukuPermission: () -> Unit = {},
     onRefreshShizukuStatus: () -> Unit = {},
     onSendClipboardToTarget: (String) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -283,6 +289,17 @@ fun HubScreen(
     var editingShortcut by remember { mutableStateOf<AppShortcutEntity?>(null) }
     var showHomeServerDialog by remember { mutableStateOf(false) }
     var showQrCard by rememberSaveable { mutableStateOf(false) }
+    var showLicensesDialog by remember { mutableStateOf(false) }
+
+    if (showLicensesDialog) {
+        OpenSourceLicensesDialog(
+            onOpenUrl = { url, title ->
+                showLicensesDialog = false
+                onOpenExternalUrl(url, title)
+            },
+            onDismiss = { showLicensesDialog = false }
+        )
+    }
 
     val activeMoonlightPkg = settings.preferredMoonlightPackage
         .ifBlank { uiState.installedStatus.moonlightPackage }
@@ -403,6 +420,12 @@ fun HubScreen(
                         ) {
                             Icon(Icons.Filled.Refresh, contentDescription = "Refresh Hub", tint = MaterialTheme.colorScheme.primary)
                         }
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("hub_header_settings_button")
+                        ) {
+                            Icon(Icons.Filled.Settings, contentDescription = "App Settings", tint = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
 
@@ -518,8 +541,7 @@ fun HubScreen(
                     testTag = "hub_section_toggle_remote_desktop"
                 ) {
                     val moonlightMod = featureModulesState.moonlight
-                    val useEmbeddedMoonlight = settings.moonlightRoutingPreference == ClientRoutingPreference.EMBEDDED ||
-                        (settings.moonlightRoutingPreference == ClientRoutingPreference.AUTO_PREFER_APP && !isMoonlightInstalled)
+                    val useEmbeddedMoonlight = settings.moonlightRoutingPreference != ClientRoutingPreference.EXTERNAL_APP
 
                     RemoteDesktopSolutionsSection(
                         featureModulesState = featureModulesState,
@@ -635,29 +657,22 @@ fun HubScreen(
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                listOf(
-                                    ClientRoutingPreference.EMBEDDED to "Embedded",
-                                    ClientRoutingPreference.EXTERNAL_APP to "External"
-                                ).forEach { (pref, label) ->
-                                    val selected = if (pref == ClientRoutingPreference.EXTERNAL_APP) {
-                                        settings.moonlightRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
-                                    } else {
-                                        settings.moonlightRoutingPreference != ClientRoutingPreference.EXTERNAL_APP
-                                    }
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { onSetMoonlightRoutingPreference(pref) },
-                                        label = {
-                                            Text(
-                                                text = label,
-                                                style = MonoTextStyle,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("hub_addon_moonlight_routing_${pref.id}")
-                                    )
-                                }
+                                val isExt = settings.moonlightRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
+                                val nextPref = if (isExt) ClientRoutingPreference.EMBEDDED else ClientRoutingPreference.EXTERNAL_APP
+                                val currentPref = if (isExt) ClientRoutingPreference.EXTERNAL_APP else ClientRoutingPreference.EMBEDDED
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { onSetMoonlightRoutingPreference(nextPref) },
+                                    label = {
+                                        Text(
+                                            text = if (isExt) "External" else "Embedded",
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("hub_addon_moonlight_routing_${currentPref.id}")
+                                )
                             }
 
                             if (moonlightMod.isInstalling) {
@@ -1389,6 +1404,63 @@ fun HubScreen(
                         onOpenFilesCategory = { activeFilter = HubFilter.FILES },
                         onNotify = onNotify
                     )
+                }
+            }
+        }
+
+        // Info, Credits & App Settings entry
+        if (activeFilter == HubFilter.ALL) {
+            item(key = "hub_section_info_credits") {
+                MachinedCard {
+                    SectionHeader(
+                        title = "App Info & Credits",
+                        icon = Icons.Filled.Info
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "DockLink v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Local-first Wireless ADB, scrcpy deck, Moonlight client, Tailnet/WireGuard bridges, Bluetooth HID & Wear OS companion. Keys and settings stay on-device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Credits: Built with scrcpy, Moonlight/GameStream, Tailscale, WireGuard, FreeRDP, Syncthing, Shizuku & Wear OS.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("hub_info_open_settings_btn")
+                        ) {
+                            Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Settings", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            onClick = { showLicensesDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("hub_info_open_licenses_btn")
+                        ) {
+                            Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Licenses", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
         }

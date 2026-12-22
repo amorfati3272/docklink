@@ -153,7 +153,8 @@ fun StreamMiddleControlDeck(
                     onEmbedSteamBigPicture = onEmbedSteamBigPicture,
                     onToggleDisabled = { onToggleRemoteAppDisabled(targetMode) },
                     onRemoveFromList = { onRemoveRemoteModeFromList(targetMode) },
-                    onNotify = onNotify
+                    onNotify = onNotify,
+                    showRoutingChips = false
                 )
             }
         } else {
@@ -182,7 +183,8 @@ fun StreamMiddleControlDeck(
                             onStopEmbeddedStream = onStopEmbeddedStream,
                             onEnterPipMode = onEnterPipMode,
                             onDisableModule = { onToggleRemoteAppDisabled(RemoteMode.MOONLIGHT) },
-                            onRemoveFromList = { onRemoveRemoteModeFromList(RemoteMode.MOONLIGHT) }
+                            onRemoveFromList = { onRemoveRemoteModeFromList(RemoteMode.MOONLIGHT) },
+                            showRoutingChips = false
                         )
                     }
                 }
@@ -209,7 +211,8 @@ fun StreamMiddleControlDeck(
                             onOpenExternalRdp = onLaunchRdpClient,
                             onDisableModule = { onToggleRemoteAppDisabled(RemoteMode.RDP) },
                             onRemoveFromList = { onRemoveRemoteModeFromList(RemoteMode.RDP) },
-                            onNotify = onNotify
+                            onNotify = onNotify,
+                            showRoutingChips = false
                         )
                     }
                 }
@@ -237,7 +240,8 @@ fun StreamMiddleControlDeck(
                             onDisconnectEmbedded = onDisconnectVncEmbedded,
                             onOpenVncApp = onOpenVncApp,
                             onDisableModule = { onToggleRemoteAppDisabled(RemoteMode.VNC) },
-                            onRemoveFromList = { onRemoveRemoteModeFromList(RemoteMode.VNC) }
+                            onRemoveFromList = { onRemoveRemoteModeFromList(RemoteMode.VNC) },
+                            showRoutingChips = false
                         )
                     }
                 }

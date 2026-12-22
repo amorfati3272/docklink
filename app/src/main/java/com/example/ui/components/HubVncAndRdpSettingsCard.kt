@@ -341,7 +341,6 @@ fun HubWindowsRdpSettingsCard(
             PipelineRoutingChips(
                 selected = routingPreference,
                 onSelect = onSetRoutingPreference,
-                embeddedLabel = "FreeRDP",
                 chipModifier = Modifier
             )
         }

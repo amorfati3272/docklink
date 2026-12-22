@@ -128,7 +128,7 @@ class DeviceLinkDelegate(
     ): DiscoveredLinkPeer? {
         val eligible = when (selectedTransport) {
             LinkTransportType.AUTO -> peers
-            LinkTransportType.WIRELESS_ADB, LinkTransportType.DOCKLINK -> emptyList()
+            LinkTransportType.WIRELESS_ADB -> emptyList()
             else -> peers.filter { it.transport == selectedTransport }
         }.filterNot { it.id in failedAutoConnectPeerIds }
         if (eligible.isEmpty()) return null
@@ -153,7 +153,6 @@ class DeviceLinkDelegate(
             LinkTransportType.NEARBY,
             LinkTransportType.WEAR_DATA_LAYER,
             LinkTransportType.WIFI_MDNS,
-            LinkTransportType.TAILSCALE,
             LinkTransportType.BT_RFCOMM
         )
         priority.forEach { t ->
@@ -313,21 +312,21 @@ class DeviceLinkDelegate(
             transportRouter.connectManualTailscalePeer(host, label)
                 .onSuccess {
                     val peer = transportRouter.state.value.connectedPeer ?: DiscoveredLinkPeer(
-                        id = "tailscale:${host.trim()}",
+                        id = "wifi:${host.trim()}",
                         name = label.ifBlank { host.trim() },
-                        transport = LinkTransportType.TAILSCALE,
+                        transport = LinkTransportType.WIFI_MDNS,
                         address = host.trim(),
-                        detail = "Tailscale • ${host.trim()}",
+                        detail = "Direct TLS • ${host.trim()}",
                         isPlayServicesFree = true
                     )
                     rememberConnectedLinkPeer(peer)
                     preferences.setLastLinkedPeerKey(peer.id)
-                    logEvent("LINK", "Tailscale P2P linked to $host")
-                    showBanner("Tailscale linked: ${label.ifBlank { host }}")
+                    logEvent("LINK", "Direct TLS linked to $host")
+                    showBanner("Linked (TLS): ${label.ifBlank { host }}")
                     refreshCategory(LinkCategory.SOUND_MEDIA, force = true)
                 }
                 .onFailure { err ->
-                    showBanner(err.message ?: "Tailscale peer $host did not respond on DockLink Link port")
+                    showBanner(err.message ?: "Peer $host did not respond on DockLink Link port")
                 }
         }
     }

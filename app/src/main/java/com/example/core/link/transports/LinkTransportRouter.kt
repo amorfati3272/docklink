@@ -42,7 +42,7 @@ class LinkTransportRouter(
 
     val securityPolicy = LinkSecurityPolicy(appContext)
     val agent = LocalDeviceLinkAgent(appContext, securityPolicy)
-    val tcpChannel = LinkTcpChannel(agent, securityPolicy)
+    val tcpChannel = LinkTcpChannel(agent, securityPolicy, appContext)
     val nearby = NearbyConnectionsTransport(appContext, agent, securityPolicy)
     val wifiMdns = WifiMdnsLinkTransport(appContext, tcpChannel)
     val tailscale = TailscaleLinkTransport(networkInspector)
@@ -252,14 +252,12 @@ class LinkTransportRouter(
                         nearby.startDiscovery()
                     }
                 }
-                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.WIFI_MDNS || target == LinkTransportType.DOCKLINK)) {
+                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.WIFI_MDNS)) {
                     wifiMdns.startDiscovery()
+                    tailscale.refreshTailscalePeers(cachedSavedDevices, cachedExtraTailscalePeers)
                 }
                 if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.BT_RFCOMM)) {
                     rfcomm.refreshPairedPeers()
-                }
-                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.TAILSCALE || target == LinkTransportType.DOCKLINK)) {
-                    tailscale.refreshTailscalePeers(cachedSavedDevices, cachedExtraTailscalePeers)
                 }
                 if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.WEAR_DATA_LAYER)) {
                     if (avail.playServicesAvailable) {
@@ -310,10 +308,10 @@ class LinkTransportRouter(
 
         val result: Result<Unit> = when (peer.transport) {
             LinkTransportType.NEARBY -> nearby.connect(peer.address)
-            LinkTransportType.WIFI_MDNS, LinkTransportType.TAILSCALE -> {
+            LinkTransportType.WIFI_MDNS -> {
                 val host = peer.address.substringBefore(":")
                 val port = peer.address.substringAfter(":", LINK_TCP_PORT.toString()).toIntOrNull() ?: LINK_TCP_PORT
-                activeTcpTransport = peer.transport
+                activeTcpTransport = LinkTransportType.WIFI_MDNS
                 tcpChannel.connectClient(
                     host = host,
                     port = port,
@@ -327,16 +325,6 @@ class LinkTransportRouter(
                 } else {
                     wearDataLayer.connect(peer.address)
                 }
-            }
-            LinkTransportType.DOCKLINK -> {
-                val host = peer.address.substringBefore(":")
-                val port = peer.address.substringAfter(":", LINK_TCP_PORT.toString()).toIntOrNull() ?: LINK_TCP_PORT
-                activeTcpTransport = LinkTransportType.WIFI_MDNS
-                tcpChannel.connectClient(
-                    host = host,
-                    port = port,
-                    authToken = peerAuthToken.ifBlank { null }
-                ).onFailure { activeTcpTransport = null }
             }
             LinkTransportType.WIRELESS_ADB, LinkTransportType.AUTO ->
                 Result.failure(IllegalArgumentException("Use ADB connection flow for Wireless ADB"))
@@ -377,14 +365,14 @@ class LinkTransportRouter(
 
     suspend fun connectManualTailscalePeer(host: String, label: String = ""): Result<Unit> {
         val clean = host.trim()
-        if (clean.isBlank()) return Result.failure(IllegalArgumentException("Enter a Tailscale IP or MagicDNS host"))
+        if (clean.isBlank()) return Result.failure(IllegalArgumentException("Enter a LAN, Tailscale, or WireGuard IP"))
         tailscale.addManualPeer(clean, label)
         val peer = DiscoveredLinkPeer(
-            id = "tailscale:$clean:$LINK_TCP_PORT",
+            id = "wifi:$clean:$LINK_TCP_PORT",
             name = label.ifBlank { clean },
-            transport = LinkTransportType.TAILSCALE,
+            transport = LinkTransportType.WIFI_MDNS,
             address = "$clean:$LINK_TCP_PORT",
-            detail = "Tailscale • $clean",
+            detail = "Direct TLS • $clean",
             isPlayServicesFree = true
         )
         return connectPeer(peer)
@@ -436,7 +424,7 @@ class LinkTransportRouter(
     suspend fun sendRpc(op: String, args: JSONObject = JSONObject(), timeoutMs: Long = 8_000L): Result<LinkRpcResponse> {
         return when (currentLiveDirectTransport()) {
             LinkTransportType.NEARBY -> nearby.sendRequest(op, args, timeoutMs)
-            LinkTransportType.WIFI_MDNS, LinkTransportType.TAILSCALE -> tcpChannel.sendRequest(op, args, timeoutMs)
+            LinkTransportType.WIFI_MDNS -> tcpChannel.sendRequest(op, args, timeoutMs)
             LinkTransportType.BT_RFCOMM -> rfcomm.sendRequest(op, args, timeoutMs)
             LinkTransportType.WEAR_DATA_LAYER -> wearDataLayer.sendRequest(op, args, timeoutMs)
             else -> Result.failure(IllegalStateException("No direct Link peer transport connected"))
@@ -457,9 +445,7 @@ class LinkTransportRouter(
             selected != LinkTransportType.AUTO -> selected
             avail.playServicesAvailable && avail.nearbyPermissionsGranted ->
                 LinkTransportType.NEARBY
-            avail.tailscaleActive ->
-                LinkTransportType.TAILSCALE
-            !avail.playServicesAvailable ->
+            !avail.playServicesAvailable || avail.tailscaleActive || !avail.localLanIp.isNullOrBlank() ->
                 LinkTransportType.WIFI_MDNS
             else -> LinkTransportType.WIRELESS_ADB
         }
@@ -472,12 +458,12 @@ class LinkTransportRouter(
                 address = nearby.connectedEndpointId.value.orEmpty(),
                 detail = "Nearby Connections P2P"
             )
-            LinkTransportType.WIFI_MDNS, LinkTransportType.TAILSCALE -> DiscoveredLinkPeer(
-                id = "${liveDirect.id}:${tcpChannel.connectedHostPort}",
-                name = _state.value.connectedPeer?.name ?: tcpChannel.connectedHostPort ?: "TCP Peer",
-                transport = liveDirect,
+            LinkTransportType.WIFI_MDNS -> DiscoveredLinkPeer(
+                id = "wifi:${tcpChannel.connectedHostPort}",
+                name = _state.value.connectedPeer?.name ?: tcpChannel.connectedHostPort ?: "Wi-Fi Peer",
+                transport = LinkTransportType.WIFI_MDNS,
                 address = tcpChannel.connectedHostPort.orEmpty(),
-                detail = "${liveDirect.shortLabel} • ${tcpChannel.connectedHostPort}",
+                detail = if (tcpChannel.tlsEnabled) "Wi-Fi TLS • ${tcpChannel.connectedHostPort}" else "Wi-Fi • ${tcpChannel.connectedHostPort}",
                 isPlayServicesFree = true
             )
             LinkTransportType.BT_RFCOMM -> DiscoveredLinkPeer(
@@ -511,8 +497,6 @@ class LinkTransportRouter(
                 TransportLinkStatus.PERMISSION_REQUIRED
             selected == LinkTransportType.BT_RFCOMM && (!avail.bluetoothPermissionsGranted || !avail.bluetoothEnabled) ->
                 if (!avail.bluetoothPermissionsGranted) TransportLinkStatus.PERMISSION_REQUIRED else TransportLinkStatus.UNAVAILABLE
-            selected == LinkTransportType.TAILSCALE && !avail.tailscaleActive ->
-                TransportLinkStatus.UNAVAILABLE
             else -> TransportLinkStatus.IDLE
         }
 
@@ -520,13 +504,11 @@ class LinkTransportRouter(
             liveDirect != null && peer != null -> "${peer.transport.title} • ${peer.name}"
             adbConnected -> "Wireless ADB • ${adbClient.connectedEndpoint.value ?: "Connected"}"
             status == TransportLinkStatus.DISCOVERING -> "Searching for Link devices…"
-            status == TransportLinkStatus.PERMISSION_REQUIRED -> "Tap Scan to grant required Nearby/Bluetooth permission"
+            status == TransportLinkStatus.PERMISSION_REQUIRED -> "Grant Nearby/Bluetooth permissions in Link Settings"
             status == TransportLinkStatus.UNAVAILABLE && selected == LinkTransportType.NEARBY ->
                 "Google Play Services missing — use Wi-Fi mDNS or RFCOMM"
             status == TransportLinkStatus.UNAVAILABLE && selected == LinkTransportType.WEAR_DATA_LAYER ->
                 "Google Play Services Wearable API unavailable"
-            status == TransportLinkStatus.UNAVAILABLE && selected == LinkTransportType.TAILSCALE ->
-                "Start Tailscale VPN to connect long-distance 100.x peers"
             status == TransportLinkStatus.UNAVAILABLE && selected == LinkTransportType.BT_RFCOMM ->
                 "Enable Bluetooth to connect offline RFCOMM peers"
             else -> selected.subtitle
@@ -552,6 +534,7 @@ class LinkTransportRouter(
                 connectedPeer = peer,
                 isWatchConnected = watchPeer != null,
                 connectedWatchPeer = watchPeer,
+                tlsEnabled = tcpChannel.tlsEnabled,
                 isScanning = activelyScanning,
                 status = status,
                 statusDetail = detail

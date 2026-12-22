@@ -35,9 +35,26 @@ data class SteamGameShortcut(
     val appId: String,
     val title: String = ""
 ) {
-    fun displayLabel(): String = title.trim().ifBlank { "App $appId" }
+    fun isExePath(): Boolean {
+        val clean = appId.trim()
+        return clean.contains('\\') || clean.contains('/') || clean.endsWith(".exe", ignoreCase = true)
+    }
 
-    fun steamRunUri(): String = "steam://rungameid/${appId.trim()}"
+    fun displayLabel(): String {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isNotBlank()) return cleanTitle
+        val clean = appId.trim().trim('"')
+        return if (isExePath()) {
+            clean.substringAfterLast('\\').substringAfterLast('/').ifBlank { clean }
+        } else {
+            "App $clean"
+        }
+    }
+
+    fun steamRunUri(): String {
+        val clean = appId.trim().trim('"')
+        return if (isExePath()) clean else "steam://rungameid/$clean"
+    }
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("appId", appId.trim())
@@ -47,7 +64,7 @@ data class SteamGameShortcut(
     companion object {
         fun fromJson(obj: JSONObject?): SteamGameShortcut? {
             if (obj == null) return null
-            val id = obj.optString("appId", "").filter { it.isDigit() }
+            val id = obj.optString("appId", "").trim().trim('"')
             if (id.isBlank()) return null
             return SteamGameShortcut(
                 appId = id,

@@ -36,14 +36,7 @@ enum class LinkTransportType(
         shortLabel = "Auto",
         badgeTag = "AUTO",
         title = "Auto Best Link",
-        subtitle = "Automatically picks Nearby, Wi-Fi mDNS, Tailscale, RFCOMM, DockLink, or ADB"
-    ),
-    DOCKLINK(
-        id = "docklink",
-        shortLabel = "DockLink",
-        badgeTag = "DL",
-        title = "DockLink Fleet",
-        subtitle = "Concurrent battery, Wi-Fi, and device telemetry across paired DockLink devices"
+        subtitle = "Automatically picks Nearby, Wi-Fi mDNS (LAN/VPN), RFCOMM, Wear, or ADB"
     ),
     NEARBY(
         id = "nearby",
@@ -52,19 +45,12 @@ enum class LinkTransportType(
         title = "Nearby Connections",
         subtitle = "Zero-IP automatic nearby peer discovery (Wi-Fi Direct / BLE)"
     ),
-    TAILSCALE(
-        id = "tailscale",
-        shortLabel = "Tailscale",
-        badgeTag = "TS",
-        title = "Tailscale Mesh",
-        subtitle = "Long-distance remote control over encrypted 100.x VPN"
-    ),
     WIFI_MDNS(
         id = "wifi_mdns",
         shortLabel = "Wi-Fi",
         badgeTag = "mDNS",
-        title = "Wi-Fi + mDNS",
-        subtitle = "Works without Google Play Services on local Wi-Fi"
+        title = "Wi-Fi + mDNS (TLS)",
+        subtitle = "Encrypted TLS RPC over LAN, Tailscale, or WireGuard (no Play Services needed)"
     ),
     BT_RFCOMM(
         id = "rfcomm",
@@ -78,7 +64,7 @@ enum class LinkTransportType(
         shortLabel = "Wear",
         badgeTag = "WEAR",
         title = "Wear OS Data Layer",
-        subtitle = "Paired watch ↔ phone sync via Play Services Wearable API"
+        subtitle = "Two-way paired watch ↔ phone sync via Play Services Wearable API"
     ),
     WIRELESS_ADB(
         id = "adb",
@@ -89,14 +75,14 @@ enum class LinkTransportType(
     );
 
     companion object {
-        fun fromId(id: String?): LinkTransportType =
-            entries.firstOrNull { it.id == id } ?: AUTO
+        fun fromId(id: String?): LinkTransportType = when (id) {
+            "docklink", "tailscale" -> WIFI_MDNS
+            else -> entries.firstOrNull { it.id == id } ?: AUTO
+        }
 
         val cycleOrder: List<LinkTransportType> = listOf(
             AUTO,
-            DOCKLINK,
             NEARBY,
-            TAILSCALE,
             WIFI_MDNS,
             BT_RFCOMM,
             WIRELESS_ADB
@@ -142,6 +128,7 @@ data class LinkTransportState(
     val isWatchConnected: Boolean = false,
     val connectedWatchPeer: DiscoveredLinkPeer? = null,
     val hostServerRunning: Boolean = false,
+    val tlsEnabled: Boolean = false,
     val isScanning: Boolean = false,
     val discoveredPeers: List<DiscoveredLinkPeer> = emptyList(),
     val availability: TransportAvailability = TransportAvailability(),

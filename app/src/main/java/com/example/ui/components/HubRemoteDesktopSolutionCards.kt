@@ -271,14 +271,32 @@ fun HubChromeRemoteSettingsCard(
         borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
         modifier = modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
+        val chromeRoutingLabel = if (config.chromeRemoteRouting == ClientRoutingPreference.EXTERNAL_APP) {
+            "External"
+        } else {
+            "Embedded"
+        }
         HubRemoteDesktopSolutionHeader(
             icon = Icons.Filled.Language,
             title = "Chrome Remote Desktop",
-            subtitle = "${config.chromeRemoteRouting.label} · Web & Companion App",
+            subtitle = "$chromeRoutingLabel · Web & Companion App",
             trailingPill = {
                 TelemetryPill(label = "ON", dotColor = MaterialTheme.colorScheme.secondary)
             }
         )
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PipelineRoutingChips(
+                selected = config.chromeRemoteRouting,
+                onSelect = { pref -> onUpdateConfig { it.copy(chromeRemoteRouting = pref) } },
+                testTagPrefix = "chrome_rd_routing",
+                hasEmbedded = true,
+                hasExternal = true
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -338,18 +356,6 @@ fun HubChromeRemoteSettingsCard(
                         )
                     }
                     SolutionCardTab.HOST -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            PipelineRoutingChips(
-                                selected = config.chromeRemoteRouting,
-                                onSelect = { pref -> onUpdateConfig { it.copy(chromeRemoteRouting = pref) } },
-                                testTagPrefix = "chrome_rd_routing",
-                                hasEmbedded = true,
-                                hasExternal = true
-                            )
-                        }
                         OutlinedTextField(
                             value = config.chromeRemoteWebUrl,
                             onValueChange = { v -> onUpdateConfig { it.copy(chromeRemoteWebUrl = v) } },
@@ -449,6 +455,20 @@ fun HubSteamLinkSettingsCard(
                 TelemetryPill(label = label, dotColor = MaterialTheme.colorScheme.secondary)
             }
         )
+
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PipelineRoutingChips(
+                selected = config.routingPreference,
+                onSelect = { pref -> onUpdateConfig { it.copy(routingPreference = pref) } },
+                testTagPrefix = "steam_link_routing",
+                hasEmbedded = true,
+                hasExternal = true
+            )
+        }
 
         if (steamLinkState.activePairPin != null) {
             Surface(
@@ -712,6 +732,21 @@ fun HubSingleExtraProtocolCard(
                 )
             }
         )
+        if (proto.hasWebClient && proto.hasExternalApp) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PipelineRoutingChips(
+                    selected = config.routingPreference,
+                    onSelect = { pref -> onUpdateConfig { it.copy(routingPreference = pref) } },
+                    testTagPrefix = "hub_extra_${proto.id}_routing",
+                    hasEmbedded = proto.hasWebClient,
+                    hasExternal = proto.hasExternalApp
+                )
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

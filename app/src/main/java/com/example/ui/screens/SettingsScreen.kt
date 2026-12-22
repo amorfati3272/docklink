@@ -75,14 +75,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
-import com.example.core.adb.ShizukuStatus
-import com.example.core.link.transports.DiscoveredLinkPeer
-import com.example.core.link.transports.LinkTransportState
-import com.example.core.link.transports.LinkTransportType
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.ResolutionLabelStyle
 import com.example.core.model.ResolutionTier
-import com.example.core.model.SavedDeviceProfile
 import com.example.core.power.BatteryPowerMode
 import com.example.core.power.PowerBudgetState
 import com.example.data.AppAccentPreset
@@ -102,10 +97,8 @@ import com.example.ui.components.OpenSourceLicensesDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SettingToggleChip
 import com.example.ui.components.SettingToggleChipFlow
-import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.components.TelemetryPill
 import com.example.ui.components.ToggleChipSpec
-import com.example.ui.components.link.LinkSettingsCard
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.accentPreviewColor
 import java.text.SimpleDateFormat
@@ -141,21 +134,6 @@ fun SettingsScreen(
     onSetVolumeKeyClickMode: (VolumeKeyClickMode) -> Unit = {},
     onSetTrackpadAccelCurve: (TrackpadAccelCurve) -> Unit = {},
     onSetWearShowClockHeader: (Boolean) -> Unit = {},
-    shizukuStatus: ShizukuStatus = ShizukuStatus(),
-    onRequestShizukuPermission: () -> Unit = {},
-    onRefreshShizukuStatus: () -> Unit = {},
-    linkTransportState: LinkTransportState = LinkTransportState(),
-    savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),
-    onSetAutoConnectLink: (Boolean) -> Unit = {},
-    onToggleLinkHostServer: (Boolean) -> Unit = {},
-    onSelectLinkTransport: (LinkTransportType) -> Unit = {},
-    onScanLinkPeers: () -> Unit = {},
-    onStopScanLinkPeers: () -> Unit = {},
-    onRequestLinkPermissions: () -> Unit = {},
-    onConnectManualTailscale: (String, String) -> Unit = { _, _ -> },
-    onConnectLinkPeer: (DiscoveredLinkPeer) -> Unit = {},
-    onDisconnectLinkPeer: () -> Unit = {},
-    onOpenWearPreview: () -> Unit = {},
     onSetAllowRemoteAdbShell: (Boolean) -> Unit = {},
     onSetAllowDestructiveLinkOps: (Boolean) -> Unit = {},
     onClearTrustedLinkPeers: () -> Unit = {},
@@ -266,7 +244,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Appearance, decks, streaming defaults & network",
+                            text = "Appearance, Web Hub ports, power & diagnostics",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1085,55 +1063,16 @@ fun SettingsScreen(
                                 selected = settings.allowRemoteAdbShell,
                                 onToggle = onSetAllowRemoteAdbShell,
                                 testTag = "settings_allow_remote_adb_shell"
-                            ),
-                            ToggleChipSpec(
-                                label = "Remote Reboot & App Wipe",
-                                selected = settings.allowDestructiveLinkOps,
-                                onToggle = onSetAllowDestructiveLinkOps,
-                                testTag = "settings_allow_destructive_link",
-                                destructive = true
                             )
                         )
                     )
                     Spacer(Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = onClearTrustedLinkPeers,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("settings_clear_trusted_peers")
-                    ) {
-                        Text("Reset Trusted Link Peers")
-                    }
+                    Text(
+                        text = "Link transport security, permissions, Shizuku & trust pinning live in their own tabs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-            }
-
-            // 4a. Device Link Transport & Auto-Connect Settings
-            if (activeTab == SettingsTab.ALL || activeTab == SettingsTab.NETWORK) item {
-                LinkSettingsCard(
-                    autoConnectEnabled = settings.autoConnectLinkPeer,
-                    transportState = linkTransportState,
-                    savedDeviceProfiles = savedDeviceProfiles,
-                    onSetAutoConnect = onSetAutoConnectLink,
-                    onToggleHostServer = onToggleLinkHostServer,
-                    onSelectTransport = onSelectLinkTransport,
-                    onScanPeers = onScanLinkPeers,
-                    onStopScanPeers = onStopScanLinkPeers,
-                    onRequestPermissions = onRequestLinkPermissions,
-                    onConnectManualTailscale = onConnectManualTailscale,
-                    onConnectPeer = onConnectLinkPeer,
-                    onDisconnectPeer = onDisconnectLinkPeer,
-                    onOpenWearPreview = onOpenWearPreview
-                )
-            }
-
-            // 4b. Shizuku Local Privileged Bridge
-            if (activeTab == SettingsTab.ALL || activeTab == SettingsTab.NETWORK) item {
-                ShizukuStatusCard(
-                    status = shizukuStatus,
-                    onRequestPermission = onRequestShizukuPermission,
-                    onRefresh = onRefreshShizukuStatus
-                )
             }
 
             // 4c. Battery & Power Management (Phone + Wear OS)
@@ -1373,6 +1312,12 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Credits: Built on open-source projects including scrcpy, Moonlight/GameStream, Tailscale, WireGuard, FreeRDP, Syncthing, Shizuku, and Wear OS.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Spacer(Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = { showLicensesDialog = true },
@@ -1393,9 +1338,9 @@ fun SettingsScreen(
 
 private enum class SettingsTab(val id: String, val label: String) {
     ALL("all", "All"),
-    DECKS("decks", "Decks"),
-    STREAM("stream", "Stream & Control"),
-    NETWORK("network", "Link & Network"),
-    SYSTEM("system", "System & Logs")
+    DECKS("decks", "Appearance"),
+    STREAM("stream", "Defaults"),
+    NETWORK("network", "Web Hub"),
+    SYSTEM("system", "System & About")
 }
 

@@ -1,5 +1,7 @@
 package com.example.core.link.transports
 
+import android.content.Context
+import com.example.core.crypto.SelfSignedX509Generator
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,22 +17,37 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.File
+import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.Date
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
 
 /**
- * Framed length-prefixed UTF-8 JSON-RPC over TCP used by both Wi-Fi + mDNS (Play-Services-free LAN)
- * and Tailscale Mesh (long-distance 100.64.0.0/10 VPN) transports.
+ * Framed length-prefixed UTF-8 JSON-RPC over TLS-encrypted TCP used by Wi-Fi + mDNS
+ * (covers LAN, Tailscale, and WireGuard IPs seamlessly without Google Play Services).
  *
- * Enforces per-socket PIN/trusted-peer authentication and rate limiting before executing any RPC
- * beyond `ping` / `auth`.
+ * Uses a locally generated self-signed X.509 RSA-2048 certificate ([SelfSignedX509Generator])
+ * with Trust-On-First-Use (TOFU) SHA-256 fingerprint pinning via [LinkSecurityPolicy],
+ * plus per-socket PIN/trusted-peer authentication and rate limiting.
  */
 class LinkTcpChannel(
     private val agent: LocalDeviceLinkAgent,
-    private val securityPolicy: LinkSecurityPolicy = agent.securityPolicy
+    private val securityPolicy: LinkSecurityPolicy = agent.securityPolicy,
+    private val context: Context? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -41,6 +58,13 @@ class LinkTcpChannel(
     @Volatile
     var listeningPort: Int = LINK_TCP_PORT
         private set
+
+    @Volatile
+    var tlsEnabled: Boolean = false
+        private set
+
+    @Volatile
+    private var cachedSslContext: SSLContext? = null
 
     @Volatile
     private var clientSocket: Socket? = null
@@ -58,10 +82,92 @@ class LinkTcpChannel(
 
     fun isClientConnected(): Boolean = clientSocket?.isClosed == false && clientSocket?.isConnected == true
 
+    @Synchronized
+    private fun getOrCreateSslContext(pinPeerKey: String? = null): SSLContext? = runCatching {
+        val base = cachedSslContext
+        if (pinPeerKey == null && base != null) return base
+
+        val ks = KeyStore.getInstance("PKCS12")
+        val pass = "docklink_link_tls".toCharArray()
+        val ksFile = context?.let { File(it.filesDir, "link/link_tls.p12").also { f -> f.parentFile?.mkdirs() } }
+
+        val loaded = if (ksFile != null && ksFile.exists()) {
+            runCatching {
+                ksFile.inputStream().use { ks.load(it, pass) }
+                ks.getCertificate("link_tls") as? X509Certificate != null
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+
+        if (!loaded) {
+            val kpg = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+            val kp = kpg.generateKeyPair()
+            val now = System.currentTimeMillis()
+            val cert = SelfSignedX509Generator.generate(
+                keyPair = kp,
+                serialNumber = BigInteger.valueOf(now),
+                notBefore = Date(now - 86_400_000L),
+                notAfter = Date(now + 10L * 365 * 86_400_000L),
+                rdns = listOf("CN" to "DockLink Link Peer", "O" to "DockLink")
+            )
+            ks.load(null, pass)
+            ks.setKeyEntry("link_tls", kp.private, pass, arrayOf(cert))
+            if (ksFile != null) {
+                runCatching { ksFile.outputStream().use { ks.store(it, pass) } }
+            }
+        }
+
+        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+            init(ks, pass)
+        }
+        val tofuTrustManager = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                val leaf = chain?.firstOrNull() ?: throw SecurityException("Peer presented no TLS certificate")
+                if (pinPeerKey != null) {
+                    val fp = sha256Hex(leaf.encoded)
+                    if (!securityPolicy.verifyOrPinTlsFingerprint(pinPeerKey, fp)) {
+                        throw SecurityException(
+                            "TLS certificate changed for $pinPeerKey. Reset Trusted Link Peers in Link Settings if this device was reinstalled."
+                        )
+                    }
+                }
+            }
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+
+        SSLContext.getInstance("TLS").apply {
+            init(kmf.keyManagers, arrayOf(tofuTrustManager), SecureRandom())
+        }.also {
+            if (pinPeerKey == null) cachedSslContext = it
+        }
+    }.getOrNull()
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
     fun startServer(preferredPort: Int = LINK_TCP_PORT): Int {
         if (isServerRunning()) return listeningPort
-        val ss = runCatching { ServerSocket(preferredPort) }
-            .getOrElse { ServerSocket(0) }
+        val sslCtx = getOrCreateSslContext()
+        val ss: ServerSocket = if (sslCtx != null) {
+            runCatching {
+                (sslCtx.serverSocketFactory.createServerSocket(preferredPort) as SSLServerSocket).apply {
+                    enabledProtocols = supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
+                    needClientAuth = false
+                }
+            }.getOrElse {
+                runCatching {
+                    (sslCtx.serverSocketFactory.createServerSocket(0) as SSLServerSocket).apply {
+                        enabledProtocols = supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
+                        needClientAuth = false
+                    }
+                }.getOrElse { ServerSocket(preferredPort) }
+            }
+        } else {
+            runCatching { ServerSocket(preferredPort) }.getOrElse { ServerSocket(0) }
+        }
+        tlsEnabled = ss is SSLServerSocket
         serverSocket = ss
         listeningPort = ss.localPort
         serverJob?.cancel()
@@ -79,6 +185,7 @@ class LinkTcpChannel(
         serverJob = null
         runCatching { serverSocket?.close() }
         serverSocket = null
+        tlsEnabled = false
     }
 
     suspend fun connectClient(
@@ -90,15 +197,34 @@ class LinkTcpChannel(
         withContext(Dispatchers.IO) {
             runCatching {
                 disconnectClient()
-                val sock = Socket()
-                sock.tcpNoDelay = true
-                sock.soTimeout = 0
-                sock.connect(InetSocketAddress(host.trim(), port.coerceIn(1, 65535)), timeoutMs)
+                val cleanHost = host.trim()
+                val targetPort = port.coerceIn(1, 65535)
+                val peerPinKey = "$cleanHost:$targetPort"
+                val sslCtx = getOrCreateSslContext(pinPeerKey = peerPinKey)
+                val sock: Socket = if (sslCtx != null) {
+                    val plain = Socket()
+                    plain.tcpNoDelay = true
+                    plain.connect(InetSocketAddress(cleanHost, targetPort), timeoutMs)
+                    val sslSock = (sslCtx.socketFactory.createSocket(plain, cleanHost, targetPort, true) as SSLSocket).apply {
+                        enabledProtocols = supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
+                        soTimeout = timeoutMs
+                        startHandshake()
+                        soTimeout = 0
+                    }
+                    tlsEnabled = true
+                    sslSock
+                } else {
+                    Socket().apply {
+                        tcpNoDelay = true
+                        soTimeout = 0
+                        connect(InetSocketAddress(cleanHost, targetPort), timeoutMs)
+                    }
+                }
                 val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
                 val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
                 clientSocket = sock
                 clientOut = out
-                connectedHostPort = "${host.trim()}:$port"
+                connectedHostPort = "$cleanHost:$targetPort"
 
                 clientReadJob = scope.launch {
                     try {

@@ -211,7 +211,7 @@ fun buildLinkDeckDeviceCandidates(
                     transportBadge = if (connectedPeer?.id == peer.id) "LIVE" else peer.transport.badgeTag,
                     supportsAdbWifi = peer.transport == LinkTransportType.WIFI_MDNS || peer.transport == LinkTransportType.WIRELESS_ADB,
                     supportsBluetooth = peer.transport == LinkTransportType.BT_RFCOMM,
-                    supportsTailscale = peer.transport == LinkTransportType.TAILSCALE,
+                    supportsTailscale = peer.address.startsWith("100.") || peer.address.contains(".ts.net", ignoreCase = true) || peer.detail.contains("Tailnet", ignoreCase = true),
                     supportsNearby = peer.transport == LinkTransportType.NEARBY,
                     supportsWear = peer.transport == LinkTransportType.WEAR_DATA_LAYER,
                     discoveredPeer = peer
@@ -1195,10 +1195,8 @@ private fun ExpandedLinkDeckView(
     val filteredDevices = remember(linkDevices, scopeFilter) {
         when (scopeFilter) {
             "all", LinkTransportType.AUTO.id -> linkDevices
-            LinkTransportType.DOCKLINK.id -> linkDevices.filter { it.profile?.isDockLinkPeer == true || it.isConnected }
-            LinkTransportType.WIFI_MDNS.id, LinkTransportType.WIRELESS_ADB.id -> linkDevices.filter { it.supportsAdbWifi || it.isConnected }
+            LinkTransportType.WIFI_MDNS.id, LinkTransportType.WIRELESS_ADB.id -> linkDevices.filter { it.supportsAdbWifi || it.supportsTailscale || it.isConnected }
             LinkTransportType.BT_RFCOMM.id -> linkDevices.filter { it.supportsBluetooth || it.isConnected }
-            LinkTransportType.TAILSCALE.id -> linkDevices.filter { it.supportsTailscale || it.isConnected }
             LinkTransportType.NEARBY.id -> linkDevices.filter { it.supportsNearby || it.isConnected }
             LinkTransportType.WEAR_DATA_LAYER.id -> linkDevices.filter { it.supportsWear || it.role == DeviceRole.WATCH }
             else -> linkDevices

@@ -79,7 +79,29 @@ class LinkSecurityPolicy(context: Context) {
     }
 
     fun clearTrustedPeers() {
-        prefs.edit().remove(KEY_TRUSTED_PEERS).apply()
+        prefs.edit()
+            .remove(KEY_TRUSTED_PEERS)
+            .remove(KEY_TLS_PINS)
+            .apply()
+    }
+
+    /**
+     * Trust-On-First-Use (TOFU) verification for peer self-signed TLS certificates.
+     * Stores the SHA-256 fingerprint on first connection and rejects silent cert changes.
+     */
+    fun verifyOrPinTlsFingerprint(peerKey: String, sha256Hex: String): Boolean {
+        val cleanKey = peerKey.trim().lowercase()
+        val cleanFp = sha256Hex.trim().lowercase()
+        if (cleanKey.isBlank() || cleanFp.isBlank()) return false
+        val saved = prefs.getStringSet(KEY_TLS_PINS, emptySet()).orEmpty().toMutableSet()
+        val existingPrefix = "$cleanKey="
+        val existing = saved.firstOrNull { it.startsWith(existingPrefix) }
+        if (existing != null) {
+            return existing.removePrefix(existingPrefix) == cleanFp
+        }
+        saved.add("$cleanKey=$cleanFp")
+        prefs.edit().putStringSet(KEY_TLS_PINS, saved).apply()
+        return true
     }
 
     fun remainingLockoutSeconds(clientKey: String, nowMs: Long = System.currentTimeMillis()): Long {
@@ -131,6 +153,7 @@ class LinkSecurityPolicy(context: Context) {
         private const val PREFS_NAME = "docklink_security"
         private const val KEY_LINK_PIN = "link_pin"
         private const val KEY_TRUSTED_PEERS = "trusted_peers"
+        private const val KEY_TLS_PINS = "trusted_tls_pins"
         private const val KEY_ALLOW_DESTRUCTIVE = "allow_destructive_remote_ops"
         private const val KEY_HOTSPOT_PASS = "hotspot_wpa2_passphrase"
         private const val MAX_AUTH_FAILURES = 5

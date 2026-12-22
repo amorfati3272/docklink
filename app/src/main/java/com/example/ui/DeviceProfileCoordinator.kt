@@ -496,7 +496,10 @@ class DeviceProfileCoordinator(
             hardwareModel = resolvedModel,
             hardwareId = remoteHardwareId.ifBlank { matched?.hardwareId.orEmpty() },
             role = role,
-            tailscaleHost = if (peer.transport == LinkTransportType.TAILSCALE) hostPart else (matched?.tailscaleHost.orEmpty()),
+            tailscaleHost = if (
+                peer.transport == LinkTransportType.WIFI_MDNS &&
+                (hostPart.endsWith(".ts.net", ignoreCase = true) || hostPart.startsWith("100."))
+            ) hostPart else (matched?.tailscaleHost.orEmpty()),
             btMacAddress = when {
                 peer.transport == LinkTransportType.BT_RFCOMM -> peer.address.uppercase(Locale.US)
                 !matched?.btMacAddress.isNullOrBlank() -> matched?.btMacAddress.orEmpty()

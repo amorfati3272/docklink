@@ -92,6 +92,7 @@ fun VncSetupSection(
     onOpenVncApp: () -> Unit,
     onDisableModule: () -> Unit = {},
     onRemoveFromList: () -> Unit = {},
+    showRoutingChips: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var editingRoute by rememberSaveable { mutableStateOf<String?>(null) }
@@ -135,12 +136,14 @@ fun VncSetupSection(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PipelineRoutingChips(
-                    selected = routingPreference,
-                    onSelect = onSetRoutingPreference,
-                    testTagPrefix = "vnc_routing"
-                )
-                ChipGroupSeparator()
+                if (showRoutingChips) {
+                    PipelineRoutingChips(
+                        selected = routingPreference,
+                        onSelect = onSetRoutingPreference,
+                        testTagPrefix = "vnc_routing"
+                    )
+                    ChipGroupSeparator()
+                }
                 VncHostRoute.entries.forEach { route ->
                     val chipIp = when (route) {
                         VncHostRoute.AUTO -> ""

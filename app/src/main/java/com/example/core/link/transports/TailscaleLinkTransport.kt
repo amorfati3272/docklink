@@ -42,11 +42,15 @@ class TailscaleLinkTransport(
         val net = networkInspector.readSnapshot()
         val candidates = linkedMapOf<String, String>()
 
-        savedDevices.filter { isTailscaleHost(it.host) }.forEach { dev ->
-            candidates[dev.host.trim()] = dev.name
+        savedDevices.filter { it.host.isNotBlank() }.forEach { dev ->
+            val h = dev.host.trim()
+            if (isTailscaleHost(h) || h.startsWith("10.")) {
+                candidates[h] = dev.name
+            }
         }
-        extraPeerHosts.filter { (ip, _) -> isTailscaleHost(ip) }.forEach { (ip, name) ->
-            candidates.putIfAbsent(ip.trim(), name.ifBlank { ip.trim() })
+        extraPeerHosts.filter { (ip, _) -> ip.isNotBlank() }.forEach { (ip, name) ->
+            val h = ip.trim()
+            candidates.putIfAbsent(h, name.ifBlank { h })
         }
         customHosts.forEach { (host, label) ->
             candidates.putIfAbsent(host, label)
@@ -56,17 +60,22 @@ class TailscaleLinkTransport(
             candidates.entries.map { (host, label) ->
                 async {
                     val rtt = networkInspector.probeTcpPort(host, LINK_TCP_PORT, timeoutMs = 1_400)
-                    val isSelf = host == net.tailscaleIp
+                    val isSelf = host == net.tailscaleIp || host == net.lanIp
                     if (isSelf) return@async null
+                    val netTag = when {
+                        isTailscaleHost(host) -> "Tailnet"
+                        host.startsWith("10.") -> "VPN/LAN"
+                        else -> "LAN"
+                    }
                     DiscoveredLinkPeer(
-                        id = "tailscale:$host:$LINK_TCP_PORT",
+                        id = "wifi:$host:$LINK_TCP_PORT",
                         name = label,
-                        transport = LinkTransportType.TAILSCALE,
+                        transport = LinkTransportType.WIFI_MDNS,
                         address = "$host:$LINK_TCP_PORT",
                         detail = if (rtt != null) {
-                            "Tailscale • $host (${rtt}ms)"
+                            "$netTag • $host (${rtt}ms · TLS)"
                         } else {
-                            "Tailscale • $host (Saved)"
+                            "$netTag • $host (Saved)"
                         },
                         isPlayServicesFree = true,
                         rttMs = rtt

@@ -191,7 +191,7 @@ import kotlinx.coroutines.launch
 private enum class ControlTransport(val label: String, val shortCode: String) {
     BLUETOOTH_HID("Bluetooth HID", "BT"),
     WIRELESS_ADB("Wireless ADB", "ADB"),
-    REMOTE_DESKTOP("Remote Desktop Control", "RS")
+    REMOTE_DESKTOP("Remote Desktop Control", "RD")
 }
 
 private enum class ControlPane(val labelRes: Int, val icon: ImageVector) {
@@ -312,8 +312,9 @@ fun ControlScreen(
 ) {
     var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
     var selectedRdModeId by rememberSaveable { mutableStateOf(RemoteMode.MOONLIGHT.id) }
+    // Only expose RD solutions that have a Control input path; skip stubs without remote input support.
     val availableRdModes = remember(enabledRemoteDesktopModes) {
-        enabledRemoteDesktopModes.ifEmpty { listOf(RemoteMode.MOONLIGHT) }
+        listOf(RemoteMode.MOONLIGHT)
     }
     val activeRdMode = remember(selectedRdModeId, availableRdModes) {
         availableRdModes.firstOrNull { it.id == selectedRdModeId } ?: availableRdModes.first()
@@ -372,10 +373,12 @@ fun ControlScreen(
         }
     }
 
-    // Share Input (UHID passthrough) is ADB-only; return to Mouse when switching away from ADB
+    // Share Input (UHID passthrough) is ADB-only; Mouse/Trackpad is unavailable on ADB (no relative pointer)
     LaunchedEffect(transport) {
         if (transport != ControlTransport.WIRELESS_ADB && activePane == ControlPane.PASSTHROUGH) {
             activePane = ControlPane.TRACKPAD
+        } else if (transport == ControlTransport.WIRELESS_ADB && activePane == ControlPane.TRACKPAD) {
+            activePane = ControlPane.GAMEPAD
         }
     }
 
@@ -403,14 +406,18 @@ fun ControlScreen(
     LaunchedEffect(initialControlMode) {
         if (!initialControlMode.isNullOrBlank()) {
             when (initialControlMode) {
-                "mouse" -> activePane = ControlPane.TRACKPAD
+                "mouse" -> activePane = if (transport == ControlTransport.WIRELESS_ADB) ControlPane.GAMEPAD else ControlPane.TRACKPAD
                 "trackpad" -> {
-                    activePane = ControlPane.TRACKPAD
+                    activePane = if (transport == ControlTransport.WIRELESS_ADB) ControlPane.GAMEPAD else ControlPane.TRACKPAD
                     airMouseMode = false
                 }
                 "air_mouse" -> {
-                    activePane = ControlPane.TRACKPAD
-                    airMouseMode = true
+                    if (transport != ControlTransport.WIRELESS_ADB) {
+                        activePane = ControlPane.TRACKPAD
+                        airMouseMode = true
+                    } else {
+                        activePane = ControlPane.GAMEPAD
+                    }
                 }
                 "gamepad" -> activePane = ControlPane.GAMEPAD
                 "keyboard" -> activePane = ControlPane.KEYBOARD
@@ -1132,7 +1139,7 @@ fun ControlScreen(
                 ?: sunshineHost.ifBlank { "Moonlight" }
             "$target · ${moonlightVPlusConfig.controllerSpoof.shortLabel}"
         } else {
-            "${activeRdMode.title} · RS"
+            "${activeRdMode.title} · RD"
         }
         ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName
             ?: hidState.connectedHostName
@@ -1314,7 +1321,7 @@ fun ControlScreen(
                     exit = DockMotion.panelExit
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // Direct 3-way Input Transport Selector Chips (BT / ADB / RS)
+                        // Direct 3-way Input Transport Selector Chips (BT / ADB / RD)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1351,218 +1358,345 @@ fun ControlScreen(
 
                         when (transport) {
                             ControlTransport.REMOTE_DESKTOP -> {
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.DesktopWindows,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.tertiary
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onOpenRemoteDesktopTab,
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.DesktopWindows,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Setup",
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("control_rd_open_remote_tab_btn")
+                                    )
+                                    availableRdModes.forEach { rdMode ->
+                                        FilterChip(
+                                            selected = activeRdMode == rdMode,
+                                            onClick = { selectedRdModeId = rdMode.id },
+                                            label = {
+                                                Text(
+                                                    text = rdMode.title,
+                                                    style = MonoTextStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = "Remote Desktop Control (RS)",
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                    Text(
-                                                        text = "Active: ${activeRdMode.title}",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.testTag("control_rd_solution_${rdMode.id}")
+                                        )
+                                    }
+                                    if (activeRdMode == RemoteMode.MOONLIGHT) {
+                                        FilterChip(
+                                            selected = moonlightVPlusConfig.controllerSpoof != MoonlightControllerSpoof.AUTO,
+                                            onClick = cycleGamepadStyle,
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Filled.SwapHoriz,
+                                                    contentDescription = stringResource(R.string.gamepad_switch_style_cd),
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "${settings.gamepadStyle.label} → ${moonlightVPlusConfig.controllerSpoof.shortLabel}",
+                                                    style = MonoTextStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("control_gs_spoof_cycle_layout")
+                                        )
+                                        FilterChip(
+                                            selected = moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.AUTO,
+                                            onClick = {
+                                                onUpdateMoonlightVPlusConfig {
+                                                    it.copy(
+                                                        controllerSpoof = if (it.controllerSpoof == MoonlightControllerSpoof.AUTO) {
+                                                            when (settings.gamepadStyle) {
+                                                                GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
+                                                                GamepadStyle.DUALSENSE -> MoonlightControllerSpoof.PS5_DUALSENSE
+                                                                GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
+                                                            }
+                                                        } else {
+                                                            MoonlightControllerSpoof.AUTO
+                                                        }
                                                     )
                                                 }
-                                            }
-                                            FilledTonalButton(
-                                                onClick = onOpenRemoteDesktopTab,
-                                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("control_rs_open_remote_tab_btn")
-                                            ) {
-                                                Text("Setup", maxLines = 1)
-                                            }
-                                        }
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            availableRdModes.forEach { rdMode ->
-                                                FilterChip(
-                                                    selected = activeRdMode == rdMode,
-                                                    onClick = { selectedRdModeId = rdMode.id },
-                                                    label = {
-                                                        Text(
-                                                            text = rdMode.title,
-                                                            style = MonoTextStyle,
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
-                                                    },
-                                                    modifier = Modifier.testTag("control_rs_solution_${rdMode.id}")
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = MoonlightControllerSpoof.AUTO.shortLabel,
+                                                    style = MonoTextStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("control_gs_spoof_auto")
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.lastInputPacketsSent > 0L) {
+                                        "Preview packets: ${moonlightSessionState.lastInputPacketsSent} · ${moonlightSessionState.lastInputSummary}"
+                                    } else {
+                                        "Moonlight preview counter only — native ENet input not wired; use BT HID for live input."
+                                    },
+                                    style = if (activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.lastInputPacketsSent > 0L) {
+                                        MonoTextStyle
+                                    } else {
+                                        MaterialTheme.typography.labelSmall
+                                    },
+                                    color = if (activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.lastInputPacketsSent > 0L) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            ControlTransport.BLUETOOTH_HID -> {
+                                val activeHostProfile = remember(
+                                    settings.savedDeviceProfiles,
+                                    hidState.connectedHostAddress,
+                                    hidState.connectedHostName
+                                ) {
+                                    if (hidState.connectedHostAddress.isNullOrBlank() && hidState.connectedHostName.isNullOrBlank()) null
+                                    else DeviceProfileMatcher.findForBluetooth(
+                                        profiles = settings.savedDeviceProfiles,
+                                        macAddress = hidState.connectedHostAddress.orEmpty(),
+                                        btName = hidState.connectedHostName.orEmpty()
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (!hidState.isRegistered) {
+                                        FilterChip(
+                                            selected = true,
+                                            onClick = onEnableHid,
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Bluetooth,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(R.string.control_enable_bt_hid),
+                                                    style = MonoTextStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("hid_enable_btn")
+                                        )
+                                    } else if (hidState.connectedHostName != null) {
+                                        FilterChip(
+                                            selected = true,
+                                            onClick = onDisconnectHost,
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Filled.LinkOff,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(R.string.action_disconnect),
+                                                    style = MonoTextStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
+                                                selectedLeadingIconColor = MaterialTheme.colorScheme.onErrorContainer
+                                            ),
+                                            modifier = Modifier.testTag("hid_disconnect_btn")
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onMakeDiscoverable,
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.BluetoothSearching,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(R.string.control_pair_new_host),
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("hid_discoverable_btn")
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onRefreshHosts,
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Refresh,
+                                                contentDescription = "Refresh paired Bluetooth hosts",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(R.string.action_refresh),
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("hid_refresh_hosts_btn")
+                                    )
+                                }
+                                if (hidState.bondedHosts.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        hidState.bondedHosts.forEach { host ->
+                                            val isConnected = hidState.connectedHostAddress == host.address
+                                            val matchedProfile = remember(settings.savedDeviceProfiles, host) {
+                                                DeviceProfileMatcher.findForBluetooth(
+                                                    profiles = settings.savedDeviceProfiles,
+                                                    macAddress = host.address,
+                                                    btName = host.name
                                                 )
                                             }
-                                        }
-                                        if (activeRdMode == RemoteMode.MOONLIGHT) {
-                                            Text(
-                                                text = stringResource(R.string.control_gs_spoof_title),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.control_gs_spoof_note),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                FilledTonalButton(
-                                                    onClick = cycleGamepadStyle,
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("control_gs_spoof_cycle_layout")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.SwapHoriz,
-                                                        contentDescription = stringResource(R.string.gamepad_switch_style_cd),
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    Spacer(Modifier.width(6.dp))
+                                            val chipLabel = if (matchedProfile != null) {
+                                                val hidTag = matchedProfile.hidProfileId?.let { id ->
+                                                    HidControllerProfile.fromId(id).shortLabel
+                                                }
+                                                if (hidTag != null) "${matchedProfile.displayName} • $hidTag"
+                                                else "${matchedProfile.displayName} • ${matchedProfile.role.shortBadge}"
+                                            } else {
+                                                host.name
+                                            }
+                                            FilterChip(
+                                                selected = isConnected,
+                                                onClick = {
+                                                    if (isConnected) {
+                                                        onDisconnectHost()
+                                                    } else {
+                                                        onConnectHost(host.address)
+                                                        connectionExpanded = false
+                                                    }
+                                                },
+                                                leadingIcon = if (isConnected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.BluetoothConnected,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                    }
+                                                } else null,
+                                                label = {
                                                     Text(
-                                                        text = "${settings.gamepadStyle.label} → ${moonlightVPlusConfig.controllerSpoof.shortLabel}",
+                                                        text = chipLabel,
                                                         style = MonoTextStyle,
                                                         maxLines = 1,
                                                         softWrap = false,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
-                                                }
-                                                FilterChip(
-                                                    selected = moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.AUTO,
-                                                    onClick = {
-                                                        onUpdateMoonlightVPlusConfig {
-                                                            it.copy(
-                                                                controllerSpoof = if (it.controllerSpoof == MoonlightControllerSpoof.AUTO) {
-                                                                    when (settings.gamepadStyle) {
-                                                                        GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
-                                                                        GamepadStyle.DUALSENSE -> MoonlightControllerSpoof.PS5_DUALSENSE
-                                                                        GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
-                                                                    }
-                                                                } else {
-                                                                    MoonlightControllerSpoof.AUTO
-                                                                }
-                                                            )
-                                                        }
-                                                    },
-                                                    label = {
-                                                        Text(
-                                                            text = MoonlightControllerSpoof.AUTO.shortLabel,
-                                                            style = MonoTextStyle,
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
-                                                    },
-                                                    modifier = Modifier.testTag("control_gs_spoof_auto")
-                                                )
-                                            }
-                                            if (moonlightSessionState.lastInputPacketsSent > 0L) {
-                                                Text(
-                                                    text = "Packets: ${moonlightSessionState.lastInputPacketsSent} · ${moonlightSessionState.lastInputSummary}",
-                                                    style = MonoTextStyle,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        } else {
-                                            Text(
-                                                text = activeRdMode.description,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.testTag("hid_host_chip_${host.address}")
                                             )
                                         }
                                     }
                                 }
-                            }
-                            ControlTransport.BLUETOOTH_HID -> {
-                                BluetoothHidConnectionCard(
-                                    hidState = hidState,
-                                    savedDeviceProfiles = settings.savedDeviceProfiles,
-                                    onEnableHid = onEnableHid,
-                                    onMakeDiscoverable = onMakeDiscoverable,
-                                    onRefreshHosts = onRefreshHosts,
-                                    onConnectHost = { addr ->
-                                        onConnectHost(addr)
-                                        connectionExpanded = false
-                                    },
-                                    onDisconnectHost = onDisconnectHost
+                                Text(
+                                    text = "${activeHostProfile?.displayName ?: hidState.connectedHostName ?: stringResource(R.string.control_bt_peripheral)} • ${hidState.statusDetail}",
+                                    style = MonoTextStyle,
+                                    color = if (hidState.connectedHostName != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             ControlTransport.WIRELESS_ADB -> {
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Wifi,
-                                            contentDescription = null,
-                                            tint = if (adbState == AdbConnectionState.CONNECTED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
+                                    FilterChip(
+                                        selected = adbState == AdbConnectionState.CONNECTED,
+                                        onClick = { transport = ControlTransport.BLUETOOTH_HID },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Wifi,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
                                             Text(
                                                 text = if (adbState == AdbConnectionState.CONNECTED) {
                                                     stringResource(R.string.control_adb_target_prefix, connectedEndpoint ?: "")
                                                 } else {
                                                     stringResource(R.string.control_no_adb_target)
                                                 },
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
-                                            Text(
-                                                text = stringResource(R.string.control_adb_hint_switch_bt),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
+                                        },
+                                        modifier = Modifier.testTag("control_adb_status_chip")
+                                    )
                                 }
+                                Text(
+                                    text = stringResource(R.string.control_adb_hint_switch_bt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
 
                 // 2. PINNED SUB-MODE SWITCHER BAR (no horizontal sliding; Share Input animates in/out cleanly for ADB mode)
-                val corePanes = remember {
-                    ControlPane.entries.filter { it != ControlPane.PASSTHROUGH }
+                val corePanes = remember(transport) {
+                    ControlPane.entries.filter { pane ->
+                        pane != ControlPane.PASSTHROUGH &&
+                            !(transport == ControlTransport.WIRELESS_ADB && pane == ControlPane.TRACKPAD)
+                    }
                 }
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val passthroughButtonWidth = ((maxWidth - 24.dp) / 5f).coerceAtLeast(62.dp)

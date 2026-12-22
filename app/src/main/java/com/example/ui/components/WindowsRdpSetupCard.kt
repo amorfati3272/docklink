@@ -86,6 +86,7 @@ fun WindowsRdpSetupCard(
     onDisableModule: () -> Unit = {},
     onRemoveFromList: () -> Unit = {},
     onNotify: (String) -> Unit = {},
+    showRoutingChips: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -117,12 +118,14 @@ fun WindowsRdpSetupCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PipelineRoutingChips(
-                    selected = routingPreference,
-                    onSelect = onSetRoutingPreference,
-                    testTagPrefix = "rdp_routing"
-                )
-                ChipGroupSeparator()
+                if (showRoutingChips) {
+                    PipelineRoutingChips(
+                        selected = routingPreference,
+                        onSelect = onSetRoutingPreference,
+                        testTagPrefix = "rdp_routing"
+                    )
+                    ChipGroupSeparator()
+                }
                 RdpHostRoute.entries.forEach { route ->
                     val chipIp = when (route) {
                         RdpHostRoute.AUTO -> ""

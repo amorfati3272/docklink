@@ -3637,23 +3637,23 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveSteamGameShortcut(appId: String, title: String) {
-        val cleanId = appId.filter { it.isDigit() }
+        val cleanId = appId.trim().trim('"')
         if (cleanId.isBlank()) return
         val cleanTitle = title.trim()
+        val shortcut = com.example.core.steam.SteamGameShortcut(appId = cleanId, title = cleanTitle)
         updateMoonlightVPlusConfig { cfg ->
             val next = cfg.savedSteamGames
                 .filterNot { it.appId == cleanId } +
-                com.example.core.steam.SteamGameShortcut(appId = cleanId, title = cleanTitle)
+                shortcut
             cfg.copy(
-                steamAppId = cleanId,
                 savedSteamGames = next.sortedBy { it.displayLabel().lowercase() }
             )
         }
-        showBanner("Saved Steam #$cleanId")
+        showBanner("Saved ${shortcut.displayLabel()}")
     }
 
     fun deleteSteamGameShortcut(appId: String) {
-        val cleanId = appId.filter { it.isDigit() }
+        val cleanId = appId.trim().trim('"')
         updateMoonlightVPlusConfig { cfg ->
             cfg.copy(savedSteamGames = cfg.savedSteamGames.filterNot { it.appId == cleanId })
         }

@@ -83,6 +83,7 @@ fun MoonlightSetupSection(
     onEnterPipMode: () -> Unit = {},
     onDisableModule: () -> Unit = {},
     onRemoveFromList: () -> Unit = {},
+    showRoutingChips: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var hostDraft by remember(sunshineHost, vPlusConfig.activeHostId) { mutableStateOf(sunshineHost) }
@@ -198,13 +199,17 @@ fun MoonlightSetupSection(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PipelineRoutingChips(
-                    selected = routingPreference,
-                    onSelect = onSetRoutingPreference,
-                    testTagPrefix = "moonlight_routing"
-                )
+                if (showRoutingChips) {
+                    PipelineRoutingChips(
+                        selected = routingPreference,
+                        onSelect = onSetRoutingPreference,
+                        testTagPrefix = "moonlight_routing"
+                    )
+                }
                 if (showEmbeddedControls) {
-                    ChipGroupSeparator()
+                    if (showRoutingChips) {
+                        ChipGroupSeparator()
+                    }
                     MoonlightHostRoute.entries.forEach { route ->
                         val isEditingRoute = (route == MoonlightHostRoute.LAN && showHostEditor) ||
                             (route == MoonlightHostRoute.TAILNET && showTailnetEditor) ||

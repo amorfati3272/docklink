@@ -93,6 +93,7 @@ fun ExtraRemoteSetupSection(
     onToggleDisabled: (ExtraRemoteProtocol) -> Unit = {},
     onRemoveFromList: (ExtraRemoteProtocol) -> Unit = {},
     onNotify: (String) -> Unit = {},
+    showRoutingChips: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -138,7 +139,7 @@ fun ExtraRemoteSetupSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val hasEmbeddedClient = protocol.hasWebClient || protocol == ExtraRemoteProtocol.STEAM_REMOTE
-                if (hasEmbeddedClient || protocol.hasExternalApp) {
+                if (showRoutingChips && (hasEmbeddedClient || protocol.hasExternalApp)) {
                     PipelineRoutingChips(
                         selected = config.routingPreference,
                         onSelect = { pref -> onUpdateConfig { it.copy(routingPreference = pref) } },

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
@@ -60,57 +61,30 @@ internal fun PipelineRoutingChips(
 ) {
     val showEmbedded = hasEmbedded
     val showExternal = hasExternal
-    val effectiveSelected = when {
-        !showEmbedded && showExternal -> ClientRoutingPreference.EXTERNAL_APP
-        showEmbedded && !showExternal -> ClientRoutingPreference.EMBEDDED
-        selected == ClientRoutingPreference.EXTERNAL_APP -> ClientRoutingPreference.EXTERNAL_APP
-        else -> ClientRoutingPreference.EMBEDDED
-    }
+    val hasBoth = showEmbedded && showExternal
+    val isExternal = selected == ClientRoutingPreference.EXTERNAL_APP
 
-    if (showEmbedded || showExternal) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (showEmbedded) {
-                FilterChip(
-                    selected = effectiveSelected == ClientRoutingPreference.EMBEDDED,
-                    onClick = { onSelect(ClientRoutingPreference.EMBEDDED) },
-                    label = {
-                        Text(
-                            text = embeddedLabel,
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = if (testTagPrefix != null) {
-                        chipModifier.testTag("${testTagPrefix}_${ClientRoutingPreference.EMBEDDED.id}")
-                    } else {
-                        chipModifier
-                    }
+    if (hasBoth) {
+        val activePref = if (isExternal) ClientRoutingPreference.EXTERNAL_APP else ClientRoutingPreference.EMBEDDED
+        val nextPref = if (isExternal) ClientRoutingPreference.EMBEDDED else ClientRoutingPreference.EXTERNAL_APP
+        val activeLabel = if (isExternal) externalLabel else embeddedLabel
+        FilterChip(
+            selected = true,
+            onClick = { onSelect(nextPref) },
+            label = {
+                Text(
+                    text = activeLabel,
+                    style = MonoTextStyle,
+                    maxLines = 1,
+                    softWrap = false
                 )
+            },
+            modifier = if (testTagPrefix != null) {
+                chipModifier.testTag("${testTagPrefix}_${activePref.id}")
+            } else {
+                chipModifier
             }
-            if (showExternal) {
-                FilterChip(
-                    selected = effectiveSelected == ClientRoutingPreference.EXTERNAL_APP,
-                    onClick = { onSelect(ClientRoutingPreference.EXTERNAL_APP) },
-                    label = {
-                        Text(
-                            text = externalLabel,
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = if (testTagPrefix != null) {
-                        chipModifier.testTag("${testTagPrefix}_${ClientRoutingPreference.EXTERNAL_APP.id}")
-                    } else {
-                        chipModifier
-                    }
-                )
-            }
-        }
+        )
     }
 }
 
@@ -234,7 +208,8 @@ internal fun PipelineInlineFieldEditor(
     testTag: String,
     doneButtonTestTag: String? = null,
     @StringRes doneContentDescriptionResId: Int = R.string.action_save,
-    isPassword: Boolean = false
+    isPassword: Boolean = false,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -255,6 +230,7 @@ internal fun PipelineInlineFieldEditor(
                 placeholder = { Text(placeholder, style = MonoTextStyle) },
                 singleLine = true,
                 textStyle = MonoTextStyle,
+                keyboardOptions = keyboardOptions,
                 visualTransformation = if (isPassword) {
                     PasswordVisualTransformation()
                 } else {

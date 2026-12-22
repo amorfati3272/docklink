@@ -34,6 +34,7 @@ import com.example.ui.icons.filled.DesktopWindows
 import com.example.ui.icons.filled.Hub
 import com.example.ui.icons.filled.Link
 import com.example.ui.icons.filled.LiveTv
+import com.example.ui.icons.filled.Security
 import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.outlined.Dashboard
 import com.example.ui.icons.outlined.Hub
@@ -700,6 +701,13 @@ private fun DockLinkApp(
     pendingNearbyConnection?.let { pending ->
         AlertDialog(
             onDismissRequest = viewModel::rejectIncomingNearbyConnection,
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.Security,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
             title = { Text(stringResource(R.string.link_incoming_title)) },
             text = {
                 Text(
@@ -1098,6 +1106,24 @@ private fun DockLinkApp(
                                         launchSingleTop = true
                                     }
                                 },
+                                autoConnectLinkEnabled = settings.autoConnectLinkPeer,
+                                onSetAutoConnectLink = viewModel.deviceLink::setAutoConnectEnabled,
+                                onToggleLinkHostServer = viewModel.deviceLink::setHostServerEnabled,
+                                onRequestLinkPermissions = {
+                                    val perms = (viewModel.deviceLink.transportRouter.requiredNearbyPermissions() +
+                                        viewModel.deviceLink.transportRouter.requiredBluetoothPermissions()).distinct()
+                                    if (perms.isNotEmpty()) {
+                                        linkPermissionLauncher.launch(perms.toTypedArray())
+                                    } else {
+                                        viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
+                                    }
+                                },
+                                onConnectManualTailscale = viewModel.deviceLink::connectManualTailscale,
+                                onOpenWearPreview = { showWearPreview = true },
+                                allowDestructiveLinkOps = settings.allowDestructiveLinkOps,
+                                onSetAllowDestructiveLinkOps = viewModel::setAllowDestructiveLinkOps,
+                                onClearTrustedLinkPeers = viewModel::clearTrustedLinkPeers,
+                                configuredWireGuardIp = settings.wireguardConfig.peerIp.ifBlank { settings.selfHostedAltIps.wireguardIp },
                                 onRefreshCategory = viewModel.deviceLink::refreshCategory,
                                 onSetVolume = viewModel.deviceLink::setVolume,
                                 onSetRingerMode = viewModel.deviceLink::setRingerMode,
@@ -1164,9 +1190,6 @@ private fun DockLinkApp(
                         }
 
                         composable(ROUTE_SETTINGS) {
-                            val tsPeers = remember(homeServerState.homeSnapshot) {
-                                homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
-                            }
                             SettingsScreen(
                                 uiState = uiState,
                                 settings = settings,
@@ -1198,32 +1221,6 @@ private fun DockLinkApp(
                                 onSetVolumeKeyClickMode = viewModel::setVolumeKeyClickMode,
                                 onSetTrackpadAccelCurve = viewModel::setTrackpadAccelCurve,
                                 onSetWearShowClockHeader = viewModel::setWearShowClockHeader,
-                                shizukuStatus = shizukuStatus,
-                                onRequestShizukuPermission = viewModel::requestShizukuPermission,
-                                onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
-                                linkTransportState = linkTransportState,
-                                savedDeviceProfiles = settings.savedDeviceProfiles,
-                                onSetAutoConnectLink = viewModel.deviceLink::setAutoConnectEnabled,
-                                onToggleLinkHostServer = viewModel.deviceLink::setHostServerEnabled,
-                                onSelectLinkTransport = { type ->
-                                    viewModel.deviceLink.selectTransport(type)
-                                    viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
-                                },
-                                onScanLinkPeers = { viewModel.deviceLink.scanPeers(savedDevices, tsPeers) },
-                                onStopScanLinkPeers = viewModel.deviceLink::stopScan,
-                                onRequestLinkPermissions = {
-                                    val perms = (viewModel.deviceLink.transportRouter.requiredNearbyPermissions() +
-                                        viewModel.deviceLink.transportRouter.requiredBluetoothPermissions()).distinct()
-                                    if (perms.isNotEmpty()) {
-                                        linkPermissionLauncher.launch(perms.toTypedArray())
-                                    } else {
-                                        viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
-                                    }
-                                },
-                                onConnectManualTailscale = viewModel.deviceLink::connectManualTailscale,
-                                onConnectLinkPeer = viewModel.deviceLink::connectPeer,
-                                onDisconnectLinkPeer = viewModel.deviceLink::disconnectDirectPeer,
-                                onOpenWearPreview = { showWearPreview = true },
                                 powerBudgetState = powerBudgetState,
                                 onSetBatteryPowerMode = viewModel::setBatteryPowerMode,
                                 onSetPausePollingInBackground = viewModel::setPausePollingInBackground,
@@ -1697,6 +1694,11 @@ private fun DockLinkApp(
                                 onRequestShizukuPermission = viewModel::requestShizukuPermission,
                                 onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
                                 onSendClipboardToTarget = viewModel::sendRemoteText,
+                                onOpenSettings = {
+                                    navController.navigate(ROUTE_SETTINGS) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onNotify = viewModel::showBanner
                             )
                         }
