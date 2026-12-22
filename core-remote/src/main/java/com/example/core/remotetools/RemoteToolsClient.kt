@@ -579,6 +579,53 @@ class RemoteToolsClient(
         scope.cancel()
     }
 
+    /**
+     * Runs a short SSH exec command using the existing TOFU host-key store without mutating
+     * the Remote Tools UI state. Used by cross-OS host volume control.
+     */
+    suspend fun runSshCommandQuiet(
+        host: String,
+        config: RemoteToolsConfig,
+        command: String
+    ): Result<String> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        runCatching {
+            val session = openJschSession(host, config)
+            try {
+                val channel = session.openChannel("exec") as ChannelExec
+                channel.setCommand(command)
+                val stdout = ByteArrayOutputStream()
+                val stderr = ByteArrayOutputStream()
+                channel.setErrStream(stderr)
+                val inp = channel.inputStream
+                channel.connect(5_000)
+                val buf = ByteArray(2048)
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (System.currentTimeMillis() < deadline) {
+                    while (inp.available() > 0) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        stdout.write(buf, 0, n)
+                    }
+                    if (channel.isClosed) {
+                        if (inp.available() > 0) continue
+                        break
+                    }
+                    Thread.sleep(25)
+                }
+                val exitCode = channel.exitStatus
+                channel.disconnect()
+                val outText = stdout.toString(Charsets.UTF_8.name()).trim()
+                val errText = stderr.toString(Charsets.UTF_8.name()).trim()
+                if (exitCode != 0 && exitCode != -1) {
+                    error(errText.ifBlank { "SSH command exited with code $exitCode" })
+                }
+                outText
+            } finally {
+                session.disconnect()
+            }
+        }
+    }
+
     // --- JSch SSH / SFTP Implementation ---
 
     private fun openJschSession(host: String, config: RemoteToolsConfig): Session {

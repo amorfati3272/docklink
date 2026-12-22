@@ -83,6 +83,8 @@ import com.example.core.rdp.FreeRdpConfig
 import com.example.core.rdp.FreeRdpSessionState
 import com.example.core.remotedesktop.ExtraRemoteConfig
 import com.example.core.remotedesktop.ExtraRemoteProtocol
+import com.example.core.remotedesktop.HostVolumeState
+import com.example.core.remotedesktop.RemoteHostOs
 import com.example.core.steam.SteamLinkSessionState
 import com.example.core.terminal.DockCommandBuilder
 import com.example.core.vnc.VncConfig
@@ -93,6 +95,7 @@ import com.example.ui.components.ExtraRemoteDisplaySettingsSection
 import com.example.ui.components.FreeRdpDisplaySettingsSection
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.MoonlightDisplaySettingsSection
+import com.example.ui.components.RemoteHostVolumeStrip
 import com.example.ui.components.PipelineInlineFieldEditor
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.VncDisplaySettingsSection
@@ -183,7 +186,12 @@ internal fun StreamTuningCard(
     onDeleteSteamGame: (String) -> Unit = {},
     termuxInstalled: Boolean = false,
     onOpenTerminalInDock: (String) -> Unit = {},
-    onOpenTermux: () -> Unit = {}
+    onOpenTermux: () -> Unit = {},
+    hostVolumeState: HostVolumeState = HostVolumeState(),
+    onSetRemoteHostOs: (RemoteHostOs) -> Unit = {},
+    onSetRemoteHostVolume: (Int) -> Unit = {},
+    onToggleRemoteHostMute: () -> Unit = {},
+    onRefreshRemoteHostVolume: () -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     val cmd = remember(
@@ -1820,6 +1828,20 @@ internal fun StreamTuningCard(
             }
         }
             }
+        }
+
+        AnimatedVisibility(
+            visible = config.mode.isPcRemote && !isExternalPcMode && config.mode != RemoteMode.CHROME_REMOTE,
+            enter = DockMotion.panelEnter,
+            exit = DockMotion.panelExit
+        ) {
+            RemoteHostVolumeStrip(
+                state = hostVolumeState,
+                onCycleOs = onSetRemoteHostOs,
+                onSetVolume = onSetRemoteHostVolume,
+                onToggleMute = onToggleRemoteHostMute,
+                onRefresh = onRefreshRemoteHostVolume
+            )
         }
 
         AnimatedVisibility(

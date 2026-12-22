@@ -417,6 +417,7 @@ private fun DockLinkApp(
     val embeddedTailnetState by viewModel.embeddedTailnetState.collectAsStateWithLifecycle()
     val embeddedWireGuardState by viewModel.embeddedWireGuardState.collectAsStateWithLifecycle()
     val moonlightSessionState by viewModel.moonlightSessionState.collectAsStateWithLifecycle()
+    val hostVolumeState by viewModel.hostVolumeState.collectAsStateWithLifecycle()
     val vncSessionState by viewModel.vncSessionState.collectAsStateWithLifecycle()
     val vncFramebuffer by viewModel.vncFramebuffer.collectAsStateWithLifecycle()
     val freeRdpSessionState by viewModel.freeRdpSessionState.collectAsStateWithLifecycle()
@@ -1638,6 +1639,11 @@ private fun DockLinkApp(
                                     if (!ok) viewModel.showBanner("Picture-in-Picture unavailable on this device")
                                 },
                                 onSetSyncedBrightness = viewModel::setMoonlightSyncedBrightness,
+                                hostVolumeState = hostVolumeState,
+                                onSetRemoteHostOs = viewModel::setRemoteHostOs,
+                                onSetRemoteHostVolume = viewModel::setRemoteHostVolume,
+                                onToggleRemoteHostMute = viewModel::toggleRemoteHostMute,
+                                onRefreshRemoteHostVolume = viewModel::refreshRemoteHostVolume,
                                 onLaunchRdpClient = viewModel::launchRdpClient,
                                 onOpenRdpStore = viewModel::openRdpStore,
                                 onLaunchChromeRemote = viewModel::launchChromeRemoteAppOrBrowser,

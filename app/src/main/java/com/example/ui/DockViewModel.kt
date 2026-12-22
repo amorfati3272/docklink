@@ -227,6 +227,12 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val _scanningRemoteServices = MutableStateFlow<Set<String>>(emptySet())
     val scanningRemoteServices: StateFlow<Set<String>> = _scanningRemoteServices.asStateFlow()
 
+    private val remoteHostVolumeController = com.example.core.remotedesktop.RemoteHostVolumeController(
+        sshRunner = remoteToolsClient::runSshCommandQuiet
+    )
+    val hostVolumeState: StateFlow<com.example.core.remotedesktop.HostVolumeState> =
+        remoteHostVolumeController.state
+
     @Volatile
     private var userRequestedAdbDisconnect: Boolean = false
     @Volatile
@@ -4684,6 +4690,81 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             com.example.core.moonlight.MoonlightBrightnessSyncMode.TWO_WAY
         updateMoonlightVPlusConfig { it.copy(syncedBrightnessPct = clamped) }
         moonlightSessionClient.setManualSyncedBrightness(host = host, pct = clamped, pushToHost = pushToHost)
+    }
+
+    private fun resolveActiveRemoteVolumeHost(): String {
+        val s = settings.value
+        val mode = _uiState.value.streamConfig.mode
+        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
+        return when (mode) {
+            RemoteMode.MOONLIGHT -> resolveEffectivePcHost().first
+            RemoteMode.VNC -> resolveVncTargetHost()
+            RemoteMode.RDP -> resolveFreeRdpTargetHost()
+            RemoteMode.STEAM_REMOTE,
+            RemoteMode.RUSTDESK,
+            RemoteMode.XPRA,
+            RemoteMode.SELKIES,
+            RemoteMode.NOMACHINE,
+            RemoteMode.DESKFLOW -> {
+                s.extraRemoteConfig.resolveHost(
+                    fallbackLan = lanIp,
+                    fallbackTailnet = tnIp,
+                    fallbackWg = wgIp
+                )
+            }
+            else -> resolveEffectivePcHost().first
+        }.trim()
+    }
+
+    private fun maybeDispatchMoonlightMediaKey(action: String): Boolean {
+        val mode = _uiState.value.streamConfig.mode
+        if (mode != RemoteMode.MOONLIGHT || !moonlightSessionClient.state.value.isStreaming) {
+            return false
+        }
+        moonlightSessionClient.dispatchGameStreamInput(
+            summary = action,
+            spoofType = settings.value.moonlightVPlusConfig.controllerSpoof
+        )
+        return true
+    }
+
+    fun setRemoteHostOs(os: com.example.core.remotedesktop.RemoteHostOs) {
+        remoteHostVolumeController.setSelectedOs(os)
+    }
+
+    fun setRemoteHostVolume(pct: Int) {
+        val host = resolveActiveRemoteVolumeHost()
+        val sshCfg = settings.value.remoteToolsConfig
+        viewModelScope.launch(Dispatchers.IO) {
+            remoteHostVolumeController.setVolume(
+                host = host,
+                pct = pct,
+                sshConfig = sshCfg,
+                onMediaKeyFallback = ::maybeDispatchMoonlightMediaKey
+            )
+            logEvent("VOLUME", "Set remote host volume → ${pct.coerceIn(0, 100)}% ($host)")
+        }
+    }
+
+    fun toggleRemoteHostMute() {
+        val host = resolveActiveRemoteVolumeHost()
+        val sshCfg = settings.value.remoteToolsConfig
+        viewModelScope.launch(Dispatchers.IO) {
+            remoteHostVolumeController.toggleMute(
+                host = host,
+                sshConfig = sshCfg,
+                onMediaKeyFallback = ::maybeDispatchMoonlightMediaKey
+            )
+            logEvent("VOLUME", "Toggled remote host mute ($host)")
+        }
+    }
+
+    fun refreshRemoteHostVolume() {
+        val host = resolveActiveRemoteVolumeHost()
+        val sshCfg = settings.value.remoteToolsConfig
+        viewModelScope.launch(Dispatchers.IO) {
+            remoteHostVolumeController.refreshVolume(host = host, sshConfig = sshCfg)
+        }
     }
 
     fun startScrcpyControlOnly() {

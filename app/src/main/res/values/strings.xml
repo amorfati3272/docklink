@@ -640,4 +640,11 @@
     <string name="action_stop_host">Stop Host</string>
     <string name="section_moonlight_host">Moonlight Host (Sunshine)</string>
     <string name="section_embedded_shizuku">Embedded Shizuku &amp; Local ADB</string>
+    <string name="rd_vol_muted">Muted</string>
+    <string name="rd_vol_sync">Sync</string>
+    <string name="rd_vol_os_auto_detected">Auto (%1$s)</string>
+    <string name="cd_rd_vol_mute">Mute remote host audio</string>
+    <string name="cd_rd_vol_unmute">Unmute remote host audio</string>
+    <string name="cd_rd_vol_os_cycle">Switch remote host OS target</string>
+    <string name="cd_rd_vol_refresh">Sync current remote host volume</string>
 </resources>
