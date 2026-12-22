@@ -1,0 +1,24 @@
+--- a/app/src/main/java/com/example/ui/screens/HubScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/HubScreen.kt
+@@ -445,6 +445,21 @@
+                     }
+                 }
+ 
++                SessionConnection(
++                    settings = settings,
++                    adb = if (adbState == AdbConnectionState.CONNECTED) connectedEndpoint ?: "Connected" else null,
++                    moon = if (moonlightSessionState.isStreaming)
++                        moonlightSessionState.activeAppTitle.ifBlank { "Session requested" } else null,
++                    steam = if (steamLinkState.isStreaming) steamLinkState.activeHostName.ifBlank { "Video" } else null,
++                    logs = sessionLogs
++                ) { service, route ->
++                    when (service) {
++                        "VNC" -> onUpdateVncConfig { it.copy(hostRoute = com.example.core.vnc.VncHostRoute.entries.first { choice -> choice.id == route }) }
++                        "RDP" -> onUpdateFreeRdpConfig { it.copy(hostRoute = com.example.core.rdp.RdpHostRoute.entries.first { choice -> choice.id == route }) }
++                        else -> onUpdateMoonlightVPlusConfig { it.copy(hostRoute = com.example.core.moonlight.MoonlightHostRoute.entries.first { choice -> choice.id == route }) }
++                    }
++                }
++
+                 // 6-Domain Category Bar + All + Global Add-on Toggle
+                 Row(
+                     modifier = Modifier
