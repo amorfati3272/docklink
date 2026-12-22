@@ -24,4 +24,17 @@ dependencyResolutionManagement {
 
 rootProject.name = "DockLink"
 
-include(":app", ":ui-icons", ":core-foundation", ":core-remote", ":data")
+include(
+    ":app",
+    ":wear",
+    ":ui-icons",
+    ":core-foundation",
+    ":core-link",
+    ":core-remote",
+    ":core-controller",
+    ":core-automation",
+    ":data",
+    ":engine-moonlight",
+    ":engine-tailnet",
+    ":engine-steam"
+)

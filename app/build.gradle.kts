@@ -18,6 +18,18 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  flavorDimensions += "distribution"
+  productFlavors {
+    create("googlePlay") {
+      dimension = "distribution"
+      applicationId = "com.aistudio.docklink.v7k2mx"
+    }
+    create("github") {
+      dimension = "distribution"
+      applicationId = "com.dock.link"
+    }
+  }
+
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio.
   signingConfigs {
@@ -95,8 +107,14 @@ secrets {
 dependencies {
   implementation(project(":ui-icons"))
   implementation(project(":core-foundation"))
+  implementation(project(":core-link"))
+  implementation(project(":core-controller"))
+  implementation(project(":core-automation"))
   implementation(project(":core-remote"))
   implementation(project(":data"))
+  implementation(project(":engine-moonlight"))
+  implementation(project(":engine-tailnet"))
+  implementation(project(":engine-steam"))
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)

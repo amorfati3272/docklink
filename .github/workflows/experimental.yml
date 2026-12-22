@@ -1,0 +1,44 @@
+name: Experimental Protocols & RDP JNI
+
+on:
+  workflow_dispatch:
+    inputs:
+      abi:
+        type: choice
+        options: [arm64-v8a, x86_64]
+        default: arm64-v8a
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  experimental-rdp:
+    name: Build FreeRDP JNI & Experimental Native Components
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config nasm autoconf automake libtool gettext
+          sdkmanager 'platforms;android-37' 'build-tools;37.0.0' 'ndk;29.0.14206865' 'cmake;4.1.2'
+      - env:
+          ABI: ${{ inputs.abi }}
+        run: |
+          export ANDROID_NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          bash tools/rdp/build.sh "$ABI"
+          mkdir -p artifacts
+          cp core-remote/build/outputs/aar/core-remote-debug.aar artifacts/ || true
+          cp -r .gradle/docklink-rdp/jniLibs artifacts/ || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docklink-experimental-rdp-${{ inputs.abi }}
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
