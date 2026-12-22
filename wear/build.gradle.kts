@@ -67,6 +67,34 @@ android {
     }
 }
 
+// :wear is a standalone Wear OS app (not embedded inside :app) with R8 enabled on release builds.
+// Skip :wear variants during unflavored root assemble/bundle runs to prevent duplicate R8 passes
+// and gateway timeouts during phone bundling, while keeping explicit :wear:* CI tasks intact.
+androidComponents {
+  val requestedTasks = gradle.startParameter.taskNames
+  val wearRequested =
+    requestedTasks.isEmpty() ||
+      requestedTasks.any {
+        it.contains("wear", ignoreCase = true) ||
+          it.endsWith("tasks", ignoreCase = true) ||
+          it.equals("check", ignoreCase = true) ||
+          it.startsWith("test", ignoreCase = true)
+      }
+  val githubRequested =
+    requestedTasks.isEmpty() ||
+      requestedTasks.any {
+        it.contains("github", ignoreCase = true) ||
+          it.endsWith("tasks", ignoreCase = true)
+      }
+  beforeVariants { variantBuilder ->
+    if (!wearRequested) {
+      variantBuilder.enable = false
+    } else if (variantBuilder.flavorName == "github" && !githubRequested) {
+      variantBuilder.enable = false
+    }
+  }
+}
+
 dependencies {
     implementation(project(":ui-icons"))
     implementation(project(":core-foundation"))

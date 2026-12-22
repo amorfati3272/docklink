@@ -18,7 +18,6 @@ import com.example.core.hid.DsuServerStatus
 import com.example.core.hid.HidControllerProfile
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.integrations.HomeServerClient
-import com.example.core.integrations.WakeOnLanClient
 import com.example.core.link.transports.LinkTransportType
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.AspectRatioOption
@@ -90,99 +89,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-data class DockUiState(
-    val streamConfig: StreamConfig = StreamConfig(),
-    val aspectRatioOptions: List<AspectRatioOption> = listOf(AspectRatioOption.DEFAULT_16_9),
-    val selectedDevice: TargetDeviceEntity? = null,
-    val deviceTelemetry: DeviceTelemetry = DeviceTelemetry(),
-    val networkSnapshot: NetworkSnapshot = NetworkSnapshot(),
-    val hardwareDecoders: List<HardwareCodecInfo> = emptyList(),
-    val installedStatus: EcosystemLauncher.InstalledStatus = EcosystemLauncher.InstalledStatus(
-        moonlightInstalled = false,
-        moonlightPackage = EcosystemLauncher.PKG_MOONLIGHT,
-        moonlightForks = emptyList(),
-        tailscaleInstalled = false,
-        termuxInstalled = false
-    ),
-    val adbKeyFingerprint: String = "",
-    val adbShellOutput: List<String> = listOf(
-        "Dock Terminal ready (devices · pkg packages · Wireless ADB). Type 'help' or 'devices'."
-    ),
-    val terminalOutputByContext: Map<com.example.core.terminal.DockTerminalContext, List<String>> = mapOf(
-        com.example.core.terminal.DockTerminalContext.DOCK to listOf(
-            "Dock Terminal ready (devices · pkg packages · Wireless ADB). Type 'help' or 'devices'."
-        ),
-        com.example.core.terminal.DockTerminalContext.STREAM to listOf(
-            "Stream Terminal ready (stream start|stop|fps|res|codec · scrcpy · moonlight). Type 'help'."
-        ),
-        com.example.core.terminal.DockTerminalContext.CONTROL to listOf(
-            "Control Terminal ready (hid status · key home|back|play · type <text>). Type 'help'."
-        ),
-        com.example.core.terminal.DockTerminalContext.LINK to listOf(
-            "Link Terminal ready (link status · vol <0-15> · bright <0-100> · find · ADB). Type 'help'."
-        )
-    ),
-    val isPairing: Boolean = false,
-    val pairingStatusMessage: String? = null,
-    val pairingSucceeded: Boolean = false,
-    val targetApps: List<TargetAppEntry> = emptyList(),
-    val isLoadingApps: Boolean = false,
-    val probeLatenciesMs: Map<Long, Long?> = emptyMap(),
-    val probingShortcutIds: Set<Long> = emptySet(),
-    val isInstallingSelf: Boolean = false,
-    val wearInstallStatus: String? = null,
-    val preConnectDisplaySnapshot: TargetDisplaySnapshot? = null,
-    val isResettingDisplay: Boolean = false,
-    val activeCustomModeId: String? = null,
-    val statusBanner: String? = null,
-    val localDeviceTelemetry: com.example.core.link.PeerDeviceTelemetry? = null,
-    val peerTelemetryMap: Map<String, com.example.core.link.PeerDeviceTelemetry> = emptyMap(),
-    val isRefreshingPeerTelemetry: Boolean = false,
-    val lastFleetTelemetryRefreshMs: Long = 0L,
-    val pendingTelemetryPermissionPrompt: PendingTelemetryPermissionPrompt? = null
-)
-
-data class PendingTelemetryPermissionPrompt(
-    val profileId: String,
-    val displayName: String,
-    val host: String = ""
-)
-
-data class AppearanceSettings(
-    val themeMode: AppThemeMode = AppThemeMode.DARK,
-    val accentPreset: AppAccentPreset = AppAccentPreset.DUCKLING,
-    val useDynamicColor: Boolean = false,
-    val amoledFullScreen: Boolean = false,
-    val keepScreenOn: Boolean = true
-)
-
-data class HomeServerUiState(
-    val isRefreshingHome: Boolean = false,
-    val homeSnapshot: HomeServerClient.HomeSnapshot? = null,
-    val homeError: String? = null,
-    val lastHomeUpdatedMs: Long = 0L,
-    val isPollingPerformance: Boolean = false,
-    val performancePaused: Boolean = false,
-    val telemetry: HomeServerClient.TelemetrySnapshot? = null,
-    val telemetryError: String? = null,
-    val isLoadingNetwork: Boolean = false,
-    val networkSnapshot: HomeServerClient.NetworkSnapshotData? = null,
-    val networkError: String? = null,
-    val pingingPeerIp: String? = null,
-    val pingStatusText: String? = null
-)
-
-data class BuiltInBrowserSession(
-    val url: String,
-    val title: String = "Built-in Browser"
-)
-
-data class EmbeddedStreamWebSession(
-    val mode: RemoteMode,
-    val url: String,
-    val label: String
-)
-
 class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as DockLinkApplication
@@ -221,11 +127,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val embeddedStreamWebSession: StateFlow<EmbeddedStreamWebSession?> = _embeddedStreamWebSession.asStateFlow()
 
     private val remoteHostDiscovery = com.example.core.network.RemoteHostDiscovery(app)
-    private val _discoveredRemoteHosts = MutableStateFlow<Map<String, List<com.example.core.network.DiscoveredRemoteHost>>>(emptyMap())
-    val discoveredRemoteHosts: StateFlow<Map<String, List<com.example.core.network.DiscoveredRemoteHost>>> =
-        _discoveredRemoteHosts.asStateFlow()
-    private val _scanningRemoteServices = MutableStateFlow<Set<String>>(emptySet())
-    val scanningRemoteServices: StateFlow<Set<String>> = _scanningRemoteServices.asStateFlow()
 
     private val remoteHostVolumeController = com.example.core.remotedesktop.RemoteHostVolumeController(
         sshRunner = remoteToolsClient::runSshCommandQuiet
@@ -322,8 +223,44 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         showBanner = ::showBanner
     )
 
-    private val localTelemetryCollector = com.example.core.link.LocalTelemetryCollector(app)
-    private val peerTelemetryPoller = com.example.core.link.DockLinkPeerTelemetryPoller()
+    private val remoteInstall: AdbRemoteInstallDelegate = AdbRemoteInstallDelegate(
+        app = app,
+        scope = viewModelScope,
+        adbClient = adbClient,
+        isInstallingProvider = { _uiState.value.isInstallingSelf },
+        onInstallingChanged = { installing -> _uiState.update { it.copy(isInstallingSelf = installing) } },
+        onWearInstallStatusChanged = { status -> _uiState.update { it.copy(wearInstallStatus = status) } },
+        onLoadingAppsChanged = { loading -> _uiState.update { it.copy(isLoadingApps = loading) } },
+        onTargetAppsLoaded = { apps -> _uiState.update { it.copy(targetApps = apps) } },
+        logEvent = ::logEvent,
+        appendShellOutput = ::appendShellOutput,
+        showBanner = ::showBanner
+    )
+
+    val deviceLink: DeviceLinkDelegate = DeviceLinkDelegate(
+        scope = viewModelScope,
+        adbClient = adbClient,
+        transportRouter = app.linkTransportRouter,
+        preferences = preferences,
+        displayRecovery = displayRecovery,
+        profileCoordinator = profileCoordinator,
+        localShizukuBridge = shizukuBridge,
+        logEvent = ::logEvent,
+        showBanner = ::showBanner
+    )
+
+    private val fleetTelemetry: FleetTelemetryDelegate = FleetTelemetryDelegate(
+        app = app,
+        scope = viewModelScope,
+        preferences = preferences,
+        adbClient = adbClient,
+        deviceLink = deviceLink,
+        uiState = _uiState,
+        settingsProvider = { settings.value },
+        savedDevicesProvider = { savedDevices.value },
+        logEvent = ::logEvent,
+        showBanner = ::showBanner
+    )
 
     private val webHubBridge: WebHubBridgeDelegate = WebHubBridgeDelegate(
         app = app,
@@ -347,8 +284,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         onRefreshHomePc = { homeServer.refreshHomeServerHome() },
         onWakeHomePc = { homeServer.wakeHomePc() },
         onPingHomePeer = { ip, name -> homeServer.pingHomeServerPeerByIp(ip, name) },
-        localTelemetryJsonProvider = { collectAndStoreLocalTelemetry().toJson() },
-        isTelemetryRequesterAllowed = { requesterId, clientIp -> isTelemetryRequesterAllowed(requesterId, clientIp) },
+        localTelemetryJsonProvider = { fleetTelemetry.collectAndStoreLocalTelemetry().toJson() },
+        isTelemetryRequesterAllowed = { requesterId, clientIp ->
+            fleetTelemetry.isTelemetryRequesterAllowed(requesterId, clientIp)
+        },
         logEvent = ::logEvent,
         showBanner = ::showBanner
     )
@@ -385,32 +324,6 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         showBanner = ::showBanner
     )
 
-    private val remoteInstall: AdbRemoteInstallDelegate = AdbRemoteInstallDelegate(
-        app = app,
-        scope = viewModelScope,
-        adbClient = adbClient,
-        isInstallingProvider = { _uiState.value.isInstallingSelf },
-        onInstallingChanged = { installing -> _uiState.update { it.copy(isInstallingSelf = installing) } },
-        onWearInstallStatusChanged = { status -> _uiState.update { it.copy(wearInstallStatus = status) } },
-        onLoadingAppsChanged = { loading -> _uiState.update { it.copy(isLoadingApps = loading) } },
-        onTargetAppsLoaded = { apps -> _uiState.update { it.copy(targetApps = apps) } },
-        logEvent = ::logEvent,
-        appendShellOutput = ::appendShellOutput,
-        showBanner = ::showBanner
-    )
-
-    val deviceLink: DeviceLinkDelegate = DeviceLinkDelegate(
-        scope = viewModelScope,
-        adbClient = adbClient,
-        transportRouter = app.linkTransportRouter,
-        preferences = preferences,
-        displayRecovery = displayRecovery,
-        profileCoordinator = profileCoordinator,
-        localShizukuBridge = shizukuBridge,
-        logEvent = ::logEvent,
-        showBanner = ::showBanner
-    )
-
     val deviceLinkState: StateFlow<com.example.core.link.DeviceLinkState> = deviceLink.state
     val linkTransportState: StateFlow<com.example.core.link.transports.LinkTransportState> = deviceLink.transportState
     val pendingNearbyConnection: StateFlow<com.example.core.link.transports.PendingNearbyConnection?> =
@@ -439,22 +352,129 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val automationRunner = com.example.core.automation.AutomationRoutineRunner(viewModelScope)
     val automationRunState: StateFlow<com.example.core.automation.AutomationRunState> = automationRunner.state
 
-    @Volatile private var deskflowCursorX: Int = 540
-    @Volatile private var deskflowCursorY: Int = 960
-    @Volatile private var deskflowPrimaryDown: Boolean = false
-    @Volatile private var lastDeskflowClipboardText: String = ""
+    private val remoteNetworkTools: RemoteNetworkAndToolsDelegate = RemoteNetworkAndToolsDelegate(
+        app = app,
+        scope = viewModelScope,
+        preferences = preferences,
+        settingsProvider = { settings.value },
+        adbClient = adbClient,
+        shizukuBridge = shizukuBridge,
+        deviceLink = deviceLink,
+        embeddedTailnetManager = embeddedTailnetManager,
+        embeddedWireGuardManager = embeddedWireGuardManager,
+        syncthingClient = syncthingClient,
+        remoteToolsClient = remoteToolsClient,
+        featureModuleManager = featureModuleManager,
+        ecosystemLauncher = ecosystemLauncher,
+        automationRunner = automationRunner,
+        onInstallFeatureModule = { id -> installFeatureModule(id) },
+        onSelectRemoteMode = { mode -> selectRemoteMode(mode) },
+        onSendHidKeyTap = { usage, mods -> sendHidKeyTap(usage, mods) },
+        logEvent = ::logEvent,
+        showBanner = ::showBanner
+    )
+
+    private val remoteDesktopClients: RemoteDesktopClientsDelegate = RemoteDesktopClientsDelegate(
+        app = app,
+        scope = viewModelScope,
+        preferences = preferences,
+        settingsProvider = { settings.value },
+        uiStateProvider = { _uiState.value },
+        moonlightSessionClient = moonlightSessionClient,
+        vncSessionClient = vncSessionClient,
+        freeRdpSessionClient = freeRdpSessionClient,
+        extraRemoteClient = extraRemoteClient,
+        steamLinkClient = steamLinkClient,
+        embeddedTailnetManager = embeddedTailnetManager,
+        embeddedWireGuardManager = embeddedWireGuardManager,
+        featureModuleManager = featureModuleManager,
+        ecosystemLauncher = ecosystemLauncher,
+        remoteHostDiscovery = remoteHostDiscovery,
+        remoteHostVolumeController = remoteHostVolumeController,
+        resolveHomeServerHost = { homeServer.resolveHomeServerHost() },
+        onRefreshEnvironment = { refreshEnvironment() },
+        onSelectRemoteMode = { mode -> selectRemoteMode(mode) },
+        onRemoveStreamMode = { id, isCustom, scopeAll -> removeStreamMode(id, isCustom, scopeAll) },
+        onInstallFeatureModule = { id -> installFeatureModule(id) },
+        onSetFeatureModuleEnabled = { id, enabled -> setFeatureModuleEnabled(id, enabled) },
+        onSetGamepadDsuServerEnabled = { enabled -> gamepadHid.setGamepadDsuServerEnabled(enabled) },
+        onOpenBuiltInBrowser = { url, title -> openInBuiltInBrowser(url, title) },
+        embeddedStreamWebSessionProvider = { _embeddedStreamWebSession.value },
+        onSetEmbeddedStreamWebSession = { session -> _embeddedStreamWebSession.value = session },
+        onSyncWidgetRuntimeStatus = { syncWidgetRuntimeStatus() },
+        logEvent = ::logEvent,
+        showBanner = ::showBanner
+    )
+
+    val discoveredRemoteHosts: StateFlow<Map<String, List<com.example.core.network.DiscoveredRemoteHost>>> =
+        remoteDesktopClients.discoveredRemoteHosts
+    val scanningRemoteServices: StateFlow<Set<String>> =
+        remoteDesktopClients.scanningRemoteServices
+
+    private val deskflowAndRemoteInput: DeskflowAndRemoteInputDelegate = DeskflowAndRemoteInputDelegate(
+        app = app,
+        scope = viewModelScope,
+        settingsProvider = { settings.value },
+        moonlightSessionClient = moonlightSessionClient,
+        freeRdpSessionClient = freeRdpSessionClient,
+        vncSessionClient = vncSessionClient,
+        extraRemoteClient = extraRemoteClient,
+        shizukuBridge = shizukuBridge,
+        logEvent = ::logEvent,
+        showBanner = ::showBanner
+    )
+
+    private val terminalDelegate: DockTerminalDelegate = DockTerminalDelegate(
+        app = app,
+        scope = viewModelScope,
+        preferences = preferences,
+        adbClient = adbClient,
+        ecosystemLauncher = ecosystemLauncher,
+        featureModuleManager = featureModuleManager,
+        embeddedTailnetStateProvider = { embeddedTailnetState.value },
+        embeddedWireGuardStateProvider = { embeddedWireGuardState.value },
+        uiState = _uiState,
+        settingsProvider = { settings.value },
+        savedDevicesProvider = { savedDevices.value },
+        streamTelemetryProvider = { streamTelemetry.value },
+        moonlightSessionStateProvider = { moonlightSessionState.value },
+        hidStateProvider = { hidState.value },
+        linkTransportStateProvider = { linkTransportState.value },
+        deviceLinkStateProvider = { deviceLinkState.value },
+        deviceLink = deviceLink,
+        onResetTargetDisplay = ::resetTargetDisplay,
+        onStopStreamSession = ::stopStreamSession,
+        onStartStreamSession = ::startStreamSession,
+        onSendHidConsumerKey = ::sendHidConsumerKey,
+        onSendHidKeyTap = ::sendHidKeyTap,
+        onSendHidText = ::sendHidText,
+        onSendRemoteKey = ::sendRemoteKey,
+        onSendRemoteText = ::sendRemoteText,
+        onReleaseAllHidInputs = ::releaseAllHidInputs,
+        onSelectRemoteMode = ::selectRemoteMode,
+        onUpdateStreamConfig = ::updateStreamConfig,
+        onUpdateMoonlightVPlusConfig = ::updateMoonlightVPlusConfig,
+        onUpdateSunshineEndpoint = ::updateSunshineEndpoint,
+        onUpdateFreeRdpConfig = ::updateFreeRdpConfig,
+        onUpdateVncConfig = ::updateVncConfig,
+        onUpdateExtraRemoteConfig = ::updateExtraRemoteConfig,
+        onLaunchSteamBigPictureEmbedded = ::launchSteamBigPictureEmbedded,
+        onProbeOrConnectExtraRemote = ::probeOrConnectExtraRemote,
+        onRemoveStreamMode = ::removeStreamMode,
+        onSetFeatureModuleEnabled = ::setFeatureModuleEnabled,
+        onRestoreHiddenStreamModes = ::restoreHiddenStreamModes,
+        onLaunchVncApp = ::launchVncApp,
+        onLaunchRdpClient = ::launchRdpClient,
+        onLaunchChromeRemoteAppOrBrowser = ::launchChromeRemoteAppOrBrowser,
+        onOpenExternalUrl = { url, label -> shortcutsAndMedia.openExternalUrl(url, label) },
+        logEvent = ::logEvent,
+        showBanner = ::showBanner
+    )
 
     init {
-        deviceLink.onProfileConnected = { profile -> maybePromptTelemetryPermission(profile) }
+        deviceLink.onProfileConnected = { profile -> fleetTelemetry.maybePromptTelemetryPermission(profile) }
         moonlightSessionClient.motionSnapshotProvider = { gamepadHid.latestMotionSnapshot() }
-        val dm = app.resources.displayMetrics
-        extraRemoteClient.deskflowScreenWidth = dm.widthPixels.coerceAtLeast(320)
-        extraRemoteClient.deskflowScreenHeight = dm.heightPixels.coerceAtLeast(320)
-        deskflowCursorX = extraRemoteClient.deskflowScreenWidth / 2
-        deskflowCursorY = extraRemoteClient.deskflowScreenHeight / 2
-        extraRemoteClient.onDeskflowInput = { event ->
-            handleIncomingDeskflowEvent(event)
-        }
+        deskflowAndRemoteInput.initializeDeskflowListener()
         viewModelScope.launch(Dispatchers.IO) {
             repository.seedBuiltInShortcutsIfNeeded()
             val pin = preferences.ensureAccessPin()
@@ -610,24 +630,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Small-info DockLink telemetry: restore cache, refresh on first open, and poll every 5 minutes
-        viewModelScope.launch(Dispatchers.IO) {
-            val cached = com.example.core.link.PeerDeviceTelemetry.decodeMap(
-                settings.value.cachedPeerTelemetryRaw
-            )
-            if (cached.isNotEmpty()) {
-                _uiState.update { it.copy(peerTelemetryMap = cached) }
-            }
-            collectAndStoreLocalTelemetry()
-            delay(1_200L)
-            refreshAllPeerTelemetry(silent = true)
-            while (isActive) {
-                delay(com.example.core.link.DOCKLINK_TELEMETRY_INTERVAL_MS)
-                if (settings.value.backgroundTelemetryEnabled) {
-                    collectAndStoreLocalTelemetry()
-                    refreshAllPeerTelemetry(silent = true)
-                }
-            }
-        }
+        fleetTelemetry.startPeriodicSync()
 
         // Unified background session protection: only acquire bounded WakeLock for active streams or active Web Hub clients
         viewModelScope.launch(Dispatchers.IO) {
@@ -1228,7 +1231,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     telemetry = telemetry,
                     currentConfig = _uiState.value.streamConfig
                 )
-                maybePromptTelemetryPermission(recognizedProfile)
+                fleetTelemetry.maybePromptTelemetryPermission(recognizedProfile)
                 recognizedProfile.modeStreamProfiles.forEach { (modeId, prof) ->
                     sessionModeProfiles["$endpoint#$modeId"] = prof
                 }
@@ -1408,303 +1411,21 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openExternalTermux() {
-        openExternalTermuxPackage(null)
-    }
+    fun openExternalTermux() = openExternalTermuxPackage(null)
 
-    fun openExternalTermuxPackage(packageName: String?) {
-        val opened = ecosystemLauncher.openTermux(packageName)
-        if (!opened) showBanner("Install Termux from F-Droid or GitHub")
-    }
+    fun openExternalTermuxPackage(packageName: String?) =
+        terminalDelegate.openExternalTermuxPackage(packageName)
 
     fun clearTerminalOutput(
         context: com.example.core.terminal.DockTerminalContext = com.example.core.terminal.DockTerminalContext.DOCK
-    ) {
-        _uiState.update { state ->
-            val updatedMap = state.terminalOutputByContext + (context to emptyList())
-            state.copy(
-                adbShellOutput = if (context == com.example.core.terminal.DockTerminalContext.DOCK) emptyList() else state.adbShellOutput,
-                terminalOutputByContext = updatedMap
-            )
-        }
-    }
+    ) = terminalDelegate.clearTerminalOutput(context)
 
-    private fun appendTerminalLine(
-        context: com.example.core.terminal.DockTerminalContext,
-        line: String
-    ) {
-        _uiState.update { state ->
-            val cur = state.terminalOutputByContext[context].orEmpty()
-            val next = (cur + line).takeLast(60)
-            val updatedMap = state.terminalOutputByContext + (context to next)
-            state.copy(
-                adbShellOutput = if (context == com.example.core.terminal.DockTerminalContext.DOCK) next else state.adbShellOutput,
-                terminalOutputByContext = updatedMap
-            )
-        }
-    }
-
-    fun runAdbShellCommand(command: String) =
-        runTerminalCommand(com.example.core.terminal.DockTerminalContext.DOCK, command)
+    fun runAdbShellCommand(command: String) = terminalDelegate.runAdbShellCommand(command)
 
     fun runTerminalCommand(
         context: com.example.core.terminal.DockTerminalContext,
         command: String
-    ) {
-        val trimmed = command.trim()
-        if (trimmed.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val bridge = object : com.example.core.terminal.DockTerminalBridge {
-                override val context: com.example.core.terminal.DockTerminalContext = context
-                override val activeMode: RemoteMode
-                    get() = _uiState.value.streamConfig.mode
-                override val streamConfig: StreamConfig
-                    get() = _uiState.value.streamConfig
-                override val adbConnectedEndpoint: String?
-                    get() = adbClient.connectedEndpoint.value
-                override val termuxInstalled: Boolean
-                    get() = _uiState.value.installedStatus.termuxInstalled
-                override val hiddenModeIds: Set<String>
-                    get() = settings.value.globallyHiddenModeIds +
-                        settings.value.extraRemoteConfig.hiddenProtocols.map { protoId ->
-                            RemoteMode.fromExtraRemoteProtocol(
-                                com.example.core.remotedesktop.ExtraRemoteProtocol.fromId(protoId)
-                            ).id
-                        }
-                override val disabledModeIds: Set<String>
-                    get() = buildSet {
-                        val fm = featureModuleManager.state.value
-                        if (!fm.moonlight.isReady) add(RemoteMode.MOONLIGHT.id)
-                        if (!fm.freerdp.isReady) add(RemoteMode.RDP.id)
-                        if (!fm.vnc.isReady) add(RemoteMode.VNC.id)
-                        val extraDisabled = settings.value.extraRemoteConfig.disabledProtocols
-                        if (RemoteMode.CHROME_REMOTE.id in extraDisabled) add(RemoteMode.CHROME_REMOTE.id)
-                        com.example.core.remotedesktop.ExtraRemoteProtocol.entries.forEach { proto ->
-                            if (proto.id in extraDisabled) add(RemoteMode.fromExtraRemoteProtocol(proto).id)
-                        }
-                    }
-                override val activeNetworkSummary: String
-                    get() = when {
-                        embeddedTailnetState.value.isConnected -> "Tailnet (${embeddedTailnetState.value.assignedLabel.ifBlank { "online" }})"
-                        embeddedWireGuardState.value.isConnected -> "WireGuard (${embeddedWireGuardState.value.assignedTunnelIp.ifBlank { "online" }})"
-                        else -> "LAN / Direct"
-                    }
-
-                // Dock context
-                override val savedDevicesSummary: List<String>
-                    get() = savedDevices.value.map { "${it.name} (${it.host}:${it.adbPort})" }
-                override fun resetTargetDisplay() = this@DockViewModel.resetTargetDisplay()
-
-                // Stream context
-                override val isStreaming: Boolean
-                    get() = streamTelemetry.value.isStreaming || moonlightSessionState.value.isStreaming
-                override val streamTransportLabel: String
-                    get() = streamTelemetry.value.transportLabel
-                override fun stopActiveStream() = stopStreamSession()
-
-                // Control context
-                override val controlTransportSummary: String
-                    get() = when {
-                        moonlightSessionState.value.isStreaming -> "Remote Desktop (LIVE)"
-                        hidState.value.connectedHostName != null -> "Bluetooth HID (${hidState.value.connectedHostName})"
-                        adbClient.connectedEndpoint.value != null -> "Wireless ADB (${adbClient.connectedEndpoint.value})"
-                        hidState.value.isRegistered -> "Bluetooth HID (Ready)"
-                        else -> "Standby"
-                    }
-                override val hidHostSummary: String
-                    get() = hidState.value.connectedHostName
-                        ?: if (hidState.value.isRegistered) "Registered (awaiting host)" else "Not registered"
-                override fun sendControlKey(keyCode: Int) {
-                    if (hidState.value.connectedHostName != null) {
-                        val consumer = when (keyCode) {
-                            3 -> com.example.core.hid.BluetoothHidController.CONSUMER_HOME
-                            4 -> com.example.core.hid.BluetoothHidController.CONSUMER_BACK
-                            else -> null
-                        }
-                        if (consumer != null) {
-                            sendHidConsumerKey(consumer)
-                        } else {
-                            val hidUsage: Byte? = when (keyCode) {
-                                66 -> 0x28.toByte() // Enter
-                                67 -> 0x2A.toByte() // Backspace
-                                111 -> 0x29.toByte() // Escape
-                                19 -> 0x52.toByte() // Up
-                                20 -> 0x51.toByte() // Down
-                                21 -> 0x50.toByte() // Left
-                                22 -> 0x4F.toByte() // Right
-                                else -> null
-                            }
-                            if (hidUsage != null) {
-                                sendHidKeyTap(hidUsage, 0)
-                            } else {
-                                sendRemoteKey(keyCode)
-                            }
-                        }
-                    } else {
-                        sendRemoteKey(keyCode)
-                    }
-                }
-                override fun sendControlText(text: String) {
-                    if (hidState.value.connectedHostName != null) {
-                        sendHidText(text)
-                    } else {
-                        sendRemoteText(text)
-                    }
-                }
-                override fun sendControlMediaAction(action: String) {
-                    if (hidState.value.connectedHostName != null) {
-                        val usage = when (action) {
-                            "play_pause" -> com.example.core.hid.BluetoothHidController.CONSUMER_PLAY_PAUSE
-                            "next" -> com.example.core.hid.BluetoothHidController.CONSUMER_NEXT_TRACK
-                            "prev" -> com.example.core.hid.BluetoothHidController.CONSUMER_PREV_TRACK
-                            "vol_up" -> com.example.core.hid.BluetoothHidController.CONSUMER_VOL_UP
-                            "vol_down" -> com.example.core.hid.BluetoothHidController.CONSUMER_VOL_DOWN
-                            "mute" -> com.example.core.hid.BluetoothHidController.CONSUMER_MUTE
-                            else -> com.example.core.hid.BluetoothHidController.CONSUMER_PLAY_PAUSE
-                        }
-                        sendHidConsumerKey(usage)
-                    } else {
-                        val adbKey = when (action) {
-                            "play_pause" -> 85
-                            "next" -> 87
-                            "prev" -> 88
-                            "vol_up" -> 24
-                            "vol_down" -> 25
-                            "mute" -> 164
-                            else -> 85
-                        }
-                        sendRemoteKey(adbKey)
-                    }
-                }
-                override fun releaseAllControlInputs() = releaseAllHidInputs()
-
-                // Link context
-                override val linkPeerSummary: String
-                    get() = linkTransportState.value.connectedPeer?.let { "${it.name} (${it.transport.shortLabel})" }
-                        ?: adbClient.connectedEndpoint.value?.let { "Wireless ADB ($it)" }
-                        ?: "offline"
-                override val linkBatterySummary: String
-                    get() = deviceLinkState.value.powerSystem.let { p ->
-                        if (p.batteryPercent >= 0) "${p.batteryPercent}% (${p.chargingSource})" else "unknown"
-                    }
-                override val linkVolumeSummary: String
-                    get() = deviceLinkState.value.soundMedia.volumes[com.example.core.link.VolumeStreamType.MEDIA]?.let {
-                        "${it.current}/${it.max}"
-                    } ?: "unknown"
-                override val linkBrightnessSummary: String
-                    get() = "${(deviceLinkState.value.display.brightness * 100 / 255).coerceIn(0, 100)}%"
-                override fun linkSetVolume(level: Int) =
-                    deviceLink.setVolume(com.example.core.link.VolumeStreamType.MEDIA, level)
-                override fun linkSetBrightness(pct: Int) =
-                    deviceLink.setBrightness((pct * 255 / 100).coerceIn(0, 255))
-                override fun linkMediaAction(action: String) = deviceLink.sendMediaAction(action)
-                override fun linkToggleFindDevice() = deviceLink.toggleFindDeviceRinging()
-                override fun linkRefreshAll() {
-                    com.example.core.link.LinkCategory.entries.forEach { cat ->
-                        deviceLink.refreshCategory(cat, true)
-                    }
-                }
-
-                override fun appendLine(line: String) = appendTerminalLine(context, line)
-                override fun clearOutput() = clearTerminalOutput(context)
-
-                override fun selectMode(mode: RemoteMode) = selectRemoteMode(mode)
-                override fun updateStreamConfig(transform: (StreamConfig) -> StreamConfig) =
-                    this@DockViewModel.updateStreamConfig(transform)
-                override fun updateMoonlightConfig(transform: (MoonlightVPlusConfig) -> MoonlightVPlusConfig) =
-                    updateMoonlightVPlusConfig(transform)
-                override fun updateSunshineHost(host: String) =
-                    updateSunshineEndpoint(host, settings.value.sunshinePort)
-                override fun updateFreeRdpConfig(transform: (com.example.core.rdp.FreeRdpConfig) -> com.example.core.rdp.FreeRdpConfig) =
-                    this@DockViewModel.updateFreeRdpConfig(transform)
-                override fun updateVncConfig(transform: (com.example.core.vnc.VncConfig) -> com.example.core.vnc.VncConfig) =
-                    this@DockViewModel.updateVncConfig(transform)
-                override fun updateExtraRemoteConfig(transform: (com.example.core.remotedesktop.ExtraRemoteConfig) -> com.example.core.remotedesktop.ExtraRemoteConfig) =
-                    this@DockViewModel.updateExtraRemoteConfig(transform)
-
-                override fun startActiveStream() = startStreamSession()
-                override fun launchSteamEmbedded() = launchSteamBigPictureEmbedded()
-                override fun probeExtraRemote(protocol: com.example.core.remotedesktop.ExtraRemoteProtocol) =
-                    probeOrConnectExtraRemote(protocol)
-                override fun openExternalTermux(): Boolean = ecosystemLauncher.openTermux()
-                override fun openExternalApp(target: String): Result<String> =
-                    launchExternalAppFromTerminal(target)
-
-                override fun installModePackage(mode: RemoteMode) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        val cur = preferences.settingsFlow.first()
-                        if (mode.id in cur.globallyHiddenModeIds) {
-                            preferences.setGloballyHiddenModeIds(cur.globallyHiddenModeIds - mode.id)
-                        }
-                        val extraProto = mode.toExtraRemoteProtocolOrNull()
-                        val extraCfg = cur.extraRemoteConfig
-                        val nextHidden = if (extraProto != null) extraCfg.hiddenProtocols - extraProto.id else extraCfg.hiddenProtocols
-                        val nextDisabled = extraCfg.disabledProtocols - mode.id - (extraProto?.id ?: "")
-                        if (nextHidden != extraCfg.hiddenProtocols || nextDisabled != extraCfg.disabledProtocols) {
-                            preferences.setExtraRemoteConfig(
-                                extraCfg.copy(hiddenProtocols = nextHidden, disabledProtocols = nextDisabled)
-                            )
-                        }
-                    }
-                    when (mode) {
-                        RemoteMode.MOONLIGHT -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_MOONLIGHT, true)
-                        RemoteMode.RDP -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_FREERDP, true)
-                        RemoteMode.VNC -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_VNC, true)
-                        else -> Unit
-                    }
-                }
-
-                override fun removeModePackage(mode: RemoteMode) {
-                    removeStreamMode(modeId = mode.id, isCustomMode = false, scopeAllProfiles = true)
-                }
-
-                override fun setModePackageDisabled(mode: RemoteMode, disabled: Boolean) {
-                    when (mode) {
-                        RemoteMode.MOONLIGHT -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_MOONLIGHT, !disabled)
-                        RemoteMode.RDP -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_FREERDP, !disabled)
-                        RemoteMode.VNC -> setFeatureModuleEnabled(DynamicModuleIds.FEATURE_VNC, !disabled)
-                        RemoteMode.CHROME_REMOTE -> {
-                            viewModelScope.launch(Dispatchers.IO) {
-                                val cur = preferences.settingsFlow.first().extraRemoteConfig
-                                val next = if (disabled) cur.disabledProtocols + mode.id else cur.disabledProtocols - mode.id
-                                preferences.setExtraRemoteConfig(cur.copy(disabledProtocols = next))
-                            }
-                        }
-                        else -> {
-                            val proto = mode.toExtraRemoteProtocolOrNull() ?: return
-                            viewModelScope.launch(Dispatchers.IO) {
-                                val cur = preferences.settingsFlow.first().extraRemoteConfig
-                                val next = if (disabled) cur.disabledProtocols + proto.id else cur.disabledProtocols - proto.id
-                                preferences.setExtraRemoteConfig(cur.copy(disabledProtocols = next))
-                            }
-                        }
-                    }
-                }
-
-                override fun restoreAllModePackages() {
-                    restoreHiddenStreamModes()
-                    viewModelScope.launch(Dispatchers.IO) {
-                        val cur = preferences.settingsFlow.first().extraRemoteConfig
-                        if (cur.disabledProtocols.isNotEmpty() || cur.hiddenProtocols.isNotEmpty()) {
-                            preferences.setExtraRemoteConfig(
-                                cur.copy(disabledProtocols = emptySet(), hiddenProtocols = emptySet())
-                            )
-                        }
-                    }
-                    setFeatureModuleEnabled(DynamicModuleIds.FEATURE_MOONLIGHT, true)
-                    setFeatureModuleEnabled(DynamicModuleIds.FEATURE_FREERDP, true)
-                    setFeatureModuleEnabled(DynamicModuleIds.FEATURE_VNC, true)
-                }
-
-                override suspend fun runAdbShell(command: String): Result<String> {
-                    val result = adbClient.shell(command)
-                    if (result.isSuccess) logEvent("ADB", "shell: $command")
-                    return result
-                }
-            }
-            com.example.core.terminal.DockTerminalInterpreter.execute(trimmed, bridge)
-        }
-    }
+    ) = terminalDelegate.runTerminalCommand(context, command)
 
     fun installSelfOnConnectedTarget() = remoteInstall.installSelfOnConnectedTarget()
     fun downloadAndInstallLatestWearApk() = remoteInstall.downloadAndInstallLatestWearApk()
@@ -1756,7 +1477,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             val s = settings.value
             val preferExternal = s.freeRdpRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
             if (preferExternal) {
-                launchRdpClient(resolveFreeRdpTargetHost())
+                launchRdpClient(remoteDesktopClients.resolveFreeRdpTargetHost())
                 return
             }
             if (!featureModuleManager.state.value.freerdp.isReady) {
@@ -2465,40 +2186,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         logEvent("LINK", if (enabled) "5-min background battery/Wi-Fi collector enabled" else "Background telemetry collector paused")
     }
 
-    fun setPeerTelemetryPermission(deviceKey: String, allowed: Boolean) {
-        val cleanKey = deviceKey.trim()
-        if (cleanKey.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val cur = settings.value
-            val updatedRevoked = if (allowed) {
-                cur.revokedTelemetryPeerIds - cleanKey
-            } else {
-                cur.revokedTelemetryPeerIds + cleanKey
-            }
-            preferences.setRevokedTelemetryPeerIds(updatedRevoked)
-            // Keep matching SavedDeviceProfile permission flag synced
-            val profile = cur.savedDeviceProfiles.firstOrNull {
-                it.profileId == cleanKey ||
-                    it.adbHost.equals(cleanKey, ignoreCase = true) ||
-                    it.tailscaleHost.equals(cleanKey, ignoreCase = true)
-            }
-            if (profile != null) {
-                preferences.updateSavedDeviceProfile(profile.profileId) {
-                    it.copy(telemetryPermissionGranted = allowed, updatedAtMs = System.currentTimeMillis())
-                }
-            }
-            _uiState.update { state ->
-                val existing = state.peerTelemetryMap[cleanKey] ?: return@update state
-                state.copy(
-                    peerTelemetryMap = state.peerTelemetryMap + (cleanKey to existing.copy(permissionAllowed = allowed))
-                )
-            }
-            logEvent(
-                "LINK",
-                if (allowed) "Restored telemetry permission for $cleanKey" else "Revoked telemetry permission for $cleanKey"
-            )
-        }
-    }
+    fun setPeerTelemetryPermission(deviceKey: String, allowed: Boolean) =
+        fleetTelemetry.setPeerTelemetryPermission(deviceKey, allowed)
 
     fun setPinnedHeaderDeviceKey(deviceKey: String) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -2506,281 +2195,14 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun maybePromptTelemetryPermission(profile: com.example.core.model.SavedDeviceProfile) {
-        if (profile.telemetryPermissionAsked) return
-        _uiState.update { state ->
-            if (state.pendingTelemetryPermissionPrompt != null) state
-            else state.copy(
-                pendingTelemetryPermissionPrompt = PendingTelemetryPermissionPrompt(
-                    profileId = profile.profileId,
-                    displayName = profile.effectiveDisplayName().ifBlank { "New Device" },
-                    host = profile.adbHost.ifBlank { profile.tailscaleHost }
-                )
-            )
-        }
-    }
+    fun resolveTelemetryPermissionPrompt(allowed: Boolean) =
+        fleetTelemetry.resolveTelemetryPermissionPrompt(allowed)
 
-    fun resolveTelemetryPermissionPrompt(allowed: Boolean) {
-        val prompt = _uiState.value.pendingTelemetryPermissionPrompt ?: return
-        _uiState.update { it.copy(pendingTelemetryPermissionPrompt = null) }
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.updateSavedDeviceProfile(prompt.profileId) {
-                it.copy(
-                    telemetryPermissionGranted = allowed,
-                    telemetryPermissionAsked = true,
-                    updatedAtMs = System.currentTimeMillis()
-                )
-            }
-            val cur = settings.value
-            val updatedRevoked = if (allowed) {
-                cur.revokedTelemetryPeerIds - prompt.profileId
-            } else {
-                cur.revokedTelemetryPeerIds + prompt.profileId
-            }
-            preferences.setRevokedTelemetryPeerIds(updatedRevoked)
-            _uiState.update { state ->
-                val existing = state.peerTelemetryMap[prompt.profileId] ?: return@update state
-                state.copy(
-                    peerTelemetryMap = state.peerTelemetryMap + (prompt.profileId to existing.copy(permissionAllowed = allowed))
-                )
-            }
-            logEvent(
-                "LINK",
-                if (allowed) "Allowed telemetry for ${prompt.displayName}" else "Declined telemetry for ${prompt.displayName}"
-            )
-        }
-    }
+    fun refreshAllPeerTelemetry(silent: Boolean = false) =
+        fleetTelemetry.refreshAllPeerTelemetry(silent)
 
-    private fun isTelemetryRequesterAllowed(requesterId: String, clientIp: String): Boolean {
-        val cur = settings.value
-        if (!cur.shareTelemetryWithPeers) return false
-        val revoked = cur.revokedTelemetryPeerIds
-        if (requesterId.isNotBlank() && requesterId in revoked) return false
-        if (clientIp.isNotBlank() && clientIp in revoked) return false
-        val matchingProfile = cur.savedDeviceProfiles.firstOrNull {
-            (requesterId.isNotBlank() && it.profileId == requesterId) ||
-                (clientIp.isNotBlank() && (it.adbHost == clientIp || it.tailscaleHost == clientIp))
-        }
-        return matchingProfile?.telemetryPermissionGranted ?: true
-    }
-
-    private fun collectAndStoreLocalTelemetry(): com.example.core.link.PeerDeviceTelemetry {
-        val key = "local_${android.os.Build.MODEL.orEmpty().lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}"
-        val snap = localTelemetryCollector.collect(
-            localDeviceKey = key,
-            localDisplayName = android.os.Build.MODEL.orEmpty().ifBlank { "This Device" }
-        )
-        _uiState.update { it.copy(localDeviceTelemetry = snap) }
-        return snap
-    }
-
-    fun refreshAllPeerTelemetry(silent: Boolean = false) {
-        if (_uiState.value.isRefreshingPeerTelemetry) return
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.update { it.copy(isRefreshingPeerTelemetry = true) }
-            try {
-                val local = collectAndStoreLocalTelemetry()
-                val curSettings = settings.value
-                val currentMap = _uiState.value.peerTelemetryMap
-                val targetsByKey = linkedMapOf<String, com.example.core.link.TelemetryPollTarget>()
-                val pin = curSettings.watchHubPin.ifBlank { curSettings.webHubPin }
-
-                curSettings.savedDeviceProfiles.forEach { profile ->
-                    val host = profile.adbHost.ifBlank { profile.tailscaleHost }.trim()
-                    if (host.isNotBlank()) {
-                        targetsByKey[profile.profileId] = com.example.core.link.TelemetryPollTarget(
-                            deviceKey = profile.profileId,
-                            name = profile.effectiveDisplayName(),
-                            role = profile.role,
-                            host = host,
-                            port = profile.webHubPort.coerceIn(1024, 65535),
-                            accessPin = pin,
-                            fallbackCached = currentMap[profile.profileId] ?: profile.takeIf { it.hasCachedTelemetry }?.let {
-                                com.example.core.link.PeerDeviceTelemetry(
-                                    deviceKey = it.profileId,
-                                    deviceName = it.effectiveDisplayName(),
-                                    deviceModel = it.hardwareModel,
-                                    role = it.role,
-                                    endpoint = "$host:${it.webHubPort}",
-                                    batteryPercent = it.lastBatteryPercent,
-                                    isCharging = it.lastIsCharging,
-                                    batteryTempC = it.lastBatteryTempC,
-                                    networkType = it.lastNetworkType,
-                                    wifiSpeedMbps = it.lastWifiSpeedMbps,
-                                    ipAddress = host,
-                                    androidVersion = it.lastAndroidVersion,
-                                    permissionAllowed = it.telemetryPermissionGranted,
-                                    isOnline = false,
-                                    source = "cached",
-                                    updatedAtMs = it.lastTelemetryAtMs
-                                )
-                            }
-                        )
-                    }
-                }
-
-                savedDevices.value.forEach { dev ->
-                    val host = dev.host.trim()
-                    if (host.isNotBlank() && targetsByKey.values.none { it.host.equals(host, ignoreCase = true) }) {
-                        val key = "adb_${host}"
-                        targetsByKey[key] = com.example.core.link.TelemetryPollTarget(
-                            deviceKey = key,
-                            name = dev.name,
-                            role = DeviceRole.infer(name = dev.name),
-                            host = host,
-                            port = curSettings.webHubPort.coerceIn(1024, 65535),
-                            accessPin = pin,
-                            fallbackCached = currentMap[key]
-                        )
-                    }
-                }
-
-                deviceLink.transportState.value.discoveredPeers.forEach { peer ->
-                    val host = peer.address.substringBefore(":").trim()
-                    val looksLikeIp = host.count { it == '.' } == 3
-                    if (looksLikeIp && targetsByKey.values.none { it.host.equals(host, ignoreCase = true) }) {
-                        val port = peer.address.substringAfter(":", "").toIntOrNull()
-                            ?.takeIf { it in 1024..65535 }
-                            ?: curSettings.webHubPort.coerceIn(1024, 65535)
-                        val key = "peer_${peer.id}"
-                        targetsByKey[key] = com.example.core.link.TelemetryPollTarget(
-                            deviceKey = key,
-                            name = peer.name,
-                            role = DeviceRole.infer(name = peer.name, model = peer.detail),
-                            host = host,
-                            port = port,
-                            accessPin = pin,
-                            fallbackCached = currentMap[key]
-                        )
-                    }
-                }
-
-                val results = peerTelemetryPoller.pollAllConcurrently(
-                    targets = targetsByKey.values.toList(),
-                    requesterId = local.deviceKey,
-                    requesterName = local.deviceName
-                )
-                val now = System.currentTimeMillis()
-                val revoked = curSettings.revokedTelemetryPeerIds
-                val merged = currentMap.toMutableMap()
-                results.forEach { snap ->
-                    val allowedLocally = snap.deviceKey !in revoked &&
-                        (snap.ipAddress.isBlank() || snap.ipAddress !in revoked)
-                    merged[snap.deviceKey] = snap.copy(
-                        permissionAllowed = snap.permissionAllowed && allowedLocally
-                    )
-                }
-
-                // Also mirror active ADB target telemetry into its matching entry when HTTP wasn't live
-                val activeAdbHost = adbClient.connectedEndpoint.value?.substringBefore(":")?.trim().orEmpty()
-                val activeAdbTele = _uiState.value.deviceTelemetry
-                if (activeAdbHost.isNotBlank() && activeAdbTele.batteryLevel in 0..100) {
-                    val matchKey = merged.entries.firstOrNull {
-                        it.value.ipAddress.equals(activeAdbHost, ignoreCase = true) ||
-                            it.value.endpoint.startsWith("$activeAdbHost:")
-                    }?.key ?: "adb_$activeAdbHost"
-                    val existing = merged[matchKey]
-                    if (existing == null || !existing.isOnline) {
-                        merged[matchKey] = com.example.core.link.PeerDeviceTelemetry(
-                            deviceKey = matchKey,
-                            deviceName = existing?.deviceName ?: activeAdbTele.model.ifBlank { activeAdbHost },
-                            deviceModel = activeAdbTele.model,
-                            role = existing?.role ?: DeviceRole.infer(name = activeAdbTele.model),
-                            endpoint = adbClient.connectedEndpoint.value ?: activeAdbHost,
-                            batteryPercent = activeAdbTele.batteryLevel,
-                            isCharging = activeAdbTele.isCharging,
-                            batteryTempC = activeAdbTele.tempC,
-                            networkType = existing?.networkType?.ifBlank { "Wi-Fi (ADB)" } ?: "Wi-Fi (ADB)",
-                            ipAddress = activeAdbHost,
-                            androidVersion = activeAdbTele.androidVersion,
-                            permissionAllowed = existing?.permissionAllowed ?: true,
-                            isOnline = true,
-                            source = "adb",
-                            updatedAtMs = now
-                        )
-                    }
-                }
-
-                _uiState.update {
-                    it.copy(
-                        peerTelemetryMap = merged,
-                        lastFleetTelemetryRefreshMs = now
-                    )
-                }
-                preferences.setCachedPeerTelemetryRaw(
-                    com.example.core.link.PeerDeviceTelemetry.encodeMap(merged)
-                )
-
-                // Persist fresh snapshots back onto matching SavedDeviceProfiles
-                merged.values.forEach { snap ->
-                    val profile = curSettings.savedDeviceProfiles.firstOrNull {
-                        it.profileId == snap.deviceKey ||
-                            (snap.ipAddress.isNotBlank() && (it.adbHost == snap.ipAddress || it.tailscaleHost == snap.ipAddress))
-                    }
-                    if (profile != null && snap.updatedAtMs > 0L) {
-                        preferences.updateSavedDeviceProfile(profile.profileId) {
-                            it.copy(
-                                isDockLinkPeer = it.isDockLinkPeer || snap.source == "http",
-                                lastBatteryPercent = if (snap.batteryPercent in 0..100) snap.batteryPercent else it.lastBatteryPercent,
-                                lastIsCharging = if (snap.batteryPercent in 0..100) snap.isCharging else it.lastIsCharging,
-                                lastBatteryTempC = snap.batteryTempC ?: it.lastBatteryTempC,
-                                lastNetworkType = snap.networkType.ifBlank { it.lastNetworkType },
-                                lastWifiSpeedMbps = snap.wifiSpeedMbps ?: it.lastWifiSpeedMbps,
-                                lastAndroidVersion = snap.androidVersion.ifBlank { it.lastAndroidVersion },
-                                lastTelemetryAtMs = maxOf(it.lastTelemetryAtMs, snap.updatedAtMs)
-                            )
-                        }
-                    }
-                }
-
-                if (!silent) {
-                    val onlineCount = merged.values.count { it.isOnline }
-                    showBanner("Refreshed ${merged.size} DockLink device(s) · $onlineCount online")
-                }
-            } finally {
-                _uiState.update { it.copy(isRefreshingPeerTelemetry = false) }
-            }
-        }
-    }
-
-    fun saveDockLinkPeerAsProfile(telemetry: com.example.core.link.PeerDeviceTelemetry) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val host = telemetry.ipAddress.ifBlank { telemetry.endpoint.substringBefore(":") }.trim()
-            val port = telemetry.endpoint.substringAfter(":", "").toIntOrNull() ?: settings.value.webHubPort
-            val existing = DeviceProfileMatcher.findForLinkPeer(
-                profiles = settings.value.savedDeviceProfiles,
-                peerName = telemetry.deviceName,
-                address = telemetry.endpoint.ifBlank { host },
-                transportId = "wifi_mdns",
-                hardwareModel = telemetry.deviceModel
-            )
-            val profileId = existing?.profileId ?: "dl_${telemetry.deviceKey.replace(Regex("[^a-zA-Z0-9._-]"), "_")}"
-            val profile = (existing ?: SavedDeviceProfile(
-                profileId = profileId,
-                displayName = telemetry.deviceName,
-                hardwareModel = telemetry.deviceModel,
-                role = telemetry.role,
-                adbHost = host,
-                webHubPort = port.coerceIn(1024, 65535)
-            )).copy(
-                isDockLinkPeer = true,
-                adbHost = existing?.adbHost?.ifBlank { host } ?: host,
-                webHubPort = port.coerceIn(1024, 65535),
-                telemetryPermissionGranted = telemetry.permissionAllowed,
-                lastBatteryPercent = if (telemetry.batteryPercent in 0..100) telemetry.batteryPercent else (existing?.lastBatteryPercent ?: -1),
-                lastIsCharging = telemetry.isCharging,
-                lastBatteryTempC = telemetry.batteryTempC ?: existing?.lastBatteryTempC,
-                lastNetworkType = telemetry.networkType.ifBlank { existing?.lastNetworkType.orEmpty() },
-                lastWifiSpeedMbps = telemetry.wifiSpeedMbps ?: existing?.lastWifiSpeedMbps,
-                lastAndroidVersion = telemetry.androidVersion.ifBlank { existing?.lastAndroidVersion.orEmpty() },
-                lastTelemetryAtMs = telemetry.updatedAtMs,
-                lastSeenAtMs = System.currentTimeMillis(),
-                updatedAtMs = System.currentTimeMillis()
-            )
-            preferences.upsertSavedDeviceProfile(profile)
-            showBanner("Saved ${telemetry.deviceName} to Saved Devices")
-        }
-    }
+    fun saveDockLinkPeerAsProfile(telemetry: com.example.core.link.PeerDeviceTelemetry) =
+        fleetTelemetry.saveDockLinkPeerAsProfile(telemetry)
 
     fun setPinchCalibration(thresholdMs2: Float, gyroGate: Float) {
         viewModelScope.launch(Dispatchers.IO) { preferences.setPinchCalibration(thresholdMs2, gyroGate) }
@@ -3200,14 +2622,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setTailnetRoutingPreference(pref: ClientRoutingPreference) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setTailnetRoutingPreference(pref)
-            if (pref == ClientRoutingPreference.EXTERNAL_APP && embeddedTailnetManager.state.value.isConnected) {
-                embeddedTailnetManager.disconnect { logEvent("TAILNET", it) }
-            }
-        }
-    }
+    fun setTailnetRoutingPreference(pref: ClientRoutingPreference) =
+        remoteNetworkTools.setTailnetRoutingPreference(pref)
 
     fun setMoonlightRoutingPreference(pref: ClientRoutingPreference) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -3218,38 +2634,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun updateEmbeddedTailnetConfig(
         config: EmbeddedTailnetConfig,
         reconnectIfConnected: Boolean = false
-    ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setEmbeddedTailnetConfig(config)
-            if (reconnectIfConnected &&
-                (embeddedTailnetManager.state.value.isConnected || embeddedTailnetManager.state.value.isConnecting)
-            ) {
-                embeddedTailnetManager.connect(config) { msg -> logEvent("TAILNET", msg) }
-                showBanner("Tailnet settings applied & reconnecting")
-            } else {
-                showBanner("Tailnet settings saved")
-            }
-        }
-    }
+    ) = remoteNetworkTools.updateEmbeddedTailnetConfig(config, reconnectIfConnected)
 
-    fun toggleEmbeddedTailnet() {
-        if (embeddedTailnetManager.state.value.isConnected || embeddedTailnetManager.state.value.isConnecting) {
-            embeddedTailnetManager.disconnect { logEvent("TAILNET", it) }
-            showBanner("Embedded Tailnet disconnected")
-        } else {
-            if (!featureModuleManager.state.value.tailnet.isReady) {
-                installFeatureModule(DynamicModuleIds.FEATURE_TAILNET)
-            }
-            embeddedTailnetManager.connect(settings.value.embeddedTailnetConfig) { msg ->
-                logEvent("TAILNET", msg)
-            }
-            viewModelScope.launch(Dispatchers.IO) {
-                if (settings.value.tailnetRoutingPreference == ClientRoutingPreference.EXTERNAL_APP) {
-                    preferences.setTailnetRoutingPreference(ClientRoutingPreference.EMBEDDED)
-                }
-            }
-        }
-    }
+    fun toggleEmbeddedTailnet() = remoteNetworkTools.toggleEmbeddedTailnet()
 
     fun openInBuiltInBrowser(url: String, title: String = "Built-in Browser") {
         val clean = url.trim()
@@ -3287,1052 +2674,125 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         if (!ok) showBanner("Could not open Moonlight")
     }
 
-    fun launchInstalledTailscaleApp() {
-        val ok = ecosystemLauncher.launchPackageOrFallback(
-            EcosystemLauncher.PKG_TAILSCALE,
-            EcosystemLauncher.URL_TAILSCALE_STORE
-        )
-        if (!ok) showBanner("Could not open Tailscale")
-    }
+    fun launchInstalledTailscaleApp() = remoteNetworkTools.launchInstalledTailscaleApp()
 
     fun launchRdpClient(host: String) {
-        val target = host.ifBlank { resolveFreeRdpTargetHost() }
+        val target = host.ifBlank { remoteDesktopClients.resolveFreeRdpTargetHost() }
         val preferFreeRdp = settings.value.freeRdpRoutingPreference != ClientRoutingPreference.EXTERNAL_APP
         val ok = ecosystemLauncher.openRdpClient(target, preferFreeRdp = preferFreeRdp)
         if (!ok) showBanner("Install aFreeRDP or Windows App")
     }
 
     // --- VNC ---
-    fun setVncRoutingPreference(pref: ClientRoutingPreference) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setVncRoutingPreference(pref)
-            if (pref == ClientRoutingPreference.EXTERNAL_APP && vncSessionClient.state.value.isConnected) {
-                vncSessionClient.disconnect { logEvent("VNC", it) }
-            }
-        }
-    }
-
-    fun updateVncConfig(transform: (com.example.core.vnc.VncConfig) -> com.example.core.vnc.VncConfig) {
-        val next = transform(settings.value.vncConfig)
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setVncConfig(next)
-        }
-    }
-
-    fun selectVncAppPackage(packageName: String) {
-        updateVncConfig { it.copy(preferredAppPackage = packageName.trim()) }
-        refreshEnvironment()
-    }
-
-    private fun resolveFallbackHostIps(s: DockSettings = settings.value): Triple<String, String, String> {
-        val lanIp = s.sunshineHost.ifBlank { s.selfHostedAltIps.lanIp }
-        val tnIp = s.moonlightVPlusConfig.tailnetHost.ifBlank { s.selfHostedAltIps.tailnetIp }
-        val wgIp = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
-        return Triple(lanIp, tnIp, wgIp)
-    }
-
-    private fun resolveVncTargetHost(): String {
-        val s = settings.value
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        return s.vncConfig.resolveEndpoint(fallbackLan = lanIp, fallbackTailnet = tnIp, fallbackWg = wgIp)
-    }
-
-    fun probeVncHost() {
-        val cfg = settings.value.vncConfig
-        val host = resolveVncTargetHost()
-        vncSessionClient.probeHost(host, cfg.port, cfg.hostRoute.label) { msg ->
-            logEvent("VNC", msg)
-            showBanner(msg)
-        }
-    }
-
-    fun startVncSession() {
-        if (!featureModuleManager.state.value.vnc.isReady) {
-            showBanner("Enable Embedded VNC in Hub → Add-ons first")
-            return
-        }
-        val cfg = settings.value.vncConfig
-        val host = resolveVncTargetHost()
-        if (host.isBlank()) {
-            showBanner("Searching for VNC hosts on LAN…")
-            scanRemoteHosts(com.example.core.network.RemoteDiscoveryService.VNC, autoSelectIfSingle = true)
-            return
-        }
-        vncSessionClient.connect(host, cfg, cfg.hostRoute.label) { msg ->
-            logEvent("VNC", msg)
-        }
-    }
-
-    fun stopVncSession() {
-        vncSessionClient.disconnect { msg -> logEvent("VNC", msg) }
-    }
-
-    fun sendVncSpecialAction(action: String) {
-        vncSessionClient.sendSpecialAction(action) { msg ->
-            logEvent("VNC", msg)
-            showBanner("VNC: $action")
-        }
-    }
-
-    fun launchVncApp() {
-        val cfg = settings.value.vncConfig
-        val host = resolveVncTargetHost()
-        val ok = ecosystemLauncher.openVncClient(
-            host = host,
-            port = cfg.port,
-            preferredPackage = cfg.preferredAppPackage
-        )
-        if (!ok) showBanner("Install AVNC, bVNC, or MultiVNC")
-    }
+    fun setVncRoutingPreference(pref: ClientRoutingPreference) = remoteDesktopClients.setVncRoutingPreference(pref)
+    fun updateVncConfig(transform: (com.example.core.vnc.VncConfig) -> com.example.core.vnc.VncConfig) =
+        remoteDesktopClients.updateVncConfig(transform)
+    fun selectVncAppPackage(packageName: String) = remoteDesktopClients.selectVncAppPackage(packageName)
+    fun probeVncHost() = remoteDesktopClients.probeVncHost()
+    fun startVncSession() = remoteDesktopClients.startVncSession()
+    fun stopVncSession() = remoteDesktopClients.stopVncSession()
+    fun sendVncSpecialAction(action: String) = remoteDesktopClients.sendVncSpecialAction(action)
+    fun launchVncApp() = remoteDesktopClients.launchVncApp()
 
     // --- Windows RD / FreeRDP ---
-    fun setFreeRdpRoutingPreference(pref: ClientRoutingPreference) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setFreeRdpRoutingPreference(pref)
-            if (pref == ClientRoutingPreference.EXTERNAL_APP && freeRdpSessionClient.state.value.isConnected) {
-                freeRdpSessionClient.disconnect { logEvent("FREERDP", it) }
-            }
-        }
-    }
-
-    fun updateFreeRdpConfig(transform: (com.example.core.rdp.FreeRdpConfig) -> com.example.core.rdp.FreeRdpConfig) {
-        val next = transform(settings.value.freeRdpConfig)
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setFreeRdpConfig(next)
-        }
-    }
-
-    private fun resolveFreeRdpTargetHost(): String {
-        val s = settings.value
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        return s.freeRdpConfig.resolveEndpoint(fallbackLan = lanIp, fallbackTailnet = tnIp, fallbackWg = wgIp)
-    }
-
-    fun probeFreeRdpHost() {
-        val cfg = settings.value.freeRdpConfig
-        val host = resolveFreeRdpTargetHost()
-        freeRdpSessionClient.probeHost(host, cfg, cfg.hostRoute.label) { msg ->
-            logEvent("FREERDP", msg)
-            showBanner(msg)
-        }
-    }
-
-    fun startFreeRdpSession() {
-        if (!featureModuleManager.state.value.freerdp.isReady) {
-            showBanner("Enable Embedded FreeRDP in Hub → Add-ons first")
-            return
-        }
-        val cfg = settings.value.freeRdpConfig
-        val host = resolveFreeRdpTargetHost()
-        if (host.isBlank()) {
-            showBanner("Searching for RDP hosts on LAN…")
-            scanRemoteHosts(com.example.core.network.RemoteDiscoveryService.RDP, autoSelectIfSingle = true)
-            return
-        }
-        freeRdpSessionClient.connect(host, cfg, cfg.hostRoute.label) { msg ->
-            logEvent("FREERDP", msg)
-        }
-    }
-
-    fun stopFreeRdpSession() {
-        freeRdpSessionClient.disconnect { msg -> logEvent("FREERDP", msg) }
-    }
+    fun setFreeRdpRoutingPreference(pref: ClientRoutingPreference) = remoteDesktopClients.setFreeRdpRoutingPreference(pref)
+    fun updateFreeRdpConfig(transform: (com.example.core.rdp.FreeRdpConfig) -> com.example.core.rdp.FreeRdpConfig) =
+        remoteDesktopClients.updateFreeRdpConfig(transform)
+    fun probeFreeRdpHost() = remoteDesktopClients.probeFreeRdpHost()
+    fun startFreeRdpSession() = remoteDesktopClients.startFreeRdpSession()
+    fun stopFreeRdpSession() = remoteDesktopClients.stopFreeRdpSession()
 
     // --- WireGuard ---
-    fun setWireGuardRoutingPreference(pref: ClientRoutingPreference) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setWireGuardRoutingPreference(pref)
-            if (pref == ClientRoutingPreference.EXTERNAL_APP && embeddedWireGuardManager.state.value.isConnected) {
-                embeddedWireGuardManager.disconnect { logEvent("WIREGUARD", it) }
-            }
-        }
-    }
-
+    fun setWireGuardRoutingPreference(pref: ClientRoutingPreference) = remoteNetworkTools.setWireGuardRoutingPreference(pref)
     fun updateEmbeddedWireGuardConfig(
         config: com.example.core.wireguard.EmbeddedWireGuardConfig,
         reconnectIfConnected: Boolean = false
-    ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setWireGuardConfig(config)
-            if (reconnectIfConnected &&
-                (embeddedWireGuardManager.state.value.isConnected || embeddedWireGuardManager.state.value.isConnecting)
-            ) {
-                embeddedWireGuardManager.connect(config) { msg -> logEvent("WIREGUARD", msg) }
-                showBanner("WireGuard settings applied & reconnecting")
-            } else {
-                showBanner("WireGuard settings saved")
-            }
-        }
-    }
-
-    fun toggleEmbeddedWireGuard() {
-        if (embeddedWireGuardManager.state.value.isConnected || embeddedWireGuardManager.state.value.isConnecting) {
-            embeddedWireGuardManager.disconnect { logEvent("WIREGUARD", it) }
-            showBanner("Embedded WireGuard disconnected")
-        } else {
-            if (!featureModuleManager.state.value.wireguard.isReady) {
-                installFeatureModule(DynamicModuleIds.FEATURE_WIREGUARD)
-            }
-            embeddedWireGuardManager.connect(settings.value.wireguardConfig) { msg ->
-                logEvent("WIREGUARD", msg)
-            }
-            viewModelScope.launch(Dispatchers.IO) {
-                if (settings.value.wireguardRoutingPreference == ClientRoutingPreference.EXTERNAL_APP) {
-                    preferences.setWireGuardRoutingPreference(ClientRoutingPreference.EMBEDDED)
-                }
-            }
-        }
-    }
-
-    fun launchInstalledWireGuardApp() {
-        val ok = ecosystemLauncher.openWireGuardApp()
-        if (!ok) showBanner("Could not open WireGuard")
-    }
+    ) = remoteNetworkTools.updateEmbeddedWireGuardConfig(config, reconnectIfConnected)
+    fun toggleEmbeddedWireGuard() = remoteNetworkTools.toggleEmbeddedWireGuard()
+    fun launchInstalledWireGuardApp() = remoteNetworkTools.launchInstalledWireGuardApp()
 
     // --- Syncthing ---
-    fun setSyncthingRoutingPreference(pref: ClientRoutingPreference) {
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setSyncthingRoutingPreference(pref)
-        }
-    }
-
-    fun updateSyncthingConfig(transform: (com.example.core.syncthing.SyncthingConfig) -> com.example.core.syncthing.SyncthingConfig) {
-        val next = transform(settings.value.syncthingConfig)
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setSyncthingConfig(next)
-        }
-    }
-
-    fun refreshSyncthing() {
-        val s = settings.value
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        syncthingClient.refresh(s.syncthingConfig, lanIp, tnIp, wgIp) { msg ->
-            logEvent("SYNCTHING", msg)
-        }
-    }
-
-    fun rescanSyncthing() {
-        val s = settings.value
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        syncthingClient.triggerRescanAll(s.syncthingConfig, lanIp, tnIp, wgIp) { msg ->
-            logEvent("SYNCTHING", msg)
-            showBanner(msg)
-        }
-    }
-
-    fun launchSyncthingApp() {
-        val ok = ecosystemLauncher.openSyncthingApp(settings.value.syncthingConfig.preferredAppPackage)
-        if (!ok) showBanner("Install Syncthing-Fork")
-    }
+    fun setSyncthingRoutingPreference(pref: ClientRoutingPreference) = remoteNetworkTools.setSyncthingRoutingPreference(pref)
+    fun updateSyncthingConfig(transform: (com.example.core.syncthing.SyncthingConfig) -> com.example.core.syncthing.SyncthingConfig) =
+        remoteNetworkTools.updateSyncthingConfig(transform)
+    fun refreshSyncthing() = remoteNetworkTools.refreshSyncthing()
+    fun rescanSyncthing() = remoteNetworkTools.rescanSyncthing()
+    fun launchSyncthingApp() = remoteNetworkTools.launchSyncthingApp()
 
     // --- Self-Hosted Alt IPs ---
-    fun updateSelfHostedAltIps(transform: (com.example.core.integrations.SelfHostedAltIpsConfig) -> com.example.core.integrations.SelfHostedAltIpsConfig) {
-        val next = transform(settings.value.selfHostedAltIps)
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setSelfHostedAltIps(next)
-        }
-    }
+    fun updateSelfHostedAltIps(transform: (com.example.core.integrations.SelfHostedAltIpsConfig) -> com.example.core.integrations.SelfHostedAltIpsConfig) =
+        remoteNetworkTools.updateSelfHostedAltIps(transform)
 
     // --- SSH / SFTP / FTP / WebDAV ---
-    fun updateRemoteToolsConfig(transform: (com.example.core.remotetools.RemoteToolsConfig) -> com.example.core.remotetools.RemoteToolsConfig) {
-        val next = transform(settings.value.remoteToolsConfig)
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setRemoteToolsConfig(next)
-        }
-    }
-
-    fun runRemoteToolAction(overrideProtocol: com.example.core.remotetools.RemoteToolProtocol? = null) {
-        if (!featureModuleManager.state.value.remoteTools.isReady) {
-            showBanner("Enable SSH / SFTP / FTP / WebDAV add-on first")
-            return
-        }
-        val s = settings.value
-        val activeCfg = if (overrideProtocol != null && s.remoteToolsConfig.protocol != overrideProtocol) {
-            val updated = s.remoteToolsConfig.copy(protocol = overrideProtocol, port = overrideProtocol.defaultPort)
-            viewModelScope.launch(Dispatchers.IO) { preferences.setRemoteToolsConfig(updated) }
-            updated
-        } else {
-            s.remoteToolsConfig
-        }
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        remoteToolsClient.connectOrList(activeCfg, lanIp, tnIp, wgIp) { msg ->
-            logEvent("REMOTE_TOOLS", msg)
-        }
-    }
-
-    fun launchExternalSshApp() {
-        val s = settings.value
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        val host = s.remoteToolsConfig.resolveHost(lanIp, tnIp, wgIp)
-        val ok = ecosystemLauncher.openSshClient(host, s.remoteToolsConfig.port, s.remoteToolsConfig.username)
-        if (!ok) showBanner("Install ConnectBot or Termux")
-    }
-
-    fun executeRemoteSshCommand(command: String) {
-        val s = settings.value
-        val activeCfg = s.remoteToolsConfig.copy(
-            protocol = com.example.core.remotetools.RemoteToolProtocol.SSH,
-            port = if (s.remoteToolsConfig.protocol == com.example.core.remotetools.RemoteToolProtocol.SSH) s.remoteToolsConfig.port else 22
-        )
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        remoteToolsClient.executeSshCommand(activeCfg, command, lanIp, tnIp, wgIp) { msg ->
-            logEvent("REMOTE_TOOLS", msg)
-        }
-    }
-
-    fun navigateRemoteToolsPath(newPath: String) {
-        val s = settings.value
-        val updated = s.remoteToolsConfig.copy(remotePath = newPath.ifBlank { "/" })
-        viewModelScope.launch(Dispatchers.IO) { preferences.setRemoteToolsConfig(updated) }
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        remoteToolsClient.connectOrList(updated, lanIp, tnIp, wgIp) { msg ->
-            logEvent("REMOTE_TOOLS", msg)
-        }
-    }
-
-    fun uploadRemoteToolsFile(fileName: String, bytes: ByteArray) {
-        val s = settings.value
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        remoteToolsClient.uploadFile(s.remoteToolsConfig, fileName, bytes, lanIp, tnIp, wgIp) { msg ->
-            logEvent("REMOTE_TOOLS", msg)
-            showBanner(msg)
-        }
-    }
-
-    fun uploadRemoteToolsUri(uri: Uri) {
-        val s = settings.value
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        val cr = app.contentResolver
-        var fileName = "upload.bin"
-        var fileSize = -1L
-        runCatching {
-            cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val nameIdx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                    if (nameIdx >= 0) fileName = c.getString(nameIdx) ?: fileName
-                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) fileSize = c.getLong(sizeIdx)
-                }
-            }
-        }
-        remoteToolsClient.uploadFileStream(
-            config = s.remoteToolsConfig,
-            fileName = fileName,
-            contentLength = fileSize,
-            openInputStream = { cr.openInputStream(uri) },
-            fallbackLan = lanIp,
-            fallbackTailnet = tnIp,
-            fallbackWg = wgIp
-        ) { msg ->
-            logEvent("REMOTE_TOOLS", msg)
-            showBanner(msg)
-        }
-    }
-
+    fun updateRemoteToolsConfig(transform: (com.example.core.remotetools.RemoteToolsConfig) -> com.example.core.remotetools.RemoteToolsConfig) =
+        remoteNetworkTools.updateRemoteToolsConfig(transform)
+    fun runRemoteToolAction(overrideProtocol: com.example.core.remotetools.RemoteToolProtocol? = null) =
+        remoteNetworkTools.runRemoteToolAction(overrideProtocol)
+    fun launchExternalSshApp() = remoteNetworkTools.launchExternalSshApp()
+    fun executeRemoteSshCommand(command: String) = remoteNetworkTools.executeRemoteSshCommand(command)
+    fun navigateRemoteToolsPath(newPath: String) = remoteNetworkTools.navigateRemoteToolsPath(newPath)
+    fun uploadRemoteToolsFile(fileName: String, bytes: ByteArray) =
+        remoteNetworkTools.uploadRemoteToolsFile(fileName, bytes)
+    fun uploadRemoteToolsUri(uri: Uri) = remoteNetworkTools.uploadRemoteToolsUri(uri)
     fun downloadRemoteToolsFile(
         entry: com.example.core.remotetools.RemoteFileEntry,
         onDownloaded: (fileName: String, bytes: ByteArray) -> Unit
-    ) {
-        val s = settings.value
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        remoteToolsClient.downloadFile(
-            config = s.remoteToolsConfig,
-            entry = entry,
-            fallbackLan = lanIp,
-            fallbackTailnet = tnIp,
-            fallbackWg = wgIp,
-            onDownloaded = onDownloaded
-        ) { msg ->
-            logEvent("REMOTE_TOOLS", msg)
-            showBanner(msg)
-        }
-    }
-
-    fun downloadRemoteToolsToUri(entry: com.example.core.remotetools.RemoteFileEntry, uri: Uri) {
-        val s = settings.value
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        val cr = app.contentResolver
-        remoteToolsClient.downloadFileStream(
-            config = s.remoteToolsConfig,
-            entry = entry,
-            openOutputStream = { cr.openOutputStream(uri) },
-            fallbackLan = lanIp,
-            fallbackTailnet = tnIp,
-            fallbackWg = wgIp
-        ) { msg ->
-            logEvent("REMOTE_TOOLS", msg)
-            showBanner(msg)
-        }
-    }
-
-    fun trustPendingSshHostKey() {
-        remoteToolsClient.trustPendingHostKey { msg ->
-            logEvent("REMOTE_TOOLS", msg)
-            showBanner(msg)
-        }
-    }
-
-    fun createRemoteToolsFolder(folderName: String) {
-        val s = settings.value
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        remoteToolsClient.createDirectory(s.remoteToolsConfig, folderName, lanIp, tnIp, wgIp) { msg ->
-            logEvent("REMOTE_TOOLS", msg)
-            showBanner(msg)
-        }
-    }
-
-    fun deleteRemoteToolsEntry(entry: com.example.core.remotetools.RemoteFileEntry) {
-        val s = settings.value
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        remoteToolsClient.deleteEntry(s.remoteToolsConfig, entry, lanIp, tnIp, wgIp) { msg ->
-            logEvent("REMOTE_TOOLS", msg)
-            showBanner(msg)
-        }
-    }
+    ) = remoteNetworkTools.downloadRemoteToolsFile(entry, onDownloaded)
+    fun downloadRemoteToolsToUri(entry: com.example.core.remotetools.RemoteFileEntry, uri: Uri) =
+        remoteNetworkTools.downloadRemoteToolsToUri(entry, uri)
+    fun trustPendingSshHostKey() = remoteNetworkTools.trustPendingSshHostKey()
+    fun createRemoteToolsFolder(folderName: String) = remoteNetworkTools.createRemoteToolsFolder(folderName)
+    fun deleteRemoteToolsEntry(entry: com.example.core.remotetools.RemoteFileEntry) =
+        remoteNetworkTools.deleteRemoteToolsEntry(entry)
 
     // --- Automation Routines Engine ---
-
-    fun runAutomationRoutine(routine: com.example.core.automation.AutomationRoutine) {
-        automationRunner.runRoutine(
-            routine = routine,
-            executor = { step -> executeAutomationStep(step) },
-            onComplete = { _, summary ->
-                logEvent("AUTOMATION", summary)
-                showBanner(summary)
-            }
-        )
-    }
-
-    fun cancelAutomationRoutine() {
-        automationRunner.cancel()
-        showBanner("Automation routine cancelled")
-    }
-
+    fun runAutomationRoutine(routine: com.example.core.automation.AutomationRoutine) =
+        remoteNetworkTools.runAutomationRoutine(routine)
+    fun cancelAutomationRoutine() = remoteNetworkTools.cancelAutomationRoutine()
     fun addCustomAutomationRoutine(
         name: String,
         description: String,
         steps: List<com.example.core.automation.AutomationStep>
-    ) {
-        val cleanName = name.trim()
-        if (cleanName.isBlank() || steps.isEmpty()) return
-        val routine = com.example.core.automation.AutomationRoutine(
-            id = "custom_${System.currentTimeMillis()}",
-            name = cleanName,
-            description = description.trim(),
-            steps = steps,
-            isBuiltIn = false
-        )
-        viewModelScope.launch(Dispatchers.IO) {
-            val current = settings.value.automationRoutines.filterNot { it.isBuiltIn }
-            preferences.setCustomAutomationRoutines(current + routine)
-            logEvent("AUTOMATION", "Saved routine '$cleanName' (${steps.size} steps)")
-            showBanner("Saved routine '$cleanName'")
-        }
-    }
-
-    fun deleteCustomAutomationRoutine(routineId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val updated = settings.value.automationRoutines
-                .filterNot { it.isBuiltIn || it.id == routineId }
-            preferences.setCustomAutomationRoutines(updated)
-            showBanner("Deleted custom routine")
-        }
-    }
-
-    private suspend fun executeAutomationStep(step: com.example.core.automation.AutomationStep): Result<String> {
-        return when (step.type) {
-            com.example.core.automation.AutomationStepType.WAKE_ON_LAN -> {
-                val mac = step.arg1.trim().ifBlank { settings.value.homePcMacAddress }
-                val bcast = step.arg2.trim().ifBlank { settings.value.homePcBroadcastIp }
-                if (mac.isBlank()) {
-                    Result.failure(IllegalStateException("Configure Home PC MAC in Settings or routine step"))
-                } else {
-                    WakeOnLanClient.sendMagicPacket(mac, bcast, settings.value.homePcWolPort)
-                        .map { "Sent Wake-on-LAN to $mac" }
-                }
-            }
-            com.example.core.automation.AutomationStepType.SHELL_COMMAND -> {
-                val cmd = step.arg1.trim()
-                if (cmd.isBlank()) Result.failure(IllegalArgumentException("Empty shell command"))
-                else if (adbClient.isConnected()) adbClient.shell(cmd, 8_000L)
-                else if (shizukuBridge.refreshStatus().isReady) shizukuBridge.runShell(cmd)
-                else Result.failure(IllegalStateException("Connect Wireless ADB or activate Shizuku / Embedded Local ADB"))
-            }
-            com.example.core.automation.AutomationStepType.LAUNCH_APP -> {
-                val pkg = step.arg1.trim()
-                if (pkg.isBlank()) Result.failure(IllegalArgumentException("Package name required"))
-                else {
-                    deviceLink.launchApp(pkg)
-                    Result.success("Launched $pkg")
-                }
-            }
-            com.example.core.automation.AutomationStepType.SET_VOLUME -> {
-                val vol = step.arg1.trim().toIntOrNull()?.coerceIn(0, 15) ?: 8
-                deviceLink.setVolume(com.example.core.link.VolumeStreamType.MEDIA, vol)
-                Result.success("Media volume -> $vol")
-            }
-            com.example.core.automation.AutomationStepType.SET_DARK_MODE -> {
-                val mode = when (step.arg1.trim().lowercase(Locale.US)) {
-                    "yes", "on", "dark", "true" -> com.example.core.link.DarkModeState.YES
-                    "no", "off", "light", "false" -> com.example.core.link.DarkModeState.NO
-                    else -> com.example.core.link.DarkModeState.AUTO
-                }
-                deviceLink.setDarkMode(mode)
-                Result.success("Dark mode -> ${mode.label}")
-            }
-            com.example.core.automation.AutomationStepType.SET_DND -> {
-                val dnd = when (step.arg1.trim().lowercase(Locale.US)) {
-                    "priority" -> com.example.core.link.DndMode.PRIORITY
-                    "alarms" -> com.example.core.link.DndMode.ALARMS
-                    "silence", "none" -> com.example.core.link.DndMode.SILENCE
-                    else -> com.example.core.link.DndMode.OFF
-                }
-                deviceLink.setDndMode(dnd)
-                Result.success("DND -> ${dnd.label}")
-            }
-            com.example.core.automation.AutomationStepType.QUICK_TOGGLE -> {
-                val key = step.arg1.trim().lowercase(Locale.US)
-                val enable = step.arg2.trim().lowercase(Locale.US) !in setOf("off", "false", "0")
-                deviceLink.toggleQuickSetting(key, enable)
-                Result.success("Toggle $key -> ${if (enable) "ON" else "OFF"}")
-            }
-            com.example.core.automation.AutomationStepType.HID_KEY_COMBO -> {
-                val usage = step.arg1.trim().toIntOrNull()?.toByte() ?: 0x28.toByte()
-                val mods = step.arg2.trim().toIntOrNull()?.toByte() ?: 0.toByte()
-                sendHidKeyTap(usage, mods)
-                Result.success("Sent HID key usage=$usage mod=$mods")
-            }
-            com.example.core.automation.AutomationStepType.START_REMOTE_MODE -> {
-                val mode = RemoteMode.fromId(step.arg1.trim())
-                selectRemoteMode(mode)
-                Result.success("Selected mode ${mode.title}")
-            }
-            com.example.core.automation.AutomationStepType.DELAY_MS -> Result.success("Waited")
-        }
-    }
+    ) = remoteNetworkTools.addCustomAutomationRoutine(name, description, steps)
+    fun deleteCustomAutomationRoutine(routineId: String) = remoteNetworkTools.deleteCustomAutomationRoutine(routineId)
 
     // --- RustDesk, Xpra, Selkies, NoMachine, Deskflow, Steam Link ---
-    fun updateExtraRemoteConfig(transform: (com.example.core.remotedesktop.ExtraRemoteConfig) -> com.example.core.remotedesktop.ExtraRemoteConfig) {
-        val next = transform(settings.value.extraRemoteConfig)
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setExtraRemoteConfig(next)
-        }
-    }
-
-    fun probeOrConnectExtraRemote(overrideProtocol: com.example.core.remotedesktop.ExtraRemoteProtocol? = null) {
-        val s = settings.value
-        val activeCfg = if (overrideProtocol != null && s.extraRemoteConfig.protocol != overrideProtocol) {
-            val updated = s.extraRemoteConfig.copy(protocol = overrideProtocol)
-            viewModelScope.launch(Dispatchers.IO) { preferences.setExtraRemoteConfig(updated) }
-            updated
-        } else {
-            s.extraRemoteConfig
-        }
-        if (activeCfg.isProtocolDisabled(activeCfg.protocol)) {
-            showBanner("${activeCfg.protocol.label} is disabled — tap Enable first")
-            return
-        }
-        if (!featureModuleManager.state.value.extraRemote.isReady) {
-            showBanner("Enable Extra Remote Protocols add-on first")
-            return
-        }
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        extraRemoteClient.probeOrConnect(activeCfg, lanIp, tnIp, wgIp) { msg ->
-            logEvent("EXTRA_REMOTE", msg)
-        }
-    }
-
-    fun disconnectDeskflowKvm() {
-        extraRemoteClient.disconnectKvm { logEvent("EXTRA_REMOTE", it) }
-    }
-
-    fun openExtraRemoteWebClient(overrideProtocol: com.example.core.remotedesktop.ExtraRemoteProtocol? = null) {
-        val s = settings.value
-        val proto = overrideProtocol ?: s.extraRemoteConfig.protocol
-        if (s.extraRemoteConfig.isProtocolDisabled(proto)) {
-            showBanner("${proto.label} is disabled — tap Enable first")
-            return
-        }
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        val url = s.extraRemoteConfig.buildWebClientUrl(proto, lanIp, tnIp, wgIp)
-        if (url.isNullOrBlank()) {
-            showBanner("Enter a host IP/hostname for ${proto.label} first")
-            return
-        }
-        openInBuiltInBrowser(url, "${proto.label} Web")
-    }
-
-    fun startExtraRemoteEmbeddedWeb(overrideProtocol: com.example.core.remotedesktop.ExtraRemoteProtocol? = null) {
-        val s = settings.value
-        val proto = overrideProtocol ?: s.extraRemoteConfig.protocol
-        if (s.extraRemoteConfig.isProtocolDisabled(proto)) {
-            showBanner("${proto.label} is disabled — tap Enable first")
-            return
-        }
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        val url = s.extraRemoteConfig.buildWebClientUrl(proto, lanIp, tnIp, wgIp)
-        if (url.isNullOrBlank()) {
-            val discService = when (proto) {
-                com.example.core.remotedesktop.ExtraRemoteProtocol.XPRA -> com.example.core.network.RemoteDiscoveryService.XPRA
-                com.example.core.remotedesktop.ExtraRemoteProtocol.SELKIES -> com.example.core.network.RemoteDiscoveryService.SELKIES
-                com.example.core.remotedesktop.ExtraRemoteProtocol.RUSTDESK -> com.example.core.network.RemoteDiscoveryService.RUSTDESK
-                com.example.core.remotedesktop.ExtraRemoteProtocol.NOMACHINE -> com.example.core.network.RemoteDiscoveryService.NOMACHINE
-                com.example.core.remotedesktop.ExtraRemoteProtocol.DESKFLOW -> com.example.core.network.RemoteDiscoveryService.DESKFLOW
-                com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE -> com.example.core.network.RemoteDiscoveryService.STEAM
-            }
-            showBanner("Searching for ${proto.label} hosts on LAN…")
-            scanRemoteHosts(discService, autoSelectIfSingle = true)
-            return
-        }
-        val mode = RemoteMode.fromExtraRemoteProtocol(proto)
-        if (_uiState.value.streamConfig.mode != mode) {
-            selectRemoteMode(mode)
-        }
-        _embeddedStreamWebSession.value = EmbeddedStreamWebSession(
-            mode = mode,
-            url = url,
-            label = "${proto.label} Web"
-        )
-        logEvent("EXTRA_REMOTE", "Embedded ${proto.label} WebView started: $url")
-        syncWidgetRuntimeStatus()
-    }
-
-    fun stopExtraRemoteEmbeddedWeb() {
-        val current = _embeddedStreamWebSession.value ?: return
-        _embeddedStreamWebSession.value = null
-        logEvent("EXTRA_REMOTE", "Stopped embedded ${current.label}")
-        syncWidgetRuntimeStatus()
-    }
-
-    fun openExtraRemoteExternalApp(overrideProtocol: com.example.core.remotedesktop.ExtraRemoteProtocol? = null) {
-        val s = settings.value
-        val proto = overrideProtocol ?: s.extraRemoteConfig.protocol
-        if (s.extraRemoteConfig.isProtocolDisabled(proto)) {
-            showBanner("${proto.label} is disabled — tap Enable first")
-            return
-        }
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        when (proto) {
-            com.example.core.remotedesktop.ExtraRemoteProtocol.RUSTDESK -> {
-                val target = s.extraRemoteConfig.rustdeskId.trim()
-                    .ifBlank { s.extraRemoteConfig.resolveHost(lanIp, tnIp, wgIp) }
-                ecosystemLauncher.openRustDesk(target)
-            }
-            com.example.core.remotedesktop.ExtraRemoteProtocol.NOMACHINE -> {
-                ecosystemLauncher.openNoMachine()
-            }
-            com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE -> {
-                ecosystemLauncher.openSteamLink()
-            }
-            else -> openExtraRemoteWebClient(proto)
-        }
-    }
-
-    fun launchSteamBigPictureEmbedded() {
-        val s = settings.value
-        val extra = s.extraRemoteConfig
-        if (extra.isProtocolDisabled(com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE)) {
-            showBanner("Steam Link is disabled — tap Enable first")
-            return
-        }
-        val mappedPacing = when (extra.steamQuality) {
-            com.example.core.remotedesktop.SteamStreamQuality.FAST -> com.example.core.moonlight.MoonlightFramePacingMode.ULTRA_LOW_LATENCY
-            com.example.core.remotedesktop.SteamStreamQuality.BALANCED -> com.example.core.moonlight.MoonlightFramePacingMode.BALANCED
-            com.example.core.remotedesktop.SteamStreamQuality.BEAUTIFUL -> com.example.core.moonlight.MoonlightFramePacingMode.SMOOTHEST
-        }
-        val mappedAudio = when (extra.steamAudioChannels) {
-            com.example.core.remotedesktop.SteamAudioChannels.STEREO -> com.example.core.moonlight.MoonlightAudioChannels.STEREO
-            com.example.core.remotedesktop.SteamAudioChannels.SURROUND_51 -> com.example.core.moonlight.MoonlightAudioChannels.SURROUND_5_1
-        }
-        val mappedCodec = when (_uiState.value.streamConfig.videoCodec) {
-            com.example.core.model.VideoCodecType.H264 -> com.example.core.moonlight.MoonlightPreferredCodec.H264
-            com.example.core.model.VideoCodecType.HEVC -> com.example.core.moonlight.MoonlightPreferredCodec.HEVC
-            com.example.core.model.VideoCodecType.AV1 -> com.example.core.moonlight.MoonlightPreferredCodec.AV1
-            com.example.core.model.VideoCodecType.AUTO -> if (extra.steamHevc) {
-                com.example.core.moonlight.MoonlightPreferredCodec.HEVC
-            } else {
-                com.example.core.moonlight.MoonlightPreferredCodec.H264
-            }
-        }
-        selectRemoteMode(RemoteMode.MOONLIGHT)
-        updateMoonlightVPlusConfig { cfg ->
-            cfg.copy(
-                selectedAppTitle = if (extra.steamStartDesktop) "Desktop" else "Steam Big Picture",
-                preferredCodec = mappedCodec,
-                framePacing = mappedPacing,
-                lowLatencyDecode = extra.steamLowLatencyNetwork && extra.steamHardwareDecode,
-                virtualDisplayOnHost = extra.steamMatchDisplayResolution,
-                showStatsOverlay = extra.steamPerformanceOverlay,
-                playAudioOnHost = extra.steamHostAudio,
-                audioChannels = mappedAudio,
-                micPassthrough = extra.steamMicPassthrough
-            )
-        }
-        if (featureModuleManager.state.value.moonlight.isReady) {
-            startMoonlightEmbeddedStream()
-        } else {
-            installFeatureModule(DynamicModuleIds.FEATURE_MOONLIGHT)
-        }
-    }
-
-    fun discoverSteamLinkHosts() {
-        val s = settings.value
-        val extra = s.extraRemoteConfig
-        val knownHosts = listOf(
-            extra.lanHost,
-            extra.tailnetHost,
-            extra.wireguardHost,
-            s.sunshineHost,
-            s.moonlightVPlusConfig.tailnetHost,
-            s.moonlightVPlusConfig.wireguardHost,
-            s.wireguardConfig.peerIp,
-            s.selfHostedAltIps.wireguardIp
-        ).map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        steamLinkClient.discoverHosts(
-            knownHosts = knownHosts,
-            port = extra.steamPort.coerceIn(1, 65535),
-            onLog = { logEvent("STEAM_LINK", it) }
-        )
-        scanRemoteHosts(com.example.core.network.RemoteDiscoveryService.STEAM, autoSelectIfSingle = false)
-    }
-
+    fun updateExtraRemoteConfig(transform: (com.example.core.remotedesktop.ExtraRemoteConfig) -> com.example.core.remotedesktop.ExtraRemoteConfig) =
+        remoteDesktopClients.updateExtraRemoteConfig(transform)
+    fun probeOrConnectExtraRemote(overrideProtocol: com.example.core.remotedesktop.ExtraRemoteProtocol? = null) =
+        remoteDesktopClients.probeOrConnectExtraRemote(overrideProtocol)
+    fun disconnectDeskflowKvm() = remoteDesktopClients.disconnectDeskflowKvm()
+    fun openExtraRemoteWebClient(overrideProtocol: com.example.core.remotedesktop.ExtraRemoteProtocol? = null) =
+        remoteDesktopClients.openExtraRemoteWebClient(overrideProtocol)
+    fun startExtraRemoteEmbeddedWeb(overrideProtocol: com.example.core.remotedesktop.ExtraRemoteProtocol? = null) =
+        remoteDesktopClients.startExtraRemoteEmbeddedWeb(overrideProtocol)
+    fun stopExtraRemoteEmbeddedWeb() = remoteDesktopClients.stopExtraRemoteEmbeddedWeb()
+    fun openExtraRemoteExternalApp(overrideProtocol: com.example.core.remotedesktop.ExtraRemoteProtocol? = null) =
+        remoteDesktopClients.openExtraRemoteExternalApp(overrideProtocol)
+    fun launchSteamBigPictureEmbedded() = remoteDesktopClients.launchSteamBigPictureEmbedded()
+    fun discoverSteamLinkHosts() = remoteDesktopClients.discoverSteamLinkHosts()
     fun scanRemoteHosts(
         service: com.example.core.network.RemoteDiscoveryService,
         autoSelectIfSingle: Boolean = false
-    ) {
-        if (service.id in _scanningRemoteServices.value) return
-        _scanningRemoteServices.update { it + service.id }
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val s = settings.value
-                val discovered = if (service == com.example.core.network.RemoteDiscoveryService.MOONLIGHT) {
-                    val hosts = moonlightSessionClient.discoverHostsOnLan()
-                    hosts.map { info ->
-                        com.example.core.network.DiscoveredRemoteHost(
-                            serviceId = service.id,
-                            hostAddress = info.host,
-                            port = info.httpPort,
-                            displayName = info.hostName.ifBlank { info.host },
-                            source = if (info.isPaired) "Paired" else "mDNS"
-                        )
-                    }
-                } else {
-                    val extraPorts = when (service) {
-                        com.example.core.network.RemoteDiscoveryService.VNC -> listOf(s.vncConfig.port)
-                        com.example.core.network.RemoteDiscoveryService.RDP -> listOf(s.freeRdpConfig.port)
-                        com.example.core.network.RemoteDiscoveryService.STEAM -> listOf(s.extraRemoteConfig.steamPort)
-                        com.example.core.network.RemoteDiscoveryService.XPRA -> listOf(s.extraRemoteConfig.xpraPort)
-                        com.example.core.network.RemoteDiscoveryService.SELKIES -> listOf(s.extraRemoteConfig.selkiesPort)
-                        com.example.core.network.RemoteDiscoveryService.RUSTDESK -> listOf(s.extraRemoteConfig.rustdeskPort)
-                        com.example.core.network.RemoteDiscoveryService.NOMACHINE -> listOf(s.extraRemoteConfig.nomachinePort, s.extraRemoteConfig.nomachineWebPort)
-                        com.example.core.network.RemoteDiscoveryService.DESKFLOW -> listOf(s.extraRemoteConfig.deskflowPort)
-                        com.example.core.network.RemoteDiscoveryService.MOONLIGHT -> emptyList()
-                    }
-                    remoteHostDiscovery.discover(service = service, extraPorts = extraPorts)
-                }
-                _discoveredRemoteHosts.update { cur -> cur + (service.id to discovered) }
-                when {
-                    discovered.isEmpty() -> {
-                        showBanner("No ${service.label} hosts found on LAN")
-                        logEvent("DISCOVERY", "No ${service.label} hosts found on LAN")
-                    }
-                    autoSelectIfSingle && discovered.size == 1 -> {
-                        selectDiscoveredRemoteHost(service, discovered.first())
-                    }
-                    else -> {
-                        showBanner("Found ${discovered.size} ${service.label} host(s) — tap one to select")
-                        logEvent("DISCOVERY", "Found ${discovered.size} ${service.label} host(s)")
-                    }
-                }
-            } finally {
-                _scanningRemoteServices.update { it - service.id }
-            }
-        }
-    }
-
+    ) = remoteDesktopClients.scanRemoteHosts(service, autoSelectIfSingle)
     fun selectDiscoveredRemoteHost(
         service: com.example.core.network.RemoteDiscoveryService,
         host: com.example.core.network.DiscoveredRemoteHost
-    ) {
-        val cleanIp = host.hostAddress.trim()
-        if (cleanIp.isBlank()) return
-        val s = settings.value
-        viewModelScope.launch(Dispatchers.IO) {
-            when (service) {
-                com.example.core.network.RemoteDiscoveryService.MOONLIGHT -> {
-                    preferences.setSunshineEndpoint(cleanIp, s.sunshinePort)
-                    val cur = s.moonlightVPlusConfig
-                    val existing = cur.activeSavedHost()
-                    if (existing != null) {
-                        val updated = cur.savedHosts.map {
-                            if (it.id == existing.id) {
-                                it.copy(
-                                    lanHost = cleanIp,
-                                    hostName = host.displayName.ifBlank { it.hostName }
-                                )
-                            } else {
-                                it
-                            }
-                        }
-                        preferences.setMoonlightVPlusConfig(cur.copy(hostRoute = com.example.core.moonlight.MoonlightHostRoute.LAN, savedHosts = updated))
-                    } else {
-                        preferences.setMoonlightVPlusConfig(cur.copy(hostRoute = com.example.core.moonlight.MoonlightHostRoute.LAN))
-                    }
-                    probeMoonlightHost(cleanIp)
-                }
-                com.example.core.network.RemoteDiscoveryService.VNC -> {
-                    preferences.setVncConfig(
-                        s.vncConfig.copy(
-                            lanHost = cleanIp,
-                            port = host.port.takeIf { it in 1..65535 } ?: s.vncConfig.port,
-                            hostRoute = com.example.core.vnc.VncHostRoute.LAN
-                        )
-                    )
-                    probeVncHost()
-                }
-                com.example.core.network.RemoteDiscoveryService.RDP -> {
-                    preferences.setFreeRdpConfig(
-                        s.freeRdpConfig.copy(
-                            lanHost = cleanIp,
-                            port = host.port.takeIf { it in 1..65535 } ?: s.freeRdpConfig.port,
-                            hostRoute = com.example.core.rdp.RdpHostRoute.LAN
-                        )
-                    )
-                    probeFreeRdpHost()
-                }
-                com.example.core.network.RemoteDiscoveryService.STEAM -> {
-                    preferences.setExtraRemoteConfig(
-                        s.extraRemoteConfig.copy(
-                            lanHost = cleanIp,
-                            steamPort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.steamPort,
-                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
-                        )
-                    )
-                    probeOrConnectExtraRemote(com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE)
-                }
-                com.example.core.network.RemoteDiscoveryService.XPRA -> {
-                    preferences.setExtraRemoteConfig(
-                        s.extraRemoteConfig.copy(
-                            lanHost = cleanIp,
-                            xpraPort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.xpraPort,
-                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
-                        )
-                    )
-                    probeOrConnectExtraRemote(com.example.core.remotedesktop.ExtraRemoteProtocol.XPRA)
-                }
-                com.example.core.network.RemoteDiscoveryService.SELKIES -> {
-                    preferences.setExtraRemoteConfig(
-                        s.extraRemoteConfig.copy(
-                            lanHost = cleanIp,
-                            selkiesPort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.selkiesPort,
-                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
-                        )
-                    )
-                    probeOrConnectExtraRemote(com.example.core.remotedesktop.ExtraRemoteProtocol.SELKIES)
-                }
-                com.example.core.network.RemoteDiscoveryService.RUSTDESK -> {
-                    preferences.setExtraRemoteConfig(
-                        s.extraRemoteConfig.copy(
-                            lanHost = cleanIp,
-                            rustdeskPort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.rustdeskPort,
-                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
-                        )
-                    )
-                    probeOrConnectExtraRemote(com.example.core.remotedesktop.ExtraRemoteProtocol.RUSTDESK)
-                }
-                com.example.core.network.RemoteDiscoveryService.NOMACHINE -> {
-                    preferences.setExtraRemoteConfig(
-                        s.extraRemoteConfig.copy(
-                            lanHost = cleanIp,
-                            nomachinePort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.nomachinePort,
-                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
-                        )
-                    )
-                    probeOrConnectExtraRemote(com.example.core.remotedesktop.ExtraRemoteProtocol.NOMACHINE)
-                }
-                com.example.core.network.RemoteDiscoveryService.DESKFLOW -> {
-                    preferences.setExtraRemoteConfig(
-                        s.extraRemoteConfig.copy(
-                            lanHost = cleanIp,
-                            deskflowPort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.deskflowPort,
-                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
-                        )
-                    )
-                }
-            }
-            showBanner("Selected ${host.chipLabel()}")
-        }
-    }
-
-    fun pairSteamLinkHost(hostOverride: String = "") {
-        val s = settings.value
-        val extra = s.extraRemoteConfig
-        val host = hostOverride.trim().ifBlank {
-            extra.resolveHost(
-                fallbackLan = s.sunshineHost,
-                fallbackTailnet = s.moonlightVPlusConfig.tailnetHost,
-                fallbackWg = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
-            )
-        }
-        if (host.isBlank()) {
-            showBanner("Scan LAN or enter a Steam PC host IP first")
-            return
-        }
-        steamLinkClient.requestPairing(
-            rawHost = host,
-            port = extra.steamPort.coerceIn(1, 65535),
-            onLog = { logEvent("STEAM_LINK", it) }
-        )
-    }
-
-    fun connectSteamLinkClient(hostOverride: String = "", steamAppIdOverride: String = "") {
-        val s = settings.value
-        val extra = s.extraRemoteConfig
-        val host = hostOverride.trim().ifBlank {
-            extra.resolveHost(
-                fallbackLan = s.sunshineHost,
-                fallbackTailnet = s.moonlightVPlusConfig.tailnetHost,
-                fallbackWg = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
-            )
-        }
-        if (host.isBlank()) {
-            showBanner("Scan LAN or enter a Steam PC host IP first")
-            return
-        }
-        if (hostOverride.isNotBlank() && extra.lanHost != host) {
-            updateExtraRemoteConfig { it.copy(lanHost = host) }
-        }
-        val cleanAppId = steamAppIdOverride.filter { it.isDigit() }
-        if (cleanAppId != extra.steamAppId && steamAppIdOverride.isNotBlank()) {
-            updateExtraRemoteConfig { it.copy(steamAppId = cleanAppId) }
-        }
-        steamLinkClient.startSession(
-            rawHost = host,
-            config = extra,
-            steamAppIdOverride = cleanAppId,
-            onLog = { logEvent("STEAM_LINK", it) }
-        )
-    }
-
-    fun disconnectSteamLinkClient() {
-        steamLinkClient.stopSession { logEvent("STEAM_LINK", it) }
-    }
-
-    fun launchMoonlightSteam(steamAppId: String = "") {
-        val cleanId = steamAppId.filter { it.isDigit() }
-        val hostSteamApp = moonlightSessionState.value.apps.firstOrNull {
-            it.title.contains("steam", ignoreCase = true)
-        }
-        selectRemoteMode(RemoteMode.MOONLIGHT)
-        updateMoonlightVPlusConfig { cfg ->
-            val effectiveId = cleanId.ifBlank { if (cfg.steamAutoLaunchAppId) cfg.steamAppId.filter { it.isDigit() } else "" }
-            val nextTitle = when {
-                effectiveId.isNotBlank() -> "Steam #$effectiveId"
-                hostSteamApp != null -> hostSteamApp.title.ifBlank { "Steam" }
-                else -> "Steam"
-            }
-            cfg.copy(
-                selectedAppId = hostSteamApp?.id ?: com.example.core.moonlight.MOONLIGHT_STEAM_VIRTUAL_APP_ID,
-                selectedAppTitle = nextTitle,
-                steamAppId = if (cleanId.isNotBlank()) cleanId else cfg.steamAppId
-            )
-        }
-        if (featureModuleManager.state.value.moonlight.isReady) {
-            startMoonlightEmbeddedStream()
-        } else {
-            installFeatureModule(DynamicModuleIds.FEATURE_MOONLIGHT)
-        }
-    }
-
-    fun saveSteamGameShortcut(appId: String, title: String) {
-        val cleanId = appId.trim().trim('"')
-        if (cleanId.isBlank()) return
-        val cleanTitle = title.trim()
-        val shortcut = com.example.core.steam.SteamGameShortcut(appId = cleanId, title = cleanTitle)
-        updateMoonlightVPlusConfig { cfg ->
-            val next = cfg.savedSteamGames
-                .filterNot { it.appId == cleanId } +
-                shortcut
-            cfg.copy(
-                savedSteamGames = next.sortedBy { it.displayLabel().lowercase() }
-            )
-        }
-        showBanner("Saved ${shortcut.displayLabel()}")
-    }
-
-    fun deleteSteamGameShortcut(appId: String) {
-        val cleanId = appId.trim().trim('"')
-        updateMoonlightVPlusConfig { cfg ->
-            cfg.copy(savedSteamGames = cfg.savedSteamGames.filterNot { it.appId == cleanId })
-        }
-    }
-
-    fun toggleRemoteAppDisabled(mode: RemoteMode) {
-        when (mode) {
-            RemoteMode.MOONLIGHT -> setFeatureModuleEnabled(
-                DynamicModuleIds.FEATURE_MOONLIGHT,
-                !featureModuleManager.state.value.moonlight.isReady
-            )
-            RemoteMode.RDP -> setFeatureModuleEnabled(
-                DynamicModuleIds.FEATURE_FREERDP,
-                !featureModuleManager.state.value.freerdp.isReady
-            )
-            RemoteMode.VNC -> setFeatureModuleEnabled(
-                DynamicModuleIds.FEATURE_VNC,
-                !featureModuleManager.state.value.vnc.isReady
-            )
-            RemoteMode.CHROME_REMOTE -> toggleRemoteProtocolIdDisabled(RemoteMode.CHROME_REMOTE.id, "Chrome RD")
-            else -> {
-                val proto = mode.toExtraRemoteProtocolOrNull() ?: return
-                toggleExtraProtocolDisabled(proto)
-            }
-        }
-    }
-
-    fun toggleExtraProtocolDisabled(proto: com.example.core.remotedesktop.ExtraRemoteProtocol) {
-        val isDisabling = !settings.value.extraRemoteConfig.isProtocolDisabled(proto)
-        if (isDisabling) {
-            val mode = RemoteMode.fromExtraRemoteProtocol(proto)
-            if (_embeddedStreamWebSession.value?.mode == mode) {
-                stopExtraRemoteEmbeddedWeb()
-            }
-            if (proto == com.example.core.remotedesktop.ExtraRemoteProtocol.DESKFLOW && extraRemoteClient.state.value.isKvmConnected) {
-                disconnectDeskflowKvm()
-            }
-        }
-        toggleRemoteProtocolIdDisabled(proto.id, proto.label)
-    }
-
-    private fun toggleRemoteProtocolIdDisabled(id: String, label: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val cur = preferences.settingsFlow.first().extraRemoteConfig
-            val wasDisabled = id in cur.disabledProtocols
-            val nextSet = if (wasDisabled) cur.disabledProtocols - id else cur.disabledProtocols + id
-            preferences.setExtraRemoteConfig(cur.copy(disabledProtocols = nextSet))
-            showBanner(if (wasDisabled) "$label enabled" else "$label disabled")
-            logEvent("EXTRA_REMOTE", if (wasDisabled) "$label enabled" else "$label disabled")
-        }
-    }
-
-    fun removeExtraRemoteProtocol(proto: com.example.core.remotedesktop.ExtraRemoteProtocol) {
-        removeStreamMode(
-            modeId = RemoteMode.fromExtraRemoteProtocol(proto).id,
-            isCustomMode = false,
-            scopeAllProfiles = true
-        )
-    }
-
-    fun restoreHiddenExtraRemoteProtocols() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val curSettings = preferences.settingsFlow.first()
-            val extraModeIds = com.example.core.remotedesktop.ExtraRemoteProtocol.entries
-                .map { RemoteMode.fromExtraRemoteProtocol(it).id }
-                .toSet()
-            preferences.setGloballyHiddenModeIds(curSettings.globallyHiddenModeIds - extraModeIds)
-            preferences.setExtraRemoteConfig(curSettings.extraRemoteConfig.copy(hiddenProtocols = emptySet()))
-            showBanner("Restored remote desktop protocols")
-        }
-    }
+    ) = remoteDesktopClients.selectDiscoveredRemoteHost(service, host)
+    fun pairSteamLinkHost(hostOverride: String = "") = remoteDesktopClients.pairSteamLinkHost(hostOverride)
+    fun connectSteamLinkClient(hostOverride: String = "", steamAppIdOverride: String = "") =
+        remoteDesktopClients.connectSteamLinkClient(hostOverride, steamAppIdOverride)
+    fun disconnectSteamLinkClient() = remoteDesktopClients.disconnectSteamLinkClient()
+    fun launchMoonlightSteam(steamAppId: String = "") = remoteDesktopClients.launchMoonlightSteam(steamAppId)
+    fun saveSteamGameShortcut(appId: String, title: String) =
+        remoteDesktopClients.saveSteamGameShortcut(appId, title)
+    fun deleteSteamGameShortcut(appId: String) = remoteDesktopClients.deleteSteamGameShortcut(appId)
+    fun toggleRemoteAppDisabled(mode: RemoteMode) = remoteDesktopClients.toggleRemoteAppDisabled(mode)
+    fun toggleExtraProtocolDisabled(proto: com.example.core.remotedesktop.ExtraRemoteProtocol) =
+        remoteDesktopClients.toggleExtraProtocolDisabled(proto)
+    fun removeExtraRemoteProtocol(proto: com.example.core.remotedesktop.ExtraRemoteProtocol) =
+        remoteDesktopClients.removeExtraRemoteProtocol(proto)
+    fun restoreHiddenExtraRemoteProtocols() = remoteDesktopClients.restoreHiddenExtraRemoteProtocols()
 
     fun openRdpStore() {
         ecosystemLauncher.openSafeUrl(EcosystemLauncher.URL_RDP_STORE)
@@ -4353,294 +2813,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         ecosystemLauncher.openSafeUrl(EcosystemLauncher.URL_CHROME_REMOTE_STORE)
     }
 
-    fun updateMoonlightVPlusConfig(transform: (MoonlightVPlusConfig) -> MoonlightVPlusConfig) {
-        val prev = settings.value.moonlightVPlusConfig
-        val next = transform(prev)
-        val switchedHost = next.activeHostId != prev.activeHostId && next.activeHostId.isNotBlank()
-        val switchedProfile = if (switchedHost) {
-            next.savedHosts.firstOrNull { it.id == next.activeHostId }
-        } else null
-        val turnedOnGyro = next.gyroAimEnabled && !prev.gyroAimEnabled
-        viewModelScope.launch(Dispatchers.IO) {
-            preferences.setMoonlightVPlusConfig(next)
-            if (turnedOnGyro && !settings.value.gamepadDsuServerEnabled) {
-                gamepadHid.setGamepadDsuServerEnabled(true)
-            }
-            if (switchedProfile != null) {
-                preferences.setSunshineEndpoint(switchedProfile.lanHost.trim(), settings.value.sunshinePort)
-                moonlightSessionClient.clearHostSessionForSwitch()
-                val s = settings.value
-                val wgFallback = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
-                val target = next.hostRoute.resolveEndpoint(
-                    lanHost = switchedProfile.lanHost,
-                    tailnetHost = switchedProfile.tailnetHost,
-                    wireguardHost = switchedProfile.wireguardHost.ifBlank { wgFallback },
-                    preferTailnetOnAuto = embeddedTailnetManager.state.value.isConnected,
-                    preferWireGuardOnAuto = embeddedWireGuardManager.state.value.isConnected
-                )
-                if (target.isNotBlank()) {
-                    val res = moonlightSessionClient.probeHostWithRecovery(
-                        rawHost = target,
-                        expectedUniqueId = switchedProfile.uniqueId,
-                        expectedMac = switchedProfile.macAddress,
-                        expectedHostName = switchedProfile.hostName,
-                        onIpUpdated = { newIp, info -> syncSavedHostMetadata(newIp, info) }
-                    )
-                    res.getOrNull()?.let { syncSavedHostMetadata(it.host, it) }
-                }
-            }
-        }
-    }
-
-    private suspend fun syncSavedHostMetadata(endpoint: String, info: MoonlightHostInfo) {
-        val clean = endpoint.trim().ifBlank { info.host.trim() }
-        if (clean.isBlank()) return
-        val cleanMac = WakeOnLanClient.formatMac(info.macAddress).orEmpty()
-        val s = settings.value
-        val cur = s.moonlightVPlusConfig
-        val idxByIdentity = cur.savedHosts.indexOfFirst { it.matchesIdentity(info) }
-        val idx = if (idxByIdentity >= 0) idxByIdentity else cur.savedHosts.indexOfFirst { it.matchesEndpoint(clean) }
-        val isTailnetEndpoint = clean.startsWith("100.") || clean.endsWith(".ts.net", ignoreCase = true)
-        val isKnownWireGuard = idx >= 0 && clean.equals(cur.savedHosts[idx].wireguardHost.trim(), ignoreCase = true)
-        val isKnownTailnet = idx >= 0 && clean.equals(cur.savedHosts[idx].tailnetHost.trim(), ignoreCase = true)
-        val shouldUpdateLan = !isTailnetEndpoint && !isKnownWireGuard && !isKnownTailnet
-
-        val activeMatches = idx >= 0 && (cur.savedHosts[idx].id == cur.activeHostId || cur.activeHostId.isBlank())
-        val nextHostMac = if (cleanMac.isNotBlank() && (activeMatches || cur.hostMacAddress.isBlank())) {
-            cleanMac
-        } else {
-            cur.hostMacAddress
-        }
-        if (idx >= 0) {
-            val existing = cur.savedHosts[idx]
-            val updatedProfile = existing.copy(
-                lanHost = if (shouldUpdateLan && clean.isNotBlank()) clean else existing.lanHost,
-                externalHost = info.externalIp.trim().ifBlank { existing.externalHost },
-                ipv6Host = info.ipv6Address.trim().ifBlank { existing.ipv6Host },
-                isPaired = info.isPaired,
-                macAddress = cleanMac.ifBlank { existing.macAddress },
-                uniqueId = info.uniqueId.trim().ifBlank { existing.uniqueId },
-                hostName = info.hostName.trim().ifBlank { existing.hostName }
-            )
-            if (updatedProfile != existing || nextHostMac != cur.hostMacAddress) {
-                val updated = cur.savedHosts.toMutableList().apply { this[idx] = updatedProfile }
-                preferences.setMoonlightVPlusConfig(
-                    cur.copy(
-                        savedHosts = updated,
-                        hostMacAddress = nextHostMac
-                    )
-                )
-            }
-            if (activeMatches && shouldUpdateLan && clean.isNotBlank() && clean != s.sunshineHost) {
-                preferences.setSunshineEndpoint(clean, s.sunshinePort)
-                logEvent("MOONLIGHT", "Updated host ${updatedProfile.displayLabel()} IP → $clean")
-            }
-        } else if (nextHostMac != cur.hostMacAddress) {
-            preferences.setMoonlightVPlusConfig(cur.copy(hostMacAddress = nextHostMac))
-        }
-    }
-
-    private suspend fun syncSavedHostPairedState(
-        endpoint: String,
-        paired: Boolean,
-        macAddress: String = ""
-    ) {
-        val clean = endpoint.trim()
-        if (clean.isBlank()) return
-        val cleanMac = WakeOnLanClient.formatMac(macAddress).orEmpty()
-        val cur = settings.value.moonlightVPlusConfig
-        val idx = cur.savedHosts.indexOfFirst { it.matchesEndpoint(clean) }
-        val activeMatches = idx >= 0 && cur.savedHosts[idx].id == cur.activeHostId
-        val nextHostMac = if (cleanMac.isNotBlank() && (activeMatches || cur.hostMacAddress.isBlank())) {
-            cleanMac
-        } else {
-            cur.hostMacAddress
-        }
-        val hostsChanged = idx >= 0 && (
-            cur.savedHosts[idx].isPaired != paired ||
-                (cleanMac.isNotBlank() && cur.savedHosts[idx].macAddress != cleanMac)
-            )
-        if (hostsChanged || nextHostMac != cur.hostMacAddress) {
-            val updated = if (hostsChanged) {
-                cur.savedHosts.toMutableList().apply {
-                    val existing = this[idx]
-                    this[idx] = existing.copy(
-                        isPaired = paired,
-                        macAddress = cleanMac.ifBlank { existing.macAddress }
-                    )
-                }
-            } else {
-                cur.savedHosts
-            }
-            preferences.setMoonlightVPlusConfig(
-                cur.copy(
-                    savedHosts = updated,
-                    hostMacAddress = nextHostMac
-                )
-            )
-        }
-    }
-
-    private fun resolveEffectivePcHost(lanHostOverride: String = ""): Pair<String, String> {
-        val s = settings.value
-        val vPlus = s.moonlightVPlusConfig
-        val lan = lanHostOverride.trim()
-            .ifBlank { s.sunshineHost.trim() }
-            .ifBlank { homeServer.resolveHomeServerHost().trim() }
-        val tailnet = vPlus.tailnetHost.trim()
-        val wg = vPlus.wireguardHost.trim()
-            .ifBlank { s.wireguardConfig.peerIp.trim() }
-            .ifBlank { s.selfHostedAltIps.wireguardIp.trim() }
-        val tailnetActive = embeddedTailnetManager.state.value.isConnected
-        val wgActive = embeddedWireGuardManager.state.value.isConnected
-        return when (vPlus.hostRoute) {
-            com.example.core.moonlight.MoonlightHostRoute.TAILNET -> when {
-                tailnet.isNotBlank() -> tailnet to "TAILNET"
-                wg.isNotBlank() -> wg to "WIREGUARD"
-                else -> lan to "LAN"
-            }
-            com.example.core.moonlight.MoonlightHostRoute.WIREGUARD -> when {
-                wg.isNotBlank() -> wg to "WIREGUARD"
-                tailnet.isNotBlank() -> tailnet to "TAILNET"
-                else -> lan to "LAN"
-            }
-            com.example.core.moonlight.MoonlightHostRoute.LAN -> when {
-                lan.isNotBlank() -> lan to "LAN"
-                tailnet.isNotBlank() -> tailnet to "TAILNET"
-                else -> wg to "WIREGUARD"
-            }
-            com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL -> when {
-                tailnetActive && tailnet.isNotBlank() -> tailnet to "TAILNET"
-                wgActive && wg.isNotBlank() -> wg to "WIREGUARD"
-                lan.isNotBlank() -> lan to "LAN"
-                tailnet.isNotBlank() -> tailnet to "TAILNET"
-                wg.isNotBlank() -> wg to "WIREGUARD"
-                else -> "" to ""
-            }
-        }
-    }
-
-    fun probeMoonlightHost(host: String) {
-        val s = settings.value
-        val vPlus = s.moonlightVPlusConfig
-        val clean = host.trim()
-        val (primary, _) = resolveEffectivePcHost(clean)
-        val lan = clean.ifBlank { s.sunshineHost.trim() }.ifBlank { homeServer.resolveHomeServerHost().trim() }
-        val tailnet = vPlus.tailnetHost.trim()
-        val wg = vPlus.wireguardHost.trim()
-            .ifBlank { s.wireguardConfig.peerIp.trim() }
-            .ifBlank { s.selfHostedAltIps.wireguardIp.trim() }
-        val fallbacks = listOf(lan, tailnet, wg)
-            .filter { it.isNotBlank() && !it.equals(primary, ignoreCase = true) }
-            .distinct()
-        if (primary.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            if (clean.isNotBlank() &&
-                !clean.equals(tailnet, ignoreCase = true) &&
-                !clean.equals(wg, ignoreCase = true) &&
-                clean != s.sunshineHost
-            ) {
-                preferences.setSunshineEndpoint(clean, s.sunshinePort)
-            }
-            val activeHost = vPlus.activeSavedHost()
-            val expectedUid = activeHost?.uniqueId.orEmpty()
-            val expectedMac = activeHost?.macAddress?.ifBlank { vPlus.hostMacAddress } ?: vPlus.hostMacAddress
-            val expectedName = activeHost?.hostName.orEmpty()
-            val allowMdns = vPlus.hostRoute == com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL ||
-                vPlus.hostRoute == com.example.core.moonlight.MoonlightHostRoute.LAN
-            val firstInfo = moonlightSessionClient.probeHostWithRecovery(
-                rawHost = primary,
-                expectedUniqueId = expectedUid,
-                expectedMac = expectedMac,
-                expectedHostName = expectedName,
-                allowMdns = allowMdns && fallbacks.isEmpty(),
-                onIpUpdated = { newIp, info -> syncSavedHostMetadata(newIp, info) }
-            ).getOrNull()
-            if (firstInfo != null) {
-                syncSavedHostMetadata(firstInfo.host, firstInfo)
-            } else if (vPlus.hostRoute == com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL) {
-                var matchedFb = false
-                for (fb in fallbacks) {
-                    val fbInfo = moonlightSessionClient.probeHost(fb).getOrNull()
-                    if (fbInfo != null) {
-                        syncSavedHostMetadata(fb, fbInfo)
-                        matchedFb = true
-                        break
-                    }
-                }
-                if (!matchedFb && allowMdns) {
-                    val recovered = moonlightSessionClient.rediscoverHostByIdentity(
-                        expectedUniqueId = expectedUid,
-                        expectedMac = expectedMac,
-                        expectedHostName = expectedName
-                    )
-                    if (recovered != null) {
-                        syncSavedHostMetadata(recovered.host, recovered)
-                        moonlightSessionClient.probeHost(recovered.host)
-                    }
-                }
-            }
-        }
-    }
-
-    fun pairMoonlightHost(host: String) {
-        val s = settings.value
-        val vPlus = s.moonlightVPlusConfig
-        val clean = host.trim()
-        val (target, _) = resolveEffectivePcHost(clean)
-        if (target.isBlank()) return
-        val wgFallback = vPlus.wireguardHost.trim()
-            .ifBlank { s.wireguardConfig.peerIp.trim() }
-            .ifBlank { s.selfHostedAltIps.wireguardIp.trim() }
-        val activeHost = vPlus.activeSavedHost()
-        viewModelScope.launch(Dispatchers.IO) {
-            if (clean.isNotBlank() &&
-                !clean.equals(vPlus.tailnetHost.trim(), ignoreCase = true) &&
-                !clean.equals(wgFallback, ignoreCase = true) &&
-                clean != s.sunshineHost
-            ) {
-                preferences.setSunshineEndpoint(clean, s.sunshinePort)
-            }
-            val res = moonlightSessionClient.startPairing(
-                rawHost = target,
-                expectedUniqueId = activeHost?.uniqueId.orEmpty(),
-                expectedMac = activeHost?.macAddress?.ifBlank { vPlus.hostMacAddress } ?: vPlus.hostMacAddress,
-                expectedHostName = activeHost?.hostName.orEmpty(),
-                onIpUpdated = { newIp, info -> syncSavedHostMetadata(newIp, info) }
-            )
-            res.onSuccess {
-                val info = moonlightSessionState.value.hostInfo
-                if (info != null) {
-                    syncSavedHostMetadata(info.host, info.copy(isPaired = true))
-                } else {
-                    syncSavedHostPairedState(target, true)
-                }
-            }
-            res.onFailure { showBanner(it.message ?: "Pairing failed") }
-        }
-    }
-
-    fun wakeMoonlightHost(macOverride: String = "") {
-        val vPlus = settings.value.moonlightVPlusConfig
-        val resolvedMac = macOverride.trim()
-            .ifBlank { vPlus.hostMacAddress.trim() }
-            .ifBlank { vPlus.activeSavedHost()?.macAddress?.trim().orEmpty() }
-            .ifBlank { moonlightSessionState.value.hostInfo?.macAddress?.trim().orEmpty() }
-        if (resolvedMac.isBlank()) {
-            showBanner("Enter a PC MAC address (or Ping once on LAN) to send Wake-on-LAN")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            WakeOnLanClient.sendMagicPacket(macAddress = resolvedMac)
-                .onSuccess { msg ->
-                    logEvent("MOONLIGHT", msg)
-                    showBanner(msg)
-                }
-                .onFailure { err ->
-                    showBanner(err.message ?: "Wake-on-LAN failed")
-                }
-        }
-    }
+    fun updateMoonlightVPlusConfig(transform: (MoonlightVPlusConfig) -> MoonlightVPlusConfig) =
+        remoteDesktopClients.updateMoonlightVPlusConfig(transform)
+    fun probeMoonlightHost(host: String) = remoteDesktopClients.probeMoonlightHost(host)
+    fun pairMoonlightHost(host: String) = remoteDesktopClients.pairMoonlightHost(host)
+    fun wakeMoonlightHost(macOverride: String = "") = remoteDesktopClients.wakeMoonlightHost(macOverride)
 
     fun applyTargetDisplayResolution(width: Int?, height: Int?, dpi: Int?) {
         if (width != null && height != null && width >= 200 && height >= 200) {
@@ -4654,149 +2831,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startMoonlightEmbeddedStream() {
-        val s = settings.value
-        val vPlus = s.moonlightVPlusConfig
-        val (primary, routeLabel) = resolveEffectivePcHost()
-        if (primary.isBlank()) {
-            showBanner("Searching for Moonlight hosts on LAN…")
-            scanRemoteHosts(com.example.core.network.RemoteDiscoveryService.MOONLIGHT, autoSelectIfSingle = true)
-            return
-        }
-        val wolMac = vPlus.hostMacAddress.trim()
-            .ifBlank { vPlus.activeSavedHost()?.macAddress?.trim().orEmpty() }
-            .ifBlank { moonlightSessionState.value.hostInfo?.macAddress?.trim().orEmpty() }
-        if (vPlus.wolEnabled && wolMac.isNotBlank()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                WakeOnLanClient.sendMagicPacket(macAddress = wolMac)
-            }
-        }
-        val lan = s.sunshineHost.trim().ifBlank { homeServer.resolveHomeServerHost().trim() }
-        val tailnet = vPlus.tailnetHost.trim()
-        val wg = vPlus.wireguardHost.trim()
-            .ifBlank { s.wireguardConfig.peerIp.trim() }
-            .ifBlank { s.selfHostedAltIps.wireguardIp.trim() }
-        val fallbackCandidates = if (vPlus.hostRoute == com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL) {
-            listOf(lan to "LAN", tailnet to "TAILNET", wg to "WIREGUARD")
-                .filter { (h, _) -> h.isNotBlank() && !h.equals(primary, ignoreCase = true) }
-        } else {
-            emptyList()
-        }
-        if (vPlus.backgroundPlay) {
-            runCatching {
-                DockHubForegroundService.startSession(
-                    app,
-                    "Moonlight Background Play",
-                    needsWakeLock = true
-                )
-            }
-        }
-        val activeSavedHost = vPlus.activeSavedHost()
-        moonlightSessionClient.startStream(
-            rawHost = primary,
-            streamConfig = _uiState.value.streamConfig,
-            vPlusConfig = vPlus,
-            fallbackHost = fallbackCandidates.firstOrNull()?.first.orEmpty(),
-            routeLabel = routeLabel,
-            fallbackCandidates = fallbackCandidates,
-            expectedUniqueId = activeSavedHost?.uniqueId.orEmpty(),
-            expectedMac = wolMac,
-            expectedHostName = activeSavedHost?.hostName.orEmpty(),
-            onHostIpResolved = { resolvedIp, info ->
-                viewModelScope.launch(Dispatchers.IO) {
-                    syncSavedHostMetadata(resolvedIp, info)
-                }
-            },
-            onLog = { logEvent("MOONLIGHT", it) }
-        )
-    }
-
-    fun stopMoonlightEmbeddedStream(quitRemoteApp: Boolean = false) {
-        moonlightSessionClient.stopStream(quitRemoteApp = quitRemoteApp) {
-            logEvent("MOONLIGHT", it)
-        }
-    }
-
-    fun setMoonlightSyncedBrightness(pct: Int) {
-        val clamped = pct.coerceIn(1, 100)
-        val s = settings.value
-        val (host, _) = resolveEffectivePcHost()
-        val pushToHost = s.moonlightVPlusConfig.brightnessSyncMode ==
-            com.example.core.moonlight.MoonlightBrightnessSyncMode.TWO_WAY
-        updateMoonlightVPlusConfig { it.copy(syncedBrightnessPct = clamped) }
-        moonlightSessionClient.setManualSyncedBrightness(host = host, pct = clamped, pushToHost = pushToHost)
-    }
-
-    private fun resolveActiveRemoteVolumeHost(): String {
-        val s = settings.value
-        val mode = _uiState.value.streamConfig.mode
-        val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
-        return when (mode) {
-            RemoteMode.MOONLIGHT -> resolveEffectivePcHost().first
-            RemoteMode.VNC -> resolveVncTargetHost()
-            RemoteMode.RDP -> resolveFreeRdpTargetHost()
-            RemoteMode.STEAM_REMOTE,
-            RemoteMode.RUSTDESK,
-            RemoteMode.XPRA,
-            RemoteMode.SELKIES,
-            RemoteMode.NOMACHINE,
-            RemoteMode.DESKFLOW -> {
-                s.extraRemoteConfig.resolveHost(
-                    fallbackLan = lanIp,
-                    fallbackTailnet = tnIp,
-                    fallbackWg = wgIp
-                )
-            }
-            else -> resolveEffectivePcHost().first
-        }.trim()
-    }
-
-    private fun maybeDispatchMoonlightMediaKey(action: String): Boolean {
-        val mode = _uiState.value.streamConfig.mode
-        if (mode != RemoteMode.MOONLIGHT || !moonlightSessionClient.state.value.isStreaming) {
-            return false
-        }
-        moonlightSessionClient.dispatchGameStreamInput(
-            summary = action,
-            spoofType = settings.value.moonlightVPlusConfig.controllerSpoof
-        )
-        return true
-    }
-
-    fun setRemoteHostVolume(pct: Int) {
-        val host = resolveActiveRemoteVolumeHost()
-        val sshCfg = settings.value.remoteToolsConfig
-        viewModelScope.launch(Dispatchers.IO) {
-            remoteHostVolumeController.setVolume(
-                host = host,
-                pct = pct,
-                sshConfig = sshCfg,
-                onMediaKeyFallback = ::maybeDispatchMoonlightMediaKey
-            )
-            logEvent("VOLUME", "Set remote host volume → ${pct.coerceIn(0, 100)}% ($host)")
-        }
-    }
-
-    fun toggleRemoteHostMute() {
-        val host = resolveActiveRemoteVolumeHost()
-        val sshCfg = settings.value.remoteToolsConfig
-        viewModelScope.launch(Dispatchers.IO) {
-            remoteHostVolumeController.toggleMute(
-                host = host,
-                sshConfig = sshCfg,
-                onMediaKeyFallback = ::maybeDispatchMoonlightMediaKey
-            )
-            logEvent("VOLUME", "Toggled remote host mute ($host)")
-        }
-    }
-
-    fun refreshRemoteHostVolume() {
-        val host = resolveActiveRemoteVolumeHost()
-        val sshCfg = settings.value.remoteToolsConfig
-        viewModelScope.launch(Dispatchers.IO) {
-            remoteHostVolumeController.refreshVolume(host = host, sshConfig = sshCfg)
-        }
-    }
+    fun startMoonlightEmbeddedStream() = remoteDesktopClients.startMoonlightEmbeddedStream()
+    fun stopMoonlightEmbeddedStream(quitRemoteApp: Boolean = false) =
+        remoteDesktopClients.stopMoonlightEmbeddedStream(quitRemoteApp)
+    fun setMoonlightSyncedBrightness(pct: Int) = remoteDesktopClients.setMoonlightSyncedBrightness(pct)
+    fun setRemoteHostVolume(pct: Int) = remoteDesktopClients.setRemoteHostVolume(pct)
+    fun toggleRemoteHostMute() = remoteDesktopClients.toggleRemoteHostMute()
+    fun refreshRemoteHostVolume() = remoteDesktopClients.refreshRemoteHostVolume()
 
     fun startScrcpyControlOnly() {
         val host = connectedEndpoint.value?.substringBefore(':')?.trim().orEmpty()
@@ -4824,333 +2865,17 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         bluetoothHidController.autoReconnectLastHostIfIdle()
     }
 
-    fun launchExternalAppFromTerminal(rawTarget: String): Result<String> {
-        val clean = rawTarget.trim()
-        if (clean.isBlank()) return Result.failure(IllegalArgumentException("Enter an app name, package, or URL"))
-        val key = clean.lowercase()
-        val pm = app.packageManager
+    fun launchExternalAppFromTerminal(rawTarget: String): Result<String> =
+        terminalDelegate.launchExternalAppFromTerminal(rawTarget)
 
-        fun startIntent(intent: android.content.Intent, label: String): Result<String> =
-            runCatching {
-                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                app.startActivity(intent)
-                "Opened $label"
-            }
+    fun dispatchGameStreamInput(summary: String) =
+        deskflowAndRemoteInput.dispatchGameStreamInput(summary)
 
-        return when (key) {
-            "bt", "bluetooth" -> startIntent(android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS), "Bluetooth Settings")
-            "wifi", "wi-fi" -> startIntent(android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS), "Wi-Fi Settings")
-            "settings" -> startIntent(android.content.Intent(android.provider.Settings.ACTION_SETTINGS), "System Settings")
-            "termux" -> if (ecosystemLauncher.openTermux()) Result.success("Opened Termux") else Result.failure(IllegalStateException("Termux is not installed"))
-            "moonlight", "ml" -> {
-                val pkg = settings.value.preferredMoonlightPackage.ifBlank { _uiState.value.installedStatus.moonlightPackage }
-                if (ecosystemLauncher.launchPackageOrFallback(pkg, EcosystemLauncher.URL_MOONLIGHT_STORE)) Result.success("Opened Moonlight")
-                else Result.failure(IllegalStateException("Could not open Moonlight"))
-            }
-            "tailscale", "ts" -> if (ecosystemLauncher.launchPackageOrFallback(EcosystemLauncher.PKG_TAILSCALE, EcosystemLauncher.URL_TAILSCALE_STORE)) Result.success("Opened Tailscale") else Result.failure(IllegalStateException("Could not open Tailscale"))
-            "wireguard", "wg" -> if (ecosystemLauncher.launchPackageOrFallback("com.wireguard.android", "https://play.google.com/store/apps/details?id=com.wireguard.android")) Result.success("Opened WireGuard") else Result.failure(IllegalStateException("Could not open WireGuard"))
-            "steam", "steamlink", "steam-link" -> if (ecosystemLauncher.launchPackageOrFallback("com.valvesoftware.steamlink", "https://play.google.com/store/apps/details?id=com.valvesoftware.steamlink")) Result.success("Opened Steam Link") else Result.failure(IllegalStateException("Could not open Steam Link"))
-            "syncthing" -> if (ecosystemLauncher.launchPackageOrFallback("com.nutomic.syncthingandroid", "https://play.google.com/store/apps/details?id=com.nutomic.syncthingandroid")) Result.success("Opened Syncthing") else Result.failure(IllegalStateException("Could not open Syncthing"))
-            "rustdesk" -> if (ecosystemLauncher.launchPackageOrFallback("com.carriez.flutter_hbb", "https://github.com/rustdesk/rustdesk/releases")) Result.success("Opened RustDesk") else Result.failure(IllegalStateException("Could not open RustDesk"))
-            "nomachine", "nx" -> if (ecosystemLauncher.launchPackageOrFallback("com.nomachine.nxplayer", "https://play.google.com/store/apps/details?id=com.nomachine.nxplayer")) Result.success("Opened NoMachine") else Result.failure(IllegalStateException("Could not open NoMachine"))
-            "vnc" -> {
-                launchVncApp()
-                Result.success("Opened VNC client")
-            }
-            "rdp", "freerdp" -> {
-                launchRdpClient("")
-                Result.success("Opened RDP client")
-            }
-            "crd", "chrome-rd" -> {
-                launchChromeRemoteAppOrBrowser()
-                Result.success("Opened Chrome Remote Desktop")
-            }
-            else -> {
-                if (clean.contains("://")) {
-                    shortcutsAndMedia.openExternalUrl(clean, clean)
-                    Result.success("Opened URI $clean")
-                } else {
-                    val launchIntent = pm.getLaunchIntentForPackage(clean)
-                    if (launchIntent != null) {
-                        startIntent(launchIntent, clean)
-                    } else {
-                        Result.failure(IllegalStateException("App or alias '$clean' not found"))
-                    }
-                }
-            }
-        }
-    }
+    fun dispatchRemoteDesktopInput(mode: RemoteMode, summary: String) =
+        deskflowAndRemoteInput.dispatchRemoteDesktopInput(mode, summary)
 
-    fun dispatchGameStreamInput(summary: String) {
-        val cfg = settings.value.moonlightVPlusConfig
-        val includeGyro = cfg.gyroAimEnabled || settings.value.gamepadDsuServerEnabled
-        moonlightSessionClient.dispatchGameStreamInput(
-            summary = summary,
-            spoofType = cfg.controllerSpoof,
-            includeGyro = includeGyro
-        )
-    }
-
-    fun dispatchRemoteDesktopInput(mode: RemoteMode, summary: String) {
-        when (mode) {
-            RemoteMode.MOONLIGHT -> dispatchGameStreamInput(summary)
-            RemoteMode.RDP -> {
-                freeRdpSessionClient.sendInputEvent(summary) { logEvent("RD_CONTROL", it) }
-            }
-            RemoteMode.VNC -> {
-                val handled = when {
-                    summary.startsWith("Text: ") -> vncSessionClient.sendText(summary.removePrefix("Text: "))
-                    summary == "Mouse left click" -> vncSessionClient.setMouseButton(0x01, true) && vncSessionClient.setMouseButton(0x01, false)
-                    summary == "Mouse right click" -> vncSessionClient.setMouseButton(0x02, true) && vncSessionClient.setMouseButton(0x02, false)
-                    summary == "Mouse middle click" -> vncSessionClient.setMouseButton(0x04, true) && vncSessionClient.setMouseButton(0x04, false)
-                    summary == "Mouse left down" -> vncSessionClient.setMouseButton(0x01, true)
-                    summary == "Mouse left up" -> vncSessionClient.setMouseButton(0x01, false)
-                    summary == "Mouse right down" -> vncSessionClient.setMouseButton(0x02, true)
-                    summary == "Mouse right up" -> vncSessionClient.setMouseButton(0x02, false)
-                    summary == "Mouse middle down" -> vncSessionClient.setMouseButton(0x04, true)
-                    summary == "Mouse middle up" -> vncSessionClient.setMouseButton(0x04, false)
-                    summary.startsWith("Mouse (") -> {
-                        val m = Regex("""Mouse \((-?\d+),(-?\d+)\)(?:\s+wheel=(-?\d+))?""").find(summary)
-                        if (m != null) {
-                            val dx = m.groupValues[1].toIntOrNull() ?: 0
-                            val dy = m.groupValues[2].toIntOrNull() ?: 0
-                            val wheel = m.groupValues[3].toIntOrNull() ?: 0
-                            vncSessionClient.sendRelativePointerDelta(dx, dy, wheel)
-                        } else false
-                    }
-                    summary.startsWith("Mouse wheel ") -> {
-                        val w = summary.removePrefix("Mouse wheel ").trim().toIntOrNull() ?: 0
-                        vncSessionClient.sendRelativePointerDelta(0, 0, w)
-                    }
-                    summary.startsWith("Mouse zoom wheel=") -> {
-                        val w = summary.removePrefix("Mouse zoom wheel=").trim().toIntOrNull() ?: 0
-                        vncSessionClient.sendRelativePointerDelta(0, 0, w)
-                    }
-                    summary.startsWith("Key usage=") -> {
-                        val m = Regex("""Key usage=(\d+)\s+mod=(\d+)""").find(summary)
-                        if (m != null) {
-                            val usage = m.groupValues[1].toIntOrNull() ?: 0
-                            val mods = m.groupValues[2].toIntOrNull() ?: 0
-                            vncSessionClient.sendHidKey(usage, mods)
-                        } else false
-                    }
-                    summary.startsWith("Key adb=") -> {
-                        val code = summary.removePrefix("Key adb=").trim().toIntOrNull()
-                        if (code != null) vncSessionClient.sendAdbKey(code) else false
-                    }
-                    summary.startsWith("Media ") -> {
-                        vncSessionClient.sendMediaAction(summary.removePrefix("Media ").trim())
-                    }
-                    summary.startsWith("Special ") -> {
-                        val action = summary.removePrefix("Special ").trim()
-                        if (vncSessionClient.isInputReady()) {
-                            vncSessionClient.sendSpecialAction(action) { logEvent("RD_CONTROL", it) }
-                            true
-                        } else false
-                    }
-                    else -> false
-                }
-                if (!handled && !vncSessionClient.isInputReady()) {
-                    logEvent("RD_CONTROL", "VNC RFB input inactive (connect with None or VNC Auth password) → $summary")
-                }
-            }
-            RemoteMode.DESKFLOW -> {
-                if (!extraRemoteClient.state.value.isKvmConnected) {
-                    logEvent("RD_CONTROL", "Deskflow KVM not connected — skipped $summary")
-                    return
-                }
-                val handled = when {
-                    summary.startsWith("Text: ") -> {
-                        val txt = summary.removePrefix("Text: ")
-                        var sentAny = extraRemoteClient.sendDeskflowClipboard(txt)
-                        for (ch in txt) {
-                            val keyId = when (ch) {
-                                '\n' -> 0xEF0D
-                                '\t' -> 0xEF09
-                                '\b' -> 0xEF08
-                                else -> if (ch.code in 0x20..0x7E) ch.code else continue
-                            }
-                            extraRemoteClient.sendDeskflowKey(keyId = keyId, pressed = true)
-                            extraRemoteClient.sendDeskflowKey(keyId = keyId, pressed = false)
-                            sentAny = true
-                        }
-                        sentAny
-                    }
-                    summary == "Mouse left click" ->
-                        extraRemoteClient.sendDeskflowMouseButton(1, true) && extraRemoteClient.sendDeskflowMouseButton(1, false)
-                    summary == "Mouse right click" ->
-                        extraRemoteClient.sendDeskflowMouseButton(3, true) && extraRemoteClient.sendDeskflowMouseButton(3, false)
-                    summary == "Mouse middle click" ->
-                        extraRemoteClient.sendDeskflowMouseButton(2, true) && extraRemoteClient.sendDeskflowMouseButton(2, false)
-                    summary == "Mouse left down" -> extraRemoteClient.sendDeskflowMouseButton(1, true)
-                    summary == "Mouse left up" -> extraRemoteClient.sendDeskflowMouseButton(1, false)
-                    summary == "Mouse right down" -> extraRemoteClient.sendDeskflowMouseButton(3, true)
-                    summary == "Mouse right up" -> extraRemoteClient.sendDeskflowMouseButton(3, false)
-                    summary == "Mouse middle down" -> extraRemoteClient.sendDeskflowMouseButton(2, true)
-                    summary == "Mouse middle up" -> extraRemoteClient.sendDeskflowMouseButton(2, false)
-                    summary.startsWith("Mouse (") -> {
-                        val m = Regex("""Mouse \((-?\d+),(-?\d+)\)(?:\s+wheel=(-?\d+))?""").find(summary)
-                        if (m != null) {
-                            val dx = m.groupValues[1].toIntOrNull() ?: 0
-                            val dy = m.groupValues[2].toIntOrNull() ?: 0
-                            val wheel = m.groupValues[3].toIntOrNull() ?: 0
-                            var ok = if (dx != 0 || dy != 0) extraRemoteClient.sendDeskflowMouseRelMove(dx, dy) else true
-                            if (wheel != 0) ok = extraRemoteClient.sendDeskflowMouseWheel(0, wheel * 120) && ok
-                            ok
-                        } else false
-                    }
-                    summary.startsWith("Mouse wheel ") -> {
-                        val w = summary.removePrefix("Mouse wheel ").trim().toIntOrNull() ?: 0
-                        extraRemoteClient.sendDeskflowMouseWheel(0, w * 120)
-                    }
-                    summary.startsWith("Key adb=") -> {
-                        val code = summary.removePrefix("Key adb=").trim().toIntOrNull() ?: 0
-                        val deskflowKey = androidKeyToDeskflowKeyId(code)
-                        if (deskflowKey != null) {
-                            extraRemoteClient.sendDeskflowKey(deskflowKey, pressed = true)
-                            extraRemoteClient.sendDeskflowKey(deskflowKey, pressed = false)
-                        } else false
-                    }
-                    else -> false
-                }
-                if (!handled) {
-                    logEvent("RD_CONTROL", "Deskflow KVM unhandled command → $summary")
-                }
-            }
-            RemoteMode.CHROME_REMOTE, RemoteMode.STEAM_REMOTE -> {
-                logEvent("RD_CONTROL", "${mode.title} has no public third-party input socket — skipped.")
-            }
-            else -> {
-                logEvent("RD_CONTROL", "${mode.title} → $summary")
-            }
-        }
-    }
-
-    private fun handleIncomingDeskflowEvent(event: com.example.core.remotedesktop.DeskflowInputEvent) {
-        val w = extraRemoteClient.deskflowScreenWidth.coerceAtLeast(1)
-        val h = extraRemoteClient.deskflowScreenHeight.coerceAtLeast(1)
-        when (event) {
-            is com.example.core.remotedesktop.DeskflowInputEvent.ScreenEnter -> {
-                deskflowCursorX = event.x.coerceIn(0, w - 1)
-                deskflowCursorY = event.y.coerceIn(0, h - 1)
-                logEvent("DESKFLOW", "Cursor entered screen at (${deskflowCursorX}, ${deskflowCursorY})")
-            }
-            is com.example.core.remotedesktop.DeskflowInputEvent.ScreenLeave -> {
-                if (deskflowPrimaryDown) {
-                    deskflowPrimaryDown = false
-                    viewModelScope.launch(Dispatchers.IO) {
-                        shizukuBridge.injectMotionEvent("UP", deskflowCursorX, deskflowCursorY)
-                    }
-                }
-            }
-            is com.example.core.remotedesktop.DeskflowInputEvent.MouseMove -> {
-                deskflowCursorX = event.x.coerceIn(0, w - 1)
-                deskflowCursorY = event.y.coerceIn(0, h - 1)
-                if (deskflowPrimaryDown) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        shizukuBridge.injectMotionEvent("MOVE", deskflowCursorX, deskflowCursorY)
-                    }
-                }
-            }
-            is com.example.core.remotedesktop.DeskflowInputEvent.MouseRelMove -> {
-                deskflowCursorX = (deskflowCursorX + event.dx).coerceIn(0, w - 1)
-                deskflowCursorY = (deskflowCursorY + event.dy).coerceIn(0, h - 1)
-                if (deskflowPrimaryDown) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        shizukuBridge.injectMotionEvent("MOVE", deskflowCursorX, deskflowCursorY)
-                    }
-                }
-            }
-            is com.example.core.remotedesktop.DeskflowInputEvent.MouseButton -> {
-                viewModelScope.launch(Dispatchers.IO) {
-                    when (event.buttonId) {
-                        1 -> {
-                            deskflowPrimaryDown = event.pressed
-                            shizukuBridge.injectMotionEvent(
-                                if (event.pressed) "DOWN" else "UP",
-                                deskflowCursorX,
-                                deskflowCursorY
-                            )
-                        }
-                        3 -> if (event.pressed) shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_BACK)
-                        2 -> if (event.pressed) shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_HOME)
-                    }
-                }
-            }
-            is com.example.core.remotedesktop.DeskflowInputEvent.MouseWheel -> {
-                val dy = if (event.yDelta > 0) 240 else if (event.yDelta < 0) -240 else 0
-                if (dy != 0) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        val targetY = (deskflowCursorY + dy).coerceIn(0, h - 1)
-                        shizukuBridge.injectSwipe(deskflowCursorX, deskflowCursorY, deskflowCursorX, targetY, 90)
-                    }
-                }
-            }
-            is com.example.core.remotedesktop.DeskflowInputEvent.KeyEvent -> {
-                if (!event.pressed) return
-                viewModelScope.launch(Dispatchers.IO) {
-                    when (event.keyId) {
-                        0xEF08 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_DEL)
-                        0xEF09 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_TAB)
-                        0xEF0D -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_ENTER)
-                        0xEF1B -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_BACK)
-                        0xEF51 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
-                        0xEF52 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_DPAD_UP)
-                        0xEF53 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
-                        0xEF54 -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
-                        0xEFFF -> shizukuBridge.injectKeyEvent(android.view.KeyEvent.KEYCODE_FORWARD_DEL)
-                        in 0x20..0x7E -> shizukuBridge.injectText(event.keyId.toChar().toString())
-                    }
-                }
-            }
-            is com.example.core.remotedesktop.DeskflowInputEvent.ClipboardText -> {
-                val incoming = event.text
-                if (incoming.isNotEmpty() && incoming != lastDeskflowClipboardText) {
-                    lastDeskflowClipboardText = incoming
-                    val applied = runCatching {
-                        val cm = app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Deskflow", incoming))
-                        cm != null
-                    }.getOrDefault(false)
-                    if (applied) {
-                        logEvent("DESKFLOW", "Applied remote clipboard (${incoming.length} chars)")
-                        showBanner("Deskflow clipboard synced (${incoming.length} chars)")
-                    } else {
-                        logEvent("DESKFLOW", "Received clipboard (${incoming.length} chars), ClipboardManager unavailable")
-                    }
-                }
-            }
-        }
-    }
-
-    fun pushLocalClipboardToDeskflow() {
-        val text = runCatching {
-            val cm = app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-            cm?.primaryClip?.getItemAt(0)?.coerceToText(app)?.toString().orEmpty()
-        }.getOrDefault("")
-        if (text.isBlank()) {
-            showBanner("Local clipboard is empty")
-            return
-        }
-        lastDeskflowClipboardText = text
-        extraRemoteClient.sendDeskflowClipboard(text)
-        logEvent("DESKFLOW", "Sent local clipboard (${text.length} chars)")
-        showBanner("Sent clipboard to Deskflow (${text.length} chars)")
-    }
-
-    private fun androidKeyToDeskflowKeyId(code: Int): Int? = when (code) {
-        android.view.KeyEvent.KEYCODE_DEL -> 0xEF08
-        android.view.KeyEvent.KEYCODE_TAB -> 0xEF09
-        android.view.KeyEvent.KEYCODE_ENTER -> 0xEF0D
-        android.view.KeyEvent.KEYCODE_ESCAPE, android.view.KeyEvent.KEYCODE_BACK -> 0xEF1B
-        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> 0xEF51
-        android.view.KeyEvent.KEYCODE_DPAD_UP -> 0xEF52
-        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 0xEF53
-        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> 0xEF54
-        android.view.KeyEvent.KEYCODE_SPACE -> 0x0020
-        android.view.KeyEvent.KEYCODE_FORWARD_DEL -> 0xEFFF
-        else -> null
-    }
+    fun pushLocalClipboardToDeskflow() =
+        deskflowAndRemoteInput.pushLocalClipboardToDeskflow()
 
     fun clearLogs() {
         viewModelScope.launch(Dispatchers.IO) { repository.clearLogs() }

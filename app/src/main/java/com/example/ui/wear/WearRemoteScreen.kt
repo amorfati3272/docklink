@@ -22,9 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,39 +32,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import com.example.ui.icons.automirrored.filled.NavigateBefore
-import com.example.ui.icons.automirrored.filled.NavigateNext
-import com.example.ui.icons.automirrored.filled.VolumeDown
-import com.example.ui.icons.automirrored.filled.VolumeOff
-import com.example.ui.icons.automirrored.filled.VolumeUp
-import com.example.ui.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Close
 import com.example.ui.icons.filled.Hub
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import com.example.ui.icons.filled.Language
-import com.example.ui.icons.filled.Link
-import androidx.compose.material.icons.filled.Lock
-import com.example.ui.icons.filled.Mouse
-import com.example.ui.icons.filled.MyLocation
-import com.example.ui.icons.filled.PanToolAlt
 import com.example.ui.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import com.example.ui.icons.filled.PowerSettingsNew
-import com.example.ui.icons.filled.ScreenRotation
-import com.example.ui.icons.filled.Sensors
-import androidx.compose.material.icons.filled.Settings
-import com.example.ui.icons.filled.SkipNext
-import com.example.ui.icons.filled.SkipPrevious
-import com.example.ui.icons.filled.Slideshow
-import com.example.ui.icons.filled.Speed
 import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.Stop
-import com.example.ui.icons.filled.Dashboard
-import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Tune
-import com.example.ui.icons.filled.ViewCarousel
 import com.example.ui.icons.filled.VpnLock
 import com.example.ui.icons.filled.Watch
 import com.example.ui.icons.filled.WbSunny
@@ -93,7 +67,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
@@ -136,7 +109,6 @@ import com.example.core.wear.WearHubClient
 import com.example.core.wear.WearHubSnapshot
 import com.example.data.DockSettings
 import com.example.ui.DockUiState
-import com.example.ui.components.WearSensorMiniLab
 import com.example.ui.theme.AlertCoral
 import com.example.ui.theme.MeshEmerald
 import com.example.ui.theme.MonoTextStyle
@@ -150,12 +122,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
-
-private enum class WearTab(val label: String, val icon: ImageVector) {
-    DOCK("Dock", Icons.Filled.Dashboard),
-    LINK("Link", Icons.Filled.Link),
-    SETTINGS("Settings", Icons.Filled.Settings)
-}
 
 private enum class WearLinkSubTab {
     PHONE,
@@ -1039,618 +1005,66 @@ fun WearRemoteScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     when (activeTab) {
-                        WearTab.DOCK -> when (mouseSurface) {
-                            WearMouseSurface.PICKER -> {
-                                Column(
-                                    modifier = Modifier.widthIn(max = bodyMaxWidth),
-                                    verticalArrangement = Arrangement.spacedBy(bodyGap, Alignment.CenterVertically),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(bodyGap)
-                                    ) {
-                                        WearCompactModeTile(
-                                            title = "Touchpad",
-                                            icon = Icons.Filled.TouchApp,
-                                            accentColor = SignalCyan,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                airMouseActive = false
-                                                mouseSurface = WearMouseSurface.TOUCHPAD
-                                                feedbackText = null
-                                            },
-                                            testTag = "wear_select_touchpad",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
-                                        WearCompactModeTile(
-                                            title = "Air Mouse",
-                                            icon = Icons.Filled.ScreenRotation,
-                                            accentColor = MeshEmerald,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                airMouseActive = true
-                                                mouseSurface = WearMouseSurface.AIR_MOUSE
-                                                feedbackText = "Tilt wrist to aim"
-                                            },
-                                            testTag = "wear_select_air_mouse",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(bodyGap)
-                                    ) {
-                                        WearCompactModeTile(
-                                            title = "Media",
-                                            icon = Icons.Filled.PlayArrow,
-                                            accentColor = TelemetryAmber,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                airMouseActive = false
-                                                mouseSurface = WearMouseSurface.MEDIA
-                                                feedbackText = null
-                                            },
-                                            testTag = "wear_select_media",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
-                                        WearCompactModeTile(
-                                            title = "Slides",
-                                            icon = Icons.Filled.Slideshow,
-                                            accentColor = Color(0xFFF8A8BC),
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                airMouseActive = false
-                                                mouseSurface = WearMouseSurface.SLIDES
-                                                feedbackText = null
-                                            },
-                                            testTag = "wear_select_slides",
-                                            modifier = Modifier.weight(1f).heightIn(min = pickerTileHeight)
-                                        )
-                                    }
+                        WearTab.DOCK -> WearDockTabContent(
+                            mouseSurface = mouseSurface,
+                            onSelectMouseSurface = { mouseSurface = it },
+                            bodyMaxWidth = bodyMaxWidth,
+                            bodyGap = bodyGap,
+                            pickerTileHeight = pickerTileHeight,
+                            primaryCircleSize = primaryCircleSize,
+                            isTightWatch = isTightWatch,
+                            isHidConnected = isHidConnected,
+                            listState = listState,
+                            airMouseActive = airMouseActive,
+                            onSetAirMouseActive = { airMouseActive = it },
+                            airMouseSpeedLevel = airMouseSpeedLevel,
+                            onCycleAirMouseSpeed = {
+                                airMouseSpeedLevel = (airMouseSpeedLevel + 1) % 3
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                feedbackText = when (airMouseSpeedLevel) {
+                                    0 -> "Speed: Slow"
+                                    2 -> "Speed: Fast"
+                                    else -> "Speed: Normal"
                                 }
+                            },
+                            pinchClickEnabled = pinchClickEnabled,
+                            onTogglePinchOrReleaseHold = {
+                                if (isPinchHeld) {
+                                    sensorController.forceReleaseHold()
+                                    isPinchHeld = false
+                                } else {
+                                    pinchClickEnabled = !pinchClickEnabled
+                                }
+                            },
+                            pinchMode = pinchMode,
+                            onSelectPinchMode = { mode ->
+                                pinchMode = mode
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                feedbackText = mode.label
+                            },
+                            pinchClickCount = pinchClickCount,
+                            isPinchHeld = isPinchHeld,
+                            impulseLevelProvider = { impulseLevel },
+                            showRawSensors = showRawSensors,
+                            onToggleRawSensors = { showRawSensors = !showRawSensors },
+                            sensorSamples = sensorSamples,
+                            latestSample = latestSample,
+                            peakAccel = peakAccel,
+                            thresholdMs2 = thresholdMs2,
+                            onStepThreshold = { thresholdMs2 = it },
+                            onResetPeak = { peakAccel = 0f },
+                            haptics = haptics,
+                            onFeedback = { feedbackText = it },
+                            onSendKey = ::sendKey,
+                            onHidKeyTap = onHidKeyTap,
+                            onDispatchPointerMove = ::dispatchPointerMove,
+                            onDispatchMouseClick = ::dispatchMouseClick,
+                            onRecenterAirMouse = {
+                                sensorController.recenter()
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                feedbackText = "Gyro centered"
                             }
-
-                            WearMouseSurface.SLIDES -> {
-                                val slidesAccent = Color(0xFFF8A8BC)
-                                fun sendSlideKey(hidUsage: Byte, androidKeyCode: Int, label: String) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (isHidConnected) {
-                                        onHidKeyTap(hidUsage, 0)
-                                        feedbackText = "$label (BT HID)"
-                                    } else {
-                                        sendKey(androidKeyCode, label)
-                                    }
-                                }
-                                Column(
-                                    modifier = Modifier.widthIn(max = bodyMaxWidth),
-                                    verticalArrangement = Arrangement.spacedBy(bodyGap, Alignment.CenterVertically),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(28.dp),
-                                        color = Color(0xFF17181C),
-                                        border = BorderStroke(1.dp, slidesAccent.copy(alpha = 0.5f)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("wear_slides_nav_card")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 6.dp, vertical = if (isTightWatch) 0.dp else 4.dp),
-                                            horizontalArrangement = Arrangement.SpaceEvenly,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            WearCircleKeyButton(
-                                                icon = Icons.AutoMirrored.Filled.NavigateBefore,
-                                                label = "Previous slide",
-                                                onClick = { sendSlideKey(HidKeyMap.KEY_LEFT, 21, "Prev Slide") },
-                                                testTag = "wear_slides_prev"
-                                            )
-                                            Surface(
-                                                onClick = { sendSlideKey(HidKeyMap.KEY_RIGHT, 22, "Next Slide") },
-                                                shape = CircleShape,
-                                                color = slidesAccent,
-                                                modifier = Modifier
-                                                    .size(primaryCircleSize)
-                                                    .testTag("wear_slides_next")
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = Icons.AutoMirrored.Filled.NavigateNext,
-                                                        contentDescription = "Next slide",
-                                                        tint = ObsidianBg,
-                                                        modifier = Modifier.size(30.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Surface(
-                                            onClick = { sendSlideKey(HidKeyMap.KEY_F5, 135, "Start Show") },
-                                            shape = RoundedCornerShape(99.dp),
-                                            color = Color(0xFF1C1E23),
-                                            border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.55f)),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("wear_slides_start")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text("F5", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MeshEmerald)
-                                            }
-                                        }
-                                        Surface(
-                                            onClick = { sendSlideKey(HidKeyMap.KEY_ESC, 111, "Exit Show") },
-                                            shape = RoundedCornerShape(99.dp),
-                                            color = Color(0xFF1C1E23),
-                                            border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.55f)),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("wear_slides_esc")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text("Esc", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = AlertCoral)
-                                            }
-                                        }
-                                        Surface(
-                                            onClick = { sendSlideKey(HidKeyMap.KEY_B, 30, "Blank Screen") },
-                                            shape = RoundedCornerShape(99.dp),
-                                            color = Color(0xFF1C1E23),
-                                            border = BorderStroke(1.dp, Color(0xFF3E424D)),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("wear_slides_blank")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text("B", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            WearMouseSurface.MEDIA -> {
-                                Column(
-                                    modifier = Modifier.widthIn(max = bodyMaxWidth),
-                                    verticalArrangement = Arrangement.spacedBy(bodyGap, Alignment.CenterVertically),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(28.dp),
-                                        color = Color(0xFF17181C),
-                                        border = BorderStroke(1.dp, TelemetryAmber.copy(alpha = 0.5f)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("wear_media_playback_card")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 4.dp, vertical = if (isTightWatch) 0.dp else 4.dp),
-                                            horizontalArrangement = Arrangement.SpaceEvenly,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            WearCircleKeyButton(
-                                                icon = Icons.Filled.SkipPrevious,
-                                                label = "Previous track",
-                                                onClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    sendKey(88, "Prev Track", BluetoothHidController.CONSUMER_PREV_TRACK)
-                                                },
-                                                testTag = "wear_media_prev"
-                                            )
-                                            Surface(
-                                                onClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    sendKey(85, "Play/Pause", BluetoothHidController.CONSUMER_PLAY_PAUSE)
-                                                },
-                                                shape = CircleShape,
-                                                color = TelemetryAmber,
-                                                modifier = Modifier
-                                                    .size(primaryCircleSize)
-                                                    .testTag("wear_media_playpause")
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.PlayArrow,
-                                                        contentDescription = "Play or pause",
-                                                        tint = ObsidianBg,
-                                                        modifier = Modifier.size(28.dp)
-                                                    )
-                                                }
-                                            }
-                                            WearCircleKeyButton(
-                                                icon = Icons.Filled.SkipNext,
-                                                label = "Next track",
-                                                onClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    sendKey(87, "Next Track", BluetoothHidController.CONSUMER_NEXT_TRACK)
-                                                },
-                                                testTag = "wear_media_next"
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceEvenly
-                                    ) {
-                                        WearCircleKeyButton(
-                                            icon = Icons.AutoMirrored.Filled.VolumeDown,
-                                            label = "Vol -",
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                sendKey(25, "Vol -", BluetoothHidController.CONSUMER_VOL_DOWN)
-                                            },
-                                            testTag = "wear_media_voldown"
-                                        )
-                                        WearCircleKeyButton(
-                                            icon = Icons.AutoMirrored.Filled.VolumeOff,
-                                            label = "Mute",
-                                            tint = TelemetryAmber,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                sendKey(164, "Mute", BluetoothHidController.CONSUMER_MUTE)
-                                            },
-                                            testTag = "wear_media_mute"
-                                        )
-                                        WearCircleKeyButton(
-                                            icon = Icons.AutoMirrored.Filled.VolumeUp,
-                                            label = "Vol +",
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                sendKey(24, "Vol +", BluetoothHidController.CONSUMER_VOL_UP)
-                                            },
-                                            testTag = "wear_media_volup"
-                                        )
-                                    }
-                                }
-                            }
-
-                            WearMouseSurface.TOUCHPAD -> {
-                                Column(
-                                    modifier = Modifier
-                                        .widthIn(max = bodyMaxWidth)
-                                        .fillMaxHeight(),
-                                    verticalArrangement = Arrangement.spacedBy(bodyGap, Alignment.CenterVertically),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    WearTouchpadMini(
-                                        onMove = { dx, dy -> dispatchPointerMove(dx, dy, 0) },
-                                        onScroll = { wheel -> dispatchPointerMove(0, 0, wheel) },
-                                        onTapClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            dispatchMouseClick(BluetoothHidController.MOUSE_LEFT, "Tap L-Click")
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .weight(1f)
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Surface(
-                                            onClick = { dispatchMouseClick(BluetoothHidController.MOUSE_LEFT, "Left Click") },
-                                            shape = RoundedCornerShape(99.dp),
-                                            color = SignalCyan,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("wear_mouse_left_click")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text("L Click", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = ObsidianBg, maxLines = 1)
-                                            }
-                                        }
-                                        Surface(
-                                            onClick = { dispatchMouseClick(BluetoothHidController.MOUSE_RIGHT, "Right Click") },
-                                            shape = RoundedCornerShape(99.dp),
-                                            color = Color(0xFF252830),
-                                            border = BorderStroke(1.dp, Color(0xFF3E424D)),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("wear_mouse_right_click")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text("R Click", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            WearMouseSurface.AIR_MOUSE -> {
-                                LazyColumn(
-                                    state = listState,
-                                    modifier = Modifier
-                                        .widthIn(max = bodyMaxWidth)
-                                        .fillMaxHeight(),
-                                    contentPadding = PaddingValues(vertical = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    item {
-                                        WearPillButton(
-                                            label = if (airMouseActive) "Air Mouse: ON" else "Air Mouse: PAUSED",
-                                            icon = Icons.Filled.ScreenRotation,
-                                            containerColor = if (airMouseActive) MeshEmerald else Color(0xFF1C1E23),
-                                            contentColor = if (airMouseActive) ObsidianBg else Color.White,
-                                            onClick = {
-                                                airMouseActive = !airMouseActive
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                feedbackText = if (airMouseActive) "Tilt wrist to aim" else "Air Mouse paused"
-                                            },
-                                            testTag = "wear_air_mouse_toggle"
-                                        )
-                                    }
-
-                                    item {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Surface(
-                                                onClick = { dispatchMouseClick(BluetoothHidController.MOUSE_LEFT, "Left Click") },
-                                                shape = RoundedCornerShape(99.dp),
-                                                color = SignalCyan,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("wear_mouse_left_click")
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text("L Click", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = ObsidianBg, maxLines = 1)
-                                                }
-                                            }
-                                            Surface(
-                                                onClick = { dispatchMouseClick(BluetoothHidController.MOUSE_RIGHT, "Right Click") },
-                                                shape = RoundedCornerShape(99.dp),
-                                                color = Color(0xFF252830),
-                                                border = BorderStroke(1.dp, Color(0xFF3E424D)),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("wear_mouse_right_click")
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text("R Click", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    item {
-                                        val speedLabel = when (airMouseSpeedLevel) {
-                                            0 -> "Slow"
-                                            2 -> "Fast"
-                                            else -> "Norm"
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Surface(
-                                                onClick = {
-                                                    airMouseSpeedLevel = (airMouseSpeedLevel + 1) % 3
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    feedbackText = when (airMouseSpeedLevel) {
-                                                        0 -> "Speed: Slow"
-                                                        2 -> "Speed: Fast"
-                                                        else -> "Speed: Normal"
-                                                    }
-                                                },
-                                                shape = RoundedCornerShape(99.dp),
-                                                color = Color(0xFF1C1E23),
-                                                border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.55f)),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("wear_air_mouse_speed_btn")
-                                            ) {
-                                                Row(
-                                                    horizontalArrangement = Arrangement.Center,
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    modifier = Modifier.padding(horizontal = 8.dp)
-                                                ) {
-                                                    Icon(Icons.Filled.Speed, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text(speedLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                                                }
-                                            }
-                                            Surface(
-                                                onClick = {
-                                                    sensorController.recenter()
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    feedbackText = "Gyro centered"
-                                                },
-                                                shape = RoundedCornerShape(99.dp),
-                                                color = Color(0xFF1C1E23),
-                                                border = BorderStroke(1.dp, MeshEmerald.copy(alpha = 0.55f)),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("wear_air_mouse_recenter_btn")
-                                            ) {
-                                                Row(
-                                                    horizontalArrangement = Arrangement.Center,
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    modifier = Modifier.padding(horizontal = 8.dp)
-                                                ) {
-                                                    Icon(Icons.Filled.MyLocation, contentDescription = null, tint = MeshEmerald, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("Center", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    item {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Surface(
-                                                onClick = { dispatchPointerMove(0, 0, 2) },
-                                                shape = RoundedCornerShape(99.dp),
-                                                color = Color(0xFF252830),
-                                                border = BorderStroke(1.dp, Color(0xFF3E424D)),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("wear_mouse_scroll_up")
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Scroll Up", tint = Color.White, modifier = Modifier.size(20.dp))
-                                                }
-                                            }
-                                            Surface(
-                                                onClick = { dispatchPointerMove(0, 0, -2) },
-                                                shape = RoundedCornerShape(99.dp),
-                                                color = Color(0xFF252830),
-                                                border = BorderStroke(1.dp, Color(0xFF3E424D)),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("wear_mouse_scroll_down")
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Scroll Down", tint = Color.White, modifier = Modifier.size(20.dp))
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    item {
-                                        Surface(
-                                            shape = RoundedCornerShape(20.dp),
-                                            color = Color(0xFF17181C),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                when {
-                                                    isPinchHeld -> MeshEmerald
-                                                    pinchClickEnabled -> SignalCyan.copy(alpha = 0.7f)
-                                                    else -> Color(0xFF32353E)
-                                                }
-                                            ),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(10.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                WearPillButton(
-                                                    label = when {
-                                                        isPinchHeld -> "HOLDING LEFT (Tap)"
-                                                        pinchClickEnabled -> "Pinch: ${pinchMode.shortLabel}"
-                                                        else -> "Pinch Gesture: OFF"
-                                                    },
-                                                    icon = Icons.Filled.PanToolAlt,
-                                                    containerColor = when {
-                                                        isPinchHeld -> MeshEmerald
-                                                        pinchClickEnabled -> SignalCyan
-                                                        else -> Color(0xFF252830)
-                                                    },
-                                                    contentColor = if (isPinchHeld || pinchClickEnabled) ObsidianBg else Color.White,
-                                                    onClick = {
-                                                        if (isPinchHeld) {
-                                                            sensorController.forceReleaseHold()
-                                                            isPinchHeld = false
-                                                        } else {
-                                                            pinchClickEnabled = !pinchClickEnabled
-                                                        }
-                                                    },
-                                                    testTag = "wear_double_pinch_toggle"
-                                                )
-                                                Text(
-                                                    text = "${pinchMode.shortLabel} • Evts: $pinchClickCount",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                                WearImpulseMeter(levelProvider = { impulseLevel })
-                                                Column(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    PinchGestureMode.entries.chunked(2).forEach { rowModes ->
-                                                        Row(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                        ) {
-                                                            rowModes.forEach { mode ->
-                                                                val selected = pinchMode == mode
-                                                                Surface(
-                                                                    onClick = {
-                                                                        pinchMode = mode
-                                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                        feedbackText = mode.label
-                                                                    },
-                                                                    shape = RoundedCornerShape(99.dp),
-                                                                    color = if (selected) TelemetryAmber else Color(0xFF252830),
-                                                                    modifier = Modifier
-                                                                        .weight(1f)
-                                                                        .heightIn(min = 48.dp)
-                                                                        .testTag("wear_pinch_mode_${mode.name.lowercase()}")
-                                                                ) {
-                                                                    Box(
-                                                                        contentAlignment = Alignment.Center,
-                                                                        modifier = Modifier.padding(horizontal = 6.dp)
-                                                                    ) {
-                                                                        Text(
-                                                                            text = mode.shortLabel,
-                                                                            style = MaterialTheme.typography.labelSmall,
-                                                                            fontWeight = FontWeight.Bold,
-                                                                            color = if (selected) ObsidianBg else Color.White,
-                                                                            maxLines = 1,
-                                                                            overflow = TextOverflow.Ellipsis
-                                                                        )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    item {
-                                        WearPillButton(
-                                            label = if (showRawSensors) "Hide Raw Sensors" else "Live Raw Sensors",
-                                            icon = Icons.Filled.Sensors,
-                                            containerColor = if (showRawSensors) TelemetryAmber else Color(0xFF1C1E23),
-                                            contentColor = if (showRawSensors) ObsidianBg else Color.White,
-                                            onClick = { showRawSensors = !showRawSensors },
-                                            testTag = "wear_raw_sensors_toggle"
-                                        )
-                                    }
-
-                                    if (showRawSensors) {
-                                        item {
-                                            WearSensorMiniLab(
-                                                samples = sensorSamples,
-                                                latest = latestSample,
-                                                peakAccel = peakAccel,
-                                                thresholdMs2 = thresholdMs2,
-                                                onStepThreshold = { thresholdMs2 = it },
-                                                onResetPeak = { peakAccel = 0f }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        )
 
                         WearTab.SETTINGS -> {
                             LazyColumn(
@@ -2039,78 +1453,22 @@ fun WearRemoteScreen(
                 }
 
                 // 3. Curved Bezel-Hugging Bottom Dock (follows circular watch glass with zero clipping)
-                if (!isMouseSubScreen) {
-                    val tabs = WearTab.entries
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(dockHeight)
-                    ) {
-                        tabs.forEachIndexed { idx, tab ->
-                            val selected = activeTab == tab
-                            val slotModifier = when (idx) {
-                                0 -> Modifier
-                                    .align(Alignment.TopCenter)
-                                    .offset(x = -dockSideOffset)
-                                1 -> Modifier.align(Alignment.BottomCenter)
-                                else -> Modifier
-                                    .align(Alignment.TopCenter)
-                                    .offset(x = dockSideOffset)
-                            }
-                            Surface(
-                                onClick = {
-                                    if (tab != WearTab.DOCK) {
-                                        airMouseActive = false
-                                    }
-                                    activeTab = tab
-                                },
-                                shape = CircleShape,
-                                color = if (selected) SignalCyan else Color(0xFF1F2127),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) SignalCyan else Color(0xFF363943)
-                                ),
-                                modifier = slotModifier
-                                    .size(48.dp)
-                                    .testTag("wear_tab_${tab.name.lowercase()}")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = tab.icon,
-                                        contentDescription = tab.label,
-                                        tint = if (selected) ObsidianBg else Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
+                WearBottomDockBar(
+                    isMouseSubScreen = isMouseSubScreen,
+                    dockHeight = dockHeight,
+                    dockSideOffset = dockSideOffset,
+                    activeTab = activeTab,
+                    onSelectTab = { tab ->
+                        if (tab != WearTab.DOCK) {
+                            airMouseActive = false
                         }
-                    }
-                } else {
-                    val bezelActive = when (mouseSurface) {
-                        WearMouseSurface.MEDIA -> remoteBezelControlsVolume
-                        WearMouseSurface.SLIDES -> slidesBezelControlsSlides
-                        else -> mouseBezelScrollsWheel
-                    }
-                    val bezelIcon = when (mouseSurface) {
-                        WearMouseSurface.MEDIA -> if (bezelActive) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.ViewCarousel
-                        WearMouseSurface.SLIDES -> if (bezelActive) Icons.Filled.Slideshow else Icons.Filled.ViewCarousel
-                        else -> if (bezelActive) Icons.Filled.Mouse else Icons.Filled.ViewCarousel
-                    }
-                    val bezelLabel = when (mouseSurface) {
-                        WearMouseSurface.MEDIA -> if (bezelActive) "Vol" else "Tabs"
-                        WearMouseSurface.SLIDES -> if (bezelActive) "Slides" else "Tabs"
-                        else -> if (bezelActive) "Wheel" else if (mouseSurface == WearMouseSurface.AIR_MOUSE) "Page" else "Tabs"
-                    }
-                    val bezelAccent = when (mouseSurface) {
-                        WearMouseSurface.SLIDES -> Color(0xFFF8A8BC)
-                        else -> SignalCyan
-                    }
-                    val bezelTestTag = when (mouseSurface) {
-                        WearMouseSurface.MEDIA -> "wear_media_bezel_mode_toggle"
-                        WearMouseSurface.SLIDES -> "wear_slides_bezel_mode_toggle"
-                        else -> "wear_mouse_bezel_mode_toggle"
-                    }
-                    val toggleBezel: () -> Unit = {
+                        activeTab = tab
+                    },
+                    mouseSurface = mouseSurface,
+                    mouseBezelScrollsWheel = mouseBezelScrollsWheel,
+                    remoteBezelControlsVolume = remoteBezelControlsVolume,
+                    slidesBezelControlsSlides = slidesBezelControlsSlides,
+                    onToggleBezelMode = {
                         rotaryAccumPx = 0f
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         when (mouseSurface) {
@@ -2127,87 +1485,26 @@ fun WearRemoteScreen(
                                 feedbackText = if (mouseBezelScrollsWheel) "Bezel: Wheel" else if (mouseSurface == WearMouseSurface.AIR_MOUSE) "Bezel: Page" else "Bezel: Tabs"
                             }
                         }
+                    },
+                    onBackToPicker = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        airMouseActive = false
+                        mouseSurface = WearMouseSurface.PICKER
+                        feedbackText = null
+                    },
+                    onSwitchToAirMouse = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        airMouseActive = true
+                        mouseSurface = WearMouseSurface.AIR_MOUSE
+                        feedbackText = "Tilt wrist to aim"
+                    },
+                    onSwitchToTouchpad = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        airMouseActive = false
+                        mouseSurface = WearMouseSurface.TOUCHPAD
+                        feedbackText = null
                     }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(dockHeight)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .offset(x = -dockSideOffset)
-                        ) {
-                            WearCircleKeyButton(
-                                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                                label = "Back to selector",
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    airMouseActive = false
-                                    mouseSurface = WearMouseSurface.PICKER
-                                    feedbackText = null
-                                },
-                                testTag = "wear_mouse_back_to_picker"
-                            )
-                        }
-                        Surface(
-                            onClick = toggleBezel,
-                            shape = CircleShape,
-                            color = if (bezelActive) bezelAccent.copy(alpha = 0.22f) else Color(0xFF1C1E23),
-                            border = BorderStroke(1.2.dp, if (bezelActive) bezelAccent else Color(0xFF3E424D)),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .size(48.dp)
-                                .testTag(bezelTestTag)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = bezelIcon,
-                                    contentDescription = "Bezel mode: $bezelLabel",
-                                    tint = if (bezelActive) bezelAccent else Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .offset(x = dockSideOffset)
-                        ) {
-                            when (mouseSurface) {
-                                WearMouseSurface.TOUCHPAD, WearMouseSurface.SLIDES -> {
-                                    WearCircleKeyButton(
-                                        icon = Icons.Filled.ScreenRotation,
-                                        label = "Switch to Air Mouse",
-                                        tint = MeshEmerald,
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            airMouseActive = true
-                                            mouseSurface = WearMouseSurface.AIR_MOUSE
-                                            feedbackText = "Tilt wrist to aim"
-                                        },
-                                        testTag = if (mouseSurface == WearMouseSurface.SLIDES) "wear_slides_switch_air_mouse" else "wear_switch_to_air_mouse"
-                                    )
-                                }
-                                else -> {
-                                    WearCircleKeyButton(
-                                        icon = Icons.Filled.TouchApp,
-                                        label = "Switch to Touchpad",
-                                        tint = SignalCyan,
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            airMouseActive = false
-                                            mouseSurface = WearMouseSurface.TOUCHPAD
-                                            feedbackText = null
-                                        },
-                                        testTag = if (mouseSurface == WearMouseSurface.MEDIA) "wear_media_switch_touchpad" else "wear_switch_to_touchpad"
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                )
             }
 
             AnimatedVisibility(

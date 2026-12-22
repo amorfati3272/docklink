@@ -12,8 +12,8 @@ android {
     applicationId = "com.aistudio.docklink.v7k2mx"
     minSdk = 29
     targetSdk = 37
-    versionCode = 27
-    versionName = "27.0"
+    versionCode = 28
+    versionName = "28.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -90,6 +90,25 @@ android {
     }
     language {
       enableSplit = true
+    }
+  }
+}
+
+// Skip building the GitHub flavor during unflavored root tasks (such as AI Studio's assembleDebug /
+// bundleRelease) so bundling only compiles and packages Google Play (com.aistudio.docklink.v7k2mx)
+// instead of timing out building duplicate flavors. Explicit github* or IDE sync requests still
+// keep all variants enabled.
+androidComponents {
+  val requestedTasks = gradle.startParameter.taskNames
+  val enableGithubVariant =
+    requestedTasks.isEmpty() ||
+      requestedTasks.any {
+        it.contains("github", ignoreCase = true) ||
+          it.endsWith("tasks", ignoreCase = true)
+      }
+  beforeVariants { variantBuilder ->
+    if (variantBuilder.flavorName == "github" && !enableGithubVariant) {
+      variantBuilder.enable = false
     }
   }
 }
