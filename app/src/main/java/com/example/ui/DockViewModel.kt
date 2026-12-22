@@ -220,6 +220,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val _embeddedStreamWebSession = MutableStateFlow<EmbeddedStreamWebSession?>(null)
     val embeddedStreamWebSession: StateFlow<EmbeddedStreamWebSession?> = _embeddedStreamWebSession.asStateFlow()
 
+    private val remoteHostDiscovery = com.example.core.network.RemoteHostDiscovery(app)
+    private val _discoveredRemoteHosts = MutableStateFlow<Map<String, List<com.example.core.network.DiscoveredRemoteHost>>>(emptyMap())
+    val discoveredRemoteHosts: StateFlow<Map<String, List<com.example.core.network.DiscoveredRemoteHost>>> =
+        _discoveredRemoteHosts.asStateFlow()
+    private val _scanningRemoteServices = MutableStateFlow<Set<String>>(emptySet())
+    val scanningRemoteServices: StateFlow<Set<String>> = _scanningRemoteServices.asStateFlow()
+
     @Volatile
     private var userRequestedAdbDisconnect: Boolean = false
     @Volatile
@@ -3305,6 +3312,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
         val cfg = settings.value.vncConfig
         val host = resolveVncTargetHost()
+        if (host.isBlank()) {
+            showBanner("Searching for VNC hosts on LAN…")
+            scanRemoteHosts(com.example.core.network.RemoteDiscoveryService.VNC, autoSelectIfSingle = true)
+            return
+        }
         vncSessionClient.connect(host, cfg, cfg.hostRoute.label) { msg ->
             logEvent("VNC", msg)
         }
@@ -3371,6 +3383,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
         val cfg = settings.value.freeRdpConfig
         val host = resolveFreeRdpTargetHost()
+        if (host.isBlank()) {
+            showBanner("Searching for RDP hosts on LAN…")
+            scanRemoteHosts(com.example.core.network.RemoteDiscoveryService.RDP, autoSelectIfSingle = true)
+            return
+        }
         freeRdpSessionClient.connect(host, cfg, cfg.hostRoute.label) { msg ->
             logEvent("FREERDP", msg)
         }
@@ -3814,7 +3831,16 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         val (lanIp, tnIp, wgIp) = resolveFallbackHostIps(s)
         val url = s.extraRemoteConfig.buildWebClientUrl(proto, lanIp, tnIp, wgIp)
         if (url.isNullOrBlank()) {
-            showBanner("Enter a host IP/hostname for ${proto.label} first")
+            val discService = when (proto) {
+                com.example.core.remotedesktop.ExtraRemoteProtocol.XPRA -> com.example.core.network.RemoteDiscoveryService.XPRA
+                com.example.core.remotedesktop.ExtraRemoteProtocol.SELKIES -> com.example.core.network.RemoteDiscoveryService.SELKIES
+                com.example.core.remotedesktop.ExtraRemoteProtocol.RUSTDESK -> com.example.core.network.RemoteDiscoveryService.RUSTDESK
+                com.example.core.remotedesktop.ExtraRemoteProtocol.NOMACHINE -> com.example.core.network.RemoteDiscoveryService.NOMACHINE
+                com.example.core.remotedesktop.ExtraRemoteProtocol.DESKFLOW -> com.example.core.network.RemoteDiscoveryService.DESKFLOW
+                com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE -> com.example.core.network.RemoteDiscoveryService.STEAM
+            }
+            showBanner("Searching for ${proto.label} hosts on LAN…")
+            scanRemoteHosts(discService, autoSelectIfSingle = true)
             return
         }
         val mode = RemoteMode.fromExtraRemoteProtocol(proto)
@@ -3926,6 +3952,175 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             port = extra.steamPort.coerceIn(1, 65535),
             onLog = { logEvent("STEAM_LINK", it) }
         )
+        scanRemoteHosts(com.example.core.network.RemoteDiscoveryService.STEAM, autoSelectIfSingle = false)
+    }
+
+    fun scanRemoteHosts(
+        service: com.example.core.network.RemoteDiscoveryService,
+        autoSelectIfSingle: Boolean = false
+    ) {
+        if (service.id in _scanningRemoteServices.value) return
+        _scanningRemoteServices.update { it + service.id }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val s = settings.value
+                val discovered = if (service == com.example.core.network.RemoteDiscoveryService.MOONLIGHT) {
+                    val hosts = moonlightSessionClient.discoverHostsOnLan()
+                    hosts.map { info ->
+                        com.example.core.network.DiscoveredRemoteHost(
+                            serviceId = service.id,
+                            hostAddress = info.host,
+                            port = info.httpPort,
+                            displayName = info.hostName.ifBlank { info.host },
+                            source = if (info.isPaired) "Paired" else "mDNS"
+                        )
+                    }
+                } else {
+                    val extraPorts = when (service) {
+                        com.example.core.network.RemoteDiscoveryService.VNC -> listOf(s.vncConfig.port)
+                        com.example.core.network.RemoteDiscoveryService.RDP -> listOf(s.freeRdpConfig.port)
+                        com.example.core.network.RemoteDiscoveryService.STEAM -> listOf(s.extraRemoteConfig.steamPort)
+                        com.example.core.network.RemoteDiscoveryService.XPRA -> listOf(s.extraRemoteConfig.xpraPort)
+                        com.example.core.network.RemoteDiscoveryService.SELKIES -> listOf(s.extraRemoteConfig.selkiesPort)
+                        com.example.core.network.RemoteDiscoveryService.RUSTDESK -> listOf(s.extraRemoteConfig.rustdeskPort)
+                        com.example.core.network.RemoteDiscoveryService.NOMACHINE -> listOf(s.extraRemoteConfig.nomachinePort, s.extraRemoteConfig.nomachineWebPort)
+                        com.example.core.network.RemoteDiscoveryService.DESKFLOW -> listOf(s.extraRemoteConfig.deskflowPort)
+                        com.example.core.network.RemoteDiscoveryService.MOONLIGHT -> emptyList()
+                    }
+                    remoteHostDiscovery.discover(service = service, extraPorts = extraPorts)
+                }
+                _discoveredRemoteHosts.update { cur -> cur + (service.id to discovered) }
+                when {
+                    discovered.isEmpty() -> {
+                        showBanner("No ${service.label} hosts found on LAN")
+                        logEvent("DISCOVERY", "No ${service.label} hosts found on LAN")
+                    }
+                    autoSelectIfSingle && discovered.size == 1 -> {
+                        selectDiscoveredRemoteHost(service, discovered.first())
+                    }
+                    else -> {
+                        showBanner("Found ${discovered.size} ${service.label} host(s) — tap one to select")
+                        logEvent("DISCOVERY", "Found ${discovered.size} ${service.label} host(s)")
+                    }
+                }
+            } finally {
+                _scanningRemoteServices.update { it - service.id }
+            }
+        }
+    }
+
+    fun selectDiscoveredRemoteHost(
+        service: com.example.core.network.RemoteDiscoveryService,
+        host: com.example.core.network.DiscoveredRemoteHost
+    ) {
+        val cleanIp = host.hostAddress.trim()
+        if (cleanIp.isBlank()) return
+        val s = settings.value
+        viewModelScope.launch(Dispatchers.IO) {
+            when (service) {
+                com.example.core.network.RemoteDiscoveryService.MOONLIGHT -> {
+                    preferences.setSunshineEndpoint(cleanIp, s.sunshinePort)
+                    val cur = s.moonlightVPlusConfig
+                    val existing = cur.activeSavedHost()
+                    if (existing != null) {
+                        val updated = cur.savedHosts.map {
+                            if (it.id == existing.id) {
+                                it.copy(
+                                    lanHost = cleanIp,
+                                    hostName = host.displayName.ifBlank { it.hostName }
+                                )
+                            } else {
+                                it
+                            }
+                        }
+                        preferences.setMoonlightVPlusConfig(cur.copy(hostRoute = com.example.core.moonlight.MoonlightHostRoute.LAN, savedHosts = updated))
+                    } else {
+                        preferences.setMoonlightVPlusConfig(cur.copy(hostRoute = com.example.core.moonlight.MoonlightHostRoute.LAN))
+                    }
+                    probeMoonlightHost(cleanIp)
+                }
+                com.example.core.network.RemoteDiscoveryService.VNC -> {
+                    preferences.setVncConfig(
+                        s.vncConfig.copy(
+                            lanHost = cleanIp,
+                            port = host.port.takeIf { it in 1..65535 } ?: s.vncConfig.port,
+                            hostRoute = com.example.core.vnc.VncHostRoute.LAN
+                        )
+                    )
+                    probeVncHost()
+                }
+                com.example.core.network.RemoteDiscoveryService.RDP -> {
+                    preferences.setFreeRdpConfig(
+                        s.freeRdpConfig.copy(
+                            lanHost = cleanIp,
+                            port = host.port.takeIf { it in 1..65535 } ?: s.freeRdpConfig.port,
+                            hostRoute = com.example.core.rdp.RdpHostRoute.LAN
+                        )
+                    )
+                    probeFreeRdpHost()
+                }
+                com.example.core.network.RemoteDiscoveryService.STEAM -> {
+                    preferences.setExtraRemoteConfig(
+                        s.extraRemoteConfig.copy(
+                            lanHost = cleanIp,
+                            steamPort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.steamPort,
+                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
+                        )
+                    )
+                    probeOrConnectExtraRemote(com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE)
+                }
+                com.example.core.network.RemoteDiscoveryService.XPRA -> {
+                    preferences.setExtraRemoteConfig(
+                        s.extraRemoteConfig.copy(
+                            lanHost = cleanIp,
+                            xpraPort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.xpraPort,
+                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
+                        )
+                    )
+                    probeOrConnectExtraRemote(com.example.core.remotedesktop.ExtraRemoteProtocol.XPRA)
+                }
+                com.example.core.network.RemoteDiscoveryService.SELKIES -> {
+                    preferences.setExtraRemoteConfig(
+                        s.extraRemoteConfig.copy(
+                            lanHost = cleanIp,
+                            selkiesPort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.selkiesPort,
+                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
+                        )
+                    )
+                    probeOrConnectExtraRemote(com.example.core.remotedesktop.ExtraRemoteProtocol.SELKIES)
+                }
+                com.example.core.network.RemoteDiscoveryService.RUSTDESK -> {
+                    preferences.setExtraRemoteConfig(
+                        s.extraRemoteConfig.copy(
+                            lanHost = cleanIp,
+                            rustdeskPort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.rustdeskPort,
+                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
+                        )
+                    )
+                    probeOrConnectExtraRemote(com.example.core.remotedesktop.ExtraRemoteProtocol.RUSTDESK)
+                }
+                com.example.core.network.RemoteDiscoveryService.NOMACHINE -> {
+                    preferences.setExtraRemoteConfig(
+                        s.extraRemoteConfig.copy(
+                            lanHost = cleanIp,
+                            nomachinePort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.nomachinePort,
+                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
+                        )
+                    )
+                    probeOrConnectExtraRemote(com.example.core.remotedesktop.ExtraRemoteProtocol.NOMACHINE)
+                }
+                com.example.core.network.RemoteDiscoveryService.DESKFLOW -> {
+                    preferences.setExtraRemoteConfig(
+                        s.extraRemoteConfig.copy(
+                            lanHost = cleanIp,
+                            deskflowPort = host.port.takeIf { it in 1..65535 } ?: s.extraRemoteConfig.deskflowPort,
+                            route = com.example.core.remotedesktop.ExtraRemoteRoute.LAN
+                        )
+                    )
+                }
+            }
+            showBanner("Selected ${host.chipLabel()}")
+        }
     }
 
     fun pairSteamLinkHost(hostOverride: String = "") {
@@ -4143,15 +4338,65 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     preferWireGuardOnAuto = embeddedWireGuardManager.state.value.isConnected
                 )
                 if (target.isNotBlank()) {
-                    val res = moonlightSessionClient.probeHost(target)
-                    res.getOrNull()?.let { syncSavedHostMetadata(target, it) }
+                    val res = moonlightSessionClient.probeHostWithRecovery(
+                        rawHost = target,
+                        expectedUniqueId = switchedProfile.uniqueId,
+                        expectedMac = switchedProfile.macAddress,
+                        expectedHostName = switchedProfile.hostName,
+                        onIpUpdated = { newIp, info -> syncSavedHostMetadata(newIp, info) }
+                    )
+                    res.getOrNull()?.let { syncSavedHostMetadata(it.host, it) }
                 }
             }
         }
     }
 
     private suspend fun syncSavedHostMetadata(endpoint: String, info: MoonlightHostInfo) {
-        syncSavedHostPairedState(endpoint = endpoint, paired = info.isPaired, macAddress = info.macAddress)
+        val clean = endpoint.trim().ifBlank { info.host.trim() }
+        if (clean.isBlank()) return
+        val cleanMac = WakeOnLanClient.formatMac(info.macAddress).orEmpty()
+        val s = settings.value
+        val cur = s.moonlightVPlusConfig
+        val idxByIdentity = cur.savedHosts.indexOfFirst { it.matchesIdentity(info) }
+        val idx = if (idxByIdentity >= 0) idxByIdentity else cur.savedHosts.indexOfFirst { it.matchesEndpoint(clean) }
+        val isTailnetEndpoint = clean.startsWith("100.") || clean.endsWith(".ts.net", ignoreCase = true)
+        val isKnownWireGuard = idx >= 0 && clean.equals(cur.savedHosts[idx].wireguardHost.trim(), ignoreCase = true)
+        val isKnownTailnet = idx >= 0 && clean.equals(cur.savedHosts[idx].tailnetHost.trim(), ignoreCase = true)
+        val shouldUpdateLan = !isTailnetEndpoint && !isKnownWireGuard && !isKnownTailnet
+
+        val activeMatches = idx >= 0 && (cur.savedHosts[idx].id == cur.activeHostId || cur.activeHostId.isBlank())
+        val nextHostMac = if (cleanMac.isNotBlank() && (activeMatches || cur.hostMacAddress.isBlank())) {
+            cleanMac
+        } else {
+            cur.hostMacAddress
+        }
+        if (idx >= 0) {
+            val existing = cur.savedHosts[idx]
+            val updatedProfile = existing.copy(
+                lanHost = if (shouldUpdateLan && clean.isNotBlank()) clean else existing.lanHost,
+                externalHost = info.externalIp.trim().ifBlank { existing.externalHost },
+                ipv6Host = info.ipv6Address.trim().ifBlank { existing.ipv6Host },
+                isPaired = info.isPaired,
+                macAddress = cleanMac.ifBlank { existing.macAddress },
+                uniqueId = info.uniqueId.trim().ifBlank { existing.uniqueId },
+                hostName = info.hostName.trim().ifBlank { existing.hostName }
+            )
+            if (updatedProfile != existing || nextHostMac != cur.hostMacAddress) {
+                val updated = cur.savedHosts.toMutableList().apply { this[idx] = updatedProfile }
+                preferences.setMoonlightVPlusConfig(
+                    cur.copy(
+                        savedHosts = updated,
+                        hostMacAddress = nextHostMac
+                    )
+                )
+            }
+            if (activeMatches && shouldUpdateLan && clean.isNotBlank() && clean != s.sunshineHost) {
+                preferences.setSunshineEndpoint(clean, s.sunshinePort)
+                logEvent("MOONLIGHT", "Updated host ${updatedProfile.displayLabel()} IP → $clean")
+            }
+        } else if (nextHostMac != cur.hostMacAddress) {
+            preferences.setMoonlightVPlusConfig(cur.copy(hostMacAddress = nextHostMac))
+        }
     }
 
     private suspend fun syncSavedHostPairedState(
@@ -4256,15 +4501,41 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 preferences.setSunshineEndpoint(clean, s.sunshinePort)
             }
-            val firstInfo = moonlightSessionClient.probeHost(primary).getOrNull()
+            val activeHost = vPlus.activeSavedHost()
+            val expectedUid = activeHost?.uniqueId.orEmpty()
+            val expectedMac = activeHost?.macAddress?.ifBlank { vPlus.hostMacAddress } ?: vPlus.hostMacAddress
+            val expectedName = activeHost?.hostName.orEmpty()
+            val allowMdns = vPlus.hostRoute == com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL ||
+                vPlus.hostRoute == com.example.core.moonlight.MoonlightHostRoute.LAN
+            val firstInfo = moonlightSessionClient.probeHostWithRecovery(
+                rawHost = primary,
+                expectedUniqueId = expectedUid,
+                expectedMac = expectedMac,
+                expectedHostName = expectedName,
+                allowMdns = allowMdns && fallbacks.isEmpty(),
+                onIpUpdated = { newIp, info -> syncSavedHostMetadata(newIp, info) }
+            ).getOrNull()
             if (firstInfo != null) {
-                syncSavedHostMetadata(primary, firstInfo)
+                syncSavedHostMetadata(firstInfo.host, firstInfo)
             } else if (vPlus.hostRoute == com.example.core.moonlight.MoonlightHostRoute.AUTO_DUAL) {
+                var matchedFb = false
                 for (fb in fallbacks) {
                     val fbInfo = moonlightSessionClient.probeHost(fb).getOrNull()
                     if (fbInfo != null) {
                         syncSavedHostMetadata(fb, fbInfo)
+                        matchedFb = true
                         break
+                    }
+                }
+                if (!matchedFb && allowMdns) {
+                    val recovered = moonlightSessionClient.rediscoverHostByIdentity(
+                        expectedUniqueId = expectedUid,
+                        expectedMac = expectedMac,
+                        expectedHostName = expectedName
+                    )
+                    if (recovered != null) {
+                        syncSavedHostMetadata(recovered.host, recovered)
+                        moonlightSessionClient.probeHost(recovered.host)
                     }
                 }
             }
@@ -4280,6 +4551,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         val wgFallback = vPlus.wireguardHost.trim()
             .ifBlank { s.wireguardConfig.peerIp.trim() }
             .ifBlank { s.selfHostedAltIps.wireguardIp.trim() }
+        val activeHost = vPlus.activeSavedHost()
         viewModelScope.launch(Dispatchers.IO) {
             if (clean.isNotBlank() &&
                 !clean.equals(vPlus.tailnetHost.trim(), ignoreCase = true) &&
@@ -4288,8 +4560,21 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 preferences.setSunshineEndpoint(clean, s.sunshinePort)
             }
-            val res = moonlightSessionClient.startPairing(target)
-            res.onSuccess { syncSavedHostPairedState(target, true) }
+            val res = moonlightSessionClient.startPairing(
+                rawHost = target,
+                expectedUniqueId = activeHost?.uniqueId.orEmpty(),
+                expectedMac = activeHost?.macAddress?.ifBlank { vPlus.hostMacAddress } ?: vPlus.hostMacAddress,
+                expectedHostName = activeHost?.hostName.orEmpty(),
+                onIpUpdated = { newIp, info -> syncSavedHostMetadata(newIp, info) }
+            )
+            res.onSuccess {
+                val info = moonlightSessionState.value.hostInfo
+                if (info != null) {
+                    syncSavedHostMetadata(info.host, info.copy(isPaired = true))
+                } else {
+                    syncSavedHostPairedState(target, true)
+                }
+            }
             res.onFailure { showBanner(it.message ?: "Pairing failed") }
         }
     }
@@ -4333,7 +4618,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         val vPlus = s.moonlightVPlusConfig
         val (primary, routeLabel) = resolveEffectivePcHost()
         if (primary.isBlank()) {
-            showBanner("Enter a LAN, Tailnet, or WireGuard PC host address first")
+            showBanner("Searching for Moonlight hosts on LAN…")
+            scanRemoteHosts(com.example.core.network.RemoteDiscoveryService.MOONLIGHT, autoSelectIfSingle = true)
             return
         }
         val wolMac = vPlus.hostMacAddress.trim()
@@ -4364,6 +4650,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+        val activeSavedHost = vPlus.activeSavedHost()
         moonlightSessionClient.startStream(
             rawHost = primary,
             streamConfig = _uiState.value.streamConfig,
@@ -4371,6 +4658,14 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             fallbackHost = fallbackCandidates.firstOrNull()?.first.orEmpty(),
             routeLabel = routeLabel,
             fallbackCandidates = fallbackCandidates,
+            expectedUniqueId = activeSavedHost?.uniqueId.orEmpty(),
+            expectedMac = wolMac,
+            expectedHostName = activeSavedHost?.hostName.orEmpty(),
+            onHostIpResolved = { resolvedIp, info ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    syncSavedHostMetadata(resolvedIp, info)
+                }
+            },
             onLog = { logEvent("MOONLIGHT", it) }
         )
     }

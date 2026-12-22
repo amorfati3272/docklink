@@ -23,8 +23,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import com.example.ui.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -61,8 +63,8 @@ internal fun PipelineRoutingChips(
     onSelect: (ClientRoutingPreference) -> Unit,
     testTagPrefix: String? = null,
     autoLabel: String = "Auto",
-    embeddedLabel: String = "$",
-    externalLabel: String = "#",
+    embeddedLabel: String = "Built-in",
+    externalLabel: String = "App",
     hasEmbedded: Boolean = true,
     hasExternal: Boolean = true,
     chipModifier: Modifier = Modifier
@@ -76,9 +78,18 @@ internal fun PipelineRoutingChips(
         val activePref = if (isExternal) ClientRoutingPreference.EXTERNAL_APP else ClientRoutingPreference.EMBEDDED
         val nextPref = if (isExternal) ClientRoutingPreference.EMBEDDED else ClientRoutingPreference.EXTERNAL_APP
         val activeLabel = if (isExternal) externalLabel else embeddedLabel
+        val activeIcon = if (isExternal) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.PlayArrow
+        val activeCd = if (isExternal) "External app" else "Built-in player"
         FilterChip(
             selected = true,
             onClick = { onSelect(nextPref) },
+            leadingIcon = {
+                Icon(
+                    imageVector = activeIcon,
+                    contentDescription = activeCd,
+                    modifier = Modifier.size(15.dp)
+                )
+            },
             label = {
                 Text(
                     text = activeLabel,

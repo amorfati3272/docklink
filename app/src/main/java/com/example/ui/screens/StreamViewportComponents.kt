@@ -750,7 +750,8 @@ internal fun StreamViewportCard(
                             val probeMatchesHost = info != null && (
                                 info.host.equals(resolvedLan.trim(), ignoreCase = true) ||
                                     info.host.equals(resolvedTailnet.trim(), ignoreCase = true) ||
-                                    (resolvedWireGuard.isNotBlank() && info.host.equals(resolvedWireGuard.trim(), ignoreCase = true))
+                                    (resolvedWireGuard.isNotBlank() && info.host.equals(resolvedWireGuard.trim(), ignoreCase = true)) ||
+                                    activeSavedHost?.matchesIdentity(info) == true
                                 )
                             val isHostPaired = (info?.isPaired == true && probeMatchesHost) ||
                                 (activeSavedHost?.isPaired == true && !(probeMatchesHost && info?.isPaired == false))
@@ -784,16 +785,17 @@ internal fun StreamViewportCard(
                                 Spacer(Modifier.width(8.dp))
                                 TelemetryPill(
                                     label = when {
+                                        preferExternalApp -> "EXTERNAL"
                                         moonlightSessionState.activePairPin != null ->
                                             "PIN ${moonlightSessionState.activePairPin}"
-                                        preferExternalApp -> "#"
                                         isHostPaired -> "PAIRED"
                                         probeMatchesHost && info?.isPaired == false -> "UNPAIRED"
                                         else -> "STANDBY"
                                     },
                                     dotColor = when {
+                                        preferExternalApp -> MaterialTheme.colorScheme.secondary
                                         moonlightSessionState.activePairPin != null -> MaterialTheme.colorScheme.tertiary
-                                        isHostPaired || preferExternalApp -> MaterialTheme.colorScheme.secondary
+                                        isHostPaired -> MaterialTheme.colorScheme.secondary
                                         probeMatchesHost -> MaterialTheme.colorScheme.tertiary
                                         else -> MaterialTheme.colorScheme.outline
                                     }
@@ -816,7 +818,17 @@ internal fun StreamViewportCard(
                                 overflow = TextOverflow.Ellipsis
                             )
 
-                            if (moonlightSessionState.activePairPin != null) {
+                            if (preferExternalApp) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Configure hosts, pairing & stream settings inside the Moonlight app",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else if (moonlightSessionState.activePairPin != null) {
                                 Spacer(Modifier.height(8.dp))
                                 Surface(
                                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -921,7 +933,7 @@ internal fun StreamViewportCard(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = telemetry.statusDetail.ifBlank { "RDP $ or RDP #" },
+                                text = telemetry.statusDetail.ifBlank { "RDP (Built-in or App)" },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Center,
@@ -945,7 +957,7 @@ internal fun StreamViewportCard(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = telemetry.statusDetail.ifBlank { "VNC $ or VNC #" },
+                                text = telemetry.statusDetail.ifBlank { "VNC (Built-in or App)" },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Center,
@@ -1165,7 +1177,7 @@ internal fun StreamViewportCard(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (extraProto != ExtraRemoteProtocol.DESKFLOW) {
+                                    if (extraProto != ExtraRemoteProtocol.DESKFLOW && !preferExternal) {
                                         OutlinedButton(
                                             onClick = { onProbeExtraRemote(extraProto) },
                                             enabled = !(extraRemoteState.isBusy && matchesState),
@@ -1195,7 +1207,7 @@ internal fun StreamViewportCard(
                                             ) {
                                                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text("${extraProto.label} $", fontWeight = FontWeight.Bold, maxLines = 1)
+                                                Text(extraProto.label, fontWeight = FontWeight.Bold, maxLines = 1)
                                             }
                                         }
                                         ExtraRemoteProtocol.RUSTDESK,
@@ -1217,31 +1229,34 @@ internal fun StreamViewportCard(
                                                 )
                                                 Spacer(Modifier.width(6.dp))
                                                 Text(
-                                                    text = if (preferExternal) "${extraProto.label} #" else "${extraProto.label} $",
+                                                    text = if (preferExternal) {
+                                                        if (appInstalled) "Open ${extraProto.label}" else "Get ${extraProto.label}"
+                                                    } else {
+                                                        extraProto.label
+                                                    },
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1
                                                 )
                                             }
-                                            FilledTonalButton(
-                                                onClick = {
-                                                    if (preferExternal) onEmbedExtraWebClient(extraProto)
-                                                    else onOpenExtraExternalApp(extraProto)
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("stream_extra_secondary_btn")
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (preferExternal) Icons.Filled.Language else Icons.AutoMirrored.Filled.OpenInNew,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(
-                                                    text = if (preferExternal) "${extraProto.label} $" else if (appInstalled) "${extraProto.label} #" else "Get #",
-                                                    maxLines = 1
-                                                )
+                                            if (!preferExternal) {
+                                                FilledTonalButton(
+                                                    onClick = { onOpenExtraExternalApp(extraProto) },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("stream_extra_secondary_btn")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        text = if (appInstalled) extraProto.label else "Get App",
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                         ExtraRemoteProtocol.DESKFLOW -> {
@@ -1308,28 +1323,31 @@ internal fun StreamViewportCard(
                                                     )
                                                     Spacer(Modifier.width(6.dp))
                                                     Text(
-                                                        text = if (preferExternalSteam) "Steam Link #" else "Steam Link $",
+                                                        text = if (preferExternalSteam) {
+                                                            if (steamLinkInstalled) "Open Steam Link" else "Get Steam Link"
+                                                        } else {
+                                                            "Steam Link"
+                                                        },
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1
                                                     )
                                                 }
-                                                FilledTonalButton(
-                                                    onClick = {
-                                                        if (preferExternalSteam) onConnectSteamClient("", moonlightVPlusConfig.steamAppId.trim())
-                                                        else onEmbedSteamBigPicture()
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                                    modifier = Modifier
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("stream_extra_secondary_btn")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.SportsEsports,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text(if (preferExternalSteam) "Client" else "Moonlight", maxLines = 1)
+                                                if (!preferExternalSteam) {
+                                                    FilledTonalButton(
+                                                        onClick = onEmbedSteamBigPicture,
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                                        modifier = Modifier
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("stream_extra_secondary_btn")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.SportsEsports,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Moonlight", maxLines = 1)
+                                                    }
                                                 }
                                             }
                                         }
@@ -1368,12 +1386,15 @@ internal fun StreamViewportCard(
                             val probeMatchesHost = info != null && (
                                 info.host.equals(resolvedLan.trim(), ignoreCase = true) ||
                                     info.host.equals(resolvedTailnet.trim(), ignoreCase = true) ||
-                                    (resolvedWireGuard.isNotBlank() && info.host.equals(resolvedWireGuard.trim(), ignoreCase = true))
+                                    (resolvedWireGuard.isNotBlank() && info.host.equals(resolvedWireGuard.trim(), ignoreCase = true)) ||
+                                    activeSavedHost?.matchesIdentity(info) == true
                                 )
                             val isHostPaired = (info?.isPaired == true && probeMatchesHost) ||
                                 (activeSavedHost?.isPaired == true && !(probeMatchesHost && info?.isPaired == false))
-                            val showEmbedded = moonlightModuleReady ||
-                                moonlightRoutingPreference == ClientRoutingPreference.EMBEDDED
+                            val preferExternalApp =
+                                moonlightRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
+                            val showEmbedded = !preferExternalApp && (moonlightModuleReady ||
+                                moonlightRoutingPreference == ClientRoutingPreference.EMBEDDED)
                             val appLabel = if (moonlightVPlusConfig.isSteamSelected() && moonlightVPlusConfig.steamAppId.isNotBlank()) {
                                 "Steam #${moonlightVPlusConfig.steamAppId}"
                             } else {
@@ -1446,16 +1467,17 @@ internal fun StreamViewportCard(
                                         .testTag("stream_toggle_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.PlayArrow,
+                                        imageVector = if (preferExternalApp) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.PlayArrow,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = if (moonlightSessionState.apps.isNotEmpty() || moonlightVPlusConfig.isSteamSelected()) {
-                                            "Launch $appLabel"
-                                        } else {
-                                            stringResource(R.string.action_start_stream)
+                                        text = when {
+                                            preferExternalApp -> "Open Moonlight"
+                                            moonlightSessionState.apps.isNotEmpty() || moonlightVPlusConfig.isSteamSelected() ->
+                                                "Launch $appLabel"
+                                            else -> stringResource(R.string.action_start_stream)
                                         },
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,

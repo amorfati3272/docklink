@@ -102,6 +102,51 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
+// Mirror the Google Play release AAB to the standard unflavored bundle path expected by publishing
+// while preserving distribution product flavors and CI workflows.
+val copyGooglePlayReleaseBundle = tasks.register<Copy>("copyGooglePlayReleaseBundle") {
+  dependsOn("signGooglePlayReleaseBundle")
+  from(layout.buildDirectory.file("outputs/bundle/googlePlayRelease/app-googlePlay-release.aab"))
+  into(layout.buildDirectory.dir("outputs/bundle/release"))
+  rename { "app-release.aab" }
+}
+
+tasks.matching { it.name == "bundleGooglePlayRelease" }.configureEach {
+  dependsOn(copyGooglePlayReleaseBundle)
+}
+
+// Mirror the Google Play debug APK to the standard unflavored debug paths expected by the preview
+// emulator so it never falls back to a stale pre-flavor APK while preserving product flavors.
+val copyGooglePlayDebugApk = tasks.register<Copy>("copyGooglePlayDebugApk") {
+  dependsOn("packageGooglePlayDebug")
+  from(layout.buildDirectory.file("outputs/apk/googlePlay/debug/app-googlePlay-debug.apk"))
+  into(layout.buildDirectory.dir("outputs/apk/debug"))
+  rename { "app-debug.apk" }
+}
+
+val copyGooglePlayDebugMetadata = tasks.register<Copy>("copyGooglePlayDebugMetadata") {
+  dependsOn("packageGooglePlayDebug")
+  from(layout.buildDirectory.file("outputs/apk/googlePlay/debug/output-metadata.json"))
+  into(layout.buildDirectory.dir("outputs/apk/debug"))
+  filter { line ->
+    line
+      .replace("\"outputFile\": \"app-googlePlay-debug.apk\"", "\"outputFile\": \"app-debug.apk\"")
+      .replace("\"variantName\": \"googlePlayDebug\"", "\"variantName\": \"debug\"")
+  }
+}
+
+val copyGooglePlayDebugApkToBuildOutputs =
+  tasks.register<Copy>("copyGooglePlayDebugApkToBuildOutputs") {
+    dependsOn("packageGooglePlayDebug")
+    from(layout.buildDirectory.file("outputs/apk/googlePlay/debug/app-googlePlay-debug.apk"))
+    into(rootProject.layout.projectDirectory.dir(".build-outputs"))
+    rename { "app-debug.apk" }
+  }
+
+tasks.matching { it.name == "assembleGooglePlayDebug" }.configureEach {
+  dependsOn(copyGooglePlayDebugApk, copyGooglePlayDebugMetadata, copyGooglePlayDebugApkToBuildOutputs)
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {

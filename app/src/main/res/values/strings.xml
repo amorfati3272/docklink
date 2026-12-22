@@ -530,11 +530,11 @@
     <string name="tailnet_browser_open_external">Open in external browser</string>
 
     <string name="moonlight_vplus_header">MOONLIGHT CLIENT</string>
-    <string name="moonlight_using_installed_app">Using installed Moonlight #. Switch to Moonlight $ above for built-in controls.</string>
+    <string name="moonlight_using_installed_app">Using installed Moonlight app. Switch back to built-in mode for local controls.</string>
     <string name="module_not_installed_hint">Optional dynamic module is not installed yet. Install it on demand or use your installed standalone app.</string>
-    <string name="moonlight_launch_app_btn">Moonlight #</string>
+    <string name="moonlight_launch_app_btn">Moonlight</string>
     <string name="moonlight_install_vplus_module">Install Moonlight Module</string>
-    <string name="moonlight_start_embedded_btn">Moonlight $</string>
+    <string name="moonlight_start_embedded_btn">Moonlight</string>
     <string name="moonlight_host_label">Sunshine / Apollo / Vibepollo Host</string>
     <string name="moonlight_host_short_label">Host</string>
     <string name="moonlight_open_sunshine_ui">Sunshine UI</string>
@@ -553,11 +553,11 @@
     <string name="tailnet_using_installed_app">Using installed Tailscale app automatically. Built-in Browser works directly for all URLs too.</string>
     <string name="tailnet_module_hint">Install the optional Embedded Tailnet module to connect without the standalone Tailscale VPN app.</string>
     <string name="tailnet_configure_cd">Configure Embedded Tailnet</string>
-    <string name="tailnet_open_app">Tailscale #</string>
-    <string name="tailnet_use_embedded">Tailscale $</string>
+    <string name="tailnet_open_app">Tailscale</string>
+    <string name="tailnet_use_embedded">Tailscale</string>
     <string name="tailnet_install_module">Install Tailnet Module</string>
     <string name="tailnet_disconnect_embedded">Disconnect</string>
-    <string name="tailnet_connect_embedded">Connect $</string>
+    <string name="tailnet_connect_embedded">Connect</string>
     <string name="tailnet_config_dialog_title">Embedded Tailnet Settings</string>
     <string name="tailnet_default_builtin_browser">Open Tailnet &amp; Web Hub links in Built-in Browser</string>
 
@@ -567,7 +567,7 @@
     <string name="hub_addons_browser_note">Built-in Browser is always included for all links — no add-on required. Installed standalone apps are used automatically when preferred.</string>
     <string name="hub_addon_moonlight_subtitle">Embedded PC streaming client with Background Play, Adaptive Bitrate, Virtual Display &amp; Stats HUD inside the Stream tab.</string>
     <string name="hub_addon_open_in_stream">Open in Stream</string>
-    <string name="hub_launch_embedded">Launch $</string>
+    <string name="hub_launch_embedded">Launch</string>
     <string name="hub_open_app_short">App</string>
     <string name="link_watch_always_connected">Watch Linked</string>
     <string name="link_watch_always_connected_named">%1$s • Always Connected</string>
@@ -613,11 +613,11 @@
     <string name="vnc_open_app_btn">Open VNC App</string>
     <string name="vnc_connect_embedded_btn">Connect VNC</string>
     <string name="vnc_disconnect_btn">Disconnect</string>
-    <string name="chrome_rd_open_app_btn">Chrome RD #</string>
-    <string name="chrome_rd_open_browser_btn">Chrome RD $</string>
+    <string name="chrome_rd_open_app_btn">Chrome RD</string>
+    <string name="chrome_rd_open_browser_btn">Chrome RD</string>
     <string name="moonlight_tailnet_host_short">Tailnet IP</string>
     <string name="moonlight_wireguard_host_short">WireGuard IP</string>
-    <string name="chrome_rd_get_app_btn">Get #</string>
+    <string name="chrome_rd_get_app_btn">Get App</string>
     <string name="licenses_gpl_banner_body">DockLink bundles only permissive Apache-2.0 libraries and clean-room Kotlin protocol clients. External open-source apps under GPL, AGPL, MPL, or BSD licenses launch separately via Android intents and remain governed by their upstream licenses.</string>
     <string name="section_dock_terminal">DockLink Terminal</string>
     <string name="terminal_chip_run_mode">Run Mode</string>

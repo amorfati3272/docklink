@@ -284,11 +284,11 @@
     <string name="tailnet_browser_open_external">Harici tarayıcıda aç</string>
 
     <string name="moonlight_vplus_header">MOONLIGHT İSTEMCİSİ</string>
-    <string name="moonlight_using_installed_app">Yüklü Moonlight uygulaması otomatik kullanılıyor. Dahili kontroller için yukarıdan Gömülü seçeneğine geçin.</string>
+    <string name="moonlight_using_installed_app">Yüklü Moonlight uygulaması kullanılıyor. Dahili kontroller için yerleşik moda geçin.</string>
     <string name="module_not_installed_hint">İsteğe bağlı dinamik modül henüz yüklü değil. İstediğiniz zaman yükleyin veya yüklü uygulamayı kullanın.</string>
-    <string name="moonlight_launch_app_btn">Uygulamayı Aç</string>
+    <string name="moonlight_launch_app_btn">Moonlight</string>
     <string name="moonlight_install_vplus_module">Moonlight Modülünü Yükle</string>
-    <string name="moonlight_start_embedded_btn">Moonlight Başlat</string>
+    <string name="moonlight_start_embedded_btn">Moonlight</string>
     <string name="moonlight_host_label">Sunshine / Apollo / Vibepollo Sunucusu</string>
     <string name="moonlight_host_short_label">Sunucu</string>
     <string name="moonlight_open_sunshine_ui">Sunshine Arayüzü</string>
@@ -307,11 +307,11 @@
     <string name="tailnet_using_installed_app">Yüklü Tailscale uygulaması otomatik kullanılıyor. Dahili Tarayıcı tüm adresler için doğrudan çalışır.</string>
     <string name="tailnet_module_hint">Bağımsız Tailscale uygulaması olmadan bağlanmak için isteğe bağlı Gömülü Tailnet modülünü yükleyin.</string>
     <string name="tailnet_configure_cd">Gömülü Tailnet Ayarları</string>
-    <string name="tailnet_open_app">Tailscale Aç</string>
-    <string name="tailnet_use_embedded">Gömülü Kullan</string>
+    <string name="tailnet_open_app">Tailscale</string>
+    <string name="tailnet_use_embedded">Tailscale</string>
     <string name="tailnet_install_module">Tailnet Modülünü Yükle</string>
     <string name="tailnet_disconnect_embedded">Bağlantıyı Kes</string>
-    <string name="tailnet_connect_embedded">Gömülü Bağlan</string>
+    <string name="tailnet_connect_embedded">Bağlan</string>
     <string name="tailnet_config_dialog_title">Gömülü Tailnet Ayarları</string>
     <string name="tailnet_default_builtin_browser">Tailnet ve Web Hub linklerini Dahili Tarayıcıda aç</string>
 
@@ -321,7 +321,7 @@
     <string name="hub_addons_browser_note">Dahili Tarayıcı tüm bağlantılar için her zaman dahildir — eklenti gerekmez. Yüklü uygulamalar tercih edildiğinde otomatik kullanılır.</string>
     <string name="hub_addon_moonlight_subtitle">Akış sekmesi içinde Arka Planda Oynatma, Uyarlanabilir Bit Hızı, Sanal Ekran ve İstatistik HUD içeren gömülü PC akış istemcisi.</string>
     <string name="hub_addon_open_in_stream">Akışta Aç</string>
-    <string name="hub_launch_embedded">Gömülü Başlat</string>
+    <string name="hub_launch_embedded">Başlat</string>
     <string name="hub_open_app_short">Uygulama</string>
     <string name="link_watch_always_connected">Saat Bağlı</string>
     <string name="link_watch_always_connected_named">%1$s • Her Zaman Bağlı</string>

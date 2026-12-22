@@ -1752,6 +1752,10 @@ class DockPreferences(private val context: Context) {
                                 put("wireguardHost", host.wireguardHost)
                                 put("isPaired", host.isPaired)
                                 put("macAddress", host.macAddress)
+                                put("uniqueId", host.uniqueId)
+                                put("hostName", host.hostName)
+                                put("externalHost", host.externalHost)
+                                put("ipv6Host", host.ipv6Host)
                             }
                         )
                     }
@@ -1778,7 +1782,11 @@ class DockPreferences(private val context: Context) {
                                         tailnetHost = h.optString("tailnetHost", ""),
                                         wireguardHost = h.optString("wireguardHost", ""),
                                         isPaired = h.optBoolean("isPaired", false),
-                                        macAddress = h.optString("macAddress", "")
+                                        macAddress = h.optString("macAddress", ""),
+                                        uniqueId = h.optString("uniqueId", ""),
+                                        hostName = h.optString("hostName", ""),
+                                        externalHost = h.optString("externalHost", ""),
+                                        ipv6Host = h.optString("ipv6Host", "")
                                     )
                                 )
                             }

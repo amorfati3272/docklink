@@ -83,6 +83,10 @@ fun MoonlightSetupSection(
     onEnterPipMode: () -> Unit = {},
     onDisableModule: () -> Unit = {},
     onRemoveFromList: () -> Unit = {},
+    discoveredHosts: List<com.example.core.network.DiscoveredRemoteHost> = emptyList(),
+    isScanningHosts: Boolean = false,
+    onScanHosts: () -> Unit = {},
+    onSelectDiscoveredHost: (com.example.core.network.DiscoveredRemoteHost) -> Unit = {},
     showRoutingChips: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -110,7 +114,7 @@ fun MoonlightSetupSection(
     )
     val preferInstalledApp =
         routingPreference == ClientRoutingPreference.EXTERNAL_APP
-    val showEmbeddedControls = moduleState.isReady || routingPreference != ClientRoutingPreference.EXTERNAL_APP
+    val showEmbeddedControls = !preferInstalledApp
 
     val activeSavedHost = vPlusConfig.activeSavedHost()
     val probeMatchesCurrentHost = sessionState.hostInfo?.let { info ->
@@ -191,7 +195,8 @@ fun MoonlightSetupSection(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy((-10).dp)
         ) {
-            // Row 1: Client Routing Chips (Auto / Embedded / External) + Merged IP Route Chips
+            // Row 1: Client Routing Chip + Merged IP Route Chips (embedded mode only)
+            if (showRoutingChips || showEmbeddedControls) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -204,14 +209,19 @@ fun MoonlightSetupSection(
                         selected = routingPreference,
                         onSelect = onSetRoutingPreference,
                         testTagPrefix = "moonlight_routing",
-                        embeddedLabel = "Moonlight $",
-                        externalLabel = "Moonlight #"
+                        embeddedLabel = "Moonlight",
+                        externalLabel = "Moonlight"
                     )
                 }
                 if (showEmbeddedControls) {
                     if (showRoutingChips) {
                         ChipGroupSeparator()
                     }
+                    FindHostActionChip(
+                        isScanning = isScanningHosts,
+                        onScan = onScanHosts,
+                        testTag = "moonlight_find_host_btn"
+                    )
                     MoonlightHostRoute.entries.forEach { route ->
                         val isEditingRoute = (route == MoonlightHostRoute.LAN && showHostEditor) ||
                             (route == MoonlightHostRoute.TAILNET && showTailnetEditor) ||
@@ -286,6 +296,7 @@ fun MoonlightSetupSection(
                         )
                     }
                 }
+            }
             }
 
             // Row 2: Client Action + Multi-Host Switcher + Conditional Pair PIN + Sunshine UI + Ping
@@ -498,6 +509,15 @@ fun MoonlightSetupSection(
                     testTag = "moonlight_remove_mode_btn"
                 )
             }
+        }
+
+        if (showEmbeddedControls) {
+            DiscoveredHostsStrip(
+                hosts = discoveredHosts,
+                activeHost = hostDraft,
+                onSelectHost = onSelectDiscoveredHost,
+                testTagPrefix = "moonlight_discovered_host"
+            )
         }
 
         if (moduleState.isInstalling) {

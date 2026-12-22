@@ -353,6 +353,10 @@ fun StreamScreen(
     onSaveSteamGame: (String, String) -> Unit = { _, _ -> },
     onDeleteSteamGame: (String) -> Unit = {},
     fallbackWireGuardIp: String = "",
+    discoveredRemoteHosts: Map<String, List<com.example.core.network.DiscoveredRemoteHost>> = emptyMap(),
+    scanningRemoteServices: Set<String> = emptySet(),
+    onScanRemoteHosts: (com.example.core.network.RemoteDiscoveryService) -> Unit = {},
+    onSelectDiscoveredRemoteHost: (com.example.core.network.RemoteDiscoveryService, com.example.core.network.DiscoveredRemoteHost) -> Unit = { _, _ -> },
     adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
     streamTerminalLines: List<String> = emptyList(),
     onRunStreamTerminalCommand: (String) -> Unit = {},
@@ -826,6 +830,10 @@ fun StreamScreen(
                                 onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
                                 onRemoveRemoteModeFromList = { m -> onRemoveMode(m.id, false, true) },
                                 fallbackWireGuardIp = fallbackWireGuardIp,
+                                discoveredRemoteHosts = discoveredRemoteHosts,
+                                scanningRemoteServices = scanningRemoteServices,
+                                onScanRemoteHosts = onScanRemoteHosts,
+                                onSelectDiscoveredRemoteHost = onSelectDiscoveredRemoteHost,
                                 onNotify = onNotify
                             )
                         }
@@ -1335,6 +1343,10 @@ fun StreamScreen(
                             onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
                             onRemoveRemoteModeFromList = { m -> onRemoveMode(m.id, false, true) },
                             fallbackWireGuardIp = fallbackWireGuardIp,
+                            discoveredRemoteHosts = discoveredRemoteHosts,
+                            scanningRemoteServices = scanningRemoteServices,
+                            onScanRemoteHosts = onScanRemoteHosts,
+                            onSelectDiscoveredRemoteHost = onSelectDiscoveredRemoteHost,
                             onNotify = onNotify
                         )
                     }

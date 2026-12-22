@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import com.example.ui.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -836,24 +837,32 @@ internal fun StreamTuningCard(
                         }
                     }
                     val chipSelected = (isCreatingCustomMode || activeCustomModeId == null) && config.mode == mode
-                    val chipLabel = when {
-                        isDisabled -> "$baseLabel · Off"
-                        chipSelected && !isCreatingCustomMode && hasBoth -> {
-                            val modeTag = if (selectedRouting == ClientRoutingPreference.EXTERNAL_APP) {
-                                "#"
-                            } else {
-                                "$"
-                            }
-                            "$baseLabel $modeTag"
-                        }
-                        else -> baseLabel
-                    }
+                    val showRoutingIcon = chipSelected && !isCreatingCustomMode && hasBoth && !isDisabled
+                    val isExternalSelected = selectedRouting == ClientRoutingPreference.EXTERNAL_APP
+                    val chipLabel = if (isDisabled) "$baseLabel · Off" else baseLabel
                     StreamModeChip(
                         selected = chipSelected,
                         label = chipLabel,
+                        trailingContent = if (showRoutingIcon) {
+                            {
+                                Icon(
+                                    imageVector = if (isExternalSelected) {
+                                        Icons.AutoMirrored.Filled.OpenInNew
+                                    } else {
+                                        Icons.Filled.PlayArrow
+                                    },
+                                    contentDescription = if (isExternalSelected) {
+                                        "External app mode"
+                                    } else {
+                                        "Built-in mode"
+                                    },
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        } else null,
                         onClick = {
                             if (chipSelected && !isCreatingCustomMode && hasBoth) {
-                                val next = if (selectedRouting == ClientRoutingPreference.EXTERNAL_APP) {
+                                val next = if (isExternalSelected) {
                                     ClientRoutingPreference.EMBEDDED
                                 } else {
                                     ClientRoutingPreference.EXTERNAL_APP
@@ -902,7 +911,7 @@ internal fun StreamTuningCard(
 
         // Row 3 (directly under Moonlight): Sunshine / Apollo host apps + built-in Steam & SteamID launcher
         AnimatedVisibility(
-            visible = config.mode == RemoteMode.MOONLIGHT,
+            visible = config.mode == RemoteMode.MOONLIGHT && !isExternalPcMode,
             enter = DockMotion.rowEnter,
             exit = DockMotion.rowExit
         ) {
@@ -1782,7 +1791,7 @@ internal fun StreamTuningCard(
             }
 
             AnimatedVisibility(
-                visible = isMoonlightMode,
+                visible = isMoonlightMode && !isExternalPcMode,
                 enter = DockMotion.panelEnter,
                 exit = DockMotion.panelExit
             ) {
@@ -1798,7 +1807,7 @@ internal fun StreamTuningCard(
             }
 
             AnimatedVisibility(
-                visible = isSteamLinkMode,
+                visible = isSteamLinkMode && !isExternalPcMode,
                 enter = DockMotion.panelEnter,
                 exit = DockMotion.panelExit
             ) {
@@ -1956,7 +1965,7 @@ internal fun StreamTuningCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isOpeningExternalApp) "# $displayCmd" else "$ $displayCmd",
+                            text = displayCmd,
                             style = MonoTextStyle,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)

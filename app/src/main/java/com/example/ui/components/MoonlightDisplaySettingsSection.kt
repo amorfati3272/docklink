@@ -78,7 +78,7 @@ fun MoonlightDisplaySettingsSection(
     onWakeHost: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val showEmbeddedControls = moduleState.isReady || routingPreference == ClientRoutingPreference.EMBEDDED
+    val showEmbeddedControls = routingPreference != ClientRoutingPreference.EXTERNAL_APP
     val discoveredMac = sessionState.hostInfo?.macAddress.orEmpty().trim()
     val savedHostMac = vPlusConfig.activeSavedHost()?.macAddress.orEmpty().trim()
     val effectiveMac = vPlusConfig.hostMacAddress.ifBlank { savedHostMac.ifBlank { discoveredMac } }

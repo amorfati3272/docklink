@@ -92,6 +92,10 @@ fun VncSetupSection(
     onOpenVncApp: () -> Unit,
     onDisableModule: () -> Unit = {},
     onRemoveFromList: () -> Unit = {},
+    discoveredHosts: List<com.example.core.network.DiscoveredRemoteHost> = emptyList(),
+    isScanningHosts: Boolean = false,
+    onScanHosts: () -> Unit = {},
+    onSelectDiscoveredHost: (com.example.core.network.DiscoveredRemoteHost) -> Unit = {},
     showRoutingChips: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -128,78 +132,87 @@ fun VncSetupSection(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy((-10).dp)
         ) {
-            // Row 1: Client Routing Chips (Auto / Embedded / External) + Merged IP Route Chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (showRoutingChips) {
-                    PipelineRoutingChips(
-                        selected = routingPreference,
-                        onSelect = onSetRoutingPreference,
-                        testTagPrefix = "vnc_routing",
-                        embeddedLabel = "VNC $",
-                        externalLabel = "VNC #"
-                    )
-                    ChipGroupSeparator()
-                }
-                VncHostRoute.entries.forEach { route ->
-                    val chipIp = when (route) {
-                        VncHostRoute.AUTO -> ""
-                        VncHostRoute.LAN -> effectiveLan
-                        VncHostRoute.TAILNET -> effectiveTn
-                        VncHostRoute.WIREGUARD -> effectiveWg
+            // Row 1: Client Routing Chip + Merged IP Route Chips (embedded mode only)
+            if (showRoutingChips || !preferExternal) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (showRoutingChips) {
+                        PipelineRoutingChips(
+                            selected = routingPreference,
+                            onSelect = onSetRoutingPreference,
+                            testTagPrefix = "vnc_routing",
+                            embeddedLabel = "VNC",
+                            externalLabel = "VNC"
+                        )
+                        if (!preferExternal) ChipGroupSeparator()
                     }
-                    val isEditingThis = editingRoute == route.id
-                    val selected = vncConfig.hostRoute == route || isEditingThis
-                    val labelText = if (chipIp.isNotBlank() && route != VncHostRoute.AUTO) {
-                        "${route.label} · $chipIp"
-                    } else {
-                        route.label
-                    }
-                    FilterChip(
-                        selected = selected,
-                        onClick = {
-                            if (route == VncHostRoute.AUTO) {
-                                onUpdateConfig { it.copy(hostRoute = route) }
-                                editingRoute = null
+                    if (!preferExternal) {
+                        FindHostActionChip(
+                            isScanning = isScanningHosts,
+                            onScan = onScanHosts,
+                            testTag = "vnc_find_host_btn"
+                        )
+                        VncHostRoute.entries.forEach { route ->
+                            val chipIp = when (route) {
+                                VncHostRoute.AUTO -> ""
+                                VncHostRoute.LAN -> effectiveLan
+                                VncHostRoute.TAILNET -> effectiveTn
+                                VncHostRoute.WIREGUARD -> effectiveWg
+                            }
+                            val isEditingThis = editingRoute == route.id
+                            val selected = vncConfig.hostRoute == route || isEditingThis
+                            val labelText = if (chipIp.isNotBlank() && route != VncHostRoute.AUTO) {
+                                "${route.label} · $chipIp"
                             } else {
-                                val wasSelected = vncConfig.hostRoute == route
-                                onUpdateConfig { it.copy(hostRoute = route) }
-                                if (wasSelected || chipIp.isBlank()) {
-                                    if (editingRoute == route.id) {
+                                route.label
+                            }
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    if (route == VncHostRoute.AUTO) {
+                                        onUpdateConfig { it.copy(hostRoute = route) }
                                         editingRoute = null
                                     } else {
-                                        hostDraft = chipIp
-                                        editingRoute = route.id
+                                        val wasSelected = vncConfig.hostRoute == route
+                                        onUpdateConfig { it.copy(hostRoute = route) }
+                                        if (wasSelected || chipIp.isBlank()) {
+                                            if (editingRoute == route.id) {
+                                                editingRoute = null
+                                            } else {
+                                                hostDraft = chipIp
+                                                editingRoute = route.id
+                                            }
+                                        } else {
+                                            editingRoute = null
+                                        }
                                     }
-                                } else {
-                                    editingRoute = null
-                                }
-                            }
-                        },
-                        trailingIcon = if (route != VncHostRoute.AUTO) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        } else null,
-                        label = {
-                            Text(
-                                text = labelText,
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
+                                },
+                                trailingIcon = if (route != VncHostRoute.AUTO) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                } else null,
+                                label = {
+                                    Text(
+                                        text = labelText,
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag("vnc_route_${route.id}")
                             )
-                        },
-                        modifier = Modifier.testTag("vnc_route_${route.id}")
-                    )
+                        }
+                    }
                 }
             }
 
@@ -213,7 +226,7 @@ fun VncSetupSection(
             ) {
                 if (preferExternal) {
                     PipelineActionChip(
-                        label = "$knownAppName #",
+                        label = knownAppName,
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         emphasized = true,
                         onClick = onOpenVncApp,
@@ -230,7 +243,7 @@ fun VncSetupSection(
                     }
                 } else if (!moduleState.isReady) {
                     PipelineActionChip(
-                        label = "Enable VNC $",
+                        label = "Enable VNC",
                         icon = Icons.Filled.Download,
                         emphasized = true,
                         enabled = !moduleState.isInstalling,
@@ -238,7 +251,7 @@ fun VncSetupSection(
                         testTag = "vnc_enable_module_btn"
                     )
                     PipelineActionChip(
-                        label = "VNC #",
+                        label = "VNC",
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         onClick = onOpenVncApp,
                         testTag = "vnc_open_app_btn"
@@ -255,7 +268,7 @@ fun VncSetupSection(
                         )
                     } else {
                         PipelineActionChip(
-                            label = if (vncState.isConnecting) "Connecting…" else "VNC $",
+                            label = if (vncState.isConnecting) "Connecting…" else "VNC",
                             icon = Icons.Filled.PlayArrow,
                             emphasized = true,
                             enabled = !vncState.isConnecting,
@@ -264,7 +277,7 @@ fun VncSetupSection(
                         )
                     }
                     PipelineActionChip(
-                        label = "VNC #",
+                        label = "VNC",
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         onClick = onOpenVncApp,
                         testTag = "vnc_open_app_btn"
@@ -280,34 +293,36 @@ fun VncSetupSection(
                     testTag = "vnc_pick_app_btn"
                 )
 
-                FilterChip(
-                    selected = false,
-                    enabled = !vncState.isProbing && resolvedHost.isNotBlank(),
-                    onClick = onProbeHost,
-                    leadingIcon = {
-                        if (vncState.isProbing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp
+                if (!preferExternal) {
+                    FilterChip(
+                        selected = false,
+                        enabled = !vncState.isProbing && resolvedHost.isNotBlank(),
+                        onClick = onProbeHost,
+                        leadingIcon = {
+                            if (vncState.isProbing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = stringResource(R.string.action_refresh),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = "Ping :${vncConfig.port}",
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
                             )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = stringResource(R.string.action_refresh),
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    },
-                    label = {
-                        Text(
-                            text = "Ping :${vncConfig.port}",
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("vnc_probe_btn")
-                )
+                        },
+                        modifier = Modifier.testTag("vnc_probe_btn")
+                    )
+                }
 
                 ChipGroupSeparator()
                 if (moduleState.isReady) {
@@ -326,6 +341,15 @@ fun VncSetupSection(
                     testTag = "vnc_remove_mode_btn"
                 )
             }
+        }
+
+        if (!preferExternal) {
+            DiscoveredHostsStrip(
+                hosts = discoveredHosts,
+                activeHost = effectiveLan,
+                onSelectHost = onSelectDiscoveredHost,
+                testTagPrefix = "vnc_discovered_host"
+            )
         }
 
         if (moduleState.isInstalling) {
@@ -517,7 +541,7 @@ fun VncDisplaySettingsSection(
     onSpecialAction: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val showEmbeddedControls = moduleState.isReady || routingPreference == ClientRoutingPreference.EMBEDDED
+    val showEmbeddedControls = routingPreference != ClientRoutingPreference.EXTERNAL_APP
     AnimatedVisibility(
         visible = showEmbeddedControls,
         enter = DockMotion.panelEnter,

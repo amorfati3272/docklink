@@ -115,6 +115,10 @@ fun StreamMiddleControlDeck(
     onToggleRemoteAppDisabled: (RemoteMode) -> Unit = {},
     onRemoveRemoteModeFromList: (RemoteMode) -> Unit = {},
     fallbackWireGuardIp: String = "",
+    discoveredRemoteHosts: Map<String, List<com.example.core.network.DiscoveredRemoteHost>> = emptyMap(),
+    scanningRemoteServices: Set<String> = emptySet(),
+    onScanRemoteHosts: (com.example.core.network.RemoteDiscoveryService) -> Unit = {},
+    onSelectDiscoveredRemoteHost: (com.example.core.network.RemoteDiscoveryService, com.example.core.network.DiscoveredRemoteHost) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -130,6 +134,14 @@ fun StreamMiddleControlDeck(
             MachinedCard(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
             ) {
+                val extraDiscService = when (extraProto) {
+                    ExtraRemoteProtocol.RUSTDESK -> com.example.core.network.RemoteDiscoveryService.RUSTDESK
+                    ExtraRemoteProtocol.NOMACHINE -> com.example.core.network.RemoteDiscoveryService.NOMACHINE
+                    ExtraRemoteProtocol.XPRA -> com.example.core.network.RemoteDiscoveryService.XPRA
+                    ExtraRemoteProtocol.SELKIES -> com.example.core.network.RemoteDiscoveryService.SELKIES
+                    ExtraRemoteProtocol.DESKFLOW -> com.example.core.network.RemoteDiscoveryService.DESKFLOW
+                    ExtraRemoteProtocol.STEAM_REMOTE -> com.example.core.network.RemoteDiscoveryService.STEAM
+                }
                 ExtraRemoteSetupSection(
                     protocol = extraProto,
                     moduleState = extraRemoteModuleState,
@@ -154,6 +166,10 @@ fun StreamMiddleControlDeck(
                     onToggleDisabled = { onToggleRemoteAppDisabled(targetMode) },
                     onRemoveFromList = { onRemoveRemoteModeFromList(targetMode) },
                     onNotify = onNotify,
+                    discoveredHosts = discoveredRemoteHosts[extraDiscService.id].orEmpty(),
+                    isScanningHosts = extraDiscService.id in scanningRemoteServices,
+                    onScanHosts = { onScanRemoteHosts(extraDiscService) },
+                    onSelectDiscoveredHost = { onSelectDiscoveredRemoteHost(extraDiscService, it) },
                     showRoutingChips = false
                 )
             }
@@ -184,6 +200,10 @@ fun StreamMiddleControlDeck(
                             onEnterPipMode = onEnterPipMode,
                             onDisableModule = { onToggleRemoteAppDisabled(RemoteMode.MOONLIGHT) },
                             onRemoveFromList = { onRemoveRemoteModeFromList(RemoteMode.MOONLIGHT) },
+                            discoveredHosts = discoveredRemoteHosts[com.example.core.network.RemoteDiscoveryService.MOONLIGHT.id].orEmpty(),
+                            isScanningHosts = com.example.core.network.RemoteDiscoveryService.MOONLIGHT.id in scanningRemoteServices,
+                            onScanHosts = { onScanRemoteHosts(com.example.core.network.RemoteDiscoveryService.MOONLIGHT) },
+                            onSelectDiscoveredHost = { onSelectDiscoveredRemoteHost(com.example.core.network.RemoteDiscoveryService.MOONLIGHT, it) },
                             showRoutingChips = false
                         )
                     }
@@ -212,6 +232,10 @@ fun StreamMiddleControlDeck(
                             onDisableModule = { onToggleRemoteAppDisabled(RemoteMode.RDP) },
                             onRemoveFromList = { onRemoveRemoteModeFromList(RemoteMode.RDP) },
                             onNotify = onNotify,
+                            discoveredHosts = discoveredRemoteHosts[com.example.core.network.RemoteDiscoveryService.RDP.id].orEmpty(),
+                            isScanningHosts = com.example.core.network.RemoteDiscoveryService.RDP.id in scanningRemoteServices,
+                            onScanHosts = { onScanRemoteHosts(com.example.core.network.RemoteDiscoveryService.RDP) },
+                            onSelectDiscoveredHost = { onSelectDiscoveredRemoteHost(com.example.core.network.RemoteDiscoveryService.RDP, it) },
                             showRoutingChips = false
                         )
                     }
@@ -241,6 +265,10 @@ fun StreamMiddleControlDeck(
                             onOpenVncApp = onOpenVncApp,
                             onDisableModule = { onToggleRemoteAppDisabled(RemoteMode.VNC) },
                             onRemoveFromList = { onRemoveRemoteModeFromList(RemoteMode.VNC) },
+                            discoveredHosts = discoveredRemoteHosts[com.example.core.network.RemoteDiscoveryService.VNC.id].orEmpty(),
+                            isScanningHosts = com.example.core.network.RemoteDiscoveryService.VNC.id in scanningRemoteServices,
+                            onScanHosts = { onScanRemoteHosts(com.example.core.network.RemoteDiscoveryService.VNC) },
+                            onSelectDiscoveredHost = { onSelectDiscoveredRemoteHost(com.example.core.network.RemoteDiscoveryService.VNC, it) },
                             showRoutingChips = false
                         )
                     }

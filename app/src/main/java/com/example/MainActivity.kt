@@ -425,6 +425,8 @@ private fun DockLinkApp(
     val automationRunState by viewModel.automationRunState.collectAsStateWithLifecycle()
     val extraRemoteState by viewModel.extraRemoteState.collectAsStateWithLifecycle()
     val steamLinkState by viewModel.steamLinkState.collectAsStateWithLifecycle()
+    val discoveredRemoteHosts by viewModel.discoveredRemoteHosts.collectAsStateWithLifecycle()
+    val scanningRemoteServices by viewModel.scanningRemoteServices.collectAsStateWithLifecycle()
     val embeddedStreamWebSession by viewModel.embeddedStreamWebSession.collectAsStateWithLifecycle()
     val builtInBrowserSession by viewModel.builtInBrowserSession.collectAsStateWithLifecycle()
     val powerBudgetState by viewModel.powerBudgetState.collectAsStateWithLifecycle()
@@ -1692,6 +1694,10 @@ private fun DockLinkApp(
                                 onSaveSteamGame = viewModel::saveSteamGameShortcut,
                                 onDeleteSteamGame = viewModel::deleteSteamGameShortcut,
                                 fallbackWireGuardIp = settings.wireguardConfig.peerIp.ifBlank { settings.selfHostedAltIps.wireguardIp },
+                                discoveredRemoteHosts = discoveredRemoteHosts,
+                                scanningRemoteServices = scanningRemoteServices,
+                                onScanRemoteHosts = { svc -> viewModel.scanRemoteHosts(svc, autoSelectIfSingle = false) },
+                                onSelectDiscoveredRemoteHost = viewModel::selectDiscoveredRemoteHost,
                                 adbState = adbState,
                                 streamTerminalLines = uiState.terminalOutputByContext[DockTerminalContext.STREAM].orEmpty(),
                                 onRunStreamTerminalCommand = { cmd -> viewModel.runTerminalCommand(DockTerminalContext.STREAM, cmd) },

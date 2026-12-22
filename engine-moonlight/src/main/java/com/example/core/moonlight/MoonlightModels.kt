@@ -184,6 +184,9 @@ data class MoonlightHostInfo(
     val gfeVersion: String = "",
     val uniqueId: String = "",
     val macAddress: String = "",
+    val localIp: String = "",
+    val externalIp: String = "",
+    val ipv6Address: String = "",
     val isPaired: Boolean = false,
     val currentGameId: Int = 0,
     val supportsHevc: Boolean = false,
@@ -200,21 +203,60 @@ data class SunshineHostProfile(
     val tailnetHost: String = "",
     val wireguardHost: String = "",
     val isPaired: Boolean = false,
-    val macAddress: String = ""
+    val macAddress: String = "",
+    val uniqueId: String = "",
+    val hostName: String = "",
+    val externalHost: String = "",
+    val ipv6Host: String = ""
 ) {
     fun matchesEndpoint(endpoint: String): Boolean {
         val clean = endpoint.trim()
         if (clean.isBlank()) return false
         return lanHost.trim().equals(clean, ignoreCase = true) ||
             tailnetHost.trim().equals(clean, ignoreCase = true) ||
-            wireguardHost.trim().equals(clean, ignoreCase = true)
+            wireguardHost.trim().equals(clean, ignoreCase = true) ||
+            externalHost.trim().equals(clean, ignoreCase = true) ||
+            ipv6Host.trim().equals(clean, ignoreCase = true)
     }
+
+    /**
+     * Persistent identity match matching regular Moonlight / Artemis V+:
+     * prefers server UUID (`uniqueId`), then hardware MAC address, then hostname, then saved endpoint.
+     */
+    fun matchesIdentity(info: MoonlightHostInfo): Boolean {
+        val savedUid = uniqueId.trim()
+        val infoUid = info.uniqueId.trim()
+        if (savedUid.isNotBlank() && infoUid.isNotBlank()) {
+            return savedUid.equals(infoUid, ignoreCase = true)
+        }
+        val savedMac = macAddress.filter { it.isLetterOrDigit() }.lowercase()
+        val infoMac = info.macAddress.filter { it.isLetterOrDigit() }.lowercase()
+        if (savedMac.length == 12 && infoMac.length == 12) {
+            return savedMac == infoMac
+        }
+        val savedHostName = hostName.trim()
+        val infoHostName = info.hostName.trim()
+        if (savedHostName.isNotBlank() && infoHostName.isNotBlank() &&
+            savedHostName.equals(infoHostName, ignoreCase = true)
+        ) {
+            return true
+        }
+        return matchesEndpoint(info.host) ||
+            (info.localIp.isNotBlank() && matchesEndpoint(info.localIp))
+    }
+
+    fun hasPersistentIdentity(): Boolean =
+        uniqueId.isNotBlank() ||
+            macAddress.filter { it.isLetterOrDigit() }.length == 12 ||
+            hostName.isNotBlank()
 
     fun displayLabel(): String =
         name.trim().ifBlank {
-            lanHost.trim().ifBlank {
-                tailnetHost.trim().ifBlank {
-                    wireguardHost.trim().ifBlank { "PC Host" }
+            hostName.trim().ifBlank {
+                lanHost.trim().ifBlank {
+                    tailnetHost.trim().ifBlank {
+                        wireguardHost.trim().ifBlank { "PC Host" }
+                    }
                 }
             }
         }

@@ -137,9 +137,9 @@ fun EmbeddedTailnetCard(
             }
             TelemetryPill(
                 label = when {
-                    tailnetState.isConnected -> "TAILNET $"
+                    tailnetState.isConnected -> "TAILNET LIVE"
                     systemTailscaleIp != null -> "APP LIVE"
-                    preferInstalledApp -> "#"
+                    preferInstalledApp -> "APP"
                     moduleState.isReady -> "READY"
                     else -> "DISABLED"
                 },
@@ -164,8 +164,8 @@ fun EmbeddedTailnetCard(
                 onSelect = onSetRoutingPreference,
                 testTagPrefix = "tailnet_routing",
                 autoLabel = if (tailscaleAppInstalled) "Auto (App)" else "Auto",
-                embeddedLabel = "Tailscale $",
-                externalLabel = "Tailscale #",
+                embeddedLabel = "Tailscale",
+                externalLabel = "Tailscale",
                 chipModifier = Modifier
             )
         }

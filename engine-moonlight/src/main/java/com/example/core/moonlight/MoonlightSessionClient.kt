@@ -68,6 +68,7 @@ class MoonlightSessionClient(
 
     private val enetClient = EnetUdpInputClient()
     private val mediaReceiver = MoonlightMediaReceiver()
+    private val hostDiscovery = MoonlightHostDiscovery(context)
     private var telemetryLoopJob: Job? = null
     private val streamGen = AtomicLong(0L)
     @Volatile private var powerBudgetManager: PowerBudgetManager? = null
@@ -146,6 +147,110 @@ class MoonlightSessionClient(
         }
     }
 
+    private fun queryServerInfo(cleanHost: String, httpPort: Int): MoonlightHostInfo {
+        val url = "http://$cleanHost:$httpPort/serverinfo?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}"
+        val xml = executeGet(DockHttpClients.shared, url)
+        val codecMask = extractXmlTag(xml, "ServerCodecModeSupport")?.toIntOrNull() ?: 0
+        return MoonlightHostInfo(
+            host = cleanHost,
+            hostName = extractXmlTag(xml, "hostname").orEmpty().ifBlank { cleanHost },
+            appVersion = extractXmlTag(xml, "appversion").orEmpty(),
+            gfeVersion = extractXmlTag(xml, "GfeVersion").orEmpty(),
+            uniqueId = extractXmlTag(xml, "uniqueid").orEmpty(),
+            macAddress = extractXmlTag(xml, "mac").orEmpty(),
+            localIp = extractXmlTag(xml, "LocalIP").orEmpty(),
+            externalIp = extractXmlTag(xml, "ExternalIP").orEmpty(),
+            ipv6Address = extractXmlTag(xml, "IPv6Address").orEmpty(),
+            isPaired = extractXmlTag(xml, "PairStatus") == "1",
+            currentGameId = extractXmlTag(xml, "currentgame")?.toIntOrNull() ?: 0,
+            supportsHevc = (codecMask and 0x0100) != 0,
+            supportsAv1 = (codecMask and 0x10000) != 0,
+            supportsHdr = (codecMask and 0x0200) != 0 || (codecMask and 0x20000) != 0,
+            httpPort = httpPort,
+            httpsPort = extractXmlTag(xml, "HttpsPort")?.toIntOrNull() ?: 47984
+        )
+    }
+
+    private val lanHostDiscovery = com.example.core.network.RemoteHostDiscovery(context)
+
+    /**
+     * Scans the local network (mDNS `_nvstream._tcp.` plus TCP 47989/47984 subnet scan)
+     * and returns verified Sunshine/Apollo hosts with their real hostname and pair status.
+     */
+    suspend fun discoverHostsOnLan(
+        httpPort: Int = 47989
+    ): List<MoonlightHostInfo> = withContext(Dispatchers.IO) {
+        val mdnsFound = hostDiscovery.discoverHosts().map { it.hostAddress to (it.port.takeIf { p -> p in 1..65535 } ?: httpPort) }
+        val lanFound = lanHostDiscovery.discover(
+            service = com.example.core.network.RemoteDiscoveryService.MOONLIGHT,
+            extraPorts = listOf(httpPort),
+            mdnsTimeoutMs = 1_500L,
+            enableSubnetScan = true
+        ).map { it.hostAddress to (it.port.takeIf { p -> p in 1..65535 } ?: httpPort) }
+        val candidates = (mdnsFound + lanFound)
+            .distinctBy { it.first.lowercase() }
+        candidates.mapNotNull { (ip, port) ->
+            val probePort = if (port == 47984) httpPort else port
+            runCatching { queryServerInfo(ip, probePort) }.getOrNull()
+        }
+    }
+
+    /**
+     * Scans LAN mDNS (`_nvstream._tcp.`) with TCP subnet fallback and matches a Sunshine/Apollo
+     * host by persistent identity (`uniqueId`, then hardware `macAddress`, then `hostName`),
+     * matching regular Moonlight / Artemis V+ behavior when DHCP changes the host IP.
+     */
+    suspend fun rediscoverHostByIdentity(
+        expectedUniqueId: String = "",
+        expectedMac: String = "",
+        expectedHostName: String = "",
+        httpPort: Int = 47989
+    ): MoonlightHostInfo? = withContext(Dispatchers.IO) {
+        val targetUid = expectedUniqueId.trim()
+        val targetMac = MoonlightHostDiscovery.normalizeIdentityValue(expectedMac)
+        val targetName = expectedHostName.trim()
+        if (targetUid.isBlank() && targetMac.length != 12 && targetName.isBlank()) {
+            return@withContext null
+        }
+
+        fun matches(info: MoonlightHostInfo): Boolean {
+            val infoMac = MoonlightHostDiscovery.normalizeIdentityValue(info.macAddress)
+            return when {
+                targetUid.isNotBlank() && info.uniqueId.isNotBlank() ->
+                    targetUid.equals(info.uniqueId.trim(), ignoreCase = true)
+                targetMac.length == 12 && infoMac.length == 12 ->
+                    targetMac == infoMac
+                targetName.isNotBlank() && info.hostName.isNotBlank() ->
+                    targetName.equals(info.hostName.trim(), ignoreCase = true)
+                else -> false
+            }
+        }
+
+        // Fast path: mDNS first
+        val mdnsDiscovered = hostDiscovery.discoverHosts()
+        for (entry in mdnsDiscovered) {
+            val probePort = entry.port.takeIf { it in 1..65535 && it != 47984 } ?: httpPort
+            val info = runCatching { queryServerInfo(entry.hostAddress, probePort) }.getOrNull()
+                ?: continue
+            if (matches(info)) return@withContext info
+        }
+
+        // Fallback: active /24 subnet scan (catches routers that block multicast/mDNS)
+        val scanned = lanHostDiscovery.discover(
+            service = com.example.core.network.RemoteDiscoveryService.MOONLIGHT,
+            extraPorts = listOf(httpPort),
+            mdnsTimeoutMs = 900L,
+            enableSubnetScan = true
+        )
+        for (entry in scanned) {
+            val probePort = entry.port.takeIf { it in 1..65535 && it != 47984 } ?: httpPort
+            val info = runCatching { queryServerInfo(entry.hostAddress, probePort) }.getOrNull()
+                ?: continue
+            if (matches(info)) return@withContext info
+        }
+        null
+    }
+
     suspend fun probeHost(
         rawHost: String,
         httpPort: Int = 47989
@@ -157,27 +262,7 @@ class MoonlightSessionClient(
         _state.update {
             it.copy(isQueryingHost = true, error = null, statusMessage = "Querying $cleanHost:$httpPort…")
         }
-        val result = runCatching {
-            val url = "http://$cleanHost:$httpPort/serverinfo?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}"
-            val xml = executeGet(DockHttpClients.shared, url)
-            val codecMask = extractXmlTag(xml, "ServerCodecModeSupport")?.toIntOrNull() ?: 0
-            val hostInfo = MoonlightHostInfo(
-                host = cleanHost,
-                hostName = extractXmlTag(xml, "hostname").orEmpty().ifBlank { cleanHost },
-                appVersion = extractXmlTag(xml, "appversion").orEmpty(),
-                gfeVersion = extractXmlTag(xml, "GfeVersion").orEmpty(),
-                uniqueId = extractXmlTag(xml, "uniqueid").orEmpty(),
-                macAddress = extractXmlTag(xml, "mac").orEmpty(),
-                isPaired = extractXmlTag(xml, "PairStatus") == "1",
-                currentGameId = extractXmlTag(xml, "currentgame")?.toIntOrNull() ?: 0,
-                supportsHevc = (codecMask and 0x0100) != 0,
-                supportsAv1 = (codecMask and 0x10000) != 0,
-                supportsHdr = (codecMask and 0x0200) != 0 || (codecMask and 0x20000) != 0,
-                httpPort = httpPort,
-                httpsPort = extractXmlTag(xml, "HttpsPort")?.toIntOrNull() ?: 47984
-            )
-            hostInfo
-        }
+        val result = runCatching { queryServerInfo(cleanHost, httpPort) }
         val failure = result.exceptionOrNull()
         if (failure is CancellationException) throw failure
         result.onSuccess { info ->
@@ -208,19 +293,80 @@ class MoonlightSessionClient(
         result
     }
 
+    suspend fun probeHostWithRecovery(
+        rawHost: String,
+        httpPort: Int = 47989,
+        expectedUniqueId: String = "",
+        expectedMac: String = "",
+        expectedHostName: String = "",
+        allowMdns: Boolean = true,
+        onIpUpdated: (suspend (String, MoonlightHostInfo) -> Unit)? = null
+    ): Result<MoonlightHostInfo> = withContext(Dispatchers.IO) {
+        val direct = probeHost(rawHost, httpPort)
+        if (direct.isSuccess) return@withContext direct
+        if (!allowMdns) return@withContext direct
+
+        val hasIdentity = expectedUniqueId.isNotBlank() ||
+            MoonlightHostDiscovery.normalizeIdentityValue(expectedMac).length == 12 ||
+            expectedHostName.isNotBlank()
+        if (!hasIdentity) return@withContext direct
+
+        _state.update {
+            it.copy(isQueryingHost = true, statusMessage = "Host IP may have changed — scanning LAN…")
+        }
+        val recovered = rediscoverHostByIdentity(
+            expectedUniqueId = expectedUniqueId,
+            expectedMac = expectedMac,
+            expectedHostName = expectedHostName,
+            httpPort = httpPort
+        )
+        if (recovered != null) {
+            onIpUpdated?.invoke(recovered.host, recovered)
+            _state.update {
+                it.copy(
+                    hostInfo = recovered,
+                    isQueryingHost = false,
+                    error = null,
+                    statusMessage = "Found ${recovered.hostName} at new IP ${recovered.host}"
+                )
+            }
+            if (recovered.isPaired) {
+                fetchApps(recovered.host, recovered.httpsPort)
+            }
+            Result.success(recovered)
+        } else {
+            _state.update { it.copy(isQueryingHost = false) }
+            direct
+        }
+    }
+
     suspend fun startPairing(
         rawHost: String,
-        httpPort: Int = 47989
+        httpPort: Int = 47989,
+        expectedUniqueId: String = "",
+        expectedMac: String = "",
+        expectedHostName: String = "",
+        onIpUpdated: (suspend (String, MoonlightHostInfo) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
-        val cleanHost = sanitizeHost(rawHost)
+        var cleanHost = sanitizeHost(rawHost)
         if (cleanHost.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Enter a Sunshine host first"))
         }
         val identity = clientIdentity
             ?: return@withContext Result.failure(IllegalStateException("Client certificate unavailable"))
 
-        // Pre-flight /serverinfo to resolve fresh PairStatus, appversion (SHA-256 vs SHA-1), and HTTPS port
-        val preInfo = probeHost(cleanHost, httpPort).getOrNull()
+        // Pre-flight /serverinfo (with mDNS IP recovery) to resolve fresh PairStatus, appversion, and HTTPS port
+        val preInfo = probeHostWithRecovery(
+            rawHost = cleanHost,
+            httpPort = httpPort,
+            expectedUniqueId = expectedUniqueId,
+            expectedMac = expectedMac,
+            expectedHostName = expectedHostName,
+            onIpUpdated = onIpUpdated
+        ).getOrNull()
+        if (preInfo != null && preInfo.host.isNotBlank()) {
+            cleanHost = preInfo.host
+        }
         if (preInfo?.isPaired == true) {
             _state.update {
                 it.copy(
@@ -423,6 +569,10 @@ class MoonlightSessionClient(
         fallbackHost: String = "",
         routeLabel: String = "",
         fallbackCandidates: List<Pair<String, String>> = emptyList(),
+        expectedUniqueId: String = "",
+        expectedMac: String = "",
+        expectedHostName: String = "",
+        onHostIpResolved: ((String, MoonlightHostInfo) -> Unit)? = null,
         onLog: (String) -> Unit = {}
     ) {
         val cleanHost = sanitizeHost(rawHost)
@@ -525,6 +675,10 @@ class MoonlightSessionClient(
         telemetryLoopJob = scope.launch {
             var activeHost = cleanHost
             var activeRoute = effectiveRouteLabel
+            var knownUniqueId = expectedUniqueId.ifBlank { vPlusConfig.activeSavedHost()?.uniqueId.orEmpty() }
+            var knownMac = expectedMac.ifBlank { vPlusConfig.activeSavedHost()?.macAddress.orEmpty() }
+                .ifBlank { vPlusConfig.hostMacAddress }
+            var knownHostName = expectedHostName.ifBlank { vPlusConfig.activeSavedHost()?.hostName.orEmpty() }
             var hostInfo = _state.value.hostInfo?.takeIf { it.host.equals(cleanHost, ignoreCase = true) }
                 ?: probeHost(cleanHost).getOrNull()
             if (hostInfo == null) {
@@ -539,6 +693,38 @@ class MoonlightSessionClient(
                         break
                     }
                 }
+            }
+            if (hostInfo == null && isActive && gen == streamGen.get() &&
+                (knownUniqueId.isNotBlank() ||
+                    MoonlightHostDiscovery.normalizeIdentityValue(knownMac).length == 12 ||
+                    knownHostName.isNotBlank())
+            ) {
+                onLog("MOONLIGHT: $activeHost unreachable — scanning LAN for host identity…")
+                val recovered = rediscoverHostByIdentity(
+                    expectedUniqueId = knownUniqueId,
+                    expectedMac = knownMac,
+                    expectedHostName = knownHostName
+                )
+                if (recovered != null) {
+                    hostInfo = recovered
+                    activeHost = recovered.host
+                    activeRoute = "LAN"
+                    onLog("MOONLIGHT: Re-resolved ${recovered.hostName} to new IP ${recovered.host}")
+                    _state.update {
+                        it.copy(
+                            hostInfo = recovered,
+                            activeHostRouteLabel = activeRoute,
+                            statusMessage = "Re-resolved ${recovered.hostName} → ${recovered.host}"
+                        )
+                    }
+                    onHostIpResolved?.invoke(recovered.host, recovered)
+                }
+            }
+            if (hostInfo != null) {
+                if (hostInfo.uniqueId.isNotBlank()) knownUniqueId = hostInfo.uniqueId
+                if (hostInfo.macAddress.isNotBlank()) knownMac = hostInfo.macAddress
+                if (hostInfo.hostName.isNotBlank()) knownHostName = hostInfo.hostName
+                onHostIpResolved?.invoke(activeHost, hostInfo)
             }
 
             val httpsPort = hostInfo?.httpsPort ?: 47984
@@ -622,7 +808,7 @@ class MoonlightSessionClient(
                 val nativeTag = if (featureModuleManager.resolveMoonlightContract()?.hasNativeMoonlightCore == true) {
                     "Native core"
                 } else {
-                    "Embedded Moonlight"
+                    "Moonlight"
                 }
                 if (steamUri.isNotBlank()) {
                     "$nativeTag RTSP [$activeRoute] ($steamUri • $activeHost • $codecLabel)"
@@ -651,9 +837,60 @@ class MoonlightSessionClient(
             val history = ArrayDeque<Float>(24)
             val floor = vPlusConfig.adaptiveFloorMbps.coerceAtLeast(1f)
             val ceiling = maxOf(initialBitrate, vPlusConfig.adaptiveCeilingMbps).coerceAtLeast(floor)
+            var consecutiveTimeouts = 0
 
             while (isActive && gen == streamGen.get()) {
                 val measuredRtt = measureTcpRttMs(activeHost, hostInfo?.httpPort ?: 47989)
+                if (measuredRtt == null) {
+                    consecutiveTimeouts += 1
+                    if (consecutiveTimeouts >= 3 &&
+                        (knownUniqueId.isNotBlank() ||
+                            MoonlightHostDiscovery.normalizeIdentityValue(knownMac).length == 12 ||
+                            knownHostName.isNotBlank())
+                    ) {
+                        consecutiveTimeouts = 0
+                        val relocated = rediscoverHostByIdentity(
+                            expectedUniqueId = knownUniqueId,
+                            expectedMac = knownMac,
+                            expectedHostName = knownHostName,
+                            httpPort = hostInfo?.httpPort ?: 47989
+                        )
+                        if (relocated != null && !relocated.host.equals(activeHost, ignoreCase = true)) {
+                            val newIp = relocated.host
+                            onLog("MOONLIGHT: Host moved $activeHost → $newIp, migrating stream…")
+                            activeHost = newIp
+                            activeRoute = "LAN"
+                            hostInfo = relocated
+                            enetClient.disconnect()
+                            enetClient.connect(newIp, EnetUdpInputClient.DEFAULT_CONTROL_PORT)
+                            val videoCodecType = when (vPlusConfig.preferredCodec) {
+                                MoonlightPreferredCodec.HEVC -> VideoCodecType.HEVC
+                                MoonlightPreferredCodec.AV1 -> VideoCodecType.AV1
+                                else -> VideoCodecType.H264
+                            }
+                            mediaReceiver.start(
+                                host = newIp,
+                                rtspPort = 48010,
+                                width = streamConfig.width,
+                                height = streamConfig.height,
+                                codec = videoCodecType,
+                                lowLatency = vPlusConfig.lowLatencyDecode,
+                                receiveAudio = !vPlusConfig.playAudioOnHost,
+                                onLog = onLog
+                            )
+                            _state.update {
+                                it.copy(
+                                    hostInfo = relocated,
+                                    activeHostRouteLabel = activeRoute,
+                                    statusMessage = "Reconnected to ${relocated.hostName} at $newIp"
+                                )
+                            }
+                            onHostIpResolved?.invoke(newIp, relocated)
+                        }
+                    }
+                } else {
+                    consecutiveTimeouts = 0
+                }
                 val jitter = if (measuredRtt != null && prevRtt > 0f) {
                     kotlin.math.abs(measuredRtt - prevRtt)
                 } else {

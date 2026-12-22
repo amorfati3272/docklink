@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import com.example.ui.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -692,9 +693,16 @@ fun HubScreen(
                                 FilterChip(
                                     selected = true,
                                     onClick = { onSetMoonlightRoutingPreference(nextPref) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (isExt) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.PlayArrow,
+                                            contentDescription = if (isExt) "External app" else "Built-in player",
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    },
                                     label = {
                                         Text(
-                                            text = if (isExt) "Moonlight #" else "Moonlight $",
+                                            text = "Moonlight",
                                             style = MonoTextStyle,
                                             maxLines = 1,
                                             softWrap = false

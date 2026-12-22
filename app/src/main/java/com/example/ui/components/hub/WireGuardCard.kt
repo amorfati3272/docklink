@@ -99,11 +99,11 @@ fun EmbeddedWireGuardCard(
                     modifier = Modifier.size(22.dp)
                 )
                 Column {
-                    Text("WireGuard $", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("WireGuard", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
                         when {
                             state.isConnected -> state.statusDetail
-                            !moduleState.isReady -> "Disabled · WireGuard # only"
+                            !moduleState.isReady -> "Disabled · external app only"
                             wireguardAppInstalled -> "Userspace bridge ready · app installed"
                             else -> "Userspace bridge ready · no VpnService"
                         },
@@ -144,8 +144,8 @@ fun EmbeddedWireGuardCard(
                 selected = routingPreference,
                 onSelect = onSetRoutingPreference,
                 autoLabel = ClientRoutingPreference.AUTO_PREFER_APP.label,
-                embeddedLabel = "WireGuard $",
-                externalLabel = "WireGuard #",
+                embeddedLabel = "WireGuard",
+                externalLabel = "WireGuard",
                 chipModifier = Modifier
             )
         }
@@ -182,7 +182,7 @@ fun EmbeddedWireGuardCard(
             ) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(if (wireguardAppInstalled) "WireGuard #" else "Get WireGuard")
+                Text(if (wireguardAppInstalled) "WireGuard" else "Get WireGuard")
             }
             HubSettingsToggleButton(
                 expanded = expanded,
