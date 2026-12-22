@@ -403,7 +403,11 @@ data class DockSettings(
     val preferredMoonlightPackage: String = "",
     val dirtyDisplaySession: Boolean = false,
     val autoRestoreDisplayOnEnd: Boolean = true,
+    val autoRestoreOnReconnect: Boolean = true,
+    val restoreOnIntentionalDisconnect: Boolean = true,
+    val restoreOriginalPowerState: Boolean = false,
     val preConnectDisplaySnapshotRaw: String = "",
+    val displayRecoveryJournalRaw: String = "",
     val watchHubHost: String = "",
     val watchHubPort: Int = 8765,
     val watchHubPin: String = "",
@@ -535,7 +539,13 @@ class DockPreferences(private val context: Context) {
             preferredMoonlightPackage = prefs[KEY_MOONLIGHT_PACKAGE] ?: "",
             dirtyDisplaySession = prefs[KEY_DIRTY_DISPLAY] ?: false,
             autoRestoreDisplayOnEnd = prefs[KEY_AUTO_RESTORE_DISPLAY] ?: true,
+            autoRestoreOnReconnect = prefs[KEY_AUTO_RESTORE_ON_RECONNECT]
+                ?: (prefs[KEY_AUTO_RESTORE_DISPLAY] ?: true),
+            restoreOnIntentionalDisconnect = prefs[KEY_RESTORE_ON_INTENTIONAL_DISCONNECT]
+                ?: (prefs[KEY_AUTO_RESTORE_DISPLAY] ?: true),
+            restoreOriginalPowerState = prefs[KEY_RESTORE_ORIGINAL_POWER_STATE] ?: false,
             preConnectDisplaySnapshotRaw = prefs[KEY_PRE_CONNECT_DISPLAY_SNAPSHOT] ?: "",
+            displayRecoveryJournalRaw = prefs[KEY_DISPLAY_RECOVERY_JOURNAL] ?: "",
             watchHubHost = prefs[KEY_WATCH_HUB_HOST] ?: "",
             watchHubPort = prefs[KEY_WATCH_HUB_PORT] ?: 8765,
             watchHubPin = prefs[KEY_WATCH_HUB_PIN] ?: "",
@@ -719,11 +729,37 @@ class DockPreferences(private val context: Context) {
     }
 
     suspend fun setAutoRestoreDisplayOnEnd(enabled: Boolean) {
-        context.dockDataStore.edit { it[KEY_AUTO_RESTORE_DISPLAY] = enabled }
+        context.dockDataStore.edit {
+            it[KEY_AUTO_RESTORE_DISPLAY] = enabled
+            it[KEY_AUTO_RESTORE_ON_RECONNECT] = enabled
+            it[KEY_RESTORE_ON_INTENTIONAL_DISCONNECT] = enabled
+        }
+    }
+
+    suspend fun setAutoRestoreOnReconnect(enabled: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_AUTO_RESTORE_ON_RECONNECT] = enabled
+            it[KEY_AUTO_RESTORE_DISPLAY] = enabled || (it[KEY_RESTORE_ON_INTENTIONAL_DISCONNECT] ?: true)
+        }
+    }
+
+    suspend fun setRestoreOnIntentionalDisconnect(enabled: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_RESTORE_ON_INTENTIONAL_DISCONNECT] = enabled
+            it[KEY_AUTO_RESTORE_DISPLAY] = enabled || (it[KEY_AUTO_RESTORE_ON_RECONNECT] ?: true)
+        }
+    }
+
+    suspend fun setRestoreOriginalPowerState(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_RESTORE_ORIGINAL_POWER_STATE] = enabled }
     }
 
     suspend fun setPreConnectDisplaySnapshot(raw: String) {
         context.dockDataStore.edit { it[KEY_PRE_CONNECT_DISPLAY_SNAPSHOT] = raw }
+    }
+
+    suspend fun setDisplayRecoveryJournal(raw: String) {
+        context.dockDataStore.edit { it[KEY_DISPLAY_RECOVERY_JOURNAL] = raw }
     }
 
     suspend fun setWatchHubEndpoint(host: String, port: Int, pin: String) {
@@ -1334,6 +1370,9 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_LOW_LATENCY] = true
             prefs[KEY_KEEP_SCREEN_ON] = true
             prefs[KEY_AUTO_RESTORE_DISPLAY] = true
+            prefs[KEY_AUTO_RESTORE_ON_RECONNECT] = true
+            prefs[KEY_RESTORE_ON_INTENTIONAL_DISCONNECT] = true
+            prefs[KEY_RESTORE_ORIGINAL_POWER_STATE] = false
             prefs[KEY_THEME_MODE] = AppThemeMode.DARK.id
             prefs[KEY_ACCENT_PRESET] = AppAccentPreset.DUCKLING.id
             prefs[KEY_USE_DYNAMIC_COLOR] = false
@@ -1544,7 +1583,11 @@ class DockPreferences(private val context: Context) {
         private val KEY_MOONLIGHT_PACKAGE = stringPreferencesKey("preferred_moonlight_pkg")
         private val KEY_DIRTY_DISPLAY = booleanPreferencesKey("dirty_display_session")
         private val KEY_AUTO_RESTORE_DISPLAY = booleanPreferencesKey("auto_restore_display_on_end")
+        private val KEY_AUTO_RESTORE_ON_RECONNECT = booleanPreferencesKey("auto_restore_display_on_reconnect")
+        private val KEY_RESTORE_ON_INTENTIONAL_DISCONNECT = booleanPreferencesKey("restore_display_on_disconnect")
+        private val KEY_RESTORE_ORIGINAL_POWER_STATE = booleanPreferencesKey("restore_original_power_state")
         private val KEY_PRE_CONNECT_DISPLAY_SNAPSHOT = stringPreferencesKey("pre_connect_display_snapshot")
+        private val KEY_DISPLAY_RECOVERY_JOURNAL = stringPreferencesKey("display_recovery_journal")
         private val KEY_WATCH_HUB_HOST = stringPreferencesKey("watch_hub_host")
         private val KEY_WATCH_HUB_PORT = intPreferencesKey("watch_hub_port")
         private val KEY_WATCH_HUB_PIN = stringPreferencesKey("watch_hub_pin")

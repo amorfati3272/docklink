@@ -727,9 +727,9 @@ data class DeviceTelemetry(
 )
 
 /**
- * Snapshot of a target device's screen & display settings captured right after ADB connects
- * (before DockLink applies any virtual display or screen overrides), used to restore the exact
- * pre-connection state manually or automatically when a stream/connection ends.
+ * Snapshot of a target device's screen & display settings captured before DockLink applies
+ * any display override, persisted across crashes/reboots, and matched via persistent device
+ * identity so restoration never hits an unrelated target.
  */
 data class TargetDisplaySnapshot(
     val endpoint: String = "",
@@ -740,46 +740,137 @@ data class TargetDisplaySnapshot(
     val overrideDensity: Int? = null,
     val overlayDisplayDevices: String? = null,
     val accelerometerRotation: Int? = null,
-    val userRotation: Int? = null
+    val userRotation: Int? = null,
+    val deviceIdentity: TargetDeviceIdentity = TargetDeviceIdentity(),
+    val displayId: Int = 0,
+    val displayPowerOn: Boolean? = null,
+    val dirty: Boolean = false,
+    val lastAppliedState: AppliedDisplayState? = null,
+    val commandSupport: DisplayCommandSupport = DisplayCommandSupport(),
+    val lastResult: DisplayRecoveryResult? = null
 ) {
-    fun summaryLabel(): String {
-        val size = overrideSize ?: physicalSize ?: "Default size"
-        val dpi = overrideDensity ?: physicalDensity
-        val dpiPart = if (dpi != null) " • ${dpi} DPI" else ""
-        val overlayPart = if (!overlayDisplayDevices.isNullOrBlank()) " • overlay" else ""
-        return "$size$dpiPart$overlayPart"
+    val hasSizeOverride: Boolean get() = !overrideSize.isNullOrBlank()
+    val hasDensityOverride: Boolean get() = overrideDensity != null
+    val hasOverlayOverride: Boolean get() = !overlayDisplayDevices.isNullOrBlank()
+
+    fun resolvedIdentity(): TargetDeviceIdentity {
+        if (deviceIdentity.hasAnyIdentitySignal() || deviceIdentity.hostIp.isNotBlank()) {
+            return if (deviceIdentity.displayId == displayId) deviceIdentity
+            else deviceIdentity.copy(displayId = displayId)
+        }
+        return TargetDeviceIdentity.fromEndpoint(endpoint, displayId)
     }
 
-    fun serialize(): String = listOf(
-        endpoint.replace("|", ""),
-        capturedAtMs.toString(),
-        physicalSize.orEmpty(),
-        overrideSize.orEmpty(),
-        physicalDensity?.toString().orEmpty(),
-        overrideDensity?.toString().orEmpty(),
-        overlayDisplayDevices.orEmpty().replace("|", ""),
-        accelerometerRotation?.toString().orEmpty(),
-        userRotation?.toString().orEmpty()
-    ).joinToString("|")
+    fun journalKey(): String = resolvedIdentity().journalKey()
+
+    fun summaryLabel(): String {
+        val size = overrideSize ?: physicalSize?.let { "$it (default)" } ?: "Default size"
+        val dpi = overrideDensity?.let { "$it DPI" }
+            ?: physicalDensity?.let { "$it DPI (default)" }
+        val dpiPart = if (dpi != null) " • $dpi" else ""
+        val overlayPart = if (!overlayDisplayDevices.isNullOrBlank()) " • overlay" else ""
+        val displayPart = if (displayId > 0) " • D$displayId" else ""
+        return "$size$dpiPart$overlayPart$displayPart"
+    }
+
+    fun matchesExternalChange(current: CurrentDisplayState): List<DisplayProperty> {
+        val baselineSize = if (dirty) lastAppliedState?.overrideSize else overrideSize
+        val baselineDensity = if (dirty) lastAppliedState?.overrideDensity else overrideDensity
+        val baselineOverlay = if (dirty) lastAppliedState?.overlayDisplayDevices else overlayDisplayDevices
+        val diffs = mutableListOf<DisplayProperty>()
+        // If we know what DockLink last applied (or the clean snapshot baseline), detect drift.
+        if (dirty && lastAppliedState == null) return emptyList()
+        if (commandSupport.sizeSupported && current.commandSupport.sizeSupported &&
+            current.overrideSize != baselineSize
+        ) {
+            diffs += DisplayProperty.SIZE
+        }
+        if (commandSupport.densitySupported && current.commandSupport.densitySupported &&
+            current.overrideDensity != baselineDensity
+        ) {
+            diffs += DisplayProperty.DENSITY
+        }
+        if (commandSupport.overlaySupported && current.commandSupport.overlaySupported &&
+            current.overlayDisplayDevices != baselineOverlay
+        ) {
+            diffs += DisplayProperty.OVERLAY
+        }
+        return diffs
+    }
+
+    fun serialize(): String = "v2:" + RecoveryCodec.encodeMap(
+        linkedMapOf(
+            "ep" to endpoint,
+            "ts" to capturedAtMs.toString(),
+            "ps" to physicalSize.orEmpty(),
+            "os" to overrideSize.orEmpty(),
+            "pd" to physicalDensity?.toString().orEmpty(),
+            "od" to overrideDensity?.toString().orEmpty(),
+            "ov" to overlayDisplayDevices.orEmpty(),
+            "ar" to accelerometerRotation?.toString().orEmpty(),
+            "ur" to userRotation?.toString().orEmpty(),
+            "id" to resolvedIdentity().serialize(),
+            "di" to displayId.toString(),
+            "pw" to (displayPowerOn?.toString().orEmpty()),
+            "dr" to dirty.toString(),
+            "la" to (lastAppliedState?.serialize().orEmpty()),
+            "cs" to commandSupport.serialize(),
+            "lr" to (lastResult?.serialize().orEmpty())
+        )
+    )
 
     companion object {
         fun deserialize(raw: String): TargetDisplaySnapshot? {
             if (raw.isBlank()) return null
-            val parts = raw.split("|")
-            if (parts.size < 9) return null
-            val ep = parts[0].trim()
-            if (ep.isBlank()) return null
-            return TargetDisplaySnapshot(
-                endpoint = ep,
-                capturedAtMs = parts[1].toLongOrNull() ?: 0L,
-                physicalSize = parts[2].ifBlank { null },
-                overrideSize = parts[3].ifBlank { null },
-                physicalDensity = parts[4].toIntOrNull(),
-                overrideDensity = parts[5].toIntOrNull(),
-                overlayDisplayDevices = parts[6].ifBlank { null },
-                accelerometerRotation = parts[7].toIntOrNull(),
-                userRotation = parts[8].toIntOrNull()
-            )
+            return if (raw.startsWith("v2:")) {
+                val map = RecoveryCodec.decodeMap(raw.removePrefix("v2:"))
+                if (map.isEmpty()) return null
+                val ep = map["ep"].orEmpty().trim()
+                val displayId = map["di"]?.toIntOrNull() ?: 0
+                val identity = map["id"]?.let { TargetDeviceIdentity.deserialize(it) }
+                    ?.copy(displayId = displayId)
+                    ?: TargetDeviceIdentity.fromEndpoint(ep, displayId)
+                if (ep.isBlank() && !identity.hasAnyIdentitySignal() && identity.hostIp.isBlank()) {
+                    return null
+                }
+                TargetDisplaySnapshot(
+                    endpoint = ep.ifBlank { identity.endpoint() },
+                    capturedAtMs = map["ts"]?.toLongOrNull() ?: 0L,
+                    physicalSize = map["ps"]?.ifBlank { null },
+                    overrideSize = map["os"]?.ifBlank { null },
+                    physicalDensity = map["pd"]?.toIntOrNull(),
+                    overrideDensity = map["od"]?.toIntOrNull(),
+                    overlayDisplayDevices = map["ov"]?.ifBlank { null },
+                    accelerometerRotation = map["ar"]?.toIntOrNull(),
+                    userRotation = map["ur"]?.toIntOrNull(),
+                    deviceIdentity = identity,
+                    displayId = displayId,
+                    displayPowerOn = map["pw"]?.ifBlank { null }?.toBooleanStrictOrNull(),
+                    dirty = map["dr"]?.toBooleanStrictOrNull() ?: false,
+                    lastAppliedState = map["la"]?.let { AppliedDisplayState.deserialize(it) },
+                    commandSupport = map["cs"]?.let { DisplayCommandSupport.deserialize(it) }
+                        ?: DisplayCommandSupport(),
+                    lastResult = map["lr"]?.let { DisplayRecoveryResult.deserialize(it) }
+                )
+            } else {
+                // Legacy v1 pipe-delimited format migration (IP-only -> NO_IDENTITY for auto-restore safety)
+                val parts = raw.split("|")
+                if (parts.size < 9) return null
+                val ep = parts[0].trim()
+                if (ep.isBlank()) return null
+                TargetDisplaySnapshot(
+                    endpoint = ep,
+                    capturedAtMs = parts[1].toLongOrNull() ?: 0L,
+                    physicalSize = parts[2].ifBlank { null },
+                    overrideSize = parts[3].ifBlank { null },
+                    physicalDensity = parts[4].toIntOrNull(),
+                    overrideDensity = parts[5].toIntOrNull(),
+                    overlayDisplayDevices = parts[6].ifBlank { null },
+                    accelerometerRotation = parts[7].toIntOrNull(),
+                    userRotation = parts[8].toIntOrNull(),
+                    deviceIdentity = TargetDeviceIdentity.fromEndpoint(ep, 0)
+                )
+            }
         }
     }
 }

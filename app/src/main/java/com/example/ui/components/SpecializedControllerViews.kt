@@ -391,6 +391,26 @@ fun RacingWheelStage(
                         .testTag("wheel_pedal_gas")
                 )
             }
+            Row(modifier = Modifier.fillMaxWidth()) {
+                listOf("N", "1", "2", "3", "4", "5", "6", "R").forEachIndexed { i, gear ->
+                    val mask = 127 shl 6
+                    val bit = if (i == 0) 0 else 1 shl (5 + i)
+                    val isSelected = (buttonsMask and mask) == bit
+                    TextButton(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("wheel_gear_${gear.lowercase()}"),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                        onClick = {
+                            buttonsMask = (buttonsMask and mask.inv()) or bit
+                            dispatch(priority = true)
+                        }
+                    ) {
+                        Text(if (isSelected) "[$gear]" else gear)
+                    }
+                }
+            }
             if (showReadouts) {
                 val deg = (steeringNorm * 450f).roundToInt()
                 Text(
@@ -687,6 +707,7 @@ fun FlightStickStage(
     val latestSend by rememberUpdatedState(onSendFlightReport)
     val latestReset by rememberUpdatedState(onReset)
 
+    var precision by remember { mutableStateOf(false) }
     var rollNorm by remember { mutableFloatStateOf(0f) }      // -1..1
     var pitchNorm by remember { mutableFloatStateOf(0f) }     // -1..1
     var yawNorm by remember { mutableFloatStateOf(0f) }       // -1..1
@@ -694,12 +715,13 @@ fun FlightStickStage(
     var buttonsMask by remember { mutableIntStateOf(0) }
 
     fun dispatch(priority: Boolean = false) {
+        val axisScale = if (precision) 16383f else 32767f
         latestSend(
             buttonsMask,
             BluetoothHidController.GAMEPAD_HAT_CENTER,
-            (rollNorm.coerceIn(-1f, 1f) * 32767f).roundToInt(),
-            (pitchNorm.coerceIn(-1f, 1f) * 32767f).roundToInt(),
-            (yawNorm.coerceIn(-1f, 1f) * 32767f).roundToInt(),
+            (rollNorm.coerceIn(-1f, 1f) * axisScale).roundToInt(),
+            (pitchNorm.coerceIn(-1f, 1f) * axisScale).roundToInt(),
+            (yawNorm.coerceIn(-1f, 1f) * axisScale).roundToInt(),
             (throttleNorm.coerceIn(0f, 1f) * 65535f).roundToInt(),
             priority
         )
@@ -869,6 +891,17 @@ fun FlightStickStage(
                     .height(48.dp)
                     .testTag("flight_yaw_slider")
             )
+            TextButton(
+                onClick = {
+                    precision = !precision
+                    dispatch(priority = true)
+                },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("flight_precision_toggle_btn")
+            ) {
+                Text(if (precision) "Precision 50%" else "Full range")
+            }
             if (showReadouts) {
                 Text(
                     text = "R ${(rollNorm * 100).roundToInt()}  P ${(pitchNorm * 100).roundToInt()}  Y ${(yawNorm * 100).roundToInt()}  THR ${(throttleNorm * 100).roundToInt()}%",
@@ -1649,64 +1682,74 @@ fun ButtonBoxStage(
             }
         }
 
-        // Bank selector strip (up to 8 banks for 128 buttons — split cleanly into 1 or 2 fitted rows)
-        val banks = (0 until bankCount).toList()
-        val bankRows = if (banks.size <= 4) listOf(banks) else banks.chunked(4)
-        bankRows.forEach { rowBanks ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            val columns = if (maxWidth >= 720.dp) 8 else 4
+            val banks = (0 until bankCount).toList()
+            val bankRows = if (banks.size <= columns) listOf(banks) else banks.chunked(4)
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                rowBanks.forEach { bankIdx ->
-                    val selected = activeBank == bankIdx
-                    val startNum = bankIdx * 16 + 1
-                    val endNum = startNum + 15
-                    Surface(
-                        onClick = { activeBank = bankIdx },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(
-                            if (selected) 1.5.dp else 1.dp,
-                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("button_box_bank_${bankIdx + 1}")
+                // Bank selector strip (up to 8 banks for 128 buttons — split cleanly into 1 or 2 fitted rows)
+                bankRows.forEach { rowBanks ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                            Text(
-                                text = "$startNum–$endNum",
-                                style = MonoTextStyle,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
+                        rowBanks.forEach { bankIdx ->
+                            val selected = activeBank == bankIdx
+                            val startNum = bankIdx * 16 + 1
+                            val endNum = startNum + 15
+                            Surface(
+                                onClick = { activeBank = bankIdx },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(
+                                    if (selected) 1.5.dp else 1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("button_box_bank_${bankIdx + 1}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                    Text(
+                                        text = "$startNum–$endNum",
+                                        style = MonoTextStyle,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
 
-        // 4x4 Tactile Button Grid (16 buttons per bank)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            for (row in 0 until 4) {
-                Row(
+                // Tactile Button Grid (16 buttons per bank: 4×4 compact or 2×8 on >= 720.dp)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    for (col in 0 until 4) {
-                        val btnIdx = activeBank * 16 + row * 4 + col + 1
-                        val isActive = btnIdx in pressedSet
-                        val note = btnIdx - 1
-                        val label = customLabels[btnIdx] ?: if (noteLabels) {
+                    for (row in 0 until (16 / columns)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            for (col in 0 until columns) {
+                                val btnIdx = activeBank * 16 + row * columns + col + 1
+                                val isActive = btnIdx in pressedSet
+                                val note = btnIdx - 1
+                                val label = customLabels[btnIdx] ?: if (noteLabels) {
                             NOTE_NAMES[note % 12] + (note / 12 - 1)
                         } else {
                             "B$btnIdx"
@@ -1786,6 +1829,8 @@ fun ButtonBoxStage(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }

@@ -706,11 +706,14 @@ class DeviceLinkDelegate(
 
     fun setResolution(resolution: String?) {
         scope.launch(Dispatchers.IO) {
-            if (!resolution.isNullOrBlank()) {
-                displayRecovery.markDisplayDirtyBeforeModification(adbClient.connectedEndpoint.value)
-            }
+            val endpoint = adbClient.connectedEndpoint.value
+            displayRecovery.markDisplayDirtyBeforeModification(endpoint)
             controller.setResolution(resolution)
                 .onSuccess {
+                    displayRecovery.recordAppliedDisplayState(
+                        endpoint = endpoint,
+                        overrideSize = resolution?.takeIf { it.isNotBlank() }
+                    )
                     logEvent("LINK", "Display resolution -> ${resolution ?: "Physical default"}")
                     showBanner(if (resolution != null) "Resolution set to $resolution" else "Resolution reset to default")
                     refreshCategory(LinkCategory.DISPLAY, force = true)
@@ -721,11 +724,14 @@ class DeviceLinkDelegate(
 
     fun setDensity(dpi: Int?) {
         scope.launch(Dispatchers.IO) {
-            if (dpi != null) {
-                displayRecovery.markDisplayDirtyBeforeModification(adbClient.connectedEndpoint.value)
-            }
+            val endpoint = adbClient.connectedEndpoint.value
+            displayRecovery.markDisplayDirtyBeforeModification(endpoint)
             controller.setDensity(dpi)
                 .onSuccess {
+                    displayRecovery.recordAppliedDisplayState(
+                        endpoint = endpoint,
+                        overrideDensity = dpi
+                    )
                     logEvent("LINK", "Display density -> ${dpi?.let { "$it dpi" } ?: "Physical default"}")
                     showBanner(if (dpi != null) "Density set to $dpi dpi" else "Density reset to default")
                     refreshCategory(LinkCategory.DISPLAY, force = true)

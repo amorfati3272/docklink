@@ -71,6 +71,7 @@ import com.example.R
 import com.example.core.link.PeerDeviceTelemetry
 import com.example.core.model.DeviceRole
 import com.example.core.model.SavedDeviceProfile
+import com.example.ui.DisplayRecoveryUiState
 import com.example.ui.components.link.FleetMetricChip
 import com.example.ui.icons.filled.BatteryChargingFull
 import com.example.ui.icons.filled.BatteryStd
@@ -112,6 +113,18 @@ fun SavedDeviceProfilesCard(
     peerTelemetryByKey: Map<String, PeerDeviceTelemetry> = emptyMap(),
     onToggleTelemetryPermission: ((String, Boolean) -> Unit)? = null,
     openAdbHosts: Set<String> = emptySet(),
+    displayRecoveryState: DisplayRecoveryUiState = DisplayRecoveryUiState(),
+    autoRestoreOnReconnect: Boolean = true,
+    restoreOnIntentionalDisconnect: Boolean = true,
+    restoreOriginalPowerState: Boolean = false,
+    onSetAutoRestoreOnReconnect: (Boolean) -> Unit = {},
+    onSetRestoreOnIntentionalDisconnect: (Boolean) -> Unit = {},
+    onSetRestoreOriginalPowerState: (Boolean) -> Unit = {},
+    onResetTargetDisplay: () -> Unit = {},
+    onForceRestoreTargetDisplay: () -> Unit = {},
+    onResetToDeviceDefaults: () -> Unit = {},
+    onRefreshRecoveryStatus: () -> Unit = {},
+    onClearSnapshotForKey: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
@@ -183,6 +196,23 @@ fun SavedDeviceProfilesCard(
                             )
                         }
                     }
+                    DisplayRecoveryInfoSection(
+                        profile = target,
+                        recoveryState = displayRecoveryState,
+                        isAdbConnected = isAdbConnected,
+                        connectedEndpoint = connectedEndpoint,
+                        autoRestoreOnReconnect = autoRestoreOnReconnect,
+                        restoreOnIntentionalDisconnect = restoreOnIntentionalDisconnect,
+                        restoreOriginalPowerState = restoreOriginalPowerState,
+                        onSetAutoRestoreOnReconnect = onSetAutoRestoreOnReconnect,
+                        onSetRestoreOnIntentionalDisconnect = onSetRestoreOnIntentionalDisconnect,
+                        onSetRestoreOriginalPowerState = onSetRestoreOriginalPowerState,
+                        onResetTargetDisplay = onResetTargetDisplay,
+                        onForceRestoreTargetDisplay = onForceRestoreTargetDisplay,
+                        onResetToDeviceDefaults = onResetToDeviceDefaults,
+                        onRefreshRecoveryStatus = onRefreshRecoveryStatus,
+                        onClearSnapshotForKey = onClearSnapshotForKey
+                    )
                 }
             },
             confirmButton = {

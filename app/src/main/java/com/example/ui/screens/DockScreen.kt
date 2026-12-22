@@ -226,6 +226,17 @@ fun DockScreen(
     onPinHeaderDevice: (String) -> Unit = {},
     onRefreshFleetTelemetry: () -> Unit = {},
     onTogglePeerTelemetryPermission: (String, Boolean) -> Unit = { _, _ -> },
+    displayRecoveryState: com.example.ui.DisplayRecoveryUiState = com.example.ui.DisplayRecoveryUiState(),
+    autoRestoreOnReconnect: Boolean = true,
+    restoreOnIntentionalDisconnect: Boolean = true,
+    restoreOriginalPowerState: Boolean = false,
+    onSetAutoRestoreOnReconnect: (Boolean) -> Unit = {},
+    onSetRestoreOnIntentionalDisconnect: (Boolean) -> Unit = {},
+    onSetRestoreOriginalPowerState: (Boolean) -> Unit = {},
+    onForceRestoreTargetDisplay: () -> Unit = {},
+    onResetToDeviceDefaults: () -> Unit = {},
+    onRefreshRecoveryStatus: () -> Unit = {},
+    onClearSnapshotForKey: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
@@ -728,59 +739,6 @@ fun DockScreen(
             }
         }
 
-        // Recovery Journal Banner (Dock 0.2.0 Reset Mode)
-        if (dirtyDisplaySession) {
-            item {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            val snapSummary = uiState.preConnectDisplaySnapshot?.summaryLabel()
-                            Text(
-                                text = "RECOVERY JOURNAL ACTIVE",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                            Text(
-                                text = if (snapSummary != null) {
-                                    "Display was modified. Tap Reset to restore pre-connect settings ($snapSummary)."
-                                } else {
-                                    "A virtual display session modified target settings. Tap Reset to restore defaults."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = onResetTargetDisplay,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.tertiary,
-                                contentColor = MaterialTheme.colorScheme.onTertiary
-                            ),
-                            modifier = Modifier.testTag("recovery_reset_button")
-                        ) {
-                            Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Reset", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-
         // 2. Pinned Favorite Remote Apps (one-tap Launch or Stream across devices)
         item {
             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -960,24 +918,6 @@ fun DockScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedButton(
-                                onClick = onResetTargetDisplay,
-                                enabled = !uiState.isResettingDisplay,
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("connected_reset_display_button")
-                            ) {
-                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (uiState.isResettingDisplay) "Resetting..." else "Reset",
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                             FilledTonalButton(
                                 onClick = onPickApkForAdb,
                                 contentPadding = PaddingValues(horizontal = 8.dp),
@@ -1179,7 +1119,19 @@ fun DockScreen(
                 onMergeProfiles = onMergeDeviceProfiles,
                 peerTelemetryByKey = uiState.peerTelemetryMap,
                 onToggleTelemetryPermission = onTogglePeerTelemetryPermission,
-                openAdbHosts = savedOpenAdbHosts
+                openAdbHosts = savedOpenAdbHosts,
+                displayRecoveryState = displayRecoveryState,
+                autoRestoreOnReconnect = autoRestoreOnReconnect,
+                restoreOnIntentionalDisconnect = restoreOnIntentionalDisconnect,
+                restoreOriginalPowerState = restoreOriginalPowerState,
+                onSetAutoRestoreOnReconnect = onSetAutoRestoreOnReconnect,
+                onSetRestoreOnIntentionalDisconnect = onSetRestoreOnIntentionalDisconnect,
+                onSetRestoreOriginalPowerState = onSetRestoreOriginalPowerState,
+                onResetTargetDisplay = onResetTargetDisplay,
+                onForceRestoreTargetDisplay = onForceRestoreTargetDisplay,
+                onResetToDeviceDefaults = onResetToDeviceDefaults,
+                onRefreshRecoveryStatus = onRefreshRecoveryStatus,
+                onClearSnapshotForKey = onClearSnapshotForKey
             )
             }
         }

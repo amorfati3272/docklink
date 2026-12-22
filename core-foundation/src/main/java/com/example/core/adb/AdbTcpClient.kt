@@ -1,8 +1,14 @@
 package com.example.core.adb
 
 import com.example.core.model.AdbConnectionState
+import com.example.core.model.CurrentDisplayState
 import com.example.core.model.DeviceTelemetry
+import com.example.core.model.DisplayCommandSupport
+import com.example.core.model.DisplayProperty
+import com.example.core.model.DisplayPropertyOutcome
+import com.example.core.model.RecoveryCodec
 import com.example.core.model.TargetAppEntry
+import com.example.core.model.TargetDeviceIdentity
 import com.example.core.model.TargetDisplaySnapshot
 import com.example.core.power.PowerBudgetManager
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +47,7 @@ import javax.net.ssl.SSLSocket
  * - Android 11+ Wireless Debugging (`STLS` TLS 1.3 upgrade with paired client X.509 certificate)
  * - Classic `adb tcpip 5555` (plaintext RSA AUTH handshake)
  */
-class AdbTcpClient(private val keyManager: AdbKeyManager) {
+class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeMutex = Mutex()
@@ -66,7 +72,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
     val connectionState: StateFlow<AdbConnectionState> = _connectionState.asStateFlow()
 
     private val _connectedEndpoint = MutableStateFlow<String?>(null)
-    val connectedEndpoint: StateFlow<String?> = _connectedEndpoint.asStateFlow()
+    override val connectedEndpoint: StateFlow<String?> = _connectedEndpoint.asStateFlow()
 
     private val _deviceBanner = MutableStateFlow<String?>(null)
     val deviceBanner: StateFlow<String?> = _deviceBanner.asStateFlow()
@@ -208,7 +214,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         }
     }
 
-    fun isConnected(): Boolean =
+    override fun isConnected(): Boolean =
         _connectionState.value == AdbConnectionState.CONNECTED && socket?.isClosed == false
 
     suspend fun shell(command: String, timeoutMs: Long = 10_000L): Result<String> =
@@ -302,39 +308,397 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
     }
 
     /**
-     * Captures the target device's current screen & display settings (size, density,
-     * overlay_display_devices, rotation) right when ADB connects so they can be restored
-     * when the connection or stream ends.
+     * Queries stable device identifiers (ADB serial, android_id, build fingerprint, model)
+     * so recovery snapshots are tied to the physical device rather than transient wireless IPs/ports.
      */
-    suspend fun captureDisplaySnapshot(endpoint: String): Result<TargetDisplaySnapshot> {
+    override suspend fun queryDeviceIdentity(
+        endpoint: String,
+        displayId: Int
+    ): Result<TargetDeviceIdentity> {
         if (!isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
-        val wmSize = shell("wm size", 3_000L).getOrDefault("")
-        val wmDensity = shell("wm density", 3_000L).getOrDefault("")
-        val overlayRaw = shell("settings get global overlay_display_devices", 3_000L).getOrDefault("").trim()
-        val accelRotRaw = shell("settings get system accelerometer_rotation", 3_000L).getOrDefault("").trim()
-        val userRotRaw = shell("settings get system user_rotation", 3_000L).getOrDefault("").trim()
+        val (host, port) = RecoveryCodec.parseHostAndPort(endpoint)
+        val serialPrimary = TargetDeviceIdentity.sanitizeStableId(
+            shell("getprop ro.serialno", 2_500L).getOrNull()
+        )
+        val serialBoot = if (serialPrimary.isBlank()) {
+            TargetDeviceIdentity.sanitizeStableId(
+                shell("getprop ro.boot.serialno", 2_500L).getOrNull()
+            )
+        } else {
+            ""
+        }
+        val androidId = TargetDeviceIdentity.sanitizeStableId(
+            shell("settings get secure android_id", 2_500L).getOrNull()
+        )
+        val fingerprint = shell("getprop ro.build.fingerprint", 2_500L).getOrDefault("").trim()
+            .takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+            .orEmpty()
+        val model = shell("getprop ro.product.model", 2_500L).getOrDefault("").trim()
+            .takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+            .orEmpty()
 
-        val physicalSize = Regex("Physical size:\\s*(\\d+x\\d+)").find(wmSize)?.groupValues?.getOrNull(1)
-        val overrideSize = Regex("Override size:\\s*(\\d+x\\d+)").find(wmSize)?.groupValues?.getOrNull(1)
-        val physicalDensity = Regex("Physical density:\\s*(\\d+)").find(wmDensity)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val overrideDensity = Regex("Override density:\\s*(\\d+)").find(wmDensity)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return Result.success(
+            TargetDeviceIdentity(
+                adbSerial = serialPrimary.ifBlank { serialBoot },
+                androidId = androidId,
+                buildFingerprint = fingerprint,
+                model = model,
+                hostIp = host,
+                port = port,
+                displayId = displayId
+            )
+        )
+    }
+
+    /**
+     * Reads back live display settings and detects which `wm`/`settings`/`power` commands are
+     * supported on the target Android version and OEM skin.
+     */
+    override suspend fun queryCurrentDisplayState(
+        endpoint: String,
+        displayId: Int
+    ): Result<CurrentDisplayState> {
+        if (!isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
+        val safeDisplayId = displayId.coerceAtLeast(0)
+        val unsupported = mutableListOf<String>()
+
+        val sdkInt = shell("getprop ro.build.version.sdk", 2_500L)
+            .getOrDefault("")
+            .trim()
+            .toIntOrNull() ?: 0
+
+        val sizeCmd = if (safeDisplayId > 0) "wm size -d $safeDisplayId" else "wm size"
+        val sizeRes = shell(sizeCmd, 3_000L)
+        var sizeRaw = sizeRes.getOrNull()
+        var sizeSupported = sizeRes.isSuccess && !isUnsupportedCommandOutput(sizeRaw)
+        if (safeDisplayId > 0 && isUnsupportedDisplayFlag(sizeRaw)) {
+            val fallback = shell("wm size", 3_000L)
+            sizeRaw = fallback.getOrNull()
+            sizeSupported = fallback.isSuccess && !isUnsupportedCommandOutput(sizeRaw)
+            unsupported += "Per-display wm size flag (-d $safeDisplayId) unsupported; using primary"
+        } else if (!sizeSupported) {
+            unsupported += "wm size unsupported"
+        }
+
+        val densityCmd = if (safeDisplayId > 0) "wm density -d $safeDisplayId" else "wm density"
+        val densityRes = shell(densityCmd, 3_000L)
+        var densityRaw = densityRes.getOrNull()
+        var densitySupported = densityRes.isSuccess && !isUnsupportedCommandOutput(densityRaw)
+        if (safeDisplayId > 0 && isUnsupportedDisplayFlag(densityRaw)) {
+            val fallback = shell("wm density", 3_000L)
+            densityRaw = fallback.getOrNull()
+            densitySupported = fallback.isSuccess && !isUnsupportedCommandOutput(densityRaw)
+            unsupported += "Per-display wm density flag (-d $safeDisplayId) unsupported; using primary"
+        } else if (!densitySupported) {
+            unsupported += "wm density unsupported"
+        }
+
+        val overlayRes = shell("settings get global overlay_display_devices", 3_000L)
+        val overlayRaw = overlayRes.getOrNull()?.trim()
+        val overlaySupported = overlayRes.isSuccess && !isUnsupportedCommandOutput(overlayRaw)
+        if (!overlaySupported) {
+            unsupported += "overlay_display_devices setting unsupported"
+        }
+
+        val accelRes = shell("settings get system accelerometer_rotation", 2_500L)
+        val userRotRes = shell("settings get system user_rotation", 2_500L)
+        val accelRotRaw = accelRes.getOrNull()?.trim()
+        val userRotRaw = userRotRes.getOrNull()?.trim()
+        val rotationSupported = (accelRes.isSuccess && !isUnsupportedCommandOutput(accelRotRaw)) ||
+            (userRotRes.isSuccess && !isUnsupportedCommandOutput(userRotRaw))
+        if (!rotationSupported) {
+            unsupported += "rotation settings unsupported"
+        }
+
+        val powerRes = shell("dumpsys power", 3_500L)
+        val powerRaw = powerRes.getOrNull()
+        val powerState = parseDisplayPowerState(powerRaw)
+        val powerSupported = powerRes.isSuccess && !isUnsupportedCommandOutput(powerRaw) && powerState != null
+        if (!powerSupported) {
+            unsupported += "display power state unavailable"
+        }
+
+        val physicalSize = sizeRaw?.let { PHYSICAL_SIZE_REGEX.find(it)?.groupValues?.getOrNull(1) }
+        val overrideSize = sizeRaw?.let { OVERRIDE_SIZE_REGEX.find(it)?.groupValues?.getOrNull(1) }
+        val physicalDensity = densityRaw?.let { PHYSICAL_DENSITY_REGEX.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+        val overrideDensity = densityRaw?.let { OVERRIDE_DENSITY_REGEX.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
         val overlayValue = overlayRaw
-            .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
+            ?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
             ?.takeIf { SAFE_OVERLAY_REGEX.matches(it) }
 
         return Result.success(
-            TargetDisplaySnapshot(
+            CurrentDisplayState(
                 endpoint = endpoint,
-                capturedAtMs = System.currentTimeMillis(),
+                displayId = safeDisplayId,
                 physicalSize = physicalSize,
                 overrideSize = overrideSize,
                 physicalDensity = physicalDensity,
                 overrideDensity = overrideDensity,
                 overlayDisplayDevices = overlayValue,
-                accelerometerRotation = accelRotRaw.toIntOrNull()?.takeIf { it in 0..1 },
-                userRotation = userRotRaw.toIntOrNull()?.takeIf { it in 0..3 }
+                accelerometerRotation = accelRotRaw?.toIntOrNull()?.takeIf { it in 0..1 },
+                userRotation = userRotRaw?.toIntOrNull()?.takeIf { it in 0..3 },
+                displayPowerOn = powerState,
+                commandSupport = DisplayCommandSupport(
+                    sizeSupported = sizeSupported,
+                    densitySupported = densitySupported,
+                    overlaySupported = overlaySupported,
+                    powerSupported = powerSupported,
+                    rotationSupported = rotationSupported,
+                    androidSdkInt = sdkInt,
+                    unsupportedReasons = unsupported
+                ),
+                capturedAtMs = System.currentTimeMillis()
             )
         )
+    }
+
+    /**
+     * Captures the target device's current screen & display settings (size, density,
+     * overlay_display_devices, rotation, power state, device identity, and command support)
+     * before DockLink applies any display modifications.
+     */
+    override suspend fun captureDisplaySnapshot(
+        endpoint: String,
+        displayId: Int,
+        knownIdentity: TargetDeviceIdentity?
+    ): Result<TargetDisplaySnapshot> {
+        if (!isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
+        val identity = knownIdentity
+            ?: queryDeviceIdentity(endpoint, displayId).getOrElse {
+                TargetDeviceIdentity.fromEndpoint(endpoint, displayId)
+            }
+        val state = queryCurrentDisplayState(endpoint, displayId).getOrElse {
+            return Result.failure(it)
+        }
+
+        return Result.success(
+            TargetDisplaySnapshot(
+                endpoint = endpoint,
+                capturedAtMs = state.capturedAtMs,
+                physicalSize = state.physicalSize,
+                overrideSize = state.overrideSize,
+                physicalDensity = state.physicalDensity,
+                overrideDensity = state.overrideDensity,
+                overlayDisplayDevices = state.overlayDisplayDevices,
+                accelerometerRotation = state.accelerometerRotation,
+                userRotation = state.userRotation,
+                deviceIdentity = identity.copy(displayId = state.displayId),
+                displayId = state.displayId,
+                displayPowerOn = state.displayPowerOn,
+                dirty = false,
+                commandSupport = state.commandSupport
+            )
+        )
+    }
+
+    /**
+     * Restores only the specified display [properties] independently so retries target only
+     * failed properties and never clobber settings that already succeeded.
+     */
+    override suspend fun restoreDisplayProperties(
+        snapshot: TargetDisplaySnapshot?,
+        properties: Set<DisplayProperty>,
+        restorePowerState: Boolean,
+        displayId: Int
+    ): Result<List<DisplayPropertyOutcome>> {
+        if (!isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
+        val safeDisplayId = displayId.coerceAtLeast(0)
+        val displayFlag = if (safeDisplayId > 0) " -d $safeDisplayId" else ""
+        val support = snapshot?.commandSupport ?: DisplayCommandSupport()
+        val outcomes = mutableListOf<DisplayPropertyOutcome>()
+
+        if (DisplayProperty.OVERLAY in properties && support.overlaySupported) {
+            val expectedOverlay = snapshot?.overlayDisplayDevices
+                ?.takeIf { SAFE_OVERLAY_REGEX.matches(it) }
+            val cmd = expectedOverlay
+                ?.let { "settings put global overlay_display_devices $it" }
+                ?: "settings put global overlay_display_devices none"
+            val res = shell(cmd, 3_500L)
+            val err = res.exceptionOrNull()?.message ?: errorIfUnsupported(res.getOrNull())
+            outcomes += DisplayPropertyOutcome(
+                property = DisplayProperty.OVERLAY,
+                success = res.isSuccess && err == null,
+                attemptedValue = expectedOverlay ?: "none",
+                error = err
+            )
+        }
+
+        if (DisplayProperty.SIZE in properties && support.sizeSupported) {
+            val expectedSize = snapshot?.overrideSize
+                ?.takeIf { SAFE_SIZE_REGEX.matches(it) }
+            val cmd = expectedSize?.let { "wm size$displayFlag $it" } ?: "wm size$displayFlag reset"
+            var res = shell(cmd, 3_000L)
+            if (safeDisplayId > 0 && isUnsupportedDisplayFlag(res.getOrNull())) {
+                res = shell(expectedSize?.let { "wm size $it" } ?: "wm size reset", 3_000L)
+            }
+            val err = res.exceptionOrNull()?.message ?: errorIfUnsupported(res.getOrNull())
+            outcomes += DisplayPropertyOutcome(
+                property = DisplayProperty.SIZE,
+                success = res.isSuccess && err == null,
+                attemptedValue = expectedSize ?: "reset",
+                error = err
+            )
+        }
+
+        if (DisplayProperty.DENSITY in properties && support.densitySupported) {
+            val expectedDensity = snapshot?.overrideDensity
+                ?.takeIf { it in 100..800 }
+            val cmd = expectedDensity?.let { "wm density$displayFlag $it" } ?: "wm density$displayFlag reset"
+            var res = shell(cmd, 3_000L)
+            if (safeDisplayId > 0 && isUnsupportedDisplayFlag(res.getOrNull())) {
+                res = shell(expectedDensity?.let { "wm density $it" } ?: "wm density reset", 3_000L)
+            }
+            val err = res.exceptionOrNull()?.message ?: errorIfUnsupported(res.getOrNull())
+            outcomes += DisplayPropertyOutcome(
+                property = DisplayProperty.DENSITY,
+                success = res.isSuccess && err == null,
+                attemptedValue = expectedDensity?.toString() ?: "reset",
+                error = err
+            )
+        }
+
+        if (DisplayProperty.ROTATION in properties && support.rotationSupported) {
+            var rotError: String? = null
+            val accel = snapshot?.accelerometerRotation?.takeIf { it in 0..1 }
+            val userRot = snapshot?.userRotation?.takeIf { it in 0..3 }
+            if (accel != null) {
+                val r = shell("settings put system accelerometer_rotation $accel", 2_500L)
+                rotError = r.exceptionOrNull()?.message ?: errorIfUnsupported(r.getOrNull())
+            }
+            if (rotError == null && userRot != null) {
+                val r = shell("settings put system user_rotation $userRot", 2_500L)
+                rotError = r.exceptionOrNull()?.message ?: errorIfUnsupported(r.getOrNull())
+            }
+            if (accel != null || userRot != null) {
+                outcomes += DisplayPropertyOutcome(
+                    property = DisplayProperty.ROTATION,
+                    success = rotError == null,
+                    attemptedValue = "accel=${accel ?: "-"},user=${userRot ?: "-"}",
+                    error = rotError
+                )
+            }
+        }
+
+        if (DisplayProperty.POWER in properties && restorePowerState && support.powerSupported) {
+            val targetPower = snapshot?.displayPowerOn
+            if (targetPower != null) {
+                val keyCode = if (targetPower) 224 else 223 // WAKEUP / SLEEP
+                val r = shell("input keyevent $keyCode", 2_500L)
+                val err = r.exceptionOrNull()?.message ?: errorIfUnsupported(r.getOrNull())
+                outcomes += DisplayPropertyOutcome(
+                    property = DisplayProperty.POWER,
+                    success = r.isSuccess && err == null,
+                    attemptedValue = if (targetPower) "on" else "off",
+                    error = err
+                )
+            }
+        }
+
+        return Result.success(outcomes)
+    }
+
+    /**
+     * Explicit factory-default display reset (`overlay_display_devices none`, `wm size reset`,
+     * `wm density reset`) plus waking the display.
+     */
+    override suspend fun resetToDeviceDefaults(displayId: Int): Result<List<DisplayPropertyOutcome>> {
+        val props = setOf(DisplayProperty.OVERLAY, DisplayProperty.SIZE, DisplayProperty.DENSITY)
+        val res = restoreDisplayProperties(
+            snapshot = null,
+            properties = props,
+            restorePowerState = false,
+            displayId = displayId
+        )
+        if (isConnected()) {
+            shell("input keyevent 224", 2_500L) // KEYCODE_WAKEUP
+        }
+        return res
+    }
+
+    /**
+     * Reads back live display properties and compares each requested property against [snapshot]
+     * (or physical defaults when [snapshot] is null).
+     */
+    override suspend fun verifyDisplayProperties(
+        snapshot: TargetDisplaySnapshot?,
+        properties: Set<DisplayProperty>,
+        verifyPowerState: Boolean,
+        displayId: Int
+    ): Result<List<DisplayPropertyOutcome>> {
+        if (!isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
+        val endpoint = connectedEndpoint.value.orEmpty()
+        val live = queryCurrentDisplayState(endpoint, displayId).getOrElse {
+            return Result.failure(it)
+        }
+        val support = live.commandSupport
+        val outcomes = mutableListOf<DisplayPropertyOutcome>()
+
+        if (DisplayProperty.OVERLAY in properties && support.overlaySupported) {
+            val expected = snapshot?.overlayDisplayDevices?.takeIf { SAFE_OVERLAY_REGEX.matches(it) }
+            val actual = live.overlayDisplayDevices
+            outcomes += DisplayPropertyOutcome(
+                property = DisplayProperty.OVERLAY,
+                success = actual == expected,
+                attemptedValue = expected ?: "none",
+                actualValue = actual ?: "none",
+                error = if (actual == expected) null else "Overlay mismatch (expected ${expected ?: "none"}, got ${actual ?: "none"})"
+            )
+        }
+
+        if (DisplayProperty.SIZE in properties && support.sizeSupported) {
+            val expected = snapshot?.overrideSize?.takeIf { SAFE_SIZE_REGEX.matches(it) }
+            val actual = live.overrideSize
+            outcomes += DisplayPropertyOutcome(
+                property = DisplayProperty.SIZE,
+                success = actual == expected,
+                attemptedValue = expected ?: "reset",
+                actualValue = actual ?: "physical",
+                error = if (actual == expected) null else "Size mismatch (expected ${expected ?: "physical"}, got ${actual ?: "physical"})"
+            )
+        }
+
+        if (DisplayProperty.DENSITY in properties && support.densitySupported) {
+            val expected = snapshot?.overrideDensity?.takeIf { it in 100..800 }
+            val actual = live.overrideDensity
+            outcomes += DisplayPropertyOutcome(
+                property = DisplayProperty.DENSITY,
+                success = actual == expected,
+                attemptedValue = expected?.toString() ?: "reset",
+                actualValue = actual?.toString() ?: "physical",
+                error = if (actual == expected) null else "Density mismatch (expected ${expected ?: "physical"}, got ${actual ?: "physical"})"
+            )
+        }
+
+        if (DisplayProperty.ROTATION in properties && support.rotationSupported) {
+            val expectedAccel = snapshot?.accelerometerRotation?.takeIf { it in 0..1 }
+            val expectedUser = snapshot?.userRotation?.takeIf { it in 0..3 }
+            if (expectedAccel != null || expectedUser != null) {
+                val accelOk = expectedAccel == null || live.accelerometerRotation == expectedAccel
+                val userOk = expectedUser == null || live.userRotation == expectedUser
+                outcomes += DisplayPropertyOutcome(
+                    property = DisplayProperty.ROTATION,
+                    success = accelOk && userOk,
+                    attemptedValue = "accel=${expectedAccel ?: "-"},user=${expectedUser ?: "-"}",
+                    actualValue = "accel=${live.accelerometerRotation ?: "-"},user=${live.userRotation ?: "-"}",
+                    error = if (accelOk && userOk) null else "Rotation settings did not match snapshot"
+                )
+            }
+        }
+
+        if (DisplayProperty.POWER in properties && verifyPowerState && support.powerSupported) {
+            val expectedPower = snapshot?.displayPowerOn
+            if (expectedPower != null && live.displayPowerOn != null) {
+                outcomes += DisplayPropertyOutcome(
+                    property = DisplayProperty.POWER,
+                    success = live.displayPowerOn == expectedPower,
+                    attemptedValue = if (expectedPower) "on" else "off",
+                    actualValue = if (live.displayPowerOn == true) "on" else "off",
+                    error = if (live.displayPowerOn == expectedPower) null else "Power state mismatch"
+                )
+            }
+        }
+
+        return Result.success(outcomes)
     }
 
     /**
@@ -343,40 +707,29 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
      * `wm size reset`, `wm density reset`) and wakes the screen.
      */
     suspend fun restoreDisplaySnapshot(snapshot: TargetDisplaySnapshot?): Result<String> {
-        if (!isConnected()) return Result.failure(IllegalStateException("ADB not connected"))
-
-        val overlayCmd = snapshot?.overlayDisplayDevices
-            ?.takeIf { SAFE_OVERLAY_REGEX.matches(it) }
-            ?.let { "settings put global overlay_display_devices $it" }
-            ?: "settings put global overlay_display_devices none"
-        val rOverlay = shell(overlayCmd, 3_500L)
-
-        val sizeCmd = snapshot?.overrideSize
-            ?.takeIf { SAFE_SIZE_REGEX.matches(it) }
-            ?.let { "wm size $it" }
-            ?: "wm size reset"
-        val rSize = shell(sizeCmd, 3_000L)
-
-        val densityCmd = snapshot?.overrideDensity
-            ?.takeIf { it in 100..800 }
-            ?.let { "wm density $it" }
-            ?: "wm density reset"
-        val rDensity = shell(densityCmd, 3_000L)
-
-        snapshot?.accelerometerRotation?.takeIf { it in 0..1 }?.let { rot ->
-            shell("settings put system accelerometer_rotation $rot", 2_500L)
+        val props = buildSet {
+            add(DisplayProperty.OVERLAY)
+            add(DisplayProperty.SIZE)
+            add(DisplayProperty.DENSITY)
+            if (snapshot?.accelerometerRotation != null || snapshot?.userRotation != null) {
+                add(DisplayProperty.ROTATION)
+            }
         }
-        snapshot?.userRotation?.takeIf { it in 0..3 }?.let { uRot ->
-            shell("settings put system user_rotation $uRot", 2_500L)
+        val res = restoreDisplayProperties(snapshot, props, restorePowerState = false)
+        if (isConnected()) {
+            shell("input keyevent 224", 2_500L) // KEYCODE_WAKEUP
         }
-
-        shell("input keyevent 224", 2_500L) // KEYCODE_WAKEUP
-
-        val firstFailure = listOf(rOverlay, rSize, rDensity).firstOrNull { it.isFailure }
-        if (firstFailure != null) {
-            return firstFailure
-        }
-        return Result.success("Display restored")
+        return res.fold(
+            onSuccess = { outcomes ->
+                val failed = outcomes.firstOrNull { !it.success }
+                if (failed != null) {
+                    Result.failure(IllegalStateException(failed.error ?: "Failed to restore ${failed.property.label}"))
+                } else {
+                    Result.success("Display restored")
+                }
+            },
+            onFailure = { Result.failure(it) }
+        )
     }
 
     /**
@@ -384,24 +737,13 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
      * display restoration actually took effect on the target device.
      */
     suspend fun verifyDisplayMatchesSnapshot(snapshot: TargetDisplaySnapshot?): Boolean {
-        if (!isConnected()) return false
-        val wmSize = shell("wm size", 3_000L).getOrNull() ?: return false
-        val wmDensity = shell("wm density", 3_000L).getOrNull() ?: return false
-        val overlayRaw = shell("settings get global overlay_display_devices", 3_000L).getOrNull()?.trim() ?: return false
-
-        val actualOverrideSize = Regex("Override size:\\s*(\\d+x\\d+)").find(wmSize)?.groupValues?.getOrNull(1)
-        val actualOverrideDensity = Regex("Override density:\\s*(\\d+)").find(wmDensity)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val actualOverlay = overlayRaw
-            .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
-            ?.takeIf { SAFE_OVERLAY_REGEX.matches(it) }
-
-        val expectedSize = snapshot?.overrideSize?.takeIf { SAFE_SIZE_REGEX.matches(it) }
-        val expectedDensity = snapshot?.overrideDensity?.takeIf { it in 100..800 }
-        val expectedOverlay = snapshot?.overlayDisplayDevices?.takeIf { SAFE_OVERLAY_REGEX.matches(it) }
-
-        return actualOverrideSize == expectedSize &&
-            actualOverrideDensity == expectedDensity &&
-            actualOverlay == expectedOverlay
+        val res = verifyDisplayProperties(
+            snapshot = snapshot,
+            properties = setOf(DisplayProperty.OVERLAY, DisplayProperty.SIZE, DisplayProperty.DENSITY),
+            verifyPowerState = false,
+            displayId = snapshot?.displayId ?: 0
+        )
+        return res.getOrNull()?.all { it.success } == true
     }
 
     /**
@@ -621,7 +963,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         }
     }
 
-    suspend fun fetchDeviceTelemetry(): DeviceTelemetry {
+    override suspend fun fetchDeviceTelemetry(): DeviceTelemetry {
         if (!isConnected()) return DeviceTelemetry()
         val manufacturer = shell("getprop ro.product.manufacturer", 2_500L).getOrDefault("").trim()
         val model = shell("getprop ro.product.model", 3_000L).getOrDefault("Android Device").ifBlank { "Android Device" }
@@ -845,6 +1187,27 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
         private val PACKAGE_REGEX = Regex("^[a-zA-Z0-9._]+$")
         private val SAFE_SIZE_REGEX = Regex("^\\d{3,4}x\\d{3,4}$")
         private val SAFE_OVERLAY_REGEX = Regex("^[a-zA-Z0-9x/,.;_-]+$")
+        private val PHYSICAL_SIZE_REGEX = Regex("Physical size:\\s*(\\d+x\\d+)")
+        private val OVERRIDE_SIZE_REGEX = Regex("Override size:\\s*(\\d+x\\d+)")
+        private val PHYSICAL_DENSITY_REGEX = Regex("Physical density:\\s*(\\d+)")
+        private val OVERRIDE_DENSITY_REGEX = Regex("Override density:\\s*(\\d+)")
+        private val UNSUPPORTED_HINTS = listOf(
+            "not found",
+            "unknown command",
+            "inaccessible",
+            "securityexception",
+            "permission denial",
+            "cannot find service",
+            "not authorized",
+            "device unauthorized"
+        )
+        private val DISPLAY_FLAG_UNSUPPORTED_HINTS = listOf(
+            "unknown option",
+            "unexpected argument",
+            "illegal option",
+            "usage: wm",
+            "invalid display"
+        )
         private val LAUNCHER_HINTS = listOf(
             "retroarch", "ppsspp", "dolphin", "aethersx", "nethersx", "yuzu", "suyu", "citra",
             "duckstation", "drastic", "daijisho", "esde", "pegasus", "launcher", "limelight", "moonlight"
@@ -854,5 +1217,37 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) {
             "activision", "pubg", "codm", "blizzard", "valvesoftware", "ea.", "ubisoft", "playrix",
             "epicgames", "mojang", "terraria", "stardew", "balatro", "deadcells", "genshin"
         )
+
+        private fun isUnsupportedCommandOutput(raw: String?): Boolean {
+            val lower = raw?.lowercase() ?: return true
+            return UNSUPPORTED_HINTS.any { lower.contains(it) }
+        }
+
+        private fun isUnsupportedDisplayFlag(raw: String?): Boolean {
+            val lower = raw?.lowercase() ?: return false
+            return DISPLAY_FLAG_UNSUPPORTED_HINTS.any { lower.contains(it) }
+        }
+
+        private fun errorIfUnsupported(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val lower = raw.lowercase()
+            return if (UNSUPPORTED_HINTS.any { lower.contains(it) }) {
+                raw.lineSequence().firstOrNull { it.isNotBlank() }?.take(120) ?: "Command unsupported"
+            } else {
+                null
+            }
+        }
+
+        private fun parseDisplayPowerState(raw: String?): Boolean? {
+            if (raw.isNullOrBlank()) return null
+            val lower = raw.lowercase()
+            return when {
+                lower.contains("mwakefulness=awake") || lower.contains("display power: state=on") -> true
+                lower.contains("mwakefulness=asleep") ||
+                    lower.contains("mwakefulness=dozing") ||
+                    lower.contains("display power: state=off") -> false
+                else -> null
+            }
+        }
     }
 }

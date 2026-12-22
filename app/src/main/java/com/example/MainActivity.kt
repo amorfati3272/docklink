@@ -410,6 +410,7 @@ private fun DockLinkApp(
     val currentRoute = backStackEntry?.destination?.route ?: DockDestination.DOCK.route
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val displayRecoveryState by viewModel.displayRecoveryState.collectAsStateWithLifecycle()
     val savedDevices by viewModel.savedDevices.collectAsStateWithLifecycle()
     val shortcuts by viewModel.shortcuts.collectAsStateWithLifecycle()
     val sessionLogs by viewModel.sessionLogs.collectAsStateWithLifecycle()
@@ -1253,6 +1254,17 @@ private fun DockLinkApp(
                                 onRenamePinnedApp = viewModel::renamePinnedRemoteApp,
                                 onUnpinRemoteApp = viewModel::unpinRemoteApp,
                                 onResetTargetDisplay = viewModel::resetTargetDisplay,
+                                displayRecoveryState = displayRecoveryState,
+                                autoRestoreOnReconnect = settings.autoRestoreOnReconnect,
+                                restoreOnIntentionalDisconnect = settings.restoreOnIntentionalDisconnect,
+                                restoreOriginalPowerState = settings.restoreOriginalPowerState,
+                                onSetAutoRestoreOnReconnect = viewModel::setAutoRestoreOnReconnect,
+                                onSetRestoreOnIntentionalDisconnect = viewModel::setRestoreOnIntentionalDisconnect,
+                                onSetRestoreOriginalPowerState = viewModel::setRestoreOriginalPowerState,
+                                onForceRestoreTargetDisplay = viewModel::forceRestoreTargetDisplay,
+                                onResetToDeviceDefaults = viewModel::resetTargetDisplayToDefaults,
+                                onRefreshRecoveryStatus = viewModel::refreshDisplayRecoveryStatus,
+                                onClearSnapshotForKey = viewModel::clearSavedDisplaySnapshotForKey,
                                 onOpenSettings = {
                                     navController.navigate(ROUTE_SETTINGS) {
                                         launchSingleTop = true

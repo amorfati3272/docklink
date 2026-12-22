@@ -686,22 +686,16 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Display & Session Safety
+            // 2. Session Safety
             if (activeTab == SettingsTab.ALL || activeTab == SettingsTab.STREAM) item {
                 MachinedCard {
                     SectionHeader(
-                        title = "Display & Session Safety",
+                        title = stringResource(R.string.settings_session_safety_title),
                         icon = Icons.Filled.DisplaySettings
                     )
                     Spacer(Modifier.height(8.dp))
                     SettingToggleChipFlow(
                         items = listOf(
-                            ToggleChipSpec(
-                                label = "Reset Screen on Disconnect",
-                                selected = settings.autoRestoreDisplayOnEnd,
-                                onToggle = onSetAutoRestoreDisplayOnEnd,
-                                testTag = "settings_auto_restore_switch"
-                            ),
                             ToggleChipSpec(
                                 label = "Keep Dock Awake",
                                 selected = settings.keepScreenOn,
@@ -722,48 +716,13 @@ fun SettingsScreen(
                             )
                         )
                     )
-                    val safetyCaption = buildList {
-                        uiState.preConnectDisplaySnapshot?.let { add("Snapshot: ${it.summaryLabel()}") }
-                        if (settings.lastHidHostAddress.isNotBlank()) add("HID: ${settings.lastHidHostAddress}")
-                    }.joinToString(" · ")
-                    if (safetyCaption.isNotBlank()) {
+                    if (settings.lastHidHostAddress.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = safetyCaption,
+                            text = "HID: ${settings.lastHidHostAddress}",
                             style = MonoTextStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-
-                    if (adbState == AdbConnectionState.CONNECTED || uiState.preConnectDisplaySnapshot != null) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onResetTargetDisplay,
-                                enabled = adbState == AdbConnectionState.CONNECTED && !uiState.isResettingDisplay,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_reset_target_display_button")
-                            ) {
-                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Reset Target Now")
-                            }
-                            if (uiState.preConnectDisplaySnapshot != null) {
-                                OutlinedButton(
-                                    onClick = onClearDisplaySnapshot,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("settings_clear_snapshot_button")
-                                ) {
-                                    Text("Clear Snapshot")
-                                }
-                            }
-                        }
                     }
                 }
             }

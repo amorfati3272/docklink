@@ -669,4 +669,35 @@
     <string name="cd_adb_still_open">ADB still open</string>
     <string name="link_devices_title">Devices</string>
     <string name="link_refresh_all">Refresh All</string>
+
+    <!-- Display Recovery (Paired Devices -> Info) -->
+    <string name="recovery_section_title">Display Recovery</string>
+    <string name="recovery_status_original">Original display</string>
+    <string name="recovery_status_modified">Display modified by DockLink</string>
+    <string name="recovery_status_pending">Restoration pending</string>
+    <string name="recovery_status_failed">Restoration failed</string>
+    <string name="recovery_status_external">External changes detected</string>
+    <string name="recovery_status_unsupported">Unsupported on this target</string>
+    <string name="recovery_status_unverified">Unverified device identity</string>
+    <string name="recovery_toggle_auto_reconnect">Auto-restore on reconnect</string>
+    <string name="recovery_toggle_on_disconnect">Restore on intentional disconnect</string>
+    <string name="recovery_toggle_power_state">Restore original display power state</string>
+    <string name="recovery_action_reset_target">Reset Target Display</string>
+    <string name="recovery_action_force_restore">Force Restore</string>
+    <string name="recovery_action_retry">Retry Restore</string>
+    <string name="recovery_action_resetting">Restoring…</string>
+    <string name="recovery_action_device_defaults">Reset to Device Defaults</string>
+    <string name="recovery_action_refresh">Refresh Status</string>
+    <string name="recovery_action_clear_snapshot">Clear Saved Snapshot</string>
+    <string name="recovery_details_show">View Recovery Details</string>
+    <string name="recovery_details_hide">Hide Recovery Details</string>
+    <string name="recovery_defaults_confirm_title">Reset to Device Defaults?</string>
+    <string name="recovery_defaults_confirm_body">This clears all resolution, density, and overlay overrides on the connected device and reverts to physical factory defaults—even if custom overrides existed before DockLink connected.</string>
+    <string name="recovery_defaults_confirm_button">Reset Defaults</string>
+    <string name="recovery_offline_queued_hint">Disconnected. Recovery is queued until an authorized connection becomes available.</string>
+    <string name="recovery_external_conflict_hint">Display settings changed outside DockLink. Use Force Restore to revert to the saved snapshot.</string>
+    <string name="recovery_unverified_hint">Saved snapshot identity could not be confidently verified for this device. Auto-restore was blocked.</string>
+    <string name="recovery_no_snapshot">No display snapshot saved yet for this device.</string>
+    <string name="recovery_cd_refresh">Refresh display recovery status</string>
+    <string name="settings_session_safety_title">Session Safety</string>
 </resources>

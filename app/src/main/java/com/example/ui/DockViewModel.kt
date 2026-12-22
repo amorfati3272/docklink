@@ -471,7 +471,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 preferredSyncthingPackage = savedSettings.syncthingConfig.preferredAppPackage
             )
             val net = networkInspector.readSnapshot()
-            val savedSnap = TargetDisplaySnapshot.deserialize(savedSettings.preConnectDisplaySnapshotRaw)
+            val journal = displayRecovery.loadJournal()
+            val savedSnap = journal.dirtySnapshots().firstOrNull()
+                ?: journal.snapshots.values.firstOrNull()
+                ?: TargetDisplaySnapshot.deserialize(savedSettings.preConnectDisplaySnapshotRaw)
             val savedTier = ResolutionTier.entries.firstOrNull { it.id == savedSettings.defaultResolutionTierId }
                 ?: ResolutionTier.P1080
             val ratioOptions = detectDockDisplayAspectOptions()
@@ -749,7 +752,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     val telemetry = adbClient.fetchDeviceTelemetry()
                     _uiState.update { it.copy(deviceTelemetry = telemetry) }
                     val curSettings = preferences.settingsFlow.first()
-                    displayRecovery.onAdbConnected(endpoint, autoRestore = curSettings.autoRestoreDisplayOnEnd)
+                    displayRecovery.onAdbConnected(endpoint, autoRestore = curSettings.autoRestoreOnReconnect)
                     return@launch
                 }
             }
@@ -1245,7 +1248,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 startLiveTelemetryPolling()
-                displayRecovery.onAdbConnected(endpoint, autoRestore = currentSettings.autoRestoreDisplayOnEnd)
+                displayRecovery.onAdbConnected(endpoint, autoRestore = currentSettings.autoRestoreOnReconnect)
 
                 if (_uiState.value.streamConfig.mode == RemoteMode.GAME_MODE) {
                     loadTargetApps()
@@ -1264,17 +1267,18 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         adbReconnectJob = null
         scrcpyClient.stopSession()
         viewModelScope.launch(Dispatchers.IO) {
-            val shouldRestore = settings.value.autoRestoreDisplayOnEnd &&
+            val shouldRestore = settings.value.restoreOnIntentionalDisconnect &&
                 adbClient.isConnected() &&
                 (displayRecovery.hasPendingDirtyDisplay(settings.value) || _uiState.value.preConnectDisplaySnapshot != null)
 
             if (shouldRestore) {
                 appendShellOutput("Restoring target screen settings before disconnect...")
-                withTimeoutOrNull(6_000L) {
+                withTimeoutOrNull(8_000L) {
                     displayRecovery.restoreDisplay(
                         reason = "ADB disconnect",
                         refreshTelemetryAfter = false,
-                        showUserBanner = true
+                        showUserBanner = true,
+                        restorePowerState = settings.value.restoreOriginalPowerState
                     )
                 }
             }
@@ -1711,8 +1715,16 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Display Recovery ---
 
-    fun resetTargetDisplay() = displayRecovery.resetTargetDisplayManual()
+    val displayRecoveryState: StateFlow<DisplayRecoveryUiState> = displayRecovery.recoveryState
+
+    fun resetTargetDisplay() = displayRecovery.resetTargetDisplayManual(forceOverwriteExternal = false)
+    fun forceRestoreTargetDisplay() = displayRecovery.resetTargetDisplayManual(forceOverwriteExternal = true)
+    fun resetTargetDisplayToDefaults() = displayRecovery.resetToDeviceDefaultsManual()
+    fun refreshDisplayRecoveryStatus() {
+        viewModelScope.launch(Dispatchers.IO) { displayRecovery.refreshRecoveryStatus() }
+    }
     fun clearSavedDisplaySnapshot() = displayRecovery.clearSavedDisplaySnapshot()
+    fun clearSavedDisplaySnapshotForKey(journalKey: String) = displayRecovery.clearSnapshotForKey(journalKey)
 
     // --- Scrcpy Stream Session ---
 
@@ -1831,7 +1843,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 config = cfg,
                 onLog = { msg -> logEvent("SCRCPY", msg) },
                 onSessionEnded = {
-                    if (settings.value.autoRestoreDisplayOnEnd &&
+                    if (settings.value.restoreOnIntentionalDisconnect &&
                         displayRecovery.hasPendingDirtyDisplay(settings.value) &&
                         adbClient.isConnected()
                     ) {
@@ -1839,7 +1851,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                             displayRecovery.restoreDisplay(
                                 reason = "Stream ended",
                                 refreshTelemetryAfter = true,
-                                showUserBanner = true
+                                showUserBanner = true,
+                                restorePowerState = settings.value.restoreOriginalPowerState
                             )
                         }
                     }
@@ -1874,7 +1887,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             syncWidgetRuntimeStatus()
             return
         }
-        val shouldAutoRestore = settings.value.autoRestoreDisplayOnEnd &&
+        val shouldAutoRestore = settings.value.restoreOnIntentionalDisconnect &&
             displayRecovery.hasPendingDirtyDisplay(settings.value) &&
             adbClient.isConnected()
         scrcpyClient.stopSession()
@@ -1884,7 +1897,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 displayRecovery.restoreDisplay(
                     reason = "Stream stopped",
                     refreshTelemetryAfter = true,
-                    showUserBanner = true
+                    showUserBanner = true,
+                    restorePowerState = settings.value.restoreOriginalPowerState
                 )
             }
         }
@@ -2213,6 +2227,27 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 if (enabled) "Auto-restore pre-connect screen on end enabled"
                 else "Auto-restore pre-connect screen on end disabled"
             )
+        }
+    }
+
+    fun setAutoRestoreOnReconnect(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setAutoRestoreOnReconnect(enabled)
+            logEvent("ADB", if (enabled) "Auto-restore on reconnect enabled" else "Auto-restore on reconnect disabled")
+        }
+    }
+
+    fun setRestoreOnIntentionalDisconnect(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setRestoreOnIntentionalDisconnect(enabled)
+            logEvent("ADB", if (enabled) "Restore on disconnect enabled" else "Restore on disconnect disabled")
+        }
+    }
+
+    fun setRestoreOriginalPowerState(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setRestoreOriginalPowerState(enabled)
+            logEvent("ADB", if (enabled) "Restore original power state enabled" else "Restore original power state disabled")
         }
     }
 
