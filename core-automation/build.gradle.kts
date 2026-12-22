@@ -22,4 +22,5 @@ android {
 
 dependencies {
     api(project(":core-foundation"))
+    api(project(":core-controller"))
 }

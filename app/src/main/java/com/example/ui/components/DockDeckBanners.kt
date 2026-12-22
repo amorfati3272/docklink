@@ -631,13 +631,13 @@ fun DockAmbientHeader(
 }
 
 @Composable
-private fun deckBannerUsesLightSurface(heroBannerStyle: DeckHeroBannerStyle): Boolean {
+internal fun deckBannerUsesLightSurface(heroBannerStyle: DeckHeroBannerStyle): Boolean {
     return (heroBannerStyle == DeckHeroBannerStyle.THEME_GRADIENT || heroBannerStyle == DeckHeroBannerStyle.MINIMAL) &&
         MaterialTheme.colorScheme.surfaceContainer.luminance() > 0.5f
 }
 
 @Composable
-private fun DeckBannerBackdrop(
+internal fun DeckBannerBackdrop(
     drawableRes: Int,
     contentDescription: String,
     accentColor: Color,

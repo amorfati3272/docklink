@@ -195,7 +195,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val networkInspector = app.networkInspector
     private val ecosystemLauncher = app.ecosystemLauncher
     private val bluetoothHidController = app.bluetoothHidController
-    private val shizukuBridge = ShizukuBridge(app)
+    private val shizukuBridge = app.shizukuBridge
+    private val moonlightHostServer = app.moonlightHostServer
     private val featureModuleManager = app.featureModuleManager
     private val embeddedTailnetManager = app.embeddedTailnetManager
     private val embeddedWireGuardManager = app.embeddedWireGuardManager
@@ -208,6 +209,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val steamLinkClient = app.steamLinkClient
     private val powerBudgetManager = app.powerBudgetManager
     val powerBudgetState: StateFlow<PowerBudgetState> = powerBudgetManager.state
+    val moonlightHostState: StateFlow<com.example.core.moonlight.MoonlightHostState> = moonlightHostServer.state
 
     private val _uiState = MutableStateFlow(DockUiState())
     val uiState: StateFlow<DockUiState> = _uiState.asStateFlow()
@@ -802,17 +804,80 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(deviceTelemetry = DeviceTelemetry()) }
     }
 
-    fun refreshShizukuStatus() = shizukuBridge.refreshStatus()
+    fun refreshShizukuStatus() {
+        shizukuBridge.refreshStatus()
+        moonlightHostServer.refreshInputBackend()
+    }
 
     fun requestShizukuPermission() {
         val requested = shizukuBridge.requestPermission()
         val st = shizukuBridge.status.value
+        moonlightHostServer.refreshInputBackend()
         when {
-            st.isReady -> showBanner("Shizuku bridge ready (${st.versionLabel})")
-            !st.isInstalled -> showBanner("Install Shizuku app first to enable local privileged bridge")
-            !st.isBinderAlive -> showBanner("Start Shizuku service first, then retry permission")
+            st.isReady -> showBanner("Privileged bridge ready (${st.activeBackendLabel})")
+            !st.isInstalled -> showBanner("Use Embedded Local ADB (127.0.0.1) below or install Shizuku")
+            !st.isBinderAlive -> showBanner("Start Shizuku service or connect Embedded Local ADB below")
             requested -> logEvent("SHIZUKU", "Requested Shizuku runtime permission")
         }
+    }
+
+    fun pairEmbeddedLocalAdb(pairingPort: Int, pairingCode: String) {
+        viewModelScope.launch {
+            val res = shizukuBridge.pairEmbeddedLocalAdb(pairingPort, pairingCode)
+            res.fold(
+                onSuccess = {
+                    logEvent("SHIZUKU", "Paired embedded local ADB on 127.0.0.1:$pairingPort")
+                    showBanner("Embedded Local ADB paired — now enter the Wireless Debugging connect port")
+                },
+                onFailure = { err ->
+                    showBanner(err.message ?: "Local ADB pairing failed")
+                }
+            )
+        }
+    }
+
+    fun connectEmbeddedLocalAdb(connectPort: Int) {
+        viewModelScope.launch {
+            val res = shizukuBridge.connectEmbeddedLocalAdb(connectPort)
+            moonlightHostServer.refreshInputBackend()
+            res.fold(
+                onSuccess = {
+                    logEvent("SHIZUKU", "Embedded local ADB active on 127.0.0.1:$connectPort")
+                    showBanner("Embedded Shizuku (Local ADB) active on 127.0.0.1:$connectPort")
+                },
+                onFailure = { err ->
+                    showBanner(err.message ?: "Failed to connect local ADB on port $connectPort")
+                }
+            )
+        }
+    }
+
+    fun disconnectEmbeddedLocalAdb() {
+        shizukuBridge.disconnectEmbeddedLocalAdb()
+        moonlightHostServer.refreshInputBackend()
+        showBanner("Embedded Local ADB disconnected")
+    }
+
+    fun updateMoonlightHostConfig(transform: (com.example.core.moonlight.MoonlightHostConfig) -> com.example.core.moonlight.MoonlightHostConfig) {
+        moonlightHostServer.updateConfig(transform)
+    }
+
+    fun rotateMoonlightHostPin() {
+        val pin = moonlightHostServer.rotatePin()
+        showBanner("Moonlight Host PIN rotated: $pin")
+    }
+
+    fun startMoonlightHost(resultCode: Int, data: android.content.Intent) {
+        com.example.core.moonlight.MoonlightHostForegroundService.start(app, resultCode, data)
+        logEvent("MOONLIGHT_HOST", "Starting embedded Sunshine/Moonlight Host")
+        showBanner("Moonlight Host starting…")
+    }
+
+    fun stopMoonlightHost() {
+        com.example.core.moonlight.MoonlightHostForegroundService.stop(app)
+        moonlightHostServer.stop()
+        logEvent("MOONLIGHT_HOST", "Stopped embedded Sunshine/Moonlight Host")
+        showBanner("Moonlight Host stopped")
     }
 
     private fun currentActiveDeviceKey(): String? =
@@ -2626,21 +2691,18 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun setWatchQuickCardCount(count: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setWatchQuickCardCount(count)
-            com.example.core.wear.DockLinkWatchTileService.requestTileUpdate(getApplication())
         }
     }
 
     fun setWatchQuickShortcutSlot(slotIndex: Int, shortcut: com.example.core.wear.WatchQuickShortcut) {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setWatchQuickShortcutSlot(slotIndex, shortcut)
-            com.example.core.wear.DockLinkWatchTileService.requestTileUpdate(getApplication())
         }
     }
 
     fun resetWatchQuickShortcuts() {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.resetWatchQuickShortcuts()
-            com.example.core.wear.DockLinkWatchTileService.requestTileUpdate(getApplication())
         }
     }
 

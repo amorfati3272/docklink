@@ -29,6 +29,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -239,17 +241,34 @@ fun ShizukuStatusCard(
     status: ShizukuStatus,
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
+    onPairEmbeddedLocalAdb: (pairingPort: Int, pairingCode: String) -> Unit = { _, _ -> },
+    onConnectEmbeddedLocalAdb: (connectPort: Int) -> Unit = {},
+    onDisconnectEmbeddedLocalAdb: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var connectPortText by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf("5555")
+    }
+    var showPairingFields by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
+    var pairingPortText by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf("")
+    }
+    var pairingCodeText by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf("")
+    }
+
     val stateLabel = when {
-        status.isReady -> "ACTIVE ${status.versionLabel}"
+        status.isExternalShizukuReady -> "SHIZUKU ${status.versionLabel}"
+        status.embeddedAdbConnected -> "LOCAL ADB"
         status.isBinderAlive -> "GRANT NEEDED"
-        status.isInstalled -> "STOPPED"
-        else -> "NOT INSTALLED"
+        status.embeddedAdbBusy -> "WORKING…"
+        else -> "INACTIVE"
     }
     val stateColor = when {
         status.isReady -> MaterialTheme.colorScheme.secondary
-        status.isBinderAlive -> MaterialTheme.colorScheme.tertiary
+        status.isBinderAlive || status.embeddedAdbBusy -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.outline
     }
 
@@ -258,7 +277,7 @@ fun ShizukuStatusCard(
         borderColor = if (status.isReady) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
     ) {
         SectionHeader(
-            title = stringResource(R.string.section_shizuku_bridge),
+            title = stringResource(R.string.section_embedded_shizuku),
             icon = Icons.Filled.Security,
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -267,7 +286,7 @@ fun ShizukuStatusCard(
                         onClick = onRefresh,
                         modifier = Modifier.testTag("shizuku_refresh_button")
                     ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh Shizuku status", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh privileged bridge status", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -275,14 +294,117 @@ fun ShizukuStatusCard(
         Spacer(Modifier.height(6.dp))
         Text(
             text = when {
-                status.isReady -> "Local Shizuku binder authorized (UID ${status.uid}). DockLink can run local shell tasks without looping back over TCP ADB."
-                status.isBinderAlive -> "Shizuku service is running. Grant permission so DockLink can use the local privileged bridge."
-                status.isInstalled -> "Shizuku is installed but not running. Start Shizuku via Wireless Debugging to enable local bridge mode."
-                else -> "Optional: Install Shizuku to allow DockLink local privileged shell control without pairing back to this device."
+                status.isExternalShizukuReady -> "External Shizuku binder active (UID ${status.uid}). Local shell & Moonlight Host input injection ready."
+                status.embeddedAdbConnected -> "Embedded Local ADB active on ${status.embeddedAdbEndpoint} (UID 2000). Local shell & Moonlight Host input injection ready without external Shizuku."
+                status.isBinderAlive -> "External Shizuku is running — grant permission below, or connect DockLink's Embedded Local ADB."
+                else -> "Built-in Shizuku-compatible bridge via on-device Wireless Debugging (127.0.0.1). Pair once in Developer Options, then connect the Wireless Debugging port."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        status.lastError?.takeIf { it.isNotBlank() }?.let { errText ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = errText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Embedded Local ADB (127.0.0.1) connect/disconnect row
+        if (status.embeddedAdbConnected) {
+            androidx.compose.material3.OutlinedButton(
+                onClick = onDisconnectEmbeddedLocalAdb,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("embedded_shizuku_disconnect_button")
+            ) {
+                Text("Disconnect Embedded Local ADB (${status.embeddedAdbEndpoint})", fontWeight = FontWeight.Bold)
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = connectPortText,
+                    onValueChange = { connectPortText = it.filter(Char::isDigit).take(5) },
+                    label = { Text("127.0.0.1 Port") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("embedded_shizuku_port_input")
+                )
+                Button(
+                    onClick = {
+                        val port = connectPortText.toIntOrNull() ?: 5555
+                        onConnectEmbeddedLocalAdb(port)
+                    },
+                    enabled = !status.embeddedAdbBusy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("embedded_shizuku_connect_button")
+                ) {
+                    Text(if (status.embeddedAdbBusy) "Connecting…" else "Connect", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            androidx.compose.material3.TextButton(
+                onClick = { showPairingFields = !showPairingFields },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("embedded_shizuku_toggle_pair_button")
+            ) {
+                Text(if (showPairingFields) "Hide Local Pairing" else "First Time? Pair Local Wireless Debugging")
+            }
+
+            if (showPairingFields) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pairingPortText,
+                        onValueChange = { pairingPortText = it.filter(Char::isDigit).take(5) },
+                        label = { Text("Pair Port") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("embedded_shizuku_pair_port_input")
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pairingCodeText,
+                        onValueChange = { pairingCodeText = it.filter(Char::isDigit).take(6) },
+                        label = { Text("6-Digit Code") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("embedded_shizuku_pair_code_input")
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.material3.OutlinedButton(
+                    onClick = {
+                        val pPort = pairingPortText.toIntOrNull() ?: 0
+                        onPairEmbeddedLocalAdb(pPort, pairingCodeText)
+                    },
+                    enabled = !status.embeddedAdbBusy && pairingPortText.isNotBlank() && pairingCodeText.length == 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("embedded_shizuku_pair_submit_button")
+                ) {
+                    Text("Pair 127.0.0.1 Wireless Debugging", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
         if (status.isBinderAlive && !status.isPermissionGranted) {
             Spacer(Modifier.height(10.dp))
             Button(
@@ -298,7 +420,7 @@ fun ShizukuStatusCard(
             ) {
                 Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Grant Shizuku Permission", fontWeight = FontWeight.Bold)
+                Text("Grant External Shizuku Permission", fontWeight = FontWeight.Bold)
             }
         }
     }

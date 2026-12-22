@@ -1363,72 +1363,41 @@ fun ControlScreen(
                         accentColor = MaterialTheme.colorScheme.secondary
                     )
 
-                    // 4-way BT / ADB / SCP / RD cycle pill — tap to switch transport quickly
+                    // Standard-size 4-way BT / ADB / SCP / RD cycle tile (matches Link tab)
                     val isBtTransport = transport == ControlTransport.BLUETOOTH_HID
                     val isGsTransport = transport == ControlTransport.REMOTE_DESKTOP
                     val isScpTransport = transport == ControlTransport.SCRCPY
-                    Surface(
+                    com.example.ui.components.StandardTransportCycleTile(
+                        label = transport.shortCode,
+                        icon = when {
+                            isGsTransport -> Icons.Filled.SportsEsports
+                            isBtTransport -> Icons.Filled.Bluetooth
+                            isScpTransport -> Icons.Filled.Touchpad
+                            else -> Icons.Filled.Wifi
+                        },
+                        contentDescription = stringResource(R.string.control_toggle_transport_cd),
+                        containerColor = when {
+                            isGsTransport -> MaterialTheme.colorScheme.tertiaryContainer
+                            isBtTransport -> MaterialTheme.colorScheme.secondaryContainer
+                            else -> MaterialTheme.colorScheme.primaryContainer
+                        },
+                        contentColor = when {
+                            isGsTransport -> MaterialTheme.colorScheme.onTertiaryContainer
+                            isBtTransport -> MaterialTheme.colorScheme.onSecondaryContainer
+                            else -> MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        borderColor = when {
+                            isGsTransport -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
+                            isBtTransport -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                            isScpTransport -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                            else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                        },
                         onClick = {
                             val entries = ControlTransport.entries
                             transport = entries[(entries.indexOf(transport) + 1) % entries.size]
                         },
-                        shape = RoundedCornerShape(14.dp),
-                        color = when {
-                            isGsTransport -> MaterialTheme.colorScheme.tertiaryContainer
-                            isBtTransport -> MaterialTheme.colorScheme.secondaryContainer
-                            isScpTransport -> MaterialTheme.colorScheme.primaryContainer
-                            else -> MaterialTheme.colorScheme.primaryContainer
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            when {
-                                isGsTransport -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
-                                isBtTransport -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
-                                isScpTransport -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                            }
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("control_transport_toggle")
-                    ) {
-                        val contentTint = when {
-                            isGsTransport -> MaterialTheme.colorScheme.onTertiaryContainer
-                            isBtTransport -> MaterialTheme.colorScheme.onSecondaryContainer
-                            else -> MaterialTheme.colorScheme.onPrimaryContainer
-                        }
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = when {
-                                    isGsTransport -> Icons.Filled.SportsEsports
-                                    isBtTransport -> Icons.Filled.Bluetooth
-                                    isScpTransport -> Icons.Filled.Touchpad
-                                    else -> Icons.Filled.Wifi
-                                },
-                                contentDescription = stringResource(R.string.control_toggle_transport_cd),
-                                tint = contentTint,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = transport.shortCode,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = contentTint,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.SwapHoriz,
-                                contentDescription = null,
-                                tint = contentTint.copy(alpha = 0.72f),
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
+                        testTag = "control_transport_toggle"
+                    )
                 }
 
                 // Expandable Connection & Input Transport Panel

@@ -158,17 +158,18 @@ fun LinkTransportHeaderCard(
         else -> MaterialTheme.colorScheme.outline
     }
 
+    val connectedPeer = transportState.connectedPeer
     val headerTitle = when {
         activePeerProfile != null && isConnected -> activePeerProfile.displayName
-        transportState.connectedPeer != null -> transportState.connectedPeer.name
+        connectedPeer != null -> connectedPeer.name
         adbState == AdbConnectionState.CONNECTED -> activeDeviceName ?: stringResource(R.string.link_connected_device)
         else -> stringResource(R.string.link_header_title)
     }
 
     val headerSubtitle = when {
-        transportState.connectedPeer != null -> {
+        connectedPeer != null -> {
             val roleTag = activePeerProfile?.role?.shortBadge?.let { "$it • " } ?: ""
-            "$roleTag${transportState.connectedPeer.transport.badgeTag} LIVE"
+            "$roleTag${connectedPeer.transport.badgeTag} LIVE"
         }
         adbState == AdbConnectionState.CONNECTED -> {
             val roleTag = activePeerProfile?.role?.shortBadge?.let { "$it • " } ?: ""
@@ -248,66 +249,29 @@ fun LinkTransportHeaderCard(
                 accentColor = MaterialTheme.colorScheme.primary
             )
 
-            // Merged Transport Toggle Pill (matches Control tab's compact BT/ADB pill)
-            Surface(
-                onClick = onCycleTransport,
-                shape = RoundedCornerShape(14.dp),
-                color = if (isAdbSelected) {
+            // Standard-size Transport Toggle Tile (matches Control tab's transport cycle tile)
+            com.example.ui.components.StandardTransportCycleTile(
+                label = transportState.selectedTransport.badgeTag,
+                icon = transportState.selectedTransport.iconVector(),
+                contentDescription = stringResource(R.string.cd_link_cycle_transport),
+                containerColor = if (isAdbSelected) {
                     MaterialTheme.colorScheme.primaryContainer
                 } else {
                     MaterialTheme.colorScheme.secondaryContainer
                 },
-                border = BorderStroke(
-                    1.dp,
-                    if (isAdbSelected) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                    } else {
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
-                    }
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("link_transport_cycle_btn")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = transportState.selectedTransport.iconVector(),
-                        contentDescription = stringResource(R.string.cd_link_cycle_transport),
-                        tint = if (isAdbSelected) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        },
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = transportState.selectedTransport.badgeTag,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isAdbSelected) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        },
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.SwapHoriz,
-                        contentDescription = null,
-                        tint = (if (isAdbSelected) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        }).copy(alpha = 0.72f),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
+                contentColor = if (isAdbSelected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                },
+                borderColor = if (isAdbSelected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                } else {
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                },
+                onClick = onCycleTransport,
+                testTag = "link_transport_cycle_btn"
+            )
         }
 
         // Always-connected Wear OS watch indicator when Link page is controlling another device or idle

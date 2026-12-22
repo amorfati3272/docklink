@@ -22,5 +22,6 @@ android {
 
 dependencies {
     api(project(":core-foundation"))
-    api(project(":core-remote"))
+    api(project(":core-controller"))
+    api(project(":engine-steam"))
 }

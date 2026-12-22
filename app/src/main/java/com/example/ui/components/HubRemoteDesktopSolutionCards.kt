@@ -272,9 +272,9 @@ fun HubChromeRemoteSettingsCard(
         modifier = modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
         val chromeRoutingLabel = if (config.chromeRemoteRouting == ClientRoutingPreference.EXTERNAL_APP) {
-            "External"
+            "Chrome RD #"
         } else {
-            "Embedded"
+            "Chrome RD $"
         }
         HubRemoteDesktopSolutionHeader(
             icon = Icons.Filled.Language,
@@ -293,6 +293,8 @@ fun HubChromeRemoteSettingsCard(
                 selected = config.chromeRemoteRouting,
                 onSelect = { pref -> onUpdateConfig { it.copy(chromeRemoteRouting = pref) } },
                 testTagPrefix = "chrome_rd_routing",
+                embeddedLabel = "Chrome RD $",
+                externalLabel = "Chrome RD #",
                 hasEmbedded = true,
                 hasExternal = true
             )
@@ -465,6 +467,8 @@ fun HubSteamLinkSettingsCard(
                 selected = config.routingPreference,
                 onSelect = { pref -> onUpdateConfig { it.copy(routingPreference = pref) } },
                 testTagPrefix = "steam_link_routing",
+                embeddedLabel = "Steam Link $",
+                externalLabel = "Steam Link #",
                 hasEmbedded = true,
                 hasExternal = true
             )
@@ -742,6 +746,8 @@ fun HubSingleExtraProtocolCard(
                     selected = config.routingPreference,
                     onSelect = { pref -> onUpdateConfig { it.copy(routingPreference = pref) } },
                     testTagPrefix = "hub_extra_${proto.id}_routing",
+                    embeddedLabel = "${proto.label} $",
+                    externalLabel = "${proto.label} #",
                     hasEmbedded = proto.hasWebClient,
                     hasExternal = proto.hasExternalApp
                 )

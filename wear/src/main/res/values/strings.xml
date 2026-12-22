@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">DockLink Wear</string>
+    <string name="watch_tile_label">DockLink Quick Card</string>
+    <string name="watch_tile_desc">Phone battery and quick remote toggles from your watch</string>
 </resources>

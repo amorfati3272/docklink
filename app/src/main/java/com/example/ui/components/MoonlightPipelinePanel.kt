@@ -203,7 +203,9 @@ fun MoonlightSetupSection(
                     PipelineRoutingChips(
                         selected = routingPreference,
                         onSelect = onSetRoutingPreference,
-                        testTagPrefix = "moonlight_routing"
+                        testTagPrefix = "moonlight_routing",
+                        embeddedLabel = "Moonlight $",
+                        externalLabel = "Moonlight #"
                     )
                 }
                 if (showEmbeddedControls) {

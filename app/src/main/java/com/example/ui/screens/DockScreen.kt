@@ -451,10 +451,11 @@ fun DockScreen(
                                 }
                             }.takeIf { it.isNotBlank() }
                         }
+                    val connectedPeer = linkTransportState.connectedPeer
                     val sub = buildList {
                         when {
-                            isPeerLiveActive && linkTransportState.connectedPeer != null ->
-                                add("${linkTransportState.connectedPeer.transport.shortLabel} · ${linkTransportState.connectedPeer.address}")
+                            isPeerLiveActive && connectedPeer != null ->
+                                add("${connectedPeer.transport.shortLabel} · ${connectedPeer.address}")
                             isAdbLiveActive && !connectedEndpoint.isNullOrBlank() ->
                                 add("ADB · $connectedEndpoint")
                             candidate.subtitle.isNotBlank() -> add(candidate.subtitle)

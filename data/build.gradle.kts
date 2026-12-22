@@ -23,6 +23,8 @@ android {
 
 dependencies {
   api(project(":core-foundation"))
+  api(project(":core-controller"))
+  api(project(":core-automation"))
   api(project(":core-remote"))
   api(libs.androidx.datastore.preferences)
   api(libs.androidx.room.runtime)

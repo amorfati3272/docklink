@@ -165,6 +165,8 @@ fun EmbeddedTailnetCard(
                 onSelect = onSetRoutingPreference,
                 testTagPrefix = "tailnet_routing",
                 autoLabel = if (tailscaleAppInstalled) "Auto (App)" else "Auto",
+                embeddedLabel = "Tailscale $",
+                externalLabel = "Tailscale #",
                 chipModifier = Modifier
             )
         }

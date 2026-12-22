@@ -118,48 +118,34 @@ fun FullScreenVirtualController(
         amoledBlack -> Color.Black
         else -> MaterialTheme.colorScheme.background
     }
-    val safeScale = controlScale.coerceIn(0.8f, 1.25f)
-    val safeOpacity = controlOpacity.coerceIn(0.4f, 1.0f)
-    val isSpecialistStage = hidProfile == HidControllerProfile.RACING_WHEEL ||
-        hidProfile == HidControllerProfile.FLIGHT_STICK ||
-        hidProfile == HidControllerProfile.MOTION_CONTROLLER ||
-        hidProfile == HidControllerProfile.BUTTON_BOX
-    val palette = rememberGamepadStylePalette(gamepadStyle)
-    val useAsymmetricLayout = resolveAsymmetricLayout(gamepadStyle, layoutMode)
-    val showTouchpad = resolveShowTouchpad(gamepadStyle, touchpadVisibility)
-    val effectiveAnalogTriggers = analogTriggersEnabled && gamepadStyle != GamepadStyle.NINTENDO
-    var dragGuideState by remember(editLayoutMode) { mutableStateOf(GamepadDragGuideState()) }
-    val updateControlOffset: (String, GamepadControlOffset) -> Unit = { id, next ->
-        val mutable = controlOffsets.toMutableMap()
-        if (next.xDp == 0f && next.yDp == 0f) {
-            mutable.remove(id)
-        } else {
-            mutable[id] = next
-        }
-        onControlOffsetsChange(mutable)
-    }
-    val stickClickScope = rememberCoroutineScope()
-    val pulseStickClick: (Boolean) -> Unit = remember(gamepadState, stickClickScope) {
-        { isLeft ->
-            val wasLocked = if (isLeft) gamepadState.l3StickyLocked else gamepadState.r3StickyLocked
-            if (wasLocked) {
-                gamepadState.setStickClickTap(isLeft, true)
-            } else {
-                stickClickScope.launch {
-                    gamepadState.setStickClickTap(isLeft, true)
-                    delay(85L)
-                    gamepadState.setStickClickTap(isLeft, false)
-                }
-            }
-        }
-    }
-    val hasGyro = rememberGamepadGyroEffect(
-        enabled = gyroEnabled && !isSpecialistStage,
-        sensitivity = gyroSensitivity,
-        gyroTarget = gyroTarget,
+    val runtime = rememberSharedGamepadRuntime(
         gamepadState = gamepadState,
-        onGyroAdvancedAxes = onUpdateAdvancedGyroAxes
+        controlScale = controlScale,
+        controlOpacity = controlOpacity,
+        gamepadStyle = gamepadStyle,
+        layoutMode = layoutMode,
+        touchpadVisibility = touchpadVisibility,
+        gyroEnabled = gyroEnabled,
+        gyroSensitivity = gyroSensitivity,
+        gyroTarget = gyroTarget,
+        analogTriggersEnabled = analogTriggersEnabled,
+        hidProfile = hidProfile,
+        controlOffsets = controlOffsets,
+        editLayoutMode = editLayoutMode,
+        onControlOffsetsChange = onControlOffsetsChange,
+        onUpdateAdvancedGyroAxes = onUpdateAdvancedGyroAxes
     )
+    val safeScale = runtime.safeScale
+    val safeOpacity = runtime.safeOpacity
+    val isSpecialistStage = runtime.isSpecialistStage
+    val palette = runtime.palette
+    val useAsymmetricLayout = runtime.useAsymmetricLayout
+    val showTouchpad = runtime.showTouchpad
+    val effectiveAnalogTriggers = runtime.effectiveAnalogTriggers
+    var dragGuideState by remember(editLayoutMode) { mutableStateOf(GamepadDragGuideState()) }
+    val updateControlOffset = runtime.updateControlOffset
+    val pulseStickClick = runtime.pulseStickClick
+    val hasGyro = runtime.hasGyro
 
     CompositionLocalProvider(
         LocalControllerVibrationIntensity provides vibrationIntensity.coerceIn(0.2f, 1.0f)
@@ -257,42 +243,21 @@ fun FullScreenVirtualController(
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    when (hidProfile) {
-                        HidControllerProfile.RACING_WHEEL -> RacingWheelStage(
-                            isFullScreen = true,
-                            hapticsEnabled = hapticsEnabled,
-                            showReadouts = showReadouts,
-                            onSendWheelReport = onSendWheelReport,
-                            onReset = onResetSpecialized,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        HidControllerProfile.FLIGHT_STICK -> FlightStickStage(
-                            isFullScreen = true,
-                            hapticsEnabled = hapticsEnabled,
-                            showReadouts = showReadouts,
-                            onSendFlightReport = onSendFlightReport,
-                            onReset = onResetSpecialized,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        HidControllerProfile.MOTION_CONTROLLER -> MotionControllerStage(
-                            isFullScreen = true,
-                            hapticsEnabled = hapticsEnabled,
-                            sensitivity = gyroSensitivity,
-                            onSendMotionReport = onSendMotionReport,
-                            onReset = onResetSpecialized,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        HidControllerProfile.BUTTON_BOX -> ButtonBoxStage(
-                            totalButtons = buttonBoxCount,
-                            customLabels = buttonBoxLabels,
-                            hapticsEnabled = hapticsEnabled,
-                            onRenameButton = onRenameButtonBoxLabel,
-                            onSendButtonBoxReport = onSendButtonBoxReport,
-                            onReset = onResetSpecialized,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        else -> Unit
-                    }
+                    SharedSpecialistControllerStage(
+                        hidProfile = hidProfile,
+                        isFullScreen = true,
+                        hapticsEnabled = hapticsEnabled,
+                        showReadouts = showReadouts,
+                        gyroSensitivity = gyroSensitivity,
+                        buttonBoxCount = buttonBoxCount,
+                        buttonBoxLabels = buttonBoxLabels,
+                        onRenameButtonBoxLabel = onRenameButtonBoxLabel,
+                        onSendWheelReport = onSendWheelReport,
+                        onSendFlightReport = onSendFlightReport,
+                        onSendMotionReport = onSendMotionReport,
+                        onSendButtonBoxReport = onSendButtonBoxReport,
+                        onResetSpecialized = onResetSpecialized
+                    )
                 }
             } else {
                 if (editLayoutMode) {
@@ -306,94 +271,26 @@ fun FullScreenVirtualController(
                     )
                 } else if (overlayMode) {
                     val leftShoulders: @Composable (Modifier) -> Unit = { groupMod ->
-                        Row(
-                            modifier = groupMod,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (effectiveAnalogTriggers) {
-                                AnalogTriggerSlider(
-                                    label = gamepadStyle.l2Label,
-                                    value = gamepadState.leftTrigger16 / 65535f,
-                                    fillFromRight = true,
-                                    accent = MaterialTheme.colorScheme.primary,
-                                    hapticsEnabled = hapticsEnabled,
-                                    onValueChanged = { f -> gamepadState.setAnalogTrigger(isLeft = true, fraction = f) },
-                                    modifier = Modifier
-                                        .weight(1.35f)
-                                        .height(48.dp)
-                                        .testTag("fullscreen_gamepad_btn_l2")
-                                )
-                            } else {
-                                HoldablePadButton(
-                                    label = gamepadStyle.l2Label,
-                                    pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L2) != 0 || gamepadState.leftTrigger16 > 0,
-                                    accent = MaterialTheme.colorScheme.primary,
-                                    isTrigger = true,
-                                    hapticsEnabled = hapticsEnabled,
-                                    onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L2, 104, p) },
-                                    modifier = Modifier
-                                        .weight(1.35f)
-                                        .height(48.dp)
-                                        .testTag("fullscreen_gamepad_btn_l2")
-                                )
-                            }
-                            HoldablePadButton(
-                                label = gamepadStyle.l1Label,
-                                pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L1) != 0,
-                                accent = MaterialTheme.colorScheme.primary,
-                                hapticsEnabled = hapticsEnabled,
-                                onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L1, 102, p) },
-                                modifier = Modifier
-                                    .weight(0.85f)
-                                    .height(48.dp)
-                            )
-                        }
+                        SharedShoulderTriggerGroup(
+                            isLeft = true,
+                            gamepadState = gamepadState,
+                            gamepadStyle = gamepadStyle,
+                            effectiveAnalogTriggers = effectiveAnalogTriggers,
+                            hapticsEnabled = hapticsEnabled,
+                            testTagPrefix = "fullscreen_gamepad",
+                            modifier = groupMod
+                        )
                     }
                     val rightShoulders: @Composable (Modifier) -> Unit = { groupMod ->
-                        Row(
-                            modifier = groupMod,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            HoldablePadButton(
-                                label = gamepadStyle.r1Label,
-                                pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R1) != 0,
-                                accent = MaterialTheme.colorScheme.tertiary,
-                                hapticsEnabled = hapticsEnabled,
-                                onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R1, 103, p) },
-                                modifier = Modifier
-                                    .weight(0.85f)
-                                    .height(48.dp)
-                            )
-                            if (effectiveAnalogTriggers) {
-                                AnalogTriggerSlider(
-                                    label = gamepadStyle.r2Label,
-                                    value = gamepadState.rightTrigger16 / 65535f,
-                                    fillFromRight = false,
-                                    accent = MaterialTheme.colorScheme.tertiary,
-                                    hapticsEnabled = hapticsEnabled,
-                                    onValueChanged = { f -> gamepadState.setAnalogTrigger(isLeft = false, fraction = f) },
-                                    modifier = Modifier
-                                        .weight(1.35f)
-                                        .height(48.dp)
-                                        .testTag("fullscreen_gamepad_btn_r2")
-                                )
-                            } else {
-                                HoldablePadButton(
-                                    label = gamepadStyle.r2Label,
-                                    pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R2) != 0 || gamepadState.rightTrigger16 > 0,
-                                    accent = MaterialTheme.colorScheme.tertiary,
-                                    isTrigger = true,
-                                    hapticsEnabled = hapticsEnabled,
-                                    onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R2, 105, p) },
-                                    modifier = Modifier
-                                        .weight(1.35f)
-                                        .height(48.dp)
-                                        .testTag("fullscreen_gamepad_btn_r2")
-                                )
-                            }
-                        }
+                        SharedShoulderTriggerGroup(
+                            isLeft = false,
+                            gamepadState = gamepadState,
+                            gamepadStyle = gamepadStyle,
+                            effectiveAnalogTriggers = effectiveAnalogTriggers,
+                            hapticsEnabled = hapticsEnabled,
+                            testTagPrefix = "fullscreen_gamepad",
+                            modifier = groupMod
+                        )
                     }
 
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {

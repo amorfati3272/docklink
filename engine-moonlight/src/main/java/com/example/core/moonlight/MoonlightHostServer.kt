@@ -1,0 +1,890 @@
+package com.example.core.moonlight
+
+import android.content.Context
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.projection.MediaProjection
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import com.example.core.adb.ShizukuBridge
+import com.example.core.crypto.SelfSignedX509Generator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.math.BigInteger
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.nio.ByteBuffer
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLServerSocket
+
+data class MoonlightHostConfig(
+    val hostName: String = Build.MODEL.ifBlank { "DockLink-Android" },
+    val width: Int = 1280,
+    val height: Int = 720,
+    val fps: Int = 60,
+    val bitrateMbps: Int = 12,
+    val httpPort: Int = 47989,
+    val httpsPort: Int = 47984,
+    val rtspPort: Int = 48010,
+    val videoPort: Int = 47998,
+    val controlPort: Int = 47999
+)
+
+data class MoonlightHostState(
+    val isRunning: Boolean = false,
+    val isStreamingVideo: Boolean = false,
+    val config: MoonlightHostConfig = MoonlightHostConfig(),
+    val lanIp: String = "0.0.0.0",
+    val pinCode: String = "0000",
+    val pairedClientsCount: Int = 0,
+    val activeClientIp: String? = null,
+    val activeClientVideoPort: Int = 47998,
+    val encodedFrames: Long = 0L,
+    val activeFps: Int = 0,
+    val inputBackendLabel: String = "View-Only",
+    val mdnsAdvertised: Boolean = false,
+    val statusDetail: String = "Stopped",
+    val lastError: String? = null
+)
+
+/**
+ * Embedded Sunshine / GameStream-compatible Moonlight Host server for Android.
+ *
+ * - Advertises `_nvstream._tcp.` via Android NsdManager for Moonlight client auto-discovery.
+ * - Serves GameStream HTTP (`47989`) & TLS HTTPS (`47984`) endpoints (`/serverinfo`, `/pair`,
+ *   `/applist`, `/launch`, `/resume`, `/cancel`) using a generated self-signed X.509 certificate.
+ * - Negotiates RTSP (`48010`) streams (`OPTIONS`, `DESCRIBE`, `SETUP`, `ANNOUNCE`, `PLAY`, `TEARDOWN`).
+ * - Captures the Android screen via `MediaProjection` -> `VirtualDisplay` -> hardware H.264
+ *   `MediaCodec` and streams RFC 6184 RTP/UDP video packets to the connected client.
+ * - Dispatches remote input control datagrams (`47999`) through DockLink's local privileged
+ *   bridge (`ShizukuBridge`: Embedded Local ADB or External Shizuku). If neither is active,
+ *   runs honestly in View-Only mode without faking input success.
+ */
+class MoonlightHostServer(
+    private val context: Context,
+    private val shizukuBridge: ShizukuBridge
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val secureRandom = SecureRandom()
+    private val hostUniqueId: String = UUID.nameUUIDFromBytes(
+        ("docklink-sunshine-host-${Build.FINGERPRINT}").toByteArray(Charsets.UTF_8)
+    ).toString().uppercase(Locale.US)
+
+    private val _state = MutableStateFlow(
+        MoonlightHostState(
+            lanIp = detectLanIp(),
+            pinCode = generateFourDigitPin(),
+            inputBackendLabel = resolveInputBackendLabel()
+        )
+    )
+    val state: StateFlow<MoonlightHostState> = _state.asStateFlow()
+
+    private val pairedClients = ConcurrentHashMap<String, String>()
+    private val pendingPairSalts = ConcurrentHashMap<String, String>()
+
+    @Volatile private var httpServerSocket: ServerSocket? = null
+    @Volatile private var httpsServerSocket: SSLServerSocket? = null
+    @Volatile private var rtspServerSocket: ServerSocket? = null
+    @Volatile private var controlSocket: DatagramSocket? = null
+    @Volatile private var videoUdpSocket: DatagramSocket? = null
+
+    @Volatile private var mediaProjection: MediaProjection? = null
+    @Volatile private var virtualDisplay: VirtualDisplay? = null
+    @Volatile private var mediaCodec: MediaCodec? = null
+    @Volatile private var projectionCallback: MediaProjection.Callback? = null
+    @Volatile private var projectionHandlerThread: HandlerThread? = null
+
+    @Volatile private var nsdRegistrationListener: NsdManager.RegistrationListener? = null
+    @Volatile private var activeClientAddress: InetAddress? = null
+    @Volatile private var activeClientVideoPort: Int = 47998
+
+    private var encoderJob: Job? = null
+    private val rtpSeq = AtomicInteger(1)
+    private val encodedFrameCounter = AtomicLong(0L)
+    private val ssrc = secureRandom.nextInt()
+
+    fun updateConfig(transform: (MoonlightHostConfig) -> MoonlightHostConfig) {
+        _state.update { current ->
+            val updated = transform(current.config).let { c ->
+                c.copy(
+                    width = c.width.coerceIn(640, 2560),
+                    height = c.height.coerceIn(360, 1440),
+                    fps = c.fps.coerceIn(24, 120),
+                    bitrateMbps = c.bitrateMbps.coerceIn(2, 60)
+                )
+            }
+            current.copy(config = updated)
+        }
+    }
+
+    fun rotatePin(): String {
+        val nextPin = generateFourDigitPin()
+        _state.update { it.copy(pinCode = nextPin) }
+        return nextPin
+    }
+
+    fun refreshInputBackend() {
+        _state.update { it.copy(inputBackendLabel = resolveInputBackendLabel()) }
+    }
+
+    fun start(projection: MediaProjection, configOverride: MoonlightHostConfig? = null) {
+        stop()
+
+        val cfg = configOverride ?: _state.value.config
+        val lanIp = detectLanIp()
+        val pin = _state.value.pinCode.takeIf { it.length == 4 && it != "0000" } ?: generateFourDigitPin()
+        val backend = resolveInputBackendLabel()
+
+        mediaProjection = projection
+        encodedFrameCounter.set(0L)
+
+        val callbackThread = HandlerThread("MoonlightHostProjection").apply { start() }
+        projectionHandlerThread = callbackThread
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                stop()
+            }
+        }
+        projectionCallback = callback
+        runCatching { projection.registerCallback(callback, Handler(callbackThread.looper)) }
+
+        _state.update {
+            it.copy(
+                isRunning = true,
+                isStreamingVideo = false,
+                config = cfg,
+                lanIp = lanIp,
+                pinCode = pin,
+                encodedFrames = 0L,
+                activeFps = 0,
+                inputBackendLabel = backend,
+                statusDetail = "Hosting on $lanIp:${cfg.httpPort} (RTSP :${cfg.rtspPort})",
+                lastError = null
+            )
+        }
+
+        val httpStarted = startHttpServer(cfg)
+        startHttpsServer(cfg)
+        startRtspServer(cfg)
+        startControlInputServer(cfg)
+        registerMdnsService(cfg)
+
+        if (!httpStarted) {
+            stop()
+            return
+        }
+
+        startHardwareVideoPipeline(projection, cfg)
+    }
+
+    fun stop() {
+        val wasRunning = _state.value.isRunning
+        encoderJob?.cancel()
+        encoderJob = null
+        scope.coroutineContext.cancelChildren()
+
+        unregisterMdnsService()
+
+        runCatching { httpServerSocket?.close() }
+        httpServerSocket = null
+        runCatching { httpsServerSocket?.close() }
+        httpsServerSocket = null
+        runCatching { rtspServerSocket?.close() }
+        rtspServerSocket = null
+        runCatching { controlSocket?.close() }
+        controlSocket = null
+        runCatching { videoUdpSocket?.close() }
+        videoUdpSocket = null
+
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+
+        runCatching {
+            mediaCodec?.stop()
+            mediaCodec?.release()
+        }
+        mediaCodec = null
+
+        runCatching {
+            projectionCallback?.let { cb -> mediaProjection?.unregisterCallback(cb) }
+            mediaProjection?.stop()
+        }
+        projectionCallback = null
+        mediaProjection = null
+
+        runCatching { projectionHandlerThread?.quitSafely() }
+        projectionHandlerThread = null
+
+        activeClientAddress = null
+
+        _state.update {
+            it.copy(
+                isRunning = false,
+                isStreamingVideo = false,
+                activeClientIp = null,
+                activeFps = 0,
+                mdnsAdvertised = false,
+                inputBackendLabel = resolveInputBackendLabel(),
+                statusDetail = if (wasRunning) "Stopped" else it.statusDetail
+            )
+        }
+    }
+
+    private fun startHttpServer(cfg: MoonlightHostConfig): Boolean {
+        return try {
+            val server = ServerSocket(cfg.httpPort).apply { reuseAddress = true }
+            httpServerSocket = server
+            scope.launch {
+                while (isActive && !server.isClosed) {
+                    val client = runCatching { server.accept() }.getOrNull() ?: break
+                    launch { handleHttpClient(client, cfg) }
+                }
+            }
+            true
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(
+                    statusDetail = "HTTP port ${cfg.httpPort} bind failed",
+                    lastError = e.message ?: "Unable to bind HTTP port ${cfg.httpPort}"
+                )
+            }
+            false
+        }
+    }
+
+    private fun startHttpsServer(cfg: MoonlightHostConfig) {
+        scope.launch {
+            runCatching {
+                val sslContext = buildHostSslContext(cfg.hostName)
+                val server = (sslContext.serverSocketFactory.createServerSocket(cfg.httpsPort) as SSLServerSocket).apply {
+                    reuseAddress = true
+                }
+                httpsServerSocket = server
+                while (isActive && !server.isClosed) {
+                    val client = runCatching { server.accept() }.getOrNull() ?: break
+                    launch { handleHttpClient(client, cfg) }
+                }
+            }.onFailure { err ->
+                _state.update { st ->
+                    if (st.lastError == null) st.copy(lastError = "HTTPS :${cfg.httpsPort}: ${err.message}")
+                    else st
+                }
+            }
+        }
+    }
+
+    private fun handleHttpClient(socket: Socket, cfg: MoonlightHostConfig) {
+        socket.use { s ->
+            runCatching {
+                s.soTimeout = 10_000
+                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                val requestLine = reader.readLine() ?: return
+                // Drain headers
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                }
+
+                val parts = requestLine.split(" ")
+                val rawTarget = parts.getOrNull(1) ?: "/"
+                val path = rawTarget.substringBefore("?")
+                val query = parseQueryParams(rawTarget.substringAfter("?", ""))
+                val clientIp = s.inetAddress?.hostAddress ?: "127.0.0.1"
+                val uniqueId = query["uniqueid"] ?: clientIp
+
+                val xmlBody = when (path) {
+                    "/serverinfo" -> buildServerInfoXml(cfg, uniqueId)
+                    "/pair" -> handlePairRequest(query, uniqueId)
+                    "/applist" -> buildAppListXml()
+                    "/launch", "/resume" -> {
+                        activeClientAddress = s.inetAddress
+                        _state.update {
+                            it.copy(
+                                activeClientIp = clientIp,
+                                statusDetail = "Client $clientIp launching desktop session"
+                            )
+                        }
+                        """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><gamesession>1</gamesession><sessionUrl0>rtsp://${_state.value.lanIp}:${cfg.rtspPort}</sessionUrl0></root>"""
+                    }
+                    "/cancel" -> {
+                        activeClientAddress = null
+                        _state.update {
+                            it.copy(
+                                activeClientIp = null,
+                                isStreamingVideo = false,
+                                statusDetail = "Hosting on ${it.lanIp}:${cfg.httpPort} (idle)"
+                            )
+                        }
+                        """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><cancel>1</cancel></root>"""
+                    }
+                    "/unpair" -> {
+                        pairedClients.remove(uniqueId)
+                        _state.update { it.copy(pairedClientsCount = pairedClients.size) }
+                        """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>0</paired></root>"""
+                    }
+                    else -> """<?xml version="1.0" encoding="utf-8"?><root status_code="404" status_message="Not Found"/>"""
+                }
+
+                val bytes = xmlBody.toByteArray(Charsets.UTF_8)
+                val response = buildString {
+                    append("HTTP/1.1 200 OK\r\n")
+                    append("Content-Type: application/xml; charset=utf-8\r\n")
+                    append("Content-Length: ${bytes.size}\r\n")
+                    append("Connection: close\r\n\r\n")
+                }
+                val out = s.getOutputStream()
+                out.write(response.toByteArray(Charsets.US_ASCII))
+                out.write(bytes)
+                out.flush()
+            }
+        }
+    }
+
+    private fun handlePairRequest(query: Map<String, String>, uniqueId: String): String {
+        val phrase = query["phrase"]
+        val salt = query["salt"]
+        val clientCert = query["clientcert"]
+        val clientChallenge = query["clientchallenge"]
+        val serverChallengeResp = query["serverchallengeresp"]
+        val clientPairingSecret = query["clientpairingsecret"]
+        val pinParam = query["pin"]
+
+        // Simple direct PIN verification (DockLink client) or multi-stage GameStream handshake
+        if (!pinParam.isNullOrBlank()) {
+            val matched = pinParam.trim() == _state.value.pinCode
+            if (matched) {
+                pairedClients[uniqueId] = clientCert ?: "pin-paired"
+                _state.update {
+                    it.copy(
+                        pairedClientsCount = pairedClients.size,
+                        pinCode = generateFourDigitPin(),
+                        statusDetail = "Paired client $uniqueId"
+                    )
+                }
+            }
+            return """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>${if (matched) 1 else 0}</paired></root>"""
+        }
+
+        return when {
+            phrase == "getservercert" && !salt.isNullOrBlank() -> {
+                pendingPairSalts[uniqueId] = salt
+                val certHex = getOrGenerateHostCertPemHex()
+                """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>1</paired><plaincert>$certHex</plaincert></root>"""
+            }
+            !clientChallenge.isNullOrBlank() -> {
+                val digest = MessageDigest.getInstance("SHA-256")
+                    .digest((clientChallenge + _state.value.pinCode).toByteArray(Charsets.UTF_8))
+                val respHex = digest.joinToString("") { "%02X".format(it) }
+                """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>1</paired><challengeresponse>$respHex</challengeresponse></root>"""
+            }
+            !serverChallengeResp.isNullOrBlank() -> {
+                val secret = ByteArray(16).also { secureRandom.nextBytes(it) }
+                val secretHex = secret.joinToString("") { "%02X".format(it) }
+                """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>1</paired><pairingsecret>$secretHex</pairingsecret></root>"""
+            }
+            !clientPairingSecret.isNullOrBlank() || phrase == "pairchallenge" -> {
+                pairedClients[uniqueId] = clientCert ?: "gamestream-paired"
+                pendingPairSalts.remove(uniqueId)
+                _state.update {
+                    it.copy(
+                        pairedClientsCount = pairedClients.size,
+                        statusDetail = "Paired Moonlight client ($uniqueId)"
+                    )
+                }
+                """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>1</paired></root>"""
+            }
+            else -> """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>0</paired></root>"""
+        }
+    }
+
+    private fun buildServerInfoXml(cfg: MoonlightHostConfig, uniqueId: String): String {
+        val paired = if (pairedClients.containsKey(uniqueId)) 1 else 0
+        val currentGame = if (activeClientAddress != null) 1 else 0
+        val serverState = if (currentGame == 1) "SUNSHINE_SERVER_BUSY" else "SUNSHINE_SERVER_FREE"
+        val ip = _state.value.lanIp
+        return """<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+  <hostname>${xmlEscape(cfg.hostName)}</hostname>
+  <appversion>7.1.431.-1</appversion>
+  <GfeVersion>3.23.0.74</GfeVersion>
+  <uniqueid>$hostUniqueId</uniqueid>
+  <HttpsPort>${cfg.httpsPort}</HttpsPort>
+  <ExternalPort>${cfg.httpPort}</ExternalPort>
+  <MaxLumaPixelsHEVC>0</MaxLumaPixelsHEVC>
+  <mac>00:00:00:00:00:00</mac>
+  <LocalIP>$ip</LocalIP>
+  <ServerCodecModeSupport>257</ServerCodecModeSupport>
+  <SupportedDisplayMode>
+    <DisplayMode>
+      <Width>${cfg.width}</Width>
+      <Height>${cfg.height}</Height>
+      <RefreshRate>${cfg.fps}</RefreshRate>
+    </DisplayMode>
+  </SupportedDisplayMode>
+  <PairStatus>$paired</PairStatus>
+  <currentgame>$currentGame</currentgame>
+  <state>$serverState</state>
+</root>"""
+    }
+
+    private fun buildAppListXml(): String = """<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+  <App>
+    <IsHdrSupported>0</IsHdrSupported>
+    <AppTitle>Android Desktop (DockLink Host)</AppTitle>
+    <ID>1</ID>
+  </App>
+</root>"""
+
+    private fun startRtspServer(cfg: MoonlightHostConfig) {
+        scope.launch {
+            runCatching {
+                val server = ServerSocket(cfg.rtspPort).apply { reuseAddress = true }
+                rtspServerSocket = server
+                while (isActive && !server.isClosed) {
+                    val client = runCatching { server.accept() }.getOrNull() ?: break
+                    launch { handleRtspClient(client, cfg) }
+                }
+            }.onFailure { err ->
+                _state.update { st ->
+                    if (st.lastError == null) st.copy(lastError = "RTSP :${cfg.rtspPort}: ${err.message}")
+                    else st
+                }
+            }
+        }
+    }
+
+    private fun handleRtspClient(socket: Socket, cfg: MoonlightHostConfig) {
+        socket.use { s ->
+            runCatching {
+                s.soTimeout = 30_000
+                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                val writer = BufferedWriter(OutputStreamWriter(s.getOutputStream()))
+                val sessionId = (10000000 + secureRandom.nextInt(89999999)).toString()
+                val clientIp = s.inetAddress?.hostAddress ?: "127.0.0.1"
+
+                while (true) {
+                    val requestLine = reader.readLine() ?: break
+                    if (requestLine.isBlank()) continue
+                    val tokens = requestLine.split(" ")
+                    val method = tokens.getOrNull(0)?.uppercase(Locale.US) ?: break
+                    val headers = mutableMapOf<String, String>()
+                    var contentLength = 0
+                    while (true) {
+                        val h = reader.readLine() ?: break
+                        if (h.isEmpty()) break
+                        val idx = h.indexOf(':')
+                        if (idx > 0) {
+                            val k = h.substring(0, idx).trim().lowercase(Locale.US)
+                            val v = h.substring(idx + 1).trim()
+                            headers[k] = v
+                            if (k == "content-length") contentLength = v.toIntOrNull() ?: 0
+                        }
+                    }
+                    if (contentLength > 0) {
+                        val bodyBuf = CharArray(contentLength.coerceAtMost(16384))
+                        reader.read(bodyBuf, 0, bodyBuf.size)
+                    }
+                    val cseq = headers["cseq"] ?: "1"
+
+                    when (method) {
+                        "OPTIONS" -> {
+                            writer.write("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nPublic: OPTIONS, DESCRIBE, SETUP, ANNOUNCE, PLAY, TEARDOWN\r\n\r\n")
+                        }
+                        "DESCRIBE" -> {
+                            val sdp = buildString {
+                                append("v=0\r\n")
+                                append("o=DockLink 0 0 IN IP4 ${_state.value.lanIp}\r\n")
+                                append("s=DockLink Moonlight Host\r\n")
+                                append("t=0 0\r\n")
+                                append("m=video ${cfg.videoPort} RTP/AVP 96\r\n")
+                                append("a=rtpmap:96 H264/90000\r\n")
+                                append("a=x-nv-video[0].clientViewportWd:${cfg.width}\r\n")
+                                append("a=x-nv-video[0].clientViewportHt:${cfg.height}\r\n")
+                                append("a=x-nv-video[0].maxFPS:${cfg.fps}\r\n")
+                            }
+                            writer.write("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nContent-Type: application/sdp\r\nContent-Length: ${sdp.length}\r\n\r\n$sdp")
+                        }
+                        "SETUP" -> {
+                            val transport = headers["transport"].orEmpty()
+                            val portMatch = Regex("client_port=(\\d+)").find(transport)
+                            val clientVideoPort = portMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: cfg.videoPort
+                            activeClientVideoPort = clientVideoPort
+                            activeClientAddress = s.inetAddress
+                            _state.update {
+                                it.copy(
+                                    activeClientIp = clientIp,
+                                    activeClientVideoPort = clientVideoPort,
+                                    statusDetail = "RTSP negotiated with $clientIp:$clientVideoPort"
+                                )
+                            }
+                            writer.write(
+                                "RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nSession: $sessionId;timeout=60\r\n" +
+                                    "Transport: unicast;client_port=$clientVideoPort;server_port=${cfg.videoPort}\r\n\r\n"
+                            )
+                        }
+                        "ANNOUNCE" -> {
+                            writer.write("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nSession: $sessionId\r\n\r\n")
+                        }
+                        "PLAY" -> {
+                            activeClientAddress = s.inetAddress
+                            _state.update {
+                                it.copy(
+                                    isStreamingVideo = true,
+                                    activeClientIp = clientIp,
+                                    statusDetail = "Streaming H.264 to $clientIp:$activeClientVideoPort"
+                                )
+                            }
+                            writer.write("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nSession: $sessionId\r\n\r\n")
+                        }
+                        "TEARDOWN" -> {
+                            activeClientAddress = null
+                            _state.update {
+                                it.copy(
+                                    isStreamingVideo = false,
+                                    activeClientIp = null,
+                                    statusDetail = "Hosting on ${it.lanIp}:${cfg.httpPort} (idle)"
+                                )
+                            }
+                            writer.write("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\n\r\n")
+                            writer.flush()
+                            break
+                        }
+                        else -> {
+                            writer.write("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\n\r\n")
+                        }
+                    }
+                    writer.flush()
+                }
+            }
+        }
+    }
+
+    private fun startHardwareVideoPipeline(projection: MediaProjection, cfg: MoonlightHostConfig) {
+        encoderJob = scope.launch {
+            try {
+                val width = (cfg.width / 16) * 16
+                val height = (cfg.height / 16) * 16
+                val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, cfg.bitrateMbps * 1_000_000)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, cfg.fps)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                    }
+                }
+
+                val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                val inputSurface = codec.createInputSurface()
+                codec.start()
+                mediaCodec = codec
+
+                val densityDpi = context.resources.displayMetrics.densityDpi.coerceIn(160, 480)
+                virtualDisplay = projection.createVirtualDisplay(
+                    "DockLinkMoonlightHost",
+                    width,
+                    height,
+                    densityDpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    inputSurface,
+                    null,
+                    null
+                )
+
+                val udp = DatagramSocket().apply { sendBufferSize = 512 * 1024 }
+                videoUdpSocket = udp
+
+                val bufferInfo = MediaCodec.BufferInfo()
+                var fpsWindowStart = System.currentTimeMillis()
+                var fpsCounter = 0
+
+                while (isActive) {
+                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 20_000L)
+                    if (outIdx >= 0) {
+                        val outBuf = codec.getOutputBuffer(outIdx)
+                        if (outBuf != null && bufferInfo.size > 0) {
+                            outBuf.position(bufferInfo.offset)
+                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                            val nalData = ByteArray(bufferInfo.size)
+                            outBuf.get(nalData)
+
+                            val targetAddr = activeClientAddress
+                            if (targetAddr != null) {
+                                sendRtpH264Payload(
+                                    udp = udp,
+                                    target = targetAddr,
+                                    port = activeClientVideoPort,
+                                    payload = nalData,
+                                    ptsUs = bufferInfo.presentationTimeUs
+                                )
+                            }
+
+                            val total = encodedFrameCounter.incrementAndGet()
+                            fpsCounter++
+                            val now = System.currentTimeMillis()
+                            if (now - fpsWindowStart >= 1000L) {
+                                val measuredFps = fpsCounter
+                                fpsCounter = 0
+                                fpsWindowStart = now
+                                _state.update {
+                                    it.copy(
+                                        encodedFrames = total,
+                                        activeFps = measuredFps,
+                                        inputBackendLabel = resolveInputBackendLabel()
+                                    )
+                                }
+                            }
+                        }
+                        codec.releaseOutputBuffer(outIdx, false)
+                    }
+                }
+            } catch (e: Exception) {
+                if (isActive) {
+                    _state.update {
+                        it.copy(
+                            statusDetail = "Encoder error",
+                            lastError = e.message ?: "H.264 hardware encoder failed"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendRtpH264Payload(
+        udp: DatagramSocket,
+        target: InetAddress,
+        port: Int,
+        payload: ByteArray,
+        ptsUs: Long
+    ) {
+        val rtpTimestamp = ((ptsUs * 90L) / 1000L).toInt()
+        val mtu = 1200
+        var offset = 0
+        while (offset < payload.size) {
+            val chunkLen = (payload.size - offset).coerceAtMost(mtu)
+            val isLast = (offset + chunkLen) >= payload.size
+            val packet = ByteArray(12 + chunkLen)
+            val bb = ByteBuffer.wrap(packet)
+            bb.put(0x80.toByte()) // RTP v2
+            bb.put((if (isLast) (0x80 or 96) else 96).toByte()) // Marker + PT 96 (H264)
+            bb.putShort((rtpSeq.getAndIncrement() and 0xFFFF).toShort())
+            bb.putInt(rtpTimestamp)
+            bb.putInt(ssrc)
+            System.arraycopy(payload, offset, packet, 12, chunkLen)
+            runCatching {
+                udp.send(DatagramPacket(packet, packet.size, target, port))
+            }
+            offset += chunkLen
+        }
+    }
+
+    /**
+     * Listens for remote input/control datagrams on `controlPort` and executes them through
+     * DockLink's local privileged bridge (`ShizukuBridge`: Embedded Local ADB or External Shizuku).
+     */
+    private fun startControlInputServer(cfg: MoonlightHostConfig) {
+        scope.launch {
+            runCatching {
+                val sock = DatagramSocket(cfg.controlPort).apply { reuseAddress = true }
+                controlSocket = sock
+                val buf = ByteArray(2048)
+                while (isActive && !sock.isClosed) {
+                    val pkt = DatagramPacket(buf, buf.size)
+                    sock.receive(pkt)
+                    val raw = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8).trim()
+                    if (raw.startsWith("{")) {
+                        handleJsonInputCommand(raw)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun handleJsonInputCommand(rawJson: String) {
+        if (!shizukuBridge.refreshStatus().isReady) {
+            refreshInputBackend()
+            return
+        }
+        runCatching {
+            val obj = JSONObject(rawJson)
+            when (obj.optString("type").lowercase(Locale.US)) {
+                "tap" -> shizukuBridge.injectTap(obj.optInt("x"), obj.optInt("y"))
+                "swipe" -> shizukuBridge.injectSwipe(
+                    obj.optInt("x1"),
+                    obj.optInt("y1"),
+                    obj.optInt("x2"),
+                    obj.optInt("y2"),
+                    obj.optInt("durationMs", 80)
+                )
+                "motion" -> shizukuBridge.injectMotionEvent(
+                    obj.optString("action", "DOWN"),
+                    obj.optInt("x"),
+                    obj.optInt("y")
+                )
+                "key" -> shizukuBridge.injectKeyEvent(obj.optInt("keyCode"))
+                "text" -> {
+                    val text = obj.optString("text")
+                    if (text.isNotBlank()) shizukuBridge.injectText(text)
+                }
+            }
+        }
+    }
+
+    private fun registerMdnsService(cfg: MoonlightHostConfig) {
+        runCatching {
+            val nsd = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
+            val info = NsdServiceInfo().apply {
+                serviceName = cfg.hostName.take(32)
+                serviceType = "_nvstream._tcp."
+                port = cfg.httpPort
+            }
+            val listener = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                    _state.update { it.copy(mdnsAdvertised = true) }
+                }
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    _state.update { it.copy(mdnsAdvertised = false) }
+                }
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                    _state.update { it.copy(mdnsAdvertised = false) }
+                }
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = Unit
+            }
+            nsdRegistrationListener = listener
+            nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+        }
+    }
+
+    private fun unregisterMdnsService() {
+        val listener = nsdRegistrationListener ?: return
+        nsdRegistrationListener = null
+        runCatching {
+            val nsd = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
+            nsd?.unregisterService(listener)
+        }
+    }
+
+    @Volatile private var cachedHostCertHex: String? = null
+
+    private fun buildHostSslContext(hostName: String): SSLContext {
+        val kpg = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+        val keyPair = kpg.generateKeyPair()
+        val now = System.currentTimeMillis()
+        val cert = SelfSignedX509Generator.generate(
+            keyPair = keyPair,
+            serialNumber = BigInteger(64, secureRandom),
+            notBefore = Date(now - 86_400_000L),
+            notAfter = Date(now + 3650L * 86_400_000L),
+            rdns = listOf("CN" to hostName.ifBlank { "DockLink-Host" }, "O" to "DockLink")
+        )
+        val pem = buildString {
+            append("-----BEGIN CERTIFICATE-----\n")
+            val b64 = android.util.Base64.encodeToString(cert.encoded, android.util.Base64.NO_WRAP)
+            b64.chunked(64).forEach { append(it).append('\n') }
+            append("-----END CERTIFICATE-----\n")
+        }
+        cachedHostCertHex = pem.toByteArray(Charsets.US_ASCII).joinToString("") { "%02X".format(it) }
+
+        val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null, null)
+            setKeyEntry("host", keyPair.private, charArrayOf(), arrayOf(cert))
+        }
+        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+            init(ks, charArrayOf())
+        }
+        return SSLContext.getInstance("TLS").apply {
+            init(kmf.keyManagers, null, secureRandom)
+        }
+    }
+
+    private fun getOrGenerateHostCertPemHex(): String {
+        cachedHostCertHex?.let { return it }
+        buildHostSslContext(_state.value.config.hostName)
+        return cachedHostCertHex.orEmpty()
+    }
+
+    private fun resolveInputBackendLabel(): String {
+        val st = shizukuBridge.status.value
+        return when {
+            st.isExternalShizukuReady -> "Input: External Shizuku"
+            st.embeddedAdbConnected -> "Input: Embedded Local ADB"
+            else -> "View-Only (Connect Embedded ADB/Shizuku for remote input)"
+        }
+    }
+
+    private fun generateFourDigitPin(): String =
+        String.format(Locale.US, "%04d", secureRandom.nextInt(10_000))
+
+    private fun detectLanIp(): String {
+        return runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return "127.0.0.1"
+            for (iface in interfaces) {
+                if (!iface.isUp || iface.isLoopback) continue
+                for (addr in iface.inetAddresses) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress
+                        if (!ip.isNullOrBlank()) return ip
+                    }
+                }
+            }
+            "127.0.0.1"
+        }.getOrDefault("127.0.0.1")
+    }
+
+    private fun parseQueryParams(query: String): Map<String, String> {
+        if (query.isBlank()) return emptyMap()
+        val map = mutableMapOf<String, String>()
+        query.split("&").forEach { pair ->
+            val idx = pair.indexOf('=')
+            if (idx > 0) {
+                val k = runCatching { URLDecoder.decode(pair.substring(0, idx), "UTF-8") }.getOrDefault(pair.substring(0, idx))
+                val v = runCatching { URLDecoder.decode(pair.substring(idx + 1), "UTF-8") }.getOrDefault(pair.substring(idx + 1))
+                map[k.lowercase(Locale.US)] = v
+            }
+        }
+        return map
+    }
+
+    private fun xmlEscape(value: String): String =
+        value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}

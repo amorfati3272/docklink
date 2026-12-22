@@ -23,4 +23,8 @@ android {
 
 dependencies {
   api(project(":core-foundation"))
+  api(project(":core-controller"))
+  api(project(":engine-moonlight"))
+  api(project(":engine-tailnet"))
+  api(project(":engine-steam"))
 }

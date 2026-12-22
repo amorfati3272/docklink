@@ -122,7 +122,9 @@ fun WindowsRdpSetupCard(
                     PipelineRoutingChips(
                         selected = routingPreference,
                         onSelect = onSetRoutingPreference,
-                        testTagPrefix = "rdp_routing"
+                        testTagPrefix = "rdp_routing",
+                        embeddedLabel = "RDP $",
+                        externalLabel = "RDP #"
                     )
                     ChipGroupSeparator()
                 }

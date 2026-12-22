@@ -23,9 +23,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -93,7 +95,12 @@ import com.example.ui.DockViewModel
 import com.example.ui.components.BrowserBookmark
 import com.example.ui.components.BuiltInWebBrowserOverlay
 import com.example.ui.components.DockMotion
-import com.example.ui.components.StartupGuideDialog
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import com.example.ui.components.StartupGuideDeckBanner
 import com.example.ui.components.rememberIsAndroidTv
 import com.example.ui.components.rememberIsWearOs
 import com.example.ui.screens.ControlScreen
@@ -579,6 +586,19 @@ private fun DockLinkApp(
         }
     }
 
+    // Standard Android MediaProjection consent launcher for the embedded Moonlight Host server
+    val moonlightHostState by viewModel.moonlightHostState.collectAsStateWithLifecycle()
+    val moonlightHostProjectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            viewModel.startMoonlightHost(result.resultCode, data)
+        } else {
+            viewModel.showBanner("Screen capture permission cancelled — Moonlight Host not started")
+        }
+    }
+
     // Runtime Bluetooth permissions (Android 12+ zero-location BLUETOOTH_CONNECT & BLUETOOTH_ADVERTISE)
     val btPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -941,7 +961,7 @@ private fun DockLinkApp(
                     )
                 }
 
-                Box(
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
@@ -950,6 +970,26 @@ private fun DockLinkApp(
                             vertical = if (isTv) 12.dp else 0.dp
                         )
                 ) {
+                    AnimatedVisibility(
+                        visible = showStartupGuide && !hideChrome,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        StartupGuideDeckBanner(
+                            heroBannerStyle = settings.deckHeroBannerStyle,
+                            onDismiss = {
+                                onboardingPrefs.edit().putBoolean("completed_v1", true).apply()
+                                showStartupGuide = false
+                            },
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
                     NavHost(
                         navController = navController,
                         startDestination = DockDestination.DOCK.route,
@@ -1718,6 +1758,22 @@ private fun DockLinkApp(
                                 onPickApkForAdb = { apkPickerLauncher.launch(arrayOf("application/vnd.android.package-archive", "*/*")) },
                                 onRequestShizukuPermission = viewModel::requestShizukuPermission,
                                 onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
+                                onPairEmbeddedLocalAdb = viewModel::pairEmbeddedLocalAdb,
+                                onConnectEmbeddedLocalAdb = viewModel::connectEmbeddedLocalAdb,
+                                onDisconnectEmbeddedLocalAdb = viewModel::disconnectEmbeddedLocalAdb,
+                                moonlightHostState = moonlightHostState,
+                                onStartMoonlightHost = {
+                                    val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                                        as? android.media.projection.MediaProjectionManager
+                                    if (mpm != null) {
+                                        moonlightHostProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                                    } else {
+                                        viewModel.showBanner("MediaProjection unavailable on this device")
+                                    }
+                                },
+                                onStopMoonlightHost = viewModel::stopMoonlightHost,
+                                onRotateMoonlightHostPin = viewModel::rotateMoonlightHostPin,
+                                onUpdateMoonlightHostConfig = viewModel::updateMoonlightHostConfig,
                                 onSendClipboardToTarget = viewModel::sendRemoteText,
                                 onOpenSettings = {
                                     navController.navigate(ROUTE_SETTINGS) {
@@ -1729,17 +1785,9 @@ private fun DockLinkApp(
                             )
                         }
                     }
+                    }
                 }
             }
-        }
-
-        if (showStartupGuide) {
-            StartupGuideDialog(
-                onDismiss = {
-                    onboardingPrefs.edit().putBoolean("completed_v1", true).apply()
-                    showStartupGuide = false
-                }
-            )
         }
 
         if (showWearPreview) {

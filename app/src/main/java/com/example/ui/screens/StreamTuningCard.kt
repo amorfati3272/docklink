@@ -840,11 +840,11 @@ internal fun StreamTuningCard(
                         isDisabled -> "$baseLabel · Off"
                         chipSelected && !isCreatingCustomMode && hasBoth -> {
                             val modeTag = if (selectedRouting == ClientRoutingPreference.EXTERNAL_APP) {
-                                "External"
+                                "#"
                             } else {
-                                "Embedded"
+                                "$"
                             }
-                            "$baseLabel · $modeTag"
+                            "$baseLabel $modeTag"
                         }
                         else -> baseLabel
                     }
@@ -1856,18 +1856,18 @@ internal fun StreamTuningCard(
         }
 
         val isOpeningExternalApp = isExternalPcMode && config.mode != RemoteMode.DESKFLOW
-        val externalAppName = when (config.mode) {
-            RemoteMode.MOONLIGHT -> "Moonlight"
-            RemoteMode.RDP -> "Windows RD"
-            RemoteMode.VNC -> "VNC"
-            RemoteMode.CHROME_REMOTE -> "Chrome RD"
-            RemoteMode.STEAM_REMOTE -> "Steam Link"
-            RemoteMode.RUSTDESK -> "RustDesk"
-            RemoteMode.NOMACHINE -> "NoMachine"
-            else -> config.mode.shortLabel
+        val externalTerminalCmd = when (config.mode) {
+            RemoteMode.MOONLIGHT -> "open moonlight"
+            RemoteMode.RDP -> "open rdp"
+            RemoteMode.VNC -> "open vnc"
+            RemoteMode.CHROME_REMOTE -> "open crd"
+            RemoteMode.STEAM_REMOTE -> "open steam"
+            RemoteMode.RUSTDESK -> "open rustdesk"
+            RemoteMode.NOMACHINE -> "open nomachine"
+            else -> "open ${config.mode.id}"
         }
         val displayCmd = if (isOpeningExternalApp) {
-            "Opening external $externalAppName app"
+            externalTerminalCmd
         } else {
             cmd
         }

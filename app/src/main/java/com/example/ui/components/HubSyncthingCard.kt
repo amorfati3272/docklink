@@ -144,8 +144,8 @@ fun HubSyncthingCard(
                 selected = routingPreference,
                 onSelect = onSetRoutingPreference,
                 autoLabel = ClientRoutingPreference.AUTO_PREFER_APP.label,
-                embeddedLabel = ClientRoutingPreference.EMBEDDED.label,
-                externalLabel = ClientRoutingPreference.EXTERNAL_APP.label,
+                embeddedLabel = "Syncthing $",
+                externalLabel = "Syncthing #",
                 chipModifier = Modifier
             )
             ChipGroupSeparator()

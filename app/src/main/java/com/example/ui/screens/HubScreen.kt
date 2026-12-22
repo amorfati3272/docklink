@@ -107,6 +107,7 @@ import com.example.ui.components.RemoteDesktopSolutionsSection
 import com.example.ui.components.isRemoteDesktopModeEnabled
 import com.example.ui.components.shortRemoteSolutionLabel
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.MoonlightHostServerCard
 import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.components.TelemetryPill
 import androidx.compose.material.icons.filled.Info
@@ -267,6 +268,14 @@ fun HubScreen(
     onPickApkForAdb: () -> Unit = {},
     onRequestShizukuPermission: () -> Unit = {},
     onRefreshShizukuStatus: () -> Unit = {},
+    onPairEmbeddedLocalAdb: (Int, String) -> Unit = { _, _ -> },
+    onConnectEmbeddedLocalAdb: (Int) -> Unit = {},
+    onDisconnectEmbeddedLocalAdb: () -> Unit = {},
+    moonlightHostState: com.example.core.moonlight.MoonlightHostState = com.example.core.moonlight.MoonlightHostState(),
+    onStartMoonlightHost: () -> Unit = {},
+    onStopMoonlightHost: () -> Unit = {},
+    onRotateMoonlightHostPin: () -> Unit = {},
+    onUpdateMoonlightHostConfig: ((com.example.core.moonlight.MoonlightHostConfig) -> com.example.core.moonlight.MoonlightHostConfig) -> Unit = {},
     onSendClipboardToTarget: (String) -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenStartupGuide: () -> Unit = {},
@@ -666,7 +675,7 @@ fun HubScreen(
                                     onClick = { onSetMoonlightRoutingPreference(nextPref) },
                                     label = {
                                         Text(
-                                            text = if (isExt) "External" else "Embedded",
+                                            text = if (isExt) "Moonlight #" else "Moonlight $",
                                             style = MonoTextStyle,
                                             maxLines = 1,
                                             softWrap = false
@@ -772,6 +781,15 @@ fun HubScreen(
                             }
                         }
                     }
+
+                    // Embedded Sunshine-compatible Moonlight Host (Android Screen -> Moonlight clients)
+                    MoonlightHostServerCard(
+                        state = moonlightHostState,
+                        onStartHost = onStartMoonlightHost,
+                        onStopHost = onStopMoonlightHost,
+                        onRotatePin = onRotateMoonlightHostPin,
+                        onUpdateConfig = onUpdateMoonlightHostConfig
+                    )
 
                     // Sunshine Host Web UI & Ping Card
                     if (sunshineShortcut != null) {
@@ -1092,11 +1110,14 @@ fun HubScreen(
                         testTagPrefix = "hub_admin_ssh"
                     )
 
-                    // Local Shizuku Privileged Bridge
+                    // Local Shizuku & Embedded Wireless ADB Privileged Bridge
                     ShizukuStatusCard(
                         status = shizukuStatus,
                         onRequestPermission = onRequestShizukuPermission,
-                        onRefresh = onRefreshShizukuStatus
+                        onRefresh = onRefreshShizukuStatus,
+                        onPairEmbeddedLocalAdb = onPairEmbeddedLocalAdb,
+                        onConnectEmbeddedLocalAdb = onConnectEmbeddedLocalAdb,
+                        onDisconnectEmbeddedLocalAdb = onDisconnectEmbeddedLocalAdb
                     )
                 }
             }

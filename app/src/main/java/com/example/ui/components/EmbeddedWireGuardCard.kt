@@ -148,8 +148,8 @@ fun EmbeddedWireGuardCard(
                 selected = routingPreference,
                 onSelect = onSetRoutingPreference,
                 autoLabel = ClientRoutingPreference.AUTO_PREFER_APP.label,
-                embeddedLabel = ClientRoutingPreference.EMBEDDED.label,
-                externalLabel = ClientRoutingPreference.EXTERNAL_APP.label,
+                embeddedLabel = "WireGuard $",
+                externalLabel = "WireGuard #",
                 chipModifier = Modifier
             )
         }

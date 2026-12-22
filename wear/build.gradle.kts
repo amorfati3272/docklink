@@ -70,8 +70,13 @@ android {
 dependencies {
     implementation(project(":ui-icons"))
     implementation(project(":core-foundation"))
+    implementation(project(":core-controller"))
+    implementation(project(":core-automation"))
+    implementation(project(":core-link"))
+    implementation(project(":data"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
@@ -83,5 +88,7 @@ dependencies {
     implementation(libs.androidx.wear.tiles)
     implementation(libs.androidx.wear.protolayout)
     implementation(libs.androidx.wear.remote.interactions)
+    implementation(libs.androidx.concurrent.futures.ktx)
+    implementation(libs.guava.listenablefuture)
     implementation(libs.kotlinx.coroutines.android)
 }

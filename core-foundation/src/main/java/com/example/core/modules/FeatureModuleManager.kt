@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.update
 
 enum class ClientRoutingPreference(val id: String, val label: String) {
     AUTO_PREFER_APP("auto", "Auto"),
-    EMBEDDED("embedded", "embedded"),
+    EMBEDDED("embedded", "$"),
     EXTERNAL_APP("app", "#");
 
     companion object {

@@ -172,14 +172,14 @@ dependencies {
   // implementation(libs.play.services.location)
   implementation(libs.play.services.nearby)
   implementation(libs.play.services.wearable)
-  implementation(libs.androidx.wear.tiles)
-  implementation(libs.androidx.wear.protolayout)
-  // Unused (tile uses core androidx.wear.protolayout builders directly):
+  // Moved to :wear standalone application module:
+  // implementation(libs.androidx.wear.tiles)
+  // implementation(libs.androidx.wear.protolayout)
   // implementation(libs.androidx.wear.protolayout.material)
   // implementation(libs.androidx.wear.protolayout.expression)
   implementation(libs.androidx.wear.remote.interactions)
-  implementation(libs.androidx.concurrent.futures.ktx)
-  implementation(libs.guava.listenablefuture)
+  // implementation(libs.androidx.concurrent.futures.ktx)
+  // implementation(libs.guava.listenablefuture)
   implementation(libs.androidx.webkit)
   // Embedded directly inside :app (dynamic feature splits removed for faster builds):
   // implementation(libs.play.feature.delivery)

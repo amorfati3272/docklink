@@ -633,4 +633,11 @@
     <string name="cd_control_deck_backdrop">Control deck haptic surface backdrop</string>
     <string name="cd_terminal_deck_backdrop">Terminal deck signal console backdrop</string>
     <string name="cd_dock_header_backdrop">DockLink ambient header backdrop</string>
+    <string name="notification_channel_moonlight_host">DockLink Moonlight Host</string>
+    <string name="notification_moonlight_host_title">DockLink Moonlight Host Active</string>
+    <string name="notification_moonlight_host_text">Streaming Sunshine host on %1$s:%2$d</string>
+    <string name="action_start_host">Start Host</string>
+    <string name="action_stop_host">Stop Host</string>
+    <string name="section_moonlight_host">Moonlight Host (Sunshine)</string>
+    <string name="section_embedded_shizuku">Embedded Shizuku &amp; Local ADB</string>
 </resources>

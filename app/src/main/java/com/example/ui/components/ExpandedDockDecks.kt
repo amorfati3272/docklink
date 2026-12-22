@@ -1309,9 +1309,10 @@ private fun ExpandedLinkDeckView(
                     val connectedRes = linkDeviceState.display.effectiveResolution
                         .takeIf { it.isNotBlank() && it != "Unknown" }
                         ?: deviceTelemetry.resolution.takeIf { it.isNotBlank() && it != "-" }
+                    val connectedPeer = linkTransportState.connectedPeer
                     val transportLine = when {
-                        linkTransportState.connectedPeer != null ->
-                            "${linkTransportState.connectedPeer.transport.title} · ${linkTransportState.connectedPeer.address}"
+                        connectedPeer != null ->
+                            "${connectedPeer.transport.title} · ${connectedPeer.address}"
                         adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank() ->
                             "Wireless ADB · $connectedEndpoint"
                         else -> linkTransportState.selectedTransport.title

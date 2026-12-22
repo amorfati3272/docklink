@@ -144,8 +144,8 @@ fun ExtraRemoteSetupSection(
                         selected = config.routingPreference,
                         onSelect = { pref -> onUpdateConfig { it.copy(routingPreference = pref) } },
                         testTagPrefix = "extra_remote_routing",
-                        embeddedLabel = "Embedded",
-                        externalLabel = "External",
+                        embeddedLabel = "${protocol.label} $",
+                        externalLabel = "${protocol.label} #",
                         hasEmbedded = hasEmbeddedClient,
                         hasExternal = protocol.hasExternalApp
                     )

@@ -22,6 +22,8 @@ android {
 
 dependencies {
     api(project(":core-foundation"))
+    api(project(":core-automation"))
+    api(project(":data"))
     implementation(libs.play.services.nearby)
     implementation(libs.play.services.wearable)
 }

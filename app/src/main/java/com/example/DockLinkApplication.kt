@@ -5,10 +5,13 @@ import com.example.core.adb.AdbKeyManager
 import com.example.core.adb.AdbPairingClient
 import com.example.core.adb.AdbTcpClient
 import com.example.core.adb.MdnsDeviceDiscovery
+import com.example.core.adb.ShizukuBridge
 import com.example.core.hid.BluetoothHidController
 import com.example.core.integrations.EcosystemLauncher
+import com.example.core.link.transports.LinkTransportHost
 import com.example.core.link.transports.LinkTransportRouter
 import com.example.core.modules.FeatureModuleManager
+import com.example.core.moonlight.MoonlightHostServer
 import com.example.core.moonlight.MoonlightSessionClient
 import com.example.core.network.NetworkInspector
 import com.example.core.power.PowerBudgetManager
@@ -29,7 +32,7 @@ import com.example.data.local.DockDatabase
  * Application container holding persistent hardware/network engine singletons so active
  * ADB sessions, Bluetooth HID peripherals, scrcpy decoders, and Web Hub servers survive recreation.
  */
-class DockLinkApplication : Application() {
+class DockLinkApplication : Application(), LinkTransportHost {
 
     lateinit var database: DockDatabase
         private set
@@ -55,7 +58,7 @@ class DockLinkApplication : Application() {
         private set
     lateinit var bluetoothHidController: BluetoothHidController
         private set
-    lateinit var linkTransportRouter: LinkTransportRouter
+    override lateinit var linkTransportRouter: LinkTransportRouter
         private set
     lateinit var featureModuleManager: FeatureModuleManager
         private set
@@ -76,6 +79,10 @@ class DockLinkApplication : Application() {
     lateinit var extraRemoteClient: ExtraRemoteClient
         private set
     lateinit var steamLinkClient: SteamLinkClient
+        private set
+    lateinit var shizukuBridge: ShizukuBridge
+        private set
+    lateinit var moonlightHostServer: MoonlightHostServer
         private set
 
     override fun onCreate() {
@@ -113,5 +120,7 @@ class DockLinkApplication : Application() {
         remoteToolsClient = RemoteToolsClient()
         extraRemoteClient = ExtraRemoteClient()
         steamLinkClient = SteamLinkClient()
+        shizukuBridge = ShizukuBridge(this, adbKeyManager)
+        moonlightHostServer = MoonlightHostServer(this, shizukuBridge)
     }
 }

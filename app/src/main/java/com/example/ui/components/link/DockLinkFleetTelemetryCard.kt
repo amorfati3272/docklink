@@ -329,9 +329,10 @@ private fun FleetDeviceTelemetryRow(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (!telemetry.error.isNullOrBlank() && !telemetry.isOnline) {
+                val errText = telemetry.error
+                if (!errText.isNullOrBlank() && !telemetry.isOnline) {
                     Text(
-                        text = telemetry.error,
+                        text = errText,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (!telemetry.permissionAllowed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.align(Alignment.CenterVertically)

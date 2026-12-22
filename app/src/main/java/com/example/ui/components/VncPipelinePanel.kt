@@ -140,7 +140,9 @@ fun VncSetupSection(
                     PipelineRoutingChips(
                         selected = routingPreference,
                         onSelect = onSetRoutingPreference,
-                        testTagPrefix = "vnc_routing"
+                        testTagPrefix = "vnc_routing",
+                        embeddedLabel = "VNC $",
+                        externalLabel = "VNC #"
                     )
                     ChipGroupSeparator()
                 }
