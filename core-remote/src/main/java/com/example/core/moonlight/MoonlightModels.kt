@@ -80,14 +80,17 @@ enum class MoonlightControllerSpoof(
     val id: String,
     val label: String,
     val shortLabel: String,
-    val queryValue: String
+    val queryValue: String,
+    val supportsNativeGyro: Boolean,
+    val analogTriggers: Boolean,
+    val spoofNote: String
 ) {
-    AUTO("auto", "Auto (Host Default)", "Auto", "auto"),
-    XBOX_360("x360", "Xbox 360 (XInput)", "X360", "x360"),
-    XBOX_ONE("xone", "Xbox One", "XOne", "xone"),
-    PS4_DS4("ds4", "PS4 DualShock 4", "DS4", "ds4"),
-    PS5_DUALSENSE("dualsense", "PS5 DualSense", "DS5", "dualsense"),
-    SWITCH_PRO("switch", "Switch Pro", "Switch", "switch");
+    AUTO("auto", "Auto (Host Default)", "Auto", "auto", false, true, "Uses host ViGEm / uinput default + optional DSU UDP gyro"),
+    XBOX_360("x360", "Xbox 360 (XInput)", "X360", "x360", false, true, "Best PC compatibility; pair with DSU UDP 26760 for gyro aim"),
+    XBOX_ONE("xone", "Xbox One", "XOne", "xone", false, true, "XInput + analog triggers; pair with DSU UDP 26760 for gyro aim"),
+    PS4_DS4("ds4", "PS4 DualShock 4", "DS4", "ds4", true, true, "6-axis IMU + analog triggers + touchpad via DS4 / DSU bridge"),
+    PS5_DUALSENSE("dualsense", "PS5 DualSense", "DS5", "dualsense", true, true, "6-axis IMU + analog triggers + haptics via DualSense / DSU"),
+    SWITCH_PRO("switch", "Switch Pro", "Switch", "switch", true, false, "6-axis IMU + digital ZL/ZR triggers via Switch Pro / DSU");
 
     companion object {
         fun fromId(id: String?): MoonlightControllerSpoof =
@@ -309,6 +312,10 @@ data class MoonlightSessionState(
     val activeCodec: String = "H.264",
     val activeHostRouteLabel: String = "",
     val activeSteamLaunchUri: String = "",
+    val enetConnected: Boolean = false,
+    val enetPacketsSent: Long = 0L,
+    val enetRttMs: Float = 0f,
+    val enetStatus: String = "",
     val statusMessage: String = "Ready to connect to Sunshine / Apollo",
     val error: String? = null
 )

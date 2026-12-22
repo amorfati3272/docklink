@@ -422,6 +422,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         deviceLink.onProfileConnected = { profile -> maybePromptTelemetryPermission(profile) }
+        moonlightSessionClient.motionSnapshotProvider = { gamepadHid.latestMotionSnapshot() }
         viewModelScope.launch(Dispatchers.IO) {
             repository.seedBuiltInShortcutsIfNeeded()
             val pin = preferences.ensureAccessPin()
@@ -1814,9 +1815,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun sendRemoteKey(keyCode: Int) {
         if (moonlightSessionClient.state.value.isStreaming && uiState.value.streamConfig.mode == RemoteMode.MOONLIGHT) {
             val spoof = settings.value.moonlightVPlusConfig.controllerSpoof
+            val includeGyro = settings.value.moonlightVPlusConfig.gyroAimEnabled || settings.value.gamepadDsuServerEnabled
             moonlightSessionClient.dispatchGameStreamInput(
                 summary = "keyevent $keyCode",
-                spoofType = spoof
+                spoofType = spoof,
+                includeGyro = includeGyro
             )
             logEvent("MOONLIGHT", "Sent keyevent $keyCode")
             return
@@ -3754,8 +3757,12 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         val switchedProfile = if (switchedHost) {
             next.savedHosts.firstOrNull { it.id == next.activeHostId }
         } else null
+        val turnedOnGyro = next.gyroAimEnabled && !prev.gyroAimEnabled
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setMoonlightVPlusConfig(next)
+            if (turnedOnGyro && !settings.value.gamepadDsuServerEnabled) {
+                gamepadHid.setGamepadDsuServerEnabled(true)
+            }
             if (switchedProfile != null) {
                 preferences.setSunshineEndpoint(switchedProfile.lanHost.trim(), settings.value.sunshinePort)
                 moonlightSessionClient.clearHostSessionForSwitch()
@@ -4101,8 +4108,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dispatchGameStreamInput(summary: String) {
-        val spoof = settings.value.moonlightVPlusConfig.controllerSpoof
-        moonlightSessionClient.dispatchGameStreamInput(summary = summary, spoofType = spoof)
+        val cfg = settings.value.moonlightVPlusConfig
+        val includeGyro = cfg.gyroAimEnabled || settings.value.gamepadDsuServerEnabled
+        moonlightSessionClient.dispatchGameStreamInput(
+            summary = summary,
+            spoofType = cfg.controllerSpoof,
+            includeGyro = includeGyro
+        )
     }
 
     fun dispatchRemoteDesktopInput(mode: RemoteMode, summary: String) {
@@ -4121,6 +4133,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     summary == "Mouse left up" -> vncSessionClient.setMouseButton(0x01, false)
                     summary == "Mouse right down" -> vncSessionClient.setMouseButton(0x02, true)
                     summary == "Mouse right up" -> vncSessionClient.setMouseButton(0x02, false)
+                    summary == "Mouse middle down" -> vncSessionClient.setMouseButton(0x04, true)
+                    summary == "Mouse middle up" -> vncSessionClient.setMouseButton(0x04, false)
                     summary.startsWith("Mouse (") -> {
                         val m = Regex("""Mouse \((-?\d+),(-?\d+)\)(?:\s+wheel=(-?\d+))?""").find(summary)
                         if (m != null) {
@@ -4130,10 +4144,40 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                             vncSessionClient.sendRelativePointerDelta(dx, dy, wheel)
                         } else false
                     }
+                    summary.startsWith("Mouse wheel ") -> {
+                        val w = summary.removePrefix("Mouse wheel ").trim().toIntOrNull() ?: 0
+                        vncSessionClient.sendRelativePointerDelta(0, 0, w)
+                    }
+                    summary.startsWith("Mouse zoom wheel=") -> {
+                        val w = summary.removePrefix("Mouse zoom wheel=").trim().toIntOrNull() ?: 0
+                        vncSessionClient.sendRelativePointerDelta(0, 0, w)
+                    }
+                    summary.startsWith("Key usage=") -> {
+                        val m = Regex("""Key usage=(\d+)\s+mod=(\d+)""").find(summary)
+                        if (m != null) {
+                            val usage = m.groupValues[1].toIntOrNull() ?: 0
+                            val mods = m.groupValues[2].toIntOrNull() ?: 0
+                            vncSessionClient.sendHidKey(usage, mods)
+                        } else false
+                    }
+                    summary.startsWith("Key adb=") -> {
+                        val code = summary.removePrefix("Key adb=").trim().toIntOrNull()
+                        if (code != null) vncSessionClient.sendAdbKey(code) else false
+                    }
+                    summary.startsWith("Media ") -> {
+                        vncSessionClient.sendMediaAction(summary.removePrefix("Media ").trim())
+                    }
+                    summary.startsWith("Special ") -> {
+                        val action = summary.removePrefix("Special ").trim()
+                        if (vncSessionClient.isInputReady()) {
+                            vncSessionClient.sendSpecialAction(action) { logEvent("RD_CONTROL", it) }
+                            true
+                        } else false
+                    }
                     else -> false
                 }
                 if (!handled && !vncSessionClient.isInputReady()) {
-                    logEvent("RD_CONTROL", "VNC RFB input inactive (open no-auth RFB session or use BT HID) → $summary")
+                    logEvent("RD_CONTROL", "VNC RFB input inactive (connect with None or VNC Auth password) → $summary")
                 }
             }
             RemoteMode.CHROME_REMOTE, RemoteMode.STEAM_REMOTE -> {

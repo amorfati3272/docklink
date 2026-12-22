@@ -15,7 +15,10 @@ import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Pure-Kotlin RFB (VNC 3.3 / 3.7 / 3.8) socket handshake & session client.
@@ -46,6 +49,7 @@ class VncSessionClient {
     private var inputReady: Boolean = false
     private var connectJob: Job? = null
     private var probeJob: Job? = null
+    private var drainJob: Job? = null
     private val connectGen = AtomicLong(0L)
     private val probeGen = AtomicLong(0L)
 
@@ -158,9 +162,17 @@ class VncSessionClient {
                     if (!banner.startsWith("RFB ")) throw IllegalStateException("Unexpected banner: $banner")
                     val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
                     val secTypes = readAdvertisedSecurityTypes(banner, inp, socket)
-                    val negotiatedNone = secTypes.any { it == "None" } &&
-                        tryCompleteNoneAuthHandshake(banner, inp, socket)
-                    inputReady = negotiatedNone
+                    val negotiated = tryCompleteAuthHandshake(
+                        banner = banner,
+                        secTypes = secTypes,
+                        password = config.password,
+                        inp = inp,
+                        socket = socket
+                    )
+                    inputReady = negotiated
+                    if (negotiated) {
+                        startDrainLoop(gen, socket, inp)
+                    }
                     Triple(banner, latency, secTypes)
                 }
                 val failure = res.exceptionOrNull()
@@ -168,10 +180,10 @@ class VncSessionClient {
                 if (gen != connectGen.get()) return@launch
                 res.onSuccess { (banner, latency, secTypes) ->
                     val secText = if (secTypes.isNotEmpty()) secTypes.joinToString("/") else "Negotiated"
-                    val inputHint = if (inputReady) {
-                        " · RFB Input ON (${desktopWidth}x${desktopHeight})"
-                    } else {
-                        " · Auth required for RFB input"
+                    val inputHint = when {
+                        inputReady -> " · RFB Input ON (${desktopWidth}x${desktopHeight})"
+                        secTypes.contains("VNC Auth") && config.password.isBlank() -> " · Enter VNC password for RFB input"
+                        else -> " · Unsupported auth for direct RFB input"
                     }
                     _state.value = VncSessionState(
                         isConnecting = false,
@@ -181,6 +193,7 @@ class VncSessionClient {
                         rfbVersion = banner,
                         securityTypes = secTypes,
                         latencyMs = latency,
+                        inputReady = inputReady,
                         statusDetail = "Connected · $banner · ${config.encoding.label} · ${config.colorDepth.label} · $secText$inputHint",
                         error = null
                     )
@@ -280,6 +293,121 @@ class VncSessionClient {
         return allOk
     }
 
+    /** Sends a USB HID keyboard usage + modifier bitmask as real RFB KeyEvent frames. */
+    fun sendHidKey(hidUsage: Int, hidMods: Int = 0): Boolean {
+        if (!isInputReady()) return false
+        val keysym = hidUsageToX11Keysym(hidUsage, (hidMods and 0x02) != 0) ?: return false
+        return sendWithModifiers(keysym, hidMods)
+    }
+
+    /** Sends an Android KeyEvent code as a real RFB KeyEvent frame. */
+    fun sendAdbKey(adbKeyCode: Int): Boolean {
+        if (!isInputReady()) return false
+        val keysym = adbKeyToX11Keysym(adbKeyCode) ?: return false
+        return sendKeyTap(keysym)
+    }
+
+    fun sendMediaAction(name: String): Boolean {
+        if (!isInputReady()) return false
+        val keysym = when (name) {
+            "PrevTrack" -> 0x1008FF16
+            "PlayPause" -> 0x1008FF14
+            "NextTrack" -> 0x1008FF17
+            "VolDown" -> 0x1008FF11
+            "VolUp" -> 0x1008FF13
+            "Mute" -> 0x1008FF12
+            "Back" -> 0x1008FF26
+            "Home" -> 0x1008FF18
+            "Power" -> 0x1008FF2A
+            else -> return false
+        }
+        val ok = sendKeyTap(keysym)
+        if (ok) _state.update { it.copy(lastCommand = "RFB Media $name") }
+        return ok
+    }
+
+    private fun sendWithModifiers(keysym: Int, hidMods: Int): Boolean {
+        val ctrl = (hidMods and 0x01) != 0 || (hidMods and 0x10) != 0
+        val shift = (hidMods and 0x02) != 0 || (hidMods and 0x20) != 0
+        val alt = (hidMods and 0x04) != 0 || (hidMods and 0x40) != 0
+        val meta = (hidMods and 0x08) != 0 || (hidMods and 0x80) != 0
+        if (ctrl) sendKeyEvent(0xFFE3, true)
+        if (alt) sendKeyEvent(0xFFE9, true)
+        if (meta) sendKeyEvent(0xFFEB, true)
+        if (shift) sendKeyEvent(0xFFE1, true)
+        val ok = sendKeyTap(keysym)
+        if (shift) sendKeyEvent(0xFFE1, false)
+        if (meta) sendKeyEvent(0xFFEB, false)
+        if (alt) sendKeyEvent(0xFFE9, false)
+        if (ctrl) sendKeyEvent(0xFFE3, false)
+        return ok
+    }
+
+    private fun hidUsageToX11Keysym(usage: Int, shifted: Boolean): Int? = when (usage) {
+        in 0x04..0x1D -> {
+            val base = (if (shifted) 'A' else 'a').code
+            base + (usage - 0x04)
+        }
+        in 0x1E..0x26 -> {
+            val unshifted = "123456789"
+            val shiftChars = "!@#$%^&*("
+            (if (shifted) shiftChars else unshifted)[usage - 0x1E].code
+        }
+        0x27 -> if (shifted) ')'.code else '0'.code
+        0x28 -> 0xFF0D // Enter
+        0x29 -> 0xFF1B // Escape
+        0x2A -> 0xFF08 // Backspace
+        0x2B -> 0xFF09 // Tab
+        0x2C -> 0x0020 // Space
+        0x2D -> if (shifted) '_'.code else '-'.code
+        0x2E -> if (shifted) '+'.code else '='.code
+        0x2F -> if (shifted) '{'.code else '['.code
+        0x30 -> if (shifted) '}'.code else ']'.code
+        0x31 -> if (shifted) '|'.code else '\\'.code
+        0x33 -> if (shifted) ':'.code else ';'.code
+        0x34 -> if (shifted) '"'.code else '\''.code
+        0x35 -> if (shifted) '~'.code else '`'.code
+        0x36 -> if (shifted) '<'.code else ','.code
+        0x37 -> if (shifted) '>'.code else '.'.code
+        0x38 -> if (shifted) '?'.code else '/'.code
+        in 0x3A..0x45 -> 0xFFBE + (usage - 0x3A) // F1..F12
+        0x49 -> 0xFF63 // Insert
+        0x4A -> 0xFF50 // Home
+        0x4B -> 0xFF55 // Page Up
+        0x4C -> 0xFFFF // Delete
+        0x4D -> 0xFF57 // End
+        0x4E -> 0xFF56 // Page Down
+        0x4F -> 0xFF53 // Right
+        0x50 -> 0xFF51 // Left
+        0x51 -> 0xFF54 // Down
+        0x52 -> 0xFF52 // Up
+        else -> null
+    }
+
+    private fun adbKeyToX11Keysym(code: Int): Int? = when (code) {
+        3 -> 0x1008FF18 // Home
+        4 -> 0x1008FF26 // Back
+        19 -> 0xFF52 // Up
+        20 -> 0xFF54 // Down
+        21 -> 0xFF51 // Left
+        22 -> 0xFF53 // Right
+        23, 66 -> 0xFF0D // DPAD_CENTER / Enter
+        24 -> 0x1008FF13 // VolUp
+        25 -> 0x1008FF11 // VolDown
+        61 -> 0xFF09 // Tab
+        62 -> 0x0020 // Space
+        67 -> 0xFF08 // Backspace
+        85 -> 0x1008FF14 // Play/Pause
+        87 -> 0x1008FF17 // Next
+        88 -> 0x1008FF16 // Prev
+        111 -> 0xFF1B // Escape
+        112 -> 0xFFFF // Forward Delete
+        122 -> 0xFF50 // Move Home
+        123 -> 0xFF57 // Move End
+        164 -> 0x1008FF12 // Mute
+        else -> null
+    }
+
     fun sendSpecialAction(action: String, onLog: (String) -> Unit = {}) {
         _state.update { it.copy(lastCommand = action) }
         if (isInputReady()) {
@@ -293,6 +421,11 @@ class VncSessionClient {
                         sendKeyEvent(0xFFE9, false)
                         sendKeyEvent(0xFFE3, false)
                     }
+                    "Alt+Tab" -> {
+                        sendKeyEvent(0xFFE9, true)
+                        sendKeyTap(0xFF09)
+                        sendKeyEvent(0xFFE9, false)
+                    }
                     "Esc" -> sendKeyTap(0xFF1B)
                     "Enter" -> sendKeyTap(0xFF0D)
                     "Tab" -> sendKeyTap(0xFF09)
@@ -301,7 +434,7 @@ class VncSessionClient {
             }
             onLog("VNC RFB action sent: $action")
         } else {
-            onLog("VNC action skipped (open RFB session without auth or use BT HID): $action")
+            onLog("VNC action skipped (connect with None or VNC Auth password, or use BT HID): $action")
         }
     }
 
@@ -331,30 +464,42 @@ class VncSessionClient {
         }
     }
 
-    private fun tryCompleteNoneAuthHandshake(
+    private fun tryCompleteAuthHandshake(
         banner: String,
+        secTypes: List<String>,
+        password: String,
         inp: BufferedInputStream,
         socket: Socket
     ): Boolean = runCatching {
-        if (!banner.contains("003.003")) {
-            val out = socket.getOutputStream()
-            out.write(byteArrayOf(1)) // SecurityType = None
-            out.flush()
-            if (banner.contains("003.008")) {
-                val result = ByteArray(4)
-                if (readExact(inp, result) < 4) return@runCatching false
-                val status = ((result[0].toInt() and 0xFF) shl 24) or
-                    ((result[1].toInt() and 0xFF) shl 16) or
-                    ((result[2].toInt() and 0xFF) shl 8) or
-                    (result[3].toInt() and 0xFF)
-                if (status != 0) return@runCatching false
-            }
-        }
-        // ClientInit (shared flag = 1)
         val out = socket.getOutputStream()
+        val isRfb33 = banner.contains("003.003")
+        val isRfb38 = banner.contains("003.008")
+        val useNone = secTypes.any { it == "None" }
+        val useVncAuth = !useNone && secTypes.any { it == "VNC Auth" } && password.isNotEmpty()
+        if (!useNone && !useVncAuth) return@runCatching false
+
+        if (!isRfb33) {
+            out.write(byteArrayOf(if (useNone) 1 else 2))
+            out.flush()
+        }
+
+        if (useVncAuth) {
+            val challenge = ByteArray(16)
+            if (readExact(inp, challenge) < 16) return@runCatching false
+            val response = encryptVncChallenge(challenge, password)
+            out.write(response)
+            out.flush()
+            val status = readUInt32Be(inp) ?: return@runCatching false
+            if (status != 0) return@runCatching false
+        } else if (isRfb38) {
+            val status = readUInt32Be(inp) ?: return@runCatching false
+            if (status != 0) return@runCatching false
+        }
+
+        // ClientInit (shared flag = 1)
         out.write(byteArrayOf(1))
         out.flush()
-        // ServerInit header is 24 bytes + name length
+        // ServerInit header is 24 bytes + desktop name length
         val serverInit = ByteArray(24)
         if (readExact(inp, serverInit) < 24) return@runCatching false
         val w = ((serverInit[0].toInt() and 0xFF) shl 8) or (serverInit[1].toInt() and 0xFF)
@@ -375,16 +520,91 @@ class VncSessionClient {
         true
     }.getOrDefault(false)
 
+    private fun startDrainLoop(gen: Long, socket: Socket, inp: BufferedInputStream) {
+        drainJob?.cancel()
+        drainJob = scope.launch {
+            runCatching { socket.soTimeout = 15_000 }
+            val discard = ByteArray(1024)
+            while (gen == connectGen.get() && !socket.isClosed) {
+                try {
+                    val n = inp.read(discard)
+                    if (n < 0) {
+                        if (gen == connectGen.get()) {
+                            closeActiveSocket()
+                            _state.update {
+                                it.copy(
+                                    isConnected = false,
+                                    inputReady = false,
+                                    statusDetail = "Server closed connection"
+                                )
+                            }
+                        }
+                        break
+                    }
+                } catch (_: SocketTimeoutException) {
+                    // Normal when no server-to-client framebuffer updates are requested.
+                } catch (_: Exception) {
+                    if (gen == connectGen.get()) {
+                        closeActiveSocket()
+                        _state.update {
+                            it.copy(
+                                isConnected = false,
+                                inputReady = false,
+                                statusDetail = "Disconnected"
+                            )
+                        }
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    /** RFC 6143 §7.2.2 DES challenge-response with per-byte bit reversal. */
+    private fun encryptVncChallenge(challenge: ByteArray, password: String): ByteArray {
+        val rawKey = ByteArray(8)
+        val pwBytes = password.toByteArray(Charsets.ISO_8859_1)
+        val copyLen = minOf(pwBytes.size, 8)
+        for (i in 0 until copyLen) {
+            rawKey[i] = reverseBits(pwBytes[i])
+        }
+        val cipher = Cipher.getInstance("DES/ECB/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(rawKey, "DES"))
+        return cipher.doFinal(challenge)
+    }
+
+    private fun reverseBits(b: Byte): Byte {
+        var v = b.toInt() and 0xFF
+        var r = 0
+        repeat(8) {
+            r = (r shl 1) or (v and 1)
+            v = v ushr 1
+        }
+        return r.toByte()
+    }
+
+    private fun readUInt32Be(inp: BufferedInputStream): Int? {
+        val buf = ByteArray(4)
+        if (readExact(inp, buf) < 4) return null
+        return ((buf[0].toInt() and 0xFF) shl 24) or
+            ((buf[1].toInt() and 0xFF) shl 16) or
+            ((buf[2].toInt() and 0xFF) shl 8) or
+            (buf[3].toInt() and 0xFF)
+    }
+
     fun disconnect(onLog: (String) -> Unit = {}) {
         connectGen.incrementAndGet()
         connectJob?.cancel()
         connectJob = null
+        drainJob?.cancel()
+        drainJob = null
         val wasConnected = _state.value.isConnected || _state.value.isConnecting
         closeActiveSocket()
         _state.update {
             it.copy(
                 isConnecting = false,
                 isConnected = false,
+                inputReady = false,
                 statusDetail = "Disconnected"
             )
         }

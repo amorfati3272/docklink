@@ -4,6 +4,7 @@ plugins {
 
 android {
   namespace = "com.example.core.remote"
+  sourceSets.getByName("main").jniLibs.srcDir(rootProject.file(".gradle/docklink-rdp/jniLibs"))
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {

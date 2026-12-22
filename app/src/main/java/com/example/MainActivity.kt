@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.app.PictureInPictureParams
 import android.bluetooth.BluetoothAdapter
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
@@ -92,6 +93,7 @@ import com.example.ui.DockViewModel
 import com.example.ui.components.BrowserBookmark
 import com.example.ui.components.BuiltInWebBrowserOverlay
 import com.example.ui.components.DockMotion
+import com.example.ui.components.StartupGuideDialog
 import com.example.ui.components.rememberIsAndroidTv
 import com.example.ui.components.rememberIsWearOs
 import com.example.ui.screens.ControlScreen
@@ -183,6 +185,7 @@ class MainActivity : ComponentActivity() {
             shortcutRequestNonce.value += 1
         }
         setContent {
+            NativeDesktop((application as DockLinkApplication).freeRdpSessionClient)
             val activeShortcutSurface by pendingShortcutSurface
             val activeShortcutNonce by shortcutRequestNonce
             DockLinkApp(
@@ -657,6 +660,13 @@ private fun DockLinkApp(
 
     val isTv = rememberIsAndroidTv()
     val isWearOs = rememberIsWearOs()
+    val appContext = LocalContext.current
+    val onboardingPrefs = remember(appContext) {
+        appContext.getSharedPreferences("docklink_onboarding_prefs", Context.MODE_PRIVATE)
+    }
+    var showStartupGuide by remember {
+        mutableStateOf(!isWearOs && !onboardingPrefs.getBoolean("completed_v1", false))
+    }
     var showWearPreview by remember { mutableStateOf(false) }
     var isControlFullScreen by remember { mutableStateOf(false) }
     var isStreamFullScreen by remember { mutableStateOf(false) }
@@ -1326,6 +1336,7 @@ private fun DockLinkApp(
                                 onDeleteGamepadMacro = viewModel::deleteGamepadMacro,
                                 moonlightSessionState = moonlightSessionState,
                                 moonlightVPlusConfig = settings.moonlightVPlusConfig,
+                                vncSessionState = vncSessionState,
                                 sunshineHost = settings.sunshineHost,
                                 onUpdateMoonlightVPlusConfig = viewModel::updateMoonlightVPlusConfig,
                                 onDispatchGameStreamInput = viewModel::dispatchGameStreamInput,
@@ -1713,12 +1724,22 @@ private fun DockLinkApp(
                                         launchSingleTop = true
                                     }
                                 },
+                                onOpenStartupGuide = { showStartupGuide = true },
                                 onNotify = viewModel::showBanner
                             )
                         }
                     }
                 }
             }
+        }
+
+        if (showStartupGuide) {
+            StartupGuideDialog(
+                onDismiss = {
+                    onboardingPrefs.edit().putBoolean("completed_v1", true).apply()
+                    showStartupGuide = false
+                }
+            )
         }
 
         if (showWearPreview) {

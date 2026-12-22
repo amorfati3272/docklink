@@ -50,6 +50,8 @@ class GamepadHidDelegate(
 
     fun isConnected(): Boolean = bluetoothHidController.isConnected()
 
+    fun latestMotionSnapshot() = dsuMotionServer.latestMotionSnapshot()
+
     fun initialize(savedSettings: DockSettings) {
         bluetoothHidController.setControllerProfile(
             savedSettings.gamepadHidProfile,

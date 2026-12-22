@@ -541,7 +541,7 @@ fun FreeRdpDisplaySettingsSection(
                 ChipGroupSeparator()
                 PipelineFeatureChip(
                     selected = rdpConfig.ignoreCertErrors,
-                    label = "Trust Cert",
+                    label = "Ignore cert (export only)",
                     icon = Icons.Filled.Security,
                     onClick = { onUpdateConfig { it.copy(ignoreCertErrors = !it.ignoreCertErrors) } },
                     testTag = "rdp_feat_trust_cert"

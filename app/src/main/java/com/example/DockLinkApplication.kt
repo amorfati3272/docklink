@@ -108,7 +108,7 @@ class DockLinkApplication : Application() {
             setPowerBudgetManager(powerBudgetManager)
         }
         vncSessionClient = VncSessionClient()
-        freeRdpSessionClient = FreeRdpSessionClient()
+        freeRdpSessionClient = FreeRdpSessionClient(this)
         syncthingClient = SyncthingClient()
         remoteToolsClient = RemoteToolsClient()
         extraRemoteClient = ExtraRemoteClient()

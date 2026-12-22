@@ -165,6 +165,7 @@ import com.example.core.moonlight.MoonlightControllerSpoof
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.terminal.DockTerminalContext
+import com.example.core.vnc.VncSessionState
 import com.example.core.wear.AirMouseSensorController
 import com.example.data.ControlDeckTransportScope
 import com.example.data.DockSettings
@@ -281,6 +282,7 @@ fun ControlScreen(
     onDeleteGamepadMacro: (String) -> Unit = {},
     moonlightSessionState: MoonlightSessionState = MoonlightSessionState(),
     moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
+    vncSessionState: VncSessionState = VncSessionState(),
     sunshineHost: String = "",
     onUpdateMoonlightVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit = {},
     onDispatchGameStreamInput: (String) -> Unit = {},
@@ -322,9 +324,9 @@ fun ControlScreen(
 ) {
     var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
     var selectedRdModeId by rememberSaveable { mutableStateOf(RemoteMode.MOONLIGHT.id) }
-    // Only expose RD solutions that have a Control input path; skip stubs without remote input support.
+    // Expose RD solutions with a working/active Control input path (real binary RFB for VNC, preview counter for Moonlight).
     val availableRdModes = remember(enabledRemoteDesktopModes) {
-        listOf(RemoteMode.MOONLIGHT)
+        listOf(RemoteMode.VNC, RemoteMode.MOONLIGHT)
     }
     val activeRdMode = remember(selectedRdModeId, availableRdModes) {
         availableRdModes.firstOrNull { it.id == selectedRdModeId } ?: availableRdModes.first()
@@ -1211,6 +1213,7 @@ fun ControlScreen(
 
     val isLiveConnected = when (transport) {
         ControlTransport.REMOTE_DESKTOP -> when (activeRdMode) {
+            RemoteMode.VNC -> vncSessionState.isConnected && vncSessionState.inputReady
             RemoteMode.MOONLIGHT -> moonlightSessionState.isStreaming || moonlightSessionState.hostInfo?.isPaired == true
             else -> true
         }
@@ -1218,6 +1221,8 @@ fun ControlScreen(
         ControlTransport.WIRELESS_ADB, ControlTransport.SCRCPY -> adbState == AdbConnectionState.CONNECTED
     }
     val statusDotColor = when {
+        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.VNC && vncSessionState.inputReady -> MaterialTheme.colorScheme.secondary
+        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.VNC && vncSessionState.isConnected -> MaterialTheme.colorScheme.tertiary
         transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.isStreaming -> MaterialTheme.colorScheme.secondary
         transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.hostInfo?.isPaired == true -> MaterialTheme.colorScheme.primary
         transport == ControlTransport.REMOTE_DESKTOP -> MaterialTheme.colorScheme.tertiary
@@ -1227,12 +1232,17 @@ fun ControlScreen(
         else -> MaterialTheme.colorScheme.outline
     }
     val compactConnectionTitle = when (transport) {
-        ControlTransport.REMOTE_DESKTOP -> if (activeRdMode == RemoteMode.MOONLIGHT) {
-            val target = moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
-                ?: sunshineHost.ifBlank { "Moonlight" }
-            "$target · ${moonlightVPlusConfig.controllerSpoof.shortLabel}"
-        } else {
-            "${activeRdMode.title} · RD"
+        ControlTransport.REMOTE_DESKTOP -> when (activeRdMode) {
+            RemoteMode.VNC -> {
+                val target = vncSessionState.endpoint.ifBlank { "VNC" }
+                "$target · RFB"
+            }
+            RemoteMode.MOONLIGHT -> {
+                val target = moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
+                    ?: sunshineHost.ifBlank { "Moonlight" }
+                "$target · ${moonlightVPlusConfig.controllerSpoof.shortLabel}"
+            }
+            else -> "${activeRdMode.title} · RD"
         }
         ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName
             ?: hidState.connectedHostName
@@ -1317,6 +1327,10 @@ fun ControlScreen(
                                 )
                                 Text(
                                     text = when {
+                                        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.VNC && vncSessionState.inputReady ->
+                                            "RFB INPUT ON"
+                                        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.VNC ->
+                                            "VNC STANDBY"
                                         transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.isStreaming ->
                                             stringResource(R.string.control_gs_live)
                                         transport == ControlTransport.REMOTE_DESKTOP ->
@@ -1553,24 +1567,59 @@ fun ControlScreen(
                                             modifier = Modifier.testTag("control_gs_spoof_auto")
                                         )
                                     }
+                                    if (activeRdMode == RemoteMode.VNC) {
+                                        listOf("Ctrl+Alt+Del", "Alt+Tab", "Esc", "Tab", "Win").forEach { combo ->
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = { onDispatchRemoteDesktopInput(RemoteMode.VNC, "Special $combo") },
+                                                label = {
+                                                    Text(
+                                                        text = combo,
+                                                        style = MonoTextStyle,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("control_vnc_special_${combo.lowercase().replace('+', '_')}")
+                                            )
+                                        }
+                                    }
+                                }
+                                val moonlightActiveHighlight = activeRdMode == RemoteMode.MOONLIGHT &&
+                                    (moonlightSessionState.enetConnected || moonlightSessionState.lastInputPacketsSent > 0L)
+                                val dsuBadge = if (dsuServerStatus.isRunning) {
+                                    "DSU:${dsuServerStatus.port} ON"
+                                } else {
+                                    "DSU OFF"
                                 }
                                 Text(
-                                    text = if (activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.lastInputPacketsSent > 0L) {
-                                        "Preview packets: ${moonlightSessionState.lastInputPacketsSent} · ${moonlightSessionState.lastInputSummary}"
-                                    } else {
-                                        "Moonlight preview counter only — native ENet input not wired; use BT HID for live input."
+                                    text = when {
+                                        activeRdMode == RemoteMode.VNC && vncSessionState.inputReady ->
+                                            "Binary RFB input LIVE • ${vncSessionState.endpoint} (${vncSessionState.rfbVersion})"
+                                        activeRdMode == RemoteMode.VNC ->
+                                            "Connect VNC in Stream tab (None or VNC Auth password) to enable binary RFB input."
+                                        activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.enetConnected -> {
+                                            val rttPart = if (moonlightSessionState.enetRttMs > 0f) {
+                                                " ${moonlightSessionState.enetRttMs.toInt()}ms"
+                                            } else ""
+                                            "ENet UDP LIVE (${moonlightSessionState.enetPacketsSent} pkt$rttPart) • $dsuBadge • ${moonlightVPlusConfig.controllerSpoof.spoofNote}"
+                                        }
+                                        activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.lastInputPacketsSent > 0L ->
+                                            "ENet queued ${moonlightSessionState.lastInputPacketsSent} pkt • $dsuBadge • ${moonlightVPlusConfig.controllerSpoof.spoofNote}"
+                                        else ->
+                                            "ENet UDP (47999) + $dsuBadge • ${moonlightVPlusConfig.controllerSpoof.spoofNote}"
                                     },
-                                    style = if (activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.lastInputPacketsSent > 0L) {
+                                    style = if ((activeRdMode == RemoteMode.VNC && vncSessionState.inputReady) || moonlightActiveHighlight) {
                                         MonoTextStyle
                                     } else {
                                         MaterialTheme.typography.labelSmall
                                     },
-                                    color = if (activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.lastInputPacketsSent > 0L) {
+                                    color = if ((activeRdMode == RemoteMode.VNC && vncSessionState.inputReady) || moonlightActiveHighlight) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }

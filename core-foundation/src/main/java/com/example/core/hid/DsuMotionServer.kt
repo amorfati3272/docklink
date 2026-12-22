@@ -44,6 +44,24 @@ data class DsuServerStatus(
     val lastError: String? = null
 )
 
+data class DsuMotionSnapshot(
+    val timestampUs: Long = 0L,
+    val accelX: Float = 0f,
+    val accelY: Float = -1f,
+    val accelZ: Float = 0f,
+    val gyroPitch: Float = 0f,
+    val gyroYaw: Float = 0f,
+    val gyroRoll: Float = 0f,
+    val buttonsMask: Int = 0,
+    val hat: Int = BluetoothHidController.GAMEPAD_HAT_CENTER,
+    val leftX: Int = 0,
+    val leftY: Int = 0,
+    val rightX: Int = 0,
+    val rightY: Int = 0,
+    val leftTrigger: Int = 0,
+    val rightTrigger: Int = 0
+)
+
 /**
  * Cemuhook / DSU Protocol (v1001) 6-Axis Motion + Gamepad UDP Server (default port 26760).
  *
@@ -253,6 +271,24 @@ class DsuMotionServer(private val context: Context) {
     fun resetGamepadState() {
         updateGamepadState(0, BluetoothHidController.GAMEPAD_HAT_CENTER, 0, 0, 0, 0, 0, 0)
     }
+
+    fun latestMotionSnapshot(): DsuMotionSnapshot = DsuMotionSnapshot(
+        timestampUs = motionTimestampUs.takeIf { it > 0L } ?: (System.nanoTime() / 1000L),
+        accelX = accelX,
+        accelY = accelY,
+        accelZ = accelZ,
+        gyroPitch = gyroPitch,
+        gyroYaw = gyroYaw,
+        gyroRoll = gyroRoll,
+        buttonsMask = buttonsMask,
+        hat = hat,
+        leftX = leftX,
+        leftY = leftY,
+        rightX = rightX,
+        rightY = rightY,
+        leftTrigger = leftTrigger,
+        rightTrigger = rightTrigger
+    )
 
     private fun registerSensors() {
         val mgr = sensorManager ?: return

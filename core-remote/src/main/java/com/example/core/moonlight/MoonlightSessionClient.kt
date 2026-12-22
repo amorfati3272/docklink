@@ -65,9 +65,11 @@ class MoonlightSessionClient(
     private val _state = MutableStateFlow(MoonlightSessionState())
     val state: StateFlow<MoonlightSessionState> = _state.asStateFlow()
 
+    private val enetClient = EnetUdpInputClient()
     private var telemetryLoopJob: Job? = null
     private val streamGen = AtomicLong(0L)
     @Volatile private var powerBudgetManager: PowerBudgetManager? = null
+    @Volatile var motionSnapshotProvider: (() -> com.example.core.hid.DsuMotionSnapshot)? = null
 
     fun setPowerBudgetManager(manager: PowerBudgetManager) {
         powerBudgetManager = manager
@@ -590,8 +592,17 @@ class MoonlightSessionClient(
                 }
             }
 
+            // Start ENet-framed UDP control channel alongside Sunshine session
+            enetClient.connect(activeHost, EnetUdpInputClient.DEFAULT_CONTROL_PORT)
+
             onLog("MOONLIGHT: $launchNote")
-            _state.update { it.copy(statusMessage = launchNote) }
+            _state.update {
+                it.copy(
+                    statusMessage = launchNote,
+                    enetConnected = enetClient.state.value.isConnected,
+                    enetStatus = enetClient.state.value.statusDetail
+                )
+            }
 
             // Real RTT, jitter, drop estimation, ABR loop & optional DDC/CI brightness sync
             var currentBitrate = initialBitrate
@@ -674,7 +685,11 @@ class MoonlightSessionClient(
                         rttHistoryMs = history.toList(),
                         hostBrightnessPct = polledBrightness ?: it.hostBrightnessPct,
                         brightnessBridgeStatus = bridgeStatus,
-                        isBackgroundPlayActive = vPlusConfig.backgroundPlay
+                        isBackgroundPlayActive = vPlusConfig.backgroundPlay,
+                        enetConnected = enetClient.state.value.isConnected,
+                        enetPacketsSent = enetClient.state.value.packetsSent,
+                        enetRttMs = enetClient.state.value.rttMs,
+                        enetStatus = enetClient.state.value.statusDetail
                     )
                 }
                 val intervalMs = powerBudgetManager?.current()?.moonlightAbrIntervalMs ?: 3_000L
@@ -717,13 +732,29 @@ class MoonlightSessionClient(
 
     fun dispatchGameStreamInput(
         summary: String,
-        spoofType: MoonlightControllerSpoof
+        spoofType: MoonlightControllerSpoof,
+        includeGyro: Boolean = false
     ) {
+        val snapshot = motionSnapshotProvider?.invoke()
+        val sentEnet = if (snapshot != null && enetClient.state.value.isConnected) {
+            if (summary.startsWith("Mouse") || summary.startsWith("Key") || summary.startsWith("Text") || summary.startsWith("Media")) {
+                enetClient.sendReliableAction(summary)
+            } else {
+                enetClient.sendControllerInput(spoofType, snapshot, includeGyro)
+            }
+        } else {
+            false
+        }
+        val enetState = enetClient.state.value
         _state.update {
             it.copy(
                 lastInputPacketsSent = it.lastInputPacketsSent + 1L,
-                lastInputSummary = summary,
-                controllerSpoofActive = spoofType
+                lastInputSummary = if (sentEnet) "$summary [ENet UDP]" else summary,
+                controllerSpoofActive = spoofType,
+                enetConnected = enetState.isConnected,
+                enetPacketsSent = enetState.packetsSent,
+                enetRttMs = enetState.rttMs,
+                enetStatus = enetState.statusDetail
             )
         }
     }
@@ -740,6 +771,7 @@ class MoonlightSessionClient(
         streamGen.incrementAndGet()
         telemetryLoopJob?.cancel()
         telemetryLoopJob = null
+        enetClient.disconnect()
         val hostInfo = _state.value.hostInfo
         if (quitRemoteApp && hostInfo != null && hostInfo.isPaired) {
             scope.launch {
@@ -761,6 +793,8 @@ class MoonlightSessionClient(
                 isStreaming = false,
                 isBackgroundPlayActive = false,
                 activeSteamLaunchUri = "",
+                enetConnected = false,
+                enetStatus = "Idle",
                 statusMessage = if (quitRemoteApp) {
                     "Quit remote app on host"
                 } else {
@@ -772,6 +806,7 @@ class MoonlightSessionClient(
 
     fun release() {
         stopStream(quitRemoteApp = false)
+        enetClient.release()
         scope.cancel()
     }
 

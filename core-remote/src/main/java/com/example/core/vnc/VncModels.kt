@@ -118,6 +118,7 @@ data class VncSessionState(
     val rfbVersion: String = "",
     val securityTypes: List<String> = emptyList(),
     val latencyMs: Long? = null,
+    val inputReady: Boolean = false,
     val lastCommand: String = "",
     val statusDetail: String = "Idle",
     val error: String? = null

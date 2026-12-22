@@ -807,6 +807,15 @@ fun GamepadCustomizeDialog(
                                         }
                                     }
                                 }
+                                Text(
+                                    text = if (dsuServerStatus.isRunning) {
+                                        "Packets sent: ${dsuServerStatus.packetsSent} • Shared live with Moonlight ENet UDP (47999) when Gyro Aim is on."
+                                    } else {
+                                        "Single calibrated 6-axis IMU feed shared by DSU UDP (26760) and Moonlight ENet UDP (47999)."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }

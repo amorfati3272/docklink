@@ -269,18 +269,19 @@ fun HubScreen(
     onRefreshShizukuStatus: () -> Unit = {},
     onSendClipboardToTarget: (String) -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenStartupGuide: () -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
 
     var activeFilter by rememberSaveable { mutableStateOf(HubFilter.ALL) }
-    var networkingExpanded by rememberSaveable { mutableStateOf(true) }
+    var networkingExpanded by rememberSaveable { mutableStateOf(false) }
     var remoteDesktopExpanded by rememberSaveable { mutableStateOf(false) }
     var filesExpanded by rememberSaveable { mutableStateOf(false) }
     var servicesExpanded by rememberSaveable { mutableStateOf(false) }
     var adminExpanded by rememberSaveable { mutableStateOf(false) }
-    var sharingExpanded by rememberSaveable { mutableStateOf(true) }
+    var sharingExpanded by rememberSaveable { mutableStateOf(false) }
     var showWebHubDetails by rememberSaveable { mutableStateOf(false) }
     var moonlightSettingsExpanded by rememberSaveable { mutableStateOf(false) }
     var showMoonlightPicker by remember { mutableStateOf(false) }
@@ -1439,6 +1440,17 @@ fun HubScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
+                            onClick = onOpenStartupGuide,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("hub_info_open_guide_btn")
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Guide", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
                             onClick = onOpenSettings,
                             modifier = Modifier
                                 .weight(1f)
@@ -1446,7 +1458,7 @@ fun HubScreen(
                                 .testTag("hub_info_open_settings_btn")
                         ) {
                             Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text("Settings", maxLines = 1, softWrap = false)
                         }
                         OutlinedButton(
@@ -1457,7 +1469,7 @@ fun HubScreen(
                                 .testTag("hub_info_open_licenses_btn")
                         ) {
                             Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text("Licenses", maxLines = 1, softWrap = false)
                         }
                     }
