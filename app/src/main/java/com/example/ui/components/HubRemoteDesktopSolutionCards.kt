@@ -432,7 +432,8 @@ fun HubSteamLinkSettingsCard(
     val summary = config.buildEndpointSummary(ExtraRemoteProtocol.STEAM_REMOTE, fallbackLanIp, fallbackTailnetIp, fallbackWireGuardIp)
     val resolvedHost = config.resolveHost(fallbackLanIp, fallbackTailnetIp, fallbackWireGuardIp)
         .ifBlank { steamLinkState.discoveredHosts.firstOrNull()?.host.orEmpty() }
-    val isLive = steamLinkState.isStreaming || steamLinkState.isConnected
+    val isStreaming = steamLinkState.isStreaming
+    val isLive = isStreaming || steamLinkState.isConnected
 
     MachinedCard(
         borderColor = if (isLive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f),
@@ -442,13 +443,14 @@ fun HubSteamLinkSettingsCard(
             icon = Icons.Filled.SportsEsports,
             title = "Steam Link Client",
             subtitle = if (isLive) {
-                "${steamLinkState.activeHostName} · ${steamLinkState.rttMs.toInt()}ms · ${steamLinkState.activeCodec}"
+                "${steamLinkState.activeHostName} · ${steamLinkState.rttMs.toInt()}ms · TX ${steamLinkState.packetsSent} ACK ${steamLinkState.packetsAcknowledged} FAIL ${steamLinkState.packetsFailed}"
             } else {
                 "${config.steamQuality.label} · $summary"
             },
             trailingPill = {
                 val label = when {
-                    isLive -> "LIVE ${steamLinkState.rttMs.toInt()}ms"
+                    isStreaming -> "STREAM ${steamLinkState.rttMs.toInt()}ms"
+                    steamLinkState.isConnected -> "CTRL ${steamLinkState.rttMs.toInt()}ms"
                     steamLinkState.discoveredHosts.isNotEmpty() -> "${steamLinkState.discoveredHosts.size} HOST"
                     state.activeProtocol == ExtraRemoteProtocol.STEAM_REMOTE && state.isReachable -> "${state.latencyMs ?: 0}ms"
                     steamLinkInstalled -> "CLIENT"
@@ -660,6 +662,13 @@ fun HubSteamLinkSettingsCard(
                                 text = steamLinkState.statusMessage,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (steamLinkState.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (steamLinkState.packetsSent > 0L || steamLinkState.packetsFailed > 0L || steamLinkState.droppedVideoPackets > 0) {
+                            Text(
+                                text = "Packets TX:${steamLinkState.packetsSent} · ACK:${steamLinkState.packetsAcknowledged} · FAIL:${steamLinkState.packetsFailed} · Drops:${steamLinkState.droppedVideoPackets}",
+                                style = MonoTextStyle,
+                                color = if (steamLinkState.packetsFailed > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

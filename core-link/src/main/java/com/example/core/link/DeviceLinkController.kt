@@ -649,6 +649,26 @@ class DeviceLinkController(
         }
     }
 
+    suspend fun wakePc(
+        macAddress: String,
+        broadcastIp: String = "255.255.255.255",
+        port: Int = 9
+    ): Result<String> {
+        val cleanMac = macAddress.trim()
+        if (cleanMac.isBlank()) return Result.failure(IllegalArgumentException("PC MAC address is required"))
+        if (useDirectPeer()) {
+            return sendRpcOk(
+                "wake_pc",
+                JSONObject()
+                    .put("mac", cleanMac)
+                    .put("broadcast", broadcastIp.trim().ifBlank { "255.255.255.255" })
+                    .put("port", port.coerceIn(1, 65535))
+            )
+        }
+        return com.example.core.integrations.WakeOnLanClient.sendMagicPacket(cleanMac, broadcastIp, port)
+            .map { "Magic packet sent to $it" }
+    }
+
     suspend fun rebootDevice(mode: String = ""): Result<String> {
         if (useDirectPeer()) return sendRpcOk("reboot", JSONObject().put("mode", mode))
         val safeCmd = when (mode) {

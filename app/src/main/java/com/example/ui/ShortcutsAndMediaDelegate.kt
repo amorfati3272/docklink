@@ -375,12 +375,20 @@ class ShortcutsAndMediaDelegate(
         }
     }
 
-    fun applyWatchSync(payload: WatchSyncPayload) {
-        scope.launch(Dispatchers.IO) {
+    suspend fun applyWatchSync(payload: WatchSyncPayload): Result<String> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        runCatching {
             preferences.setThemeMode(AppThemeMode.fromId(payload.themeModeId))
             preferences.setAccentPreset(AppAccentPreset.fromId(payload.accentPresetId))
             preferences.setSyncedWatchShortcuts(payload.shortcuts)
-            logEvent("WATCH", "Synced theme & ${payload.shortcuts.size} custom shortcuts from Hub")
+            if (payload.isPartial) {
+                val msg = "Partial sync (${payload.shortcuts.size} links, ${payload.skippedShortcutCount} skipped)"
+                logEvent("WATCH", msg)
+                msg
+            } else {
+                val msg = "Synced (${payload.shortcuts.size} links)"
+                logEvent("WATCH", "Synced theme & ${payload.shortcuts.size} custom shortcuts from Hub")
+                msg
+            }
         }
     }
 }

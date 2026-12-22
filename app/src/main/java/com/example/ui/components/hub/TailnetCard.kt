@@ -87,13 +87,15 @@ fun EmbeddedTailnetCard(
 ) {
     var showSettingsPanel by rememberSaveable { mutableStateOf(false) }
 
+    val hasVerifiedTailnet = tailnetState.isConnected && tailnetState.hasActiveTailnetTransport
     val preferInstalledApp = tailscaleAppInstalled &&
         routingPreference != ClientRoutingPreference.EMBEDDED &&
-        !tailnetState.isConnected
+        !hasVerifiedTailnet
 
     MachinedCard(
         borderColor = when {
-            tailnetState.isConnected -> MaterialTheme.colorScheme.primary
+            hasVerifiedTailnet -> MaterialTheme.colorScheme.primary
+            tailnetState.localProxyAvailable -> MaterialTheme.colorScheme.tertiary
             systemTailscaleIp != null -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
             else -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
         },
@@ -112,7 +114,7 @@ fun EmbeddedTailnetCard(
                 Icon(
                     imageVector = Icons.Filled.VpnLock,
                     contentDescription = null,
-                    tint = if (tailnetState.isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                    tint = if (hasVerifiedTailnet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(22.dp)
                 )
                 Column {
@@ -122,13 +124,15 @@ fun EmbeddedTailnetCard(
                     )
                     Text(
                         text = when {
-                            tailnetState.isConnected -> tailnetState.statusDetail
+                            hasVerifiedTailnet -> tailnetState.statusDetail
+                            tailnetState.isConnecting -> tailnetState.statusDetail
+                            tailnetState.localProxyAvailable -> tailnetState.statusDetail
                             preferInstalledApp && systemTailscaleIp != null -> "Tailscale App • $systemTailscaleIp"
                             preferInstalledApp -> stringResource(R.string.tailnet_using_installed_app)
                             moduleState.isReady -> moduleState.statusDetail
                             else -> stringResource(R.string.tailnet_module_hint)
                         },
-                        style = if (systemTailscaleIp != null || tailnetState.isConnected) MonoTextStyle else MaterialTheme.typography.bodySmall,
+                        style = if (systemTailscaleIp != null || hasVerifiedTailnet) MonoTextStyle else MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -137,14 +141,17 @@ fun EmbeddedTailnetCard(
             }
             TelemetryPill(
                 label = when {
-                    tailnetState.isConnected -> "TAILNET LIVE"
+                    hasVerifiedTailnet -> "TAILNET LIVE"
+                    tailnetState.isConnecting -> "CONNECTING"
+                    tailnetState.localProxyAvailable -> "PROXY ONLY"
                     systemTailscaleIp != null -> "APP LIVE"
                     preferInstalledApp -> "APP"
                     moduleState.isReady -> "READY"
                     else -> "DISABLED"
                 },
                 dotColor = when {
-                    tailnetState.isConnected || systemTailscaleIp != null -> MaterialTheme.colorScheme.secondary
+                    hasVerifiedTailnet || systemTailscaleIp != null -> MaterialTheme.colorScheme.secondary
+                    tailnetState.localProxyAvailable || tailnetState.isConnecting -> MaterialTheme.colorScheme.tertiary
                     moduleState.isReady || preferInstalledApp -> MaterialTheme.colorScheme.primary
                     else -> MaterialTheme.colorScheme.tertiary
                 }
@@ -271,8 +278,8 @@ fun EmbeddedTailnetCard(
                 Button(
                     onClick = onToggleEmbeddedConnect,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (tailnetState.isConnected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        contentColor = if (tailnetState.isConnected) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+                        containerColor = if (hasVerifiedTailnet || tailnetState.localProxyAvailable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        contentColor = if (hasVerifiedTailnet || tailnetState.localProxyAvailable) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -282,7 +289,7 @@ fun EmbeddedTailnetCard(
                     Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (tailnetState.isConnected) stringResource(R.string.tailnet_disconnect_embedded)
+                        text = if (hasVerifiedTailnet || tailnetState.localProxyAvailable) stringResource(R.string.tailnet_disconnect_embedded)
                         else stringResource(R.string.tailnet_connect_embedded),
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
@@ -377,6 +384,7 @@ private fun InlineTailnetSettingsPanel(
         mutableStateOf(tailnetConfig.useBuiltInBrowserForTailnet)
     }
     var mtu by remember(tailnetConfig.mtu) { mutableStateOf(tailnetConfig.mtu.coerceIn(1100, 1500)) }
+    val hasVerifiedTailnet = tailnetState.isConnected && tailnetState.hasActiveTailnetTransport
 
     fun buildConfig(): EmbeddedTailnetConfig = EmbeddedTailnetConfig(
         controlUrl = controlUrl.trim().ifBlank { EmbeddedTailnetConfig.DEFAULT_CONTROL_URL },
@@ -550,10 +558,16 @@ private fun InlineTailnetSettingsPanel(
                 )
                 Text(
                     text = buildString {
-                        append(if (tailnetState.isConnected) "Bridge :${tailnetState.localBridgePort}" else "Bridge Idle")
+                        append(
+                            when {
+                                hasVerifiedTailnet -> "Bridge :${tailnetState.localBridgePort}"
+                                tailnetState.localProxyAvailable -> "Proxy :${tailnetState.localBridgePort} (Offline)"
+                                else -> "Bridge Idle"
+                            }
+                        )
                         tailnetState.controlLatencyMs?.let { append(" · Control ${it}ms") }
-                        append(if (tailnetState.upstreamProxyActive) " · SOCKS5 UP" else " · Direct")
-                        append(" · MTU ${if (tailnetState.isConnected) tailnetState.effectiveMtu else mtu}")
+                        append(if (tailnetState.upstreamProxyActive) " · SOCKS5 UP" else " · No Tailnet Link")
+                        append(" · MTU ${if (hasVerifiedTailnet || tailnetState.localProxyAvailable) tailnetState.effectiveMtu else mtu}")
                     },
                     style = MonoTextStyle,
                     color = MaterialTheme.colorScheme.onSurface
@@ -571,7 +585,7 @@ private fun InlineTailnetSettingsPanel(
             ) {
                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (tailnetState.isConnected) "Save & Reconnect" else "Save Settings", maxLines = 1)
+                Text(if (hasVerifiedTailnet) "Save & Reconnect" else "Save Settings", maxLines = 1)
             }
             OutlinedButton(
                 onClick = {

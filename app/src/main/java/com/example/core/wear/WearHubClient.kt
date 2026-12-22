@@ -27,8 +27,11 @@ data class WatchSyncPayload(
     val themeModeId: String = "dark",
     val accentPresetId: String = "duckling",
     val homePcMacConfigured: Boolean = false,
-    val shortcuts: List<com.example.data.SyncedWatchShortcut> = emptyList()
-)
+    val shortcuts: List<com.example.data.SyncedWatchShortcut> = emptyList(),
+    val skippedShortcutCount: Int = 0
+) {
+    val isPartial: Boolean get() = skippedShortcutCount > 0
+}
 
 /**
  * Lightweight OkHttp client used by the Wear OS Watch Remote UI to monitor and control
@@ -135,10 +138,15 @@ class WearHubClient(
                     if (!res.isSuccessful) error("Hub HTTP ${res.code} (check PIN)")
                     val root = JSONObject(res.body?.string().orEmpty())
                     val arr = root.optJSONArray("shortcuts")
+                    var skipped = 0
                     val shortcuts = buildList {
                         if (arr != null) {
                             for (i in 0 until arr.length()) {
-                                val obj = arr.optJSONObject(i) ?: continue
+                                val obj = arr.optJSONObject(i)
+                                if (obj == null) {
+                                    skipped++
+                                    continue
+                                }
                                 val slug = obj.optString("slug").trim()
                                 val title = obj.optString("title").trim()
                                 if (slug.isNotBlank() && title.isNotBlank()) {
@@ -149,6 +157,8 @@ class WearHubClient(
                                             category = obj.optString("category", "APP")
                                         )
                                     )
+                                } else {
+                                    skipped++
                                 }
                             }
                         }
@@ -157,7 +167,8 @@ class WearHubClient(
                         themeModeId = root.optString("themeMode", "dark"),
                         accentPresetId = root.optString("accentPreset", "duckling"),
                         homePcMacConfigured = root.optBoolean("homePcMacConfigured", false),
-                        shortcuts = shortcuts
+                        shortcuts = shortcuts,
+                        skippedShortcutCount = skipped
                     )
                 }
             }

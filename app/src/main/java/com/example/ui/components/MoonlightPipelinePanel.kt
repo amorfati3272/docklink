@@ -344,22 +344,28 @@ fun MoonlightSetupSection(
                         )
                     }
                 } else {
-                    if (sessionState.isStreaming) {
+                    if (sessionState.isStreaming || sessionState.isConnected || sessionState.isConnecting) {
                         PipelineActionChip(
-                            label = stringResource(R.string.moonlight_disconnect_btn),
+                            label = if (sessionState.isConnecting && !sessionState.isConnected && !sessionState.isStreaming) {
+                                "Cancel"
+                            } else {
+                                stringResource(R.string.moonlight_disconnect_btn)
+                            },
                             icon = Icons.Filled.LinkOff,
                             emphasized = true,
                             onClick = { onStopEmbeddedStream(false) },
                             testTag = "moonlight_disconnect_btn"
                         )
-                        PipelineActionChip(
-                            label = stringResource(R.string.moonlight_quit_app_btn),
-                            icon = Icons.Filled.Stop,
-                            emphasized = true,
-                            destructive = true,
-                            onClick = { onStopEmbeddedStream(true) },
-                            testTag = "moonlight_quit_app_btn"
-                        )
+                        if (sessionState.isStreaming || sessionState.isConnected) {
+                            PipelineActionChip(
+                                label = stringResource(R.string.moonlight_quit_app_btn),
+                                icon = Icons.Filled.Stop,
+                                emphasized = true,
+                                destructive = true,
+                                onClick = { onStopEmbeddedStream(true) },
+                                testTag = "moonlight_quit_app_btn"
+                            )
+                        }
                     } else if (showRoutingChips) {
                         PipelineActionChip(
                             label = stringResource(R.string.moonlight_start_embedded_btn),

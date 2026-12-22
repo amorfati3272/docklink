@@ -36,18 +36,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.RemoteMode
 import com.example.ui.icons.filled.DesktopWindows
+import com.example.ui.icons.filled.Devices
 import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.PhoneAndroid
 
 enum class StreamTransportFamily(val label: String, val shortCode: String) {
     SCRCPY("Screen Copy", "SCP"),
-    REMOTE_DESKTOP("Remote Desktop", "RD")
+    REMOTE_DESKTOP("Remote Desktop", "RD"),
+    ALL("All Transports", "ALL")
 }
 
 /**
  * Pinned top bar matching ControlScreen and LinkTransportHeader:
- * Expandable mode/status pill + Terminal icon pill + SCP/RD transport cycle tile.
+ * Expandable mode/status pill + Terminal icon pill + SCP/RD/ALL transport cycle tile.
  */
 @Composable
 fun StreamTransportHeader(
@@ -63,10 +65,13 @@ fun StreamTransportHeader(
 ) {
     var drawerExpanded by rememberSaveable { mutableStateOf(false) }
     val isRdFamily = activeFamily == StreamTransportFamily.REMOTE_DESKTOP
+    val isAllFamily = activeFamily == StreamTransportFamily.ALL
+    val isRdEffective = isRdFamily || (isAllFamily && activeMode.isPcRemote)
     val dotColor = when {
-        isStreaming && isRdFamily -> MaterialTheme.colorScheme.tertiary
+        isStreaming && isRdEffective -> MaterialTheme.colorScheme.tertiary
         isStreaming -> MaterialTheme.colorScheme.secondary
         isRdFamily -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.75f)
+        isAllFamily -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.75f)
         else -> MaterialTheme.colorScheme.outline
     }
 
@@ -127,7 +132,7 @@ fun StreamTransportHeader(
                     }
                     Icon(
                         imageVector = if (drawerExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (drawerExpanded) "Collapse stream modes" else "Switch Screen Copy or Remote Desktop",
+                        contentDescription = if (drawerExpanded) "Collapse stream modes" else "Switch Screen Copy, Remote Desktop, or All Transports",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
@@ -143,22 +148,26 @@ fun StreamTransportHeader(
 
             StandardTransportCycleTile(
                 label = activeFamily.shortCode,
-                icon = if (isRdFamily) Icons.Filled.DesktopWindows else Icons.Filled.PhoneAndroid,
-                contentDescription = "Toggle between Screen Copy and Remote Desktop modes",
-                containerColor = if (isRdFamily) {
-                    MaterialTheme.colorScheme.tertiaryContainer
-                } else {
-                    MaterialTheme.colorScheme.primaryContainer
+                icon = when (activeFamily) {
+                    StreamTransportFamily.SCRCPY -> Icons.Filled.PhoneAndroid
+                    StreamTransportFamily.REMOTE_DESKTOP -> Icons.Filled.DesktopWindows
+                    StreamTransportFamily.ALL -> Icons.Filled.Devices
                 },
-                contentColor = if (isRdFamily) {
-                    MaterialTheme.colorScheme.onTertiaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onPrimaryContainer
+                contentDescription = "Cycle Screen Copy, Remote Desktop, or All Transports",
+                containerColor = when {
+                    isRdFamily -> MaterialTheme.colorScheme.tertiaryContainer
+                    isAllFamily -> MaterialTheme.colorScheme.secondaryContainer
+                    else -> MaterialTheme.colorScheme.primaryContainer
                 },
-                borderColor = if (isRdFamily) {
-                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
-                } else {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                contentColor = when {
+                    isRdFamily -> MaterialTheme.colorScheme.onTertiaryContainer
+                    isAllFamily -> MaterialTheme.colorScheme.onSecondaryContainer
+                    else -> MaterialTheme.colorScheme.onPrimaryContainer
+                },
+                borderColor = when {
+                    isRdFamily -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
+                    isAllFamily -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                    else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
                 },
                 onClick = onCycleFamily,
                 testTag = "stream_transport_cycle_btn"
@@ -170,6 +179,11 @@ fun StreamTransportHeader(
             enter = DockMotion.panelEnter,
             exit = DockMotion.panelExit
         ) {
+            val orderedFamilies = listOf(
+                StreamTransportFamily.ALL,
+                StreamTransportFamily.SCRCPY,
+                StreamTransportFamily.REMOTE_DESKTOP
+            )
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier
@@ -177,7 +191,7 @@ fun StreamTransportHeader(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    StreamTransportFamily.entries.forEach { family ->
+                    orderedFamilies.forEach { family ->
                         FilterChip(
                             selected = activeFamily == family,
                             onClick = {
@@ -186,10 +200,10 @@ fun StreamTransportHeader(
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = if (family == StreamTransportFamily.REMOTE_DESKTOP) {
-                                        Icons.Filled.DesktopWindows
-                                    } else {
-                                        Icons.Filled.PhoneAndroid
+                                    imageVector = when (family) {
+                                        StreamTransportFamily.REMOTE_DESKTOP -> Icons.Filled.DesktopWindows
+                                        StreamTransportFamily.SCRCPY -> Icons.Filled.PhoneAndroid
+                                        StreamTransportFamily.ALL -> Icons.Filled.Devices
                                     },
                                     contentDescription = null,
                                     modifier = Modifier.size(15.dp)
@@ -208,10 +222,13 @@ fun StreamTransportHeader(
                     }
                 }
                 Text(
-                    text = if (isRdFamily) {
-                        "Active: ${activeMode.title} • Tap SCP/RD tile to switch to Screen Copy modes"
-                    } else {
-                        "Active: ${activeMode.title} • Tap SCP/RD tile to switch to Remote Desktop modes"
+                    text = when (activeFamily) {
+                        StreamTransportFamily.ALL ->
+                            "Active: ${activeMode.title} • Showing all Screen Copy & Remote Desktop transports"
+                        StreamTransportFamily.REMOTE_DESKTOP ->
+                            "Active: ${activeMode.title} • Tap RD/ALL/SCP tile to switch transports"
+                        StreamTransportFamily.SCRCPY ->
+                            "Active: ${activeMode.title} • Tap SCP/RD/ALL tile to switch transports"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

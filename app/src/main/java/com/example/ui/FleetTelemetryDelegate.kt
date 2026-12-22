@@ -365,7 +365,7 @@ internal class FleetTelemetryDelegate(
                 updatedAtMs = System.currentTimeMillis()
             )
             preferences.upsertSavedDeviceProfile(profile)
-            showBanner("Saved ${telemetry.deviceName} to Saved Devices")
+            showBanner("Saved ${telemetry.deviceName} to Devices")
         }
     }
 }

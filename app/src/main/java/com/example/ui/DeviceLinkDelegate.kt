@@ -388,10 +388,13 @@ class DeviceLinkDelegate(
                 }
             }
             _state.update { cur ->
+                val errorMsg = result.exceptionOrNull()?.message
                 cur.copy(
                     isRefreshing = false,
                     lastSyncedAtMs = if (result.isSuccess) System.currentTimeMillis() else cur.lastSyncedAtMs,
-                    lastError = result.exceptionOrNull()?.message
+                    isPartialSync = false,
+                    syncSummary = if (result.isSuccess) "Synced" else (errorMsg ?: "Sync failed"),
+                    lastError = errorMsg
                 )
             }
         }
@@ -400,34 +403,68 @@ class DeviceLinkDelegate(
     fun refreshAll() {
         if (!hasControlBackend()) return
         scope.launch(Dispatchers.IO) {
-            _state.update { it.copy(isRefreshing = true, lastError = null) }
-            controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
+            _state.update { it.copy(isRefreshing = true, lastError = null, isPartialSync = false) }
+            val results = mutableListOf<Pair<String, Result<*>>>()
+            val smRes = controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
                 _state.update { it.copy(soundMedia = sm.copy(isFindingDevice = it.soundMedia.isFindingDevice)) }
             }
-            controller.fetchDisplayState(_state.value.display).onSuccess { disp ->
+            results += "Sound" to smRes
+
+            val dispRes = controller.fetchDisplayState(_state.value.display).onSuccess { disp ->
                 _state.update { it.copy(display = disp) }
             }
-            controller.fetchPowerSystemState(_state.value.powerSystem).onSuccess { pwr ->
+            results += "Display" to dispRes
+
+            val pwrRes = controller.fetchPowerSystemState(_state.value.powerSystem).onSuccess { pwr ->
                 _state.update { it.copy(powerSystem = pwr) }
             }
-            controller.fetchQuickTogglesState(_state.value.quickToggles).onSuccess { qt ->
+            results += "Power" to pwrRes
+
+            val qtRes = controller.fetchQuickTogglesState(_state.value.quickToggles).onSuccess { qt ->
                 _state.update { it.copy(quickToggles = qt) }
             }
-            _state.update { it.copy(isRefreshing = false, lastSyncedAtMs = System.currentTimeMillis()) }
+            results += "Toggles" to qtRes
+
+            val summary = summarizeSyncOutcomes(results)
+            _state.update { cur ->
+                cur.copy(
+                    isRefreshing = false,
+                    lastSyncedAtMs = if (summary.allSucceeded) System.currentTimeMillis() else cur.lastSyncedAtMs,
+                    isPartialSync = summary.isPartial,
+                    syncSummary = summary.summaryText,
+                    lastError = summary.errorText
+                )
+            }
         }
     }
 
     fun refreshWatchQuickStatus() {
         if (!hasControlBackend()) return
         scope.launch(Dispatchers.IO) {
-            controller.fetchPowerSystemState(_state.value.powerSystem).onSuccess { pwr ->
+            val results = mutableListOf<Pair<String, Result<*>>>()
+            val pwrRes = controller.fetchPowerSystemState(_state.value.powerSystem).onSuccess { pwr ->
                 _state.update { it.copy(powerSystem = pwr) }
             }
-            controller.fetchQuickTogglesState(_state.value.quickToggles).onSuccess { qt ->
+            results += "Power" to pwrRes
+
+            val qtRes = controller.fetchQuickTogglesState(_state.value.quickToggles).onSuccess { qt ->
                 _state.update { it.copy(quickToggles = qt) }
             }
-            controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
+            results += "Toggles" to qtRes
+
+            val smRes = controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
                 _state.update { it.copy(soundMedia = sm.copy(isFindingDevice = it.soundMedia.isFindingDevice)) }
+            }
+            results += "Sound" to smRes
+
+            val summary = summarizeSyncOutcomes(results)
+            _state.update { cur ->
+                cur.copy(
+                    lastSyncedAtMs = if (summary.allSucceeded) System.currentTimeMillis() else cur.lastSyncedAtMs,
+                    isPartialSync = summary.isPartial,
+                    syncSummary = summary.summaryText,
+                    lastError = summary.errorText
+                )
             }
         }
     }
@@ -438,17 +475,24 @@ class DeviceLinkDelegate(
             return
         }
         scope.launch(Dispatchers.IO) {
-            controller.setQuickToggle(key, enabled)
-                .onSuccess { (updated, message) ->
-                    _state.update { it.copy(quickToggles = updated) }
-                    logEvent("LINK", "Quick toggle $key -> $message")
-                    onResultFeedback(message)
-                }
+            toggleQuickSettingSuspending(key, enabled)
+                .onSuccess { message -> onResultFeedback(message) }
                 .onFailure { err ->
                     val msg = err.message ?: "Toggle failed"
                     showBanner(msg)
                     onResultFeedback(msg)
                 }
+        }
+    }
+
+    suspend fun toggleQuickSettingSuspending(key: String, enabled: Boolean): Result<String> {
+        if (!hasControlBackend()) {
+            return Result.failure(IllegalStateException("Connect Link peer or local ADB first"))
+        }
+        return controller.setQuickToggle(key, enabled).map { (updated, message) ->
+            _state.update { it.copy(quickToggles = updated) }
+            logEvent("LINK", "Quick toggle $key -> $message")
+            message
         }
     }
 
@@ -468,6 +512,27 @@ class DeviceLinkDelegate(
         }
     }
 
+    suspend fun setVolumeSuspending(stream: VolumeStreamType, value: Int): Result<String> {
+        if (!hasControlBackend()) {
+            return Result.failure(IllegalStateException("Connect Link peer or local ADB first"))
+        }
+        val streamState = _state.value.soundMedia.volumes[stream]
+        val minVal = streamState?.min ?: 0
+        val maxVal = streamState?.max ?: 15
+        val clamped = value.coerceIn(minVal, maxVal)
+        return controller.setVolume(stream, clamped, maxVal).map {
+            _state.update { cur ->
+                val curStream = cur.soundMedia.volumes[stream]
+                if (curStream == null) cur else {
+                    val updated = cur.soundMedia.volumes.toMutableMap()
+                    updated[stream] = curStream.copy(current = clamped)
+                    cur.copy(soundMedia = cur.soundMedia.copy(volumes = updated))
+                }
+            }
+            "${stream.label} volume -> $clamped"
+        }
+    }
+
     fun setRingerMode(mode: RingerMode) {
         _state.update { it.copy(soundMedia = it.soundMedia.copy(ringerMode = mode)) }
         scope.launch(Dispatchers.IO) {
@@ -483,6 +548,17 @@ class DeviceLinkDelegate(
             controller.setDndMode(mode)
                 .onSuccess { logEvent("LINK", "Do Not Disturb -> ${mode.label}") }
                 .onFailure { showBanner(it.message ?: "Failed to update Do Not Disturb") }
+        }
+    }
+
+    suspend fun setDndModeSuspending(mode: DndMode): Result<String> {
+        if (!hasControlBackend()) {
+            return Result.failure(IllegalStateException("Connect Link peer or local ADB first"))
+        }
+        return controller.setDndMode(mode).map {
+            _state.update { it.copy(soundMedia = it.soundMedia.copy(dndMode = mode)) }
+            logEvent("LINK", "Do Not Disturb -> ${mode.label}")
+            "DND -> ${mode.label}"
         }
     }
 
@@ -696,6 +772,17 @@ class DeviceLinkDelegate(
         }
     }
 
+    suspend fun setDarkModeSuspending(mode: DarkModeState): Result<String> {
+        if (!hasControlBackend()) {
+            return Result.failure(IllegalStateException("Connect Link peer or local ADB first"))
+        }
+        return controller.setDarkMode(mode).map {
+            _state.update { it.copy(display = it.display.copy(darkMode = mode)) }
+            logEvent("LINK", "Dark mode -> ${mode.label}")
+            "Dark mode -> ${mode.label}"
+        }
+    }
+
     fun setNightLight(enabled: Boolean) {
         _state.update { it.copy(display = it.display.copy(nightLightEnabled = enabled)) }
         scope.launch(Dispatchers.IO) {
@@ -853,6 +940,13 @@ class DeviceLinkDelegate(
         }
     }
 
+    suspend fun launchAppSuspending(packageName: String): Result<String> {
+        if (!hasControlBackend()) {
+            return Result.failure(IllegalStateException("Connect Link peer or local ADB first"))
+        }
+        return controller.launchPackage(packageName).map { "Launched $packageName" }
+    }
+
     fun forceStopApp(packageName: String) {
         scope.launch(Dispatchers.IO) {
             controller.forceStopPackage(packageName)
@@ -946,5 +1040,52 @@ class DeviceLinkDelegate(
     fun release() {
         findDeviceJob?.cancel()
         findDeviceJob = null
+    }
+}
+
+internal data class SyncOutcomeSummary(
+    val allSucceeded: Boolean,
+    val isPartial: Boolean,
+    val summaryText: String,
+    val errorText: String?
+)
+
+internal fun summarizeSyncOutcomes(results: List<Pair<String, Result<*>>>): SyncOutcomeSummary {
+    if (results.isEmpty()) {
+        return SyncOutcomeSummary(
+            allSucceeded = false,
+            isPartial = false,
+            summaryText = "Sync failed",
+            errorText = "No sync targets"
+        )
+    }
+    val okCount = results.count { it.second.isSuccess }
+    val failed = results.filter { it.second.isFailure }
+    return when {
+        okCount == results.size -> SyncOutcomeSummary(
+            allSucceeded = true,
+            isPartial = false,
+            summaryText = "Synced ($okCount/${results.size})",
+            errorText = null
+        )
+        okCount > 0 -> {
+            val failedNames = failed.joinToString(", ") { it.first }
+            val msg = "Partial sync ($okCount/${results.size}): $failedNames failed"
+            SyncOutcomeSummary(
+                allSucceeded = false,
+                isPartial = true,
+                summaryText = msg,
+                errorText = msg
+            )
+        }
+        else -> {
+            val err = failed.firstNotNullOfOrNull { it.second.exceptionOrNull()?.message } ?: "Sync failed"
+            SyncOutcomeSummary(
+                allSucceeded = false,
+                isPartial = false,
+                summaryText = "Sync failed",
+                errorText = err
+            )
+        }
     }
 }

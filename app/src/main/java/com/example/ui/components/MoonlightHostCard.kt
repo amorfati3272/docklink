@@ -161,6 +161,10 @@ fun MoonlightHostServerCard(
                             append("Paired: ${state.pairedClientsCount}")
                             append(" · mDNS: ${if (state.mdnsAdvertised) "ON" else "OFF"}")
                             if (state.encodedFrames > 0) append(" · Frames: ${state.encodedFrames}")
+                            if (state.rtpPacketsSent > 0 || state.rtpPacketsFailed > 0) {
+                                append(" · RTP TX ${state.rtpPacketsSent}")
+                                if (state.rtpPacketsFailed > 0) append(" FAIL ${state.rtpPacketsFailed}")
+                            }
                         },
                         style = MonoTextStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -2,6 +2,9 @@ package com.example.wear
 
 import com.example.core.link.DeviceLinkState
 import com.example.core.link.DisplayControlState
+import com.example.core.link.PowerSystemState
+import com.example.core.link.QuickTogglesState
+import com.example.core.link.SoundMediaState
 import com.example.core.link.transports.LinkTransportType
 import com.example.core.link.transports.WearDataLayerTransport
 import com.example.core.wear.DoublePinchDetector
@@ -124,5 +127,71 @@ class WearCompanionAndInputTest {
         )
         assertEquals("1920x1080", customDisplay.effectiveResolution)
         assertEquals(320, customDisplay.effectiveDensity)
+    }
+
+    @Test
+    fun wearConsoleSurfaceRouting_mapsTileAndLauncherExtras() {
+        assertEquals(WearPaneTab.LINK, resolveInitialWearTab("link"))
+        assertEquals(WearPaneTab.SETTINGS, resolveInitialWearTab("settings"))
+        assertEquals(WearPaneTab.SETTINGS, resolveInitialWearTab("wake_pc"))
+        assertEquals(WearPaneTab.DOCK, resolveInitialWearTab("unknown"))
+
+        assertEquals(WearDockSurface.TOUCHPAD, resolveInitialDockSurface("touchpad"))
+        assertEquals(WearDockSurface.AIR_MOUSE, resolveInitialDockSurface("air_mouse"))
+        assertEquals(WearDockSurface.MEDIA, resolveInitialDockSurface("media"))
+        assertEquals(WearDockSurface.SLIDES, resolveInitialDockSurface("slides"))
+        assertEquals(WearDockSurface.PICKER, resolveInitialDockSurface(null))
+
+        assertEquals(WearSettingsSection.WAKE_PC, resolveInitialSettingsSection("wake_pc"))
+        assertEquals(WearSettingsSection.TILE, resolveInitialSettingsSection("tile"))
+        assertEquals(WearSettingsSection.SETTINGS, resolveInitialSettingsSection("settings"))
+    }
+
+    @Test
+    fun watchSyncSummary_distinguishesPartialSyncFromFullSync() {
+        val previous = DeviceLinkState(lastSyncedAtMs = 1234L)
+        val partial = summarizeFullWatchSync(
+            previous = previous,
+            powerRes = Result.success(PowerSystemState(batteryPercent = 80)),
+            soundRes = Result.failure(IllegalStateException("timeout")),
+            displayRes = Result.success(DisplayControlState()),
+            togglesRes = Result.success(QuickTogglesState())
+        )
+        assertTrue(partial.isPartialSync)
+        assertEquals(1234L, partial.lastSyncedAtMs)
+        assertEquals("Partial sync (3/4)", partial.syncSummary)
+        assertEquals("timeout", partial.lastError)
+
+        val full = summarizeFullWatchSync(
+            previous = partial,
+            powerRes = Result.success(PowerSystemState(batteryPercent = 80)),
+            soundRes = Result.success(SoundMediaState()),
+            displayRes = Result.success(DisplayControlState()),
+            togglesRes = Result.success(QuickTogglesState())
+        )
+        assertFalse(full.isPartialSync)
+        assertEquals("Synced (4/4)", full.syncSummary)
+        assertNull(full.lastError)
+        assertTrue(full.lastSyncedAtMs >= 1234L)
+
+        assertTrue(
+            formatWatchSyncStatus(
+                powerOk = true,
+                soundOk = false,
+                powerError = null,
+                soundError = "RPC err",
+                connectedPeerName = "Pixel"
+            ).startsWith("Partial sync")
+        )
+        assertEquals(
+            "Synced with phone",
+            formatWatchSyncStatus(
+                powerOk = true,
+                soundOk = true,
+                powerError = null,
+                soundError = null,
+                connectedPeerName = "Pixel"
+            )
+        )
     }
 }

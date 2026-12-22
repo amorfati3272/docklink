@@ -170,7 +170,9 @@ fun WearRemoteScreen(
     onSendLocalTap: (Float, Float) -> Unit,
     onLaunchLocalShortcut: (String) -> Unit,
     onSaveWatchHubEndpoint: (String, Int, String) -> Unit,
-    onApplyWatchSync: (com.example.core.wear.WatchSyncPayload) -> Unit = {},
+    onApplyWatchSync: suspend (com.example.core.wear.WatchSyncPayload) -> Result<String> = {
+        Result.success("Synced (${it.shortcuts.size} links)")
+    },
     onExitPreview: (() -> Unit)? = null,
     // Device Link (Phone settings control over Wear OS Data Layer / Link transports)
     deviceLinkState: DeviceLinkState = DeviceLinkState(),

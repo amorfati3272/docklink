@@ -217,6 +217,9 @@ class GamepadHidDelegate(
         bluetoothHidController.sendKeyTap(usage, modifiers)
     }
 
+    suspend fun sendHidKeyTapSuspending(usage: Byte, modifiers: Byte = 0): Boolean =
+        bluetoothHidController.sendKeyTapSuspending(usage, modifiers)
+
     fun sendHidText(text: String) {
         if (text.isBlank()) return
         bluetoothHidController.sendText(text)

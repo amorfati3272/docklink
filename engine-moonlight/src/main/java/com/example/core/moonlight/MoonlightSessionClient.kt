@@ -633,14 +633,17 @@ class MoonlightSessionClient(
 
         _state.update {
             it.copy(
-                isStreaming = true,
+                isConnecting = true,
+                isConnected = false,
+                isStreaming = false,
                 isBackgroundPlayActive = vPlusConfig.backgroundPlay,
                 activeAppTitle = effectiveAppTitle,
                 activeSteamLaunchUri = steamUri,
-                effectiveBitrateMbps = initialBitrate,
+                effectiveBitrateMbps = 0f,
                 activeCodec = codecLabel,
                 activeHostRouteLabel = effectiveRouteLabel,
-                fps = targetFps.toFloat(),
+                fps = 0f,
+                decodeMs = 0f,
                 droppedNetworkFrames = 0,
                 droppedDecodeFrames = 0,
                 rttHistoryMs = emptyList(),
@@ -648,6 +651,12 @@ class MoonlightSessionClient(
                 hostBrightnessPct = if (vPlusConfig.brightnessSyncMode != MoonlightBrightnessSyncMode.OFF) {
                     vPlusConfig.syncedBrightnessPct
                 } else null,
+                lastInputPacketsSent = 0L,
+                lastInputPacketsFailed = 0L,
+                enetConnected = false,
+                enetPacketsSent = 0L,
+                enetPacketsAcknowledged = 0L,
+                enetPacketsFailed = 0L,
                 error = null,
                 statusMessage = if (steamUri.isNotBlank()) {
                     "Connecting Moonlight to $cleanHost ($steamUri)…"
@@ -740,6 +749,7 @@ class MoonlightSessionClient(
             }
 
             // Attempt Sunshine/Apollo /launch or /resume over HTTPS when paired
+            var launchSucceeded = false
             val launchNote = if (hostInfo?.isPaired == true && appId > 0) {
                 val action = if (hostInfo.currentGameId == appId) "resume" else "launch"
                 val rikey = ByteArray(16).also { SecureRandom().nextBytes(it) }.toHexString()
@@ -768,6 +778,7 @@ class MoonlightSessionClient(
                 val launchXml = launchRes.getOrNull().orEmpty()
                 val sessionRtspPort = Regex("rtsp://[^:/]+:(\\d+)").find(launchXml)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 48010
                 if (launchRes.isSuccess) {
+                    launchSucceeded = true
                     val videoCodecType = when (vPlusConfig.preferredCodec) {
                         MoonlightPreferredCodec.HEVC -> VideoCodecType.HEVC
                         MoonlightPreferredCodec.AV1 -> VideoCodecType.AV1
@@ -786,10 +797,40 @@ class MoonlightSessionClient(
                     if (steamUri.isNotBlank()) "Sunshine $action Steam OK [$activeRoute] ($steamUri • $codecLabel)"
                     else "Sunshine $action OK [$activeRoute] ($modeStr • $codecLabel)"
                 } else {
-                    "Sunshine control unreachable [$activeRoute] (${launchRes.exceptionOrNull()?.message ?: "pair first"})"
+                    val failMsg = "Sunshine control unreachable [$activeRoute] (${launchRes.exceptionOrNull()?.message ?: "pair first"})"
+                    onLog("MOONLIGHT: $failMsg")
+                    _state.update {
+                        it.copy(
+                            isConnecting = false,
+                            isConnected = false,
+                            isStreaming = false,
+                            fps = 0f,
+                            effectiveBitrateMbps = 0f,
+                            error = failMsg,
+                            statusMessage = failMsg
+                        )
+                    }
+                    return@launch
                 }
             } else {
-                // Attempt direct RTSP/RTP connection even for unpaired/local DockLink Moonlight Host testing
+                // Attempt direct RTSP/RTP connection only when the host is reachable on RTSP/HTTP
+                val rtspReachable = hostInfo != null || measureTcpRttMs(activeHost, 48010) != null
+                if (!rtspReachable) {
+                    val failMsg = "Moonlight host $activeHost unreachable (no Sunshine / RTSP :48010)"
+                    onLog("MOONLIGHT: $failMsg")
+                    _state.update {
+                        it.copy(
+                            isConnecting = false,
+                            isConnected = false,
+                            isStreaming = false,
+                            fps = 0f,
+                            effectiveBitrateMbps = 0f,
+                            error = failMsg,
+                            statusMessage = failMsg
+                        )
+                    }
+                    return@launch
+                }
                 val videoCodecType = when (vPlusConfig.preferredCodec) {
                     MoonlightPreferredCodec.HEVC -> VideoCodecType.HEVC
                     MoonlightPreferredCodec.AV1 -> VideoCodecType.AV1
@@ -821,10 +862,19 @@ class MoonlightSessionClient(
             enetClient.connect(activeHost, EnetUdpInputClient.DEFAULT_CONTROL_PORT)
 
             onLog("MOONLIGHT: $launchNote")
+            val initialPipe = mediaReceiver.currentMetrics()
+            val initialConnected = launchSucceeded || initialPipe.isRtspNegotiated || enetClient.state.value.isConnected
+            val initialStreaming = initialPipe.isReceivingVideo && (initialPipe.decodedFrames > 0L || initialPipe.fps > 0f)
             _state.update {
                 it.copy(
+                    isConnecting = !initialConnected && !initialStreaming,
+                    isConnected = initialConnected || initialStreaming,
+                    isStreaming = initialStreaming,
                     statusMessage = launchNote,
                     enetConnected = enetClient.state.value.isConnected,
+                    enetPacketsSent = enetClient.state.value.packetsSent,
+                    enetPacketsAcknowledged = enetClient.state.value.acksReceived,
+                    enetPacketsFailed = enetClient.state.value.packetsFailed,
                     enetStatus = enetClient.state.value.statusDetail
                 )
             }
@@ -949,9 +999,13 @@ class MoonlightSessionClient(
                 }
 
                 val pipe = mediaReceiver.currentMetrics()
-                val liveBitrate = if (pipe.isReceivingVideo && pipe.bitrateMbps > 0f) pipe.bitrateMbps else currentBitrate
+                val enetState = enetClient.state.value
+                val streamConfirmed = pipe.isReceivingVideo && (pipe.decodedFrames > 0L || pipe.fps > 0f)
+                val controlConfirmed = pipe.isRtspNegotiated || enetState.isConnected || (launchSucceeded && measuredRtt != null)
+                val stillConnecting = !controlConfirmed && !streamConfirmed && consecutiveTimeouts < 2
+                val liveBitrate = if (streamConfirmed && pipe.bitrateMbps > 0f) pipe.bitrateMbps else if (controlConfirmed) currentBitrate else 0f
                 val liveStatus = when {
-                    pipe.isReceivingVideo -> "${pipe.decoderName} • ${pipe.decodedFrames}f" +
+                    streamConfirmed -> "${pipe.decoderName} • ${pipe.decodedFrames}f" +
                         if (pipe.isReceivingAudio) " + Audio" else ""
                     pipe.isRtspNegotiated -> pipe.statusDetail
                     else -> _state.value.statusMessage
@@ -959,22 +1013,27 @@ class MoonlightSessionClient(
 
                 _state.update {
                     it.copy(
+                        isConnecting = stillConnecting,
+                        isConnected = controlConfirmed || streamConfirmed,
+                        isStreaming = streamConfirmed,
                         effectiveBitrateMbps = liveBitrate,
                         rttMs = measuredRtt ?: it.rttMs,
                         jitterMs = jitter,
                         packetLossPct = estimatedLoss,
                         decodeMs = pipe.decodeMs,
-                        fps = pipe.fps,
+                        fps = if (streamConfirmed) pipe.fps else 0f,
                         droppedNetworkFrames = netDrops + pipe.droppedPackets,
                         droppedDecodeFrames = decDrops,
                         rttHistoryMs = history.toList(),
                         hostBrightnessPct = polledBrightness ?: it.hostBrightnessPct,
                         brightnessBridgeStatus = bridgeStatus,
                         isBackgroundPlayActive = vPlusConfig.backgroundPlay,
-                        enetConnected = enetClient.state.value.isConnected,
-                        enetPacketsSent = enetClient.state.value.packetsSent,
-                        enetRttMs = enetClient.state.value.rttMs,
-                        enetStatus = enetClient.state.value.statusDetail,
+                        enetConnected = enetState.isConnected,
+                        enetPacketsSent = enetState.packetsSent,
+                        enetPacketsAcknowledged = enetState.acksReceived,
+                        enetPacketsFailed = enetState.packetsFailed,
+                        enetRttMs = enetState.rttMs,
+                        enetStatus = enetState.statusDetail,
                         statusMessage = liveStatus
                     )
                 }
@@ -1034,11 +1093,14 @@ class MoonlightSessionClient(
         val enetState = enetClient.state.value
         _state.update {
             it.copy(
-                lastInputPacketsSent = it.lastInputPacketsSent + 1L,
-                lastInputSummary = if (sentEnet) "$summary [ENet UDP]" else summary,
+                lastInputPacketsSent = if (sentEnet) it.lastInputPacketsSent + 1L else it.lastInputPacketsSent,
+                lastInputPacketsFailed = if (sentEnet) it.lastInputPacketsFailed else it.lastInputPacketsFailed + 1L,
+                lastInputSummary = if (sentEnet) "$summary [ENet UDP]" else "Failed (ENet offline): $summary",
                 controllerSpoofActive = spoofType,
                 enetConnected = enetState.isConnected,
                 enetPacketsSent = enetState.packetsSent,
+                enetPacketsAcknowledged = enetState.acksReceived,
+                enetPacketsFailed = enetState.packetsFailed,
                 enetRttMs = enetState.rttMs,
                 enetStatus = enetState.statusDetail
             )
@@ -1047,21 +1109,38 @@ class MoonlightSessionClient(
 
     fun sendPad(pad: com.example.core.hid.PadFrame): Boolean {
         val enetState = enetClient.state.value
-        if (!enetState.isConnected) return false
-        val spoof = _state.value.controllerSpoofActive
-        val sent = enetClient.sendPadFrame(spoof, pad)
-        if (sent) {
-            val updated = enetClient.state.value
+        if (!enetState.isConnected) {
             _state.update {
                 it.copy(
-                    lastInputPacketsSent = it.lastInputPacketsSent + 1L,
-                    lastInputSummary = "Pad btn=0x${pad.buttons.toString(16)} [ENet UDP]",
-                    enetConnected = updated.isConnected,
-                    enetPacketsSent = updated.packetsSent,
-                    enetRttMs = updated.rttMs,
-                    enetStatus = updated.statusDetail
+                    lastInputPacketsFailed = it.lastInputPacketsFailed + 1L,
+                    lastInputSummary = "Failed pad btn=0x${pad.buttons.toString(16)} (ENet offline)",
+                    enetConnected = false,
+                    enetPacketsSent = enetState.packetsSent,
+                    enetPacketsAcknowledged = enetState.acksReceived,
+                    enetPacketsFailed = enetState.packetsFailed
                 )
             }
+            return false
+        }
+        val spoof = _state.value.controllerSpoofActive
+        val sent = enetClient.sendPadFrame(spoof, pad)
+        val updated = enetClient.state.value
+        _state.update {
+            it.copy(
+                lastInputPacketsSent = if (sent) it.lastInputPacketsSent + 1L else it.lastInputPacketsSent,
+                lastInputPacketsFailed = if (sent) it.lastInputPacketsFailed else it.lastInputPacketsFailed + 1L,
+                lastInputSummary = if (sent) {
+                    "Pad btn=0x${pad.buttons.toString(16)} [ENet UDP]"
+                } else {
+                    "Failed pad btn=0x${pad.buttons.toString(16)}"
+                },
+                enetConnected = updated.isConnected,
+                enetPacketsSent = updated.packetsSent,
+                enetPacketsAcknowledged = updated.acksReceived,
+                enetPacketsFailed = updated.packetsFailed,
+                enetRttMs = updated.rttMs,
+                enetStatus = updated.statusDetail
+            )
         }
         return sent
     }
@@ -1089,7 +1168,7 @@ class MoonlightSessionClient(
                 }
             }
         }
-        if (_state.value.isStreaming) {
+        if (_state.value.isStreaming || _state.value.isConnected || _state.value.isConnecting) {
             if (quitRemoteApp) {
                 onLog("MOONLIGHT: Quit remote app requested")
             } else {
@@ -1098,11 +1177,14 @@ class MoonlightSessionClient(
         }
         _state.update {
             it.copy(
+                isConnecting = false,
+                isConnected = false,
                 isStreaming = false,
                 isBackgroundPlayActive = false,
                 activeSteamLaunchUri = "",
                 fps = 0f,
                 decodeMs = 0f,
+                effectiveBitrateMbps = 0f,
                 enetConnected = false,
                 enetStatus = "Idle",
                 statusMessage = if (quitRemoteApp) {

@@ -660,6 +660,24 @@ fun MoonlightDisplaySettingsSection(
                                 style = MonoTextStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                text = "ENet TX:${sessionState.enetPacketsSent} ACK:${sessionState.enetPacketsAcknowledged} FAIL:${sessionState.enetPacketsFailed}",
+                                style = MonoTextStyle,
+                                color = if (sessionState.enetPacketsFailed > 0L) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Text(
+                                text = "Input TX:${sessionState.lastInputPacketsSent} FAIL:${sessionState.lastInputPacketsFailed}",
+                                style = MonoTextStyle,
+                                color = if (sessionState.lastInputPacketsFailed > 0L) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
                         }
                         if (sessionState.rttHistoryMs.isNotEmpty()) {
                             val samples = sessionState.rttHistoryMs

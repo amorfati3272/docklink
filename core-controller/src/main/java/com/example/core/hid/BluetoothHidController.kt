@@ -729,10 +729,16 @@ class BluetoothHidController(private val context: Context) {
 
     fun sendKeyTap(keyUsage: Byte, modifiers: Byte = 0) {
         scope.launch {
-            sendKeyboardReport(modifiers, keyUsage)
-            delay(20L)
-            sendKeyboardReport(0, 0)
+            sendKeyTapSuspending(keyUsage, modifiers)
         }
+    }
+
+    suspend fun sendKeyTapSuspending(keyUsage: Byte, modifiers: Byte = 0): Boolean {
+        if (simplePad || !isConnected()) return false
+        val downOk = sendKeyboardReport(modifiers, keyUsage)
+        delay(20L)
+        val upOk = sendKeyboardReport(0, 0)
+        return downOk && upOk
     }
 
     fun sendZoomWheel(wheelSteps: Int) {

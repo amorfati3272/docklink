@@ -187,7 +187,8 @@ internal fun InputDeviceShareCard(
     streamTelemetry: StreamTelemetry,
     onUpdateStreamConfig: ((StreamConfig) -> StreamConfig) -> Unit,
     onStartPassthrough: () -> Unit,
-    onStopPassthrough: () -> Unit
+    onStopPassthrough: () -> Unit,
+    compactDrawer: Boolean = false
 ) {
     val clipboard = LocalClipboardManager.current
     var scanNonce by remember { mutableIntStateOf(0) }
@@ -229,8 +230,7 @@ internal fun InputDeviceShareCard(
     val dotGridColor = MaterialTheme.colorScheme.outlineVariant
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
+        modifier = (if (compactDrawer) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
             .focusRequester(activityFocusRequester)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
@@ -256,7 +256,7 @@ internal fun InputDeviceShareCard(
                     }
                 }
             }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = if (compactDrawer) 4.dp else 12.dp, vertical = if (compactDrawer) 4.dp else 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // 1. Pinned Top Toolbar (fixed non-scrolling rows: Input subset + Cursor mode / Rescan)
@@ -378,41 +378,93 @@ internal fun InputDeviceShareCard(
         }
 
         // 2. Center Stage Surface (matches Mouse rounded 22dp radial dot-grid stage)
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.5.dp, stageAccent.copy(alpha = if (isSharingActive) 0.9f else 0.55f)),
-            color = stageEdgeColor,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(22.dp))
-        ) {
-            Box(
+        if (compactDrawer) {
+            Surface(
+                color = if (isSharingActive) {
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isSharingActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                ),
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.radialGradient(colors = listOf(stageCenterColor, stageEdgeColor)))
+                    .fillMaxWidth()
+                    .testTag("share_live_activity_card")
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val step = 36.dp.toPx()
-                    val dotColor = dotGridColor.copy(alpha = 0.72f)
-                    var x = step
-                    while (x < size.width) {
-                        var y = step
-                        while (y < size.height) {
-                            drawCircle(color = dotColor, radius = 1.5.dp.toPx(), center = Offset(x, y))
-                            y += step
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSharingActive) MaterialTheme.colorScheme.secondary
+                                    else MaterialTheme.colorScheme.outline
+                                )
+                        )
+                        Text(
+                            text = stringResource(
+                                if (isSharingActive) R.string.share_activity_live else R.string.share_activity_standby
+                            ),
+                            style = MonoTextStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSharingActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "${attachedPeripherals.size} attached",
+                        style = MonoTextStyle,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.5.dp, stageAccent.copy(alpha = if (isSharingActive) 0.9f else 0.55f)),
+                color = stageEdgeColor,
+                modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(22.dp))
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .background(Brush.radialGradient(colors = listOf(stageCenterColor, stageEdgeColor)))
+                ) {
+                if (!compactDrawer) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val step = 36.dp.toPx()
+                        val dotColor = dotGridColor.copy(alpha = 0.72f)
+                        var x = step
+                        while (x < size.width) {
+                            var y = step
+                            while (y < size.height) {
+                                drawCircle(color = dotColor, radius = 1.5.dp.toPx(), center = Offset(x, y))
+                                y += step
+                            }
+                            x += step
                         }
-                        x += step
                     }
                 }
 
                 Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
+                    modifier = (if (compactDrawer) {
+                        Modifier.fillMaxWidth()
+                    } else {
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    }).padding(if (compactDrawer) 12.dp else 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (compactDrawer) 8.dp else 12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Usb,
@@ -563,6 +615,7 @@ internal fun InputDeviceShareCard(
                 }
             }
         }
+    }
 
         // 3. Pinned Bottom Primary CTA (matches Mouse bottom action bar)
         Button(

@@ -189,6 +189,8 @@ data class QuickTogglesState(
 data class DeviceLinkState(
     val isRefreshing: Boolean = false,
     val lastSyncedAtMs: Long = 0L,
+    val isPartialSync: Boolean = false,
+    val syncSummary: String = "",
     val lastError: String? = null,
     val soundMedia: SoundMediaState = SoundMediaState(),
     val display: DisplayControlState = DisplayControlState(),

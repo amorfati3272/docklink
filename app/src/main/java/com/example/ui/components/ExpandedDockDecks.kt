@@ -1002,7 +1002,7 @@ private val CONTROL_DECK_TILES = listOf(
     ExpandedControlTile("gamepad", "Virtual Controller", "Xbox / PlayStation / Switch gamepad, gyro aim & combo macros", "BT / RS / DSU", Icons.Filled.SportsEsports),
     ExpandedControlTile("keyboard", "Wireless Keyboard", "Live typing, OS modifier bar & clipboard paste deck", "BT / ADB / RS", Icons.Filled.Keyboard),
     ExpandedControlTile("media", "Media & TV D-Pad", "Play/pause, volume, track skip & Android TV D-pad", "HID / ADB / RS", Icons.Filled.PlayCircle),
-    ExpandedControlTile("passthrough", "Share Connected Input", "Forward physical USB or Bluetooth mouse/keyboard/gamepad via UHID", "ADB UHID", Icons.Filled.Usb)
+    ExpandedControlTile("passthrough", "Share Input Transport", "Forward physical USB or Bluetooth controllers/peripherals across all Control panes", "SH / UHID", Icons.Filled.Usb)
 )
 
 @Composable

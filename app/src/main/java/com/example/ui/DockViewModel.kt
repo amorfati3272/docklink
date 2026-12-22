@@ -369,7 +369,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         automationRunner = automationRunner,
         onInstallFeatureModule = { id -> installFeatureModule(id) },
         onSelectRemoteMode = { mode -> selectRemoteMode(mode) },
-        onSendHidKeyTap = { usage, mods -> sendHidKeyTap(usage, mods) },
+        onSendHidKeyTap = { usage, mods -> sendHidKeyTapSuspending(usage, mods) },
         logEvent = ::logEvent,
         showBanner = ::showBanner
     )
@@ -1700,6 +1700,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun sendHidMouseClick(buttonBit: Int) = gamepadHid.sendHidMouseClick(buttonBit)
     fun sendHidZoomWheel(wheelSteps: Int) = gamepadHid.sendHidZoomWheel(wheelSteps)
     fun sendHidKeyTap(usage: Byte, modifiers: Byte = 0) = gamepadHid.sendHidKeyTap(usage, modifiers)
+    suspend fun sendHidKeyTapSuspending(usage: Byte, modifiers: Byte = 0): Boolean =
+        gamepadHid.sendHidKeyTapSuspending(usage, modifiers)
     fun sendHidText(text: String) = gamepadHid.sendHidText(text)
     fun sendHidConsumerKey(usage16: Int) = gamepadHid.sendHidConsumerKey(usage16)
 
@@ -1909,7 +1911,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun resetMediaMacros() = shortcutsAndMedia.resetMediaMacros()
     fun executeMediaMacro(macro: MediaRemoteMacro, useBluetoothHid: Boolean) =
         shortcutsAndMedia.executeMediaMacro(macro, useBluetoothHid)
-    fun applyWatchSync(payload: WatchSyncPayload) = shortcutsAndMedia.applyWatchSync(payload)
+    suspend fun applyWatchSync(payload: WatchSyncPayload): Result<String> = shortcutsAndMedia.applyWatchSync(payload)
 
     // --- Home Server & Wake-on-LAN Delegation ---
 
@@ -2203,6 +2205,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveDockLinkPeerAsProfile(telemetry: com.example.core.link.PeerDeviceTelemetry) =
         fleetTelemetry.saveDockLinkPeerAsProfile(telemetry)
+
+    fun saveDiscoveredLinkPeerAsProfile(peer: com.example.core.link.transports.DiscoveredLinkPeer) {
+        viewModelScope.launch(Dispatchers.IO) {
+            profileCoordinator.onLinkPeerConnected(peer = peer, remoteHardwareId = "", remoteModel = "")
+            showBanner("Saved ${peer.name} to Devices")
+        }
+    }
 
     fun setPinchCalibration(thresholdMs2: Float, gyroGate: Float) {
         viewModelScope.launch(Dispatchers.IO) { preferences.setPinchCalibration(thresholdMs2, gyroGate) }

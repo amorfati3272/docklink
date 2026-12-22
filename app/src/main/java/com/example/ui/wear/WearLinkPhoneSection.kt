@@ -171,6 +171,8 @@ fun LazyListScope.wearPhoneLinkItems(
                         )
                         Text(
                             text = when {
+                                deviceLinkState.isPartialSync -> "${peer?.transport?.badgeTag ?: "LINK"} • Partial sync"
+                                deviceLinkState.lastError != null && isLinked -> "${peer?.transport?.badgeTag ?: "LINK"} • Sync error"
                                 peer != null -> "${peer.transport.badgeTag} • Connected"
                                 adbState == AdbConnectionState.CONNECTED -> "ADB • Connected"
                                 isScanning -> "Searching devices…"
@@ -178,7 +180,12 @@ fun LazyListScope.wearPhoneLinkItems(
                             },
                             style = MonoTextStyle,
                             fontSize = 10.sp,
-                            color = if (isLinked) MeshEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = when {
+                                deviceLinkState.isPartialSync -> TelemetryAmber
+                                deviceLinkState.lastError != null && isLinked -> AlertCoral
+                                isLinked -> MeshEmerald
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

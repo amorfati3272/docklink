@@ -6,16 +6,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
+import com.example.ui.icons.filled.Devices
+import com.example.ui.icons.filled.Stop
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -46,8 +56,11 @@ import com.example.ui.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
 import com.example.ui.icons.filled.ScreenRotation
 import com.example.ui.icons.filled.SwapHoriz
+import com.example.core.model.StreamConfig
+import com.example.core.model.StreamTelemetry
 import com.example.ui.icons.filled.Touchpad
 import com.example.ui.icons.filled.Tune
+import com.example.ui.icons.filled.Usb
 import com.example.ui.theme.MonoTextStyle
 
 @Composable
@@ -81,7 +94,19 @@ internal fun ControlConnectionDrawer(
     onConnectScrcpyControl: () -> Unit,
     onScrcpyExpandNotifs: () -> Unit,
     onScrcpyRotate: () -> Unit,
-    onScrcpyBackOrWake: (Boolean) -> Unit
+    onScrcpyBackOrWake: (Boolean) -> Unit,
+    availableShareTargets: List<ShareInputTarget> = ShareInputTarget.entries,
+    shareTarget: ShareInputTarget = ShareInputTarget.ADB_UHID,
+    onSelectShareTarget: (ShareInputTarget) -> Unit = {},
+    shareTargetConnected: Boolean = false,
+    padDevices: List<Pair<Int, String>> = emptyList(),
+    sharedPadId: Int? = null,
+    onToggleSharedPad: (Int) -> Unit = {},
+    streamConfig: StreamConfig = StreamConfig(),
+    streamTelemetry: StreamTelemetry = StreamTelemetry(),
+    onUpdateStreamConfig: ((StreamConfig) -> StreamConfig) -> Unit = {},
+    onStartInputPassthrough: () -> Unit = {},
+    onStopInputPassthrough: () -> Unit = {}
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -102,9 +127,11 @@ internal fun ControlConnectionDrawer(
                         leadingIcon = {
                             Icon(
                                 imageVector = when (option) {
+                                    ControlTransport.ALL -> Icons.Filled.Devices
                                     ControlTransport.REMOTE_DESKTOP -> Icons.Filled.DesktopWindows
                                     ControlTransport.BLUETOOTH_HID -> Icons.Filled.Bluetooth
                                     ControlTransport.SCRCPY -> Icons.Filled.Touchpad
+                                    ControlTransport.SHARE_INPUT -> Icons.Filled.Usb
                                 },
                                 contentDescription = null,
                                 modifier = Modifier.size(15.dp)
@@ -124,6 +151,219 @@ internal fun ControlConnectionDrawer(
             }
 
             when (transport) {
+                ControlTransport.ALL -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // 1. Bluetooth HID Solution
+                        MergedSolutionCard(
+                            title = "Bluetooth HID (BT)",
+                            subtitle = if (hidState.connectedHostName != null) "Connected • ${hidState.connectedHostName}" else hidState.statusDetail,
+                            icon = Icons.Filled.Bluetooth,
+                            active = hidState.connectedHostName != null,
+                            modifier = Modifier.testTag("merged_solution_card_bt")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (!hidState.isRegistered) {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = onEnableHid,
+                                        leadingIcon = { Icon(Icons.Filled.Bluetooth, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                        label = { Text(stringResource(R.string.control_enable_bt_hid), style = MonoTextStyle) },
+                                        modifier = Modifier.testTag("hid_enable_btn")
+                                    )
+                                } else if (hidState.connectedHostName != null) {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = onDisconnectHost,
+                                        leadingIcon = { Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                        label = { Text(stringResource(R.string.action_disconnect), style = MonoTextStyle) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer
+                                        ),
+                                        modifier = Modifier.testTag("hid_disconnect_btn")
+                                    )
+                                }
+                                FilterChip(
+                                    selected = false,
+                                    onClick = onMakeDiscoverable,
+                                    leadingIcon = { Icon(Icons.Filled.BluetoothSearching, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text(stringResource(R.string.control_pair_new_host), style = MonoTextStyle) },
+                                    modifier = Modifier.testTag("hid_discoverable_btn")
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = onRefreshHosts,
+                                    leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text(stringResource(R.string.action_refresh), style = MonoTextStyle) },
+                                    modifier = Modifier.testTag("hid_refresh_hosts_btn")
+                                )
+                                hidState.bondedHosts.forEach { host ->
+                                    val isConnected = hidState.connectedHostAddress == host.address
+                                    FilterChip(
+                                        selected = isConnected,
+                                        onClick = {
+                                            if (isConnected) onDisconnectHost()
+                                            else onConnectHost(host.address)
+                                        },
+                                        leadingIcon = if (isConnected) { { Icon(Icons.Filled.BluetoothConnected, contentDescription = null, modifier = Modifier.size(14.dp)) } } else null,
+                                        label = { Text(host.name, style = MonoTextStyle) },
+                                        modifier = Modifier.testTag("hid_host_chip_${host.address}")
+                                    )
+                                }
+                            }
+                        }
+
+                        // 2. scrcpy / ADB Solution
+                        MergedSolutionCard(
+                            title = "scrcpy Control (SCP)",
+                            subtitle = if (adbState == AdbConnectionState.CONNECTED) "Connected • ${connectedEndpoint ?: ""}" else "ADB Standby",
+                            icon = Icons.Filled.Touchpad,
+                            active = adbState == AdbConnectionState.CONNECTED,
+                            modifier = Modifier.testTag("merged_solution_card_scp")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = adbState == AdbConnectionState.CONNECTED,
+                                    onClick = onConnectScrcpyControl,
+                                    leadingIcon = { Icon(Icons.Filled.Touchpad, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text("Connect Control", style = MonoTextStyle) },
+                                    modifier = Modifier.testTag("control_scrcpy_connect_chip")
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = onScrcpyExpandNotifs,
+                                    leadingIcon = { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text("Notif Shade", style = MonoTextStyle) },
+                                    modifier = Modifier.testTag("control_scrcpy_notifs_chip")
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = onScrcpyRotate,
+                                    leadingIcon = { Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text("Rotate", style = MonoTextStyle) },
+                                    modifier = Modifier.testTag("control_scrcpy_rotate_chip")
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        onScrcpyBackOrWake(true)
+                                        onScrcpyBackOrWake(false)
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text("Back/Wake", style = MonoTextStyle) },
+                                    modifier = Modifier.testTag("control_scrcpy_back_wake_chip")
+                                )
+                            }
+                        }
+
+                        // 3. Remote Desktop Solution
+                        MergedSolutionCard(
+                            title = "Remote Desktop (RD)",
+                            subtitle = if (moonlightSessionState.enetConnected) "Moonlight LIVE" else if (vncSessionState.isConnected) "VNC LIVE" else "Ready",
+                            icon = Icons.Filled.DesktopWindows,
+                            active = moonlightSessionState.enetConnected || vncSessionState.isConnected,
+                            modifier = Modifier.testTag("merged_solution_card_rd")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = onOpenRemoteDesktopTab,
+                                    leadingIcon = { Icon(Icons.Filled.DesktopWindows, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text("Setup", style = MonoTextStyle) },
+                                    modifier = Modifier.testTag("control_rd_open_remote_tab_btn")
+                                )
+                                availableRdModes.forEach { rdMode ->
+                                    FilterChip(
+                                        selected = activeRdMode == rdMode,
+                                        onClick = { onSelectRdModeId(rdMode.id) },
+                                        label = { Text(rdMode.title, style = MonoTextStyle) },
+                                        modifier = Modifier.testTag("control_rd_solution_${rdMode.id}")
+                                    )
+                                }
+                                if (activeRdMode == RemoteMode.MOONLIGHT) {
+                                    FilterChip(
+                                        selected = moonlightVPlusConfig.controllerSpoof != MoonlightControllerSpoof.AUTO,
+                                        onClick = cycleGamepadStyle,
+                                        leadingIcon = { Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                        label = { Text("${settings.gamepadStyle.label} → ${moonlightVPlusConfig.controllerSpoof.shortLabel}", style = MonoTextStyle) },
+                                        modifier = Modifier.testTag("control_gs_spoof_cycle_layout")
+                                    )
+                                }
+                            }
+                        }
+
+                        // 4. Share Input Solution
+                        val isSharingActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share")
+                        MergedSolutionCard(
+                            title = "Share Input (SH)",
+                            subtitle = if (isSharingActive) "UHID LIVE • ${streamTelemetry.transportLabel}" else "Forward USB/BT Gamepads",
+                            icon = Icons.Filled.Usb,
+                            active = isSharingActive || shareTargetConnected,
+                            modifier = Modifier.testTag("merged_solution_card_sh")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                availableShareTargets.forEach { target ->
+                                    FilterChip(
+                                        selected = shareTarget == target,
+                                        onClick = { onSelectShareTarget(target) },
+                                        label = { Text(target.label, style = MonoTextStyle) },
+                                        modifier = Modifier.testTag("share_target_${target.shortCode.lowercase()}")
+                                    )
+                                }
+                                if (shareTarget == ShareInputTarget.ADB_UHID) {
+                                    FilterChip(
+                                        selected = isSharingActive,
+                                        onClick = { if (isSharingActive) onStopInputPassthrough() else onStartInputPassthrough() },
+                                        leadingIcon = { Icon(if (isSharingActive) Icons.Filled.Stop else Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                        label = { Text(if (isSharingActive) "Stop UHID" else "Start UHID", style = MonoTextStyle) },
+                                        modifier = Modifier.testTag("share_passthrough_toggle_btn")
+                                    )
+                                }
+                                padDevices.forEach { (id, name) ->
+                                    val isShared = sharedPadId == id
+                                    FilterChip(
+                                        selected = isShared,
+                                        enabled = shareTargetConnected,
+                                        onClick = { onToggleSharedPad(id) },
+                                        leadingIcon = { Icon(Icons.Filled.Usb, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                        label = { Text(if (isShared) "Stop $name" else "Share $name", style = MonoTextStyle) },
+                                        modifier = Modifier.testTag("share_pad_$id")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 ControlTransport.REMOTE_DESKTOP -> {
                     Row(
                         modifier = Modifier
@@ -251,7 +491,7 @@ internal fun ControlConnectionDrawer(
                                 val rttPart = if (moonlightSessionState.enetRttMs > 0f) {
                                     " ${moonlightSessionState.enetRttMs.toInt()}ms"
                                 } else ""
-                                "ENet connected · ${moonlightSessionState.enetPacketsSent} pkt$rttPart • $dsuBadge"
+                                "ENet · TX ${moonlightSessionState.enetPacketsSent} · ACK ${moonlightSessionState.enetPacketsAcknowledged} · FAIL ${moonlightSessionState.enetPacketsFailed}$rttPart • $dsuBadge"
                             }
                             else ->
                                 "ENet · ${moonlightSessionState.enetStatus} • $dsuBadge"
@@ -570,7 +810,170 @@ internal fun ControlConnectionDrawer(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                ControlTransport.SHARE_INPUT -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            availableShareTargets.forEach { target ->
+                                FilterChip(
+                                    selected = shareTarget == target,
+                                    onClick = { onSelectShareTarget(target) },
+                                    label = {
+                                        Text(
+                                            text = target.label,
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("share_target_${target.shortCode.lowercase()}")
+                                )
+                            }
+                        }
+
+                        if (padDevices.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.share_input_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                padDevices.forEach { (id, name) ->
+                                    val isShared = sharedPadId == id
+                                    FilterChip(
+                                        selected = isShared,
+                                        enabled = shareTargetConnected,
+                                        onClick = { onToggleSharedPad(id) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Usb,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = if (isShared) {
+                                                    stringResource(R.string.share_input_stop_device, name)
+                                                } else {
+                                                    stringResource(R.string.share_input_start_device, name, id)
+                                                },
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("share_pad_$id")
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!shareTargetConnected) {
+                            Text(
+                                text = stringResource(
+                                    if (shareTarget == ShareInputTarget.ADB_UHID) R.string.share_input_start_uhid
+                                    else R.string.share_input_connect_target
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (shareTarget == ShareInputTarget.ADB_UHID) {
+                            InputDeviceShareCard(
+                                adbState = adbState,
+                                connectedEndpoint = connectedEndpoint,
+                                streamConfig = streamConfig,
+                                streamTelemetry = streamTelemetry,
+                                onUpdateStreamConfig = onUpdateStreamConfig,
+                                onStartPassthrough = onStartInputPassthrough,
+                                onStopPassthrough = onStopInputPassthrough,
+                                compactDrawer = true
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
+
+@Composable
+private fun MergedSolutionCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (active) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            if (active) MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (active) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = title,
+                        style = MonoTextStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = if (active) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            content()
+        }
+    }
+}
+

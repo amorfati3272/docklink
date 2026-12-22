@@ -379,8 +379,8 @@
     <string name="link_discovered_peers">Available Peers (%1$d)</string>
     <string name="link_play_services_free">No Play Services Needed</string>
 
-    <!-- Saved Device Profiles -->
-    <string name="section_device_profiles">Saved Devices</string>
+    <!-- Unified Devices (ADB, Bluetooth HID, & Link Peers) -->
+    <string name="section_device_profiles">Devices</string>
     <string name="profiles_empty_hint">Connect any device over Wireless ADB, Bluetooth HID, or Link to remember its identity, role, stream setup, and controller profile automatically.</string>
     <string name="profiles_save_current">Save Here</string>
     <string name="profiles_apply">Apply</string>
@@ -653,7 +653,7 @@
     <string name="gamepad_calib_stick_limit">Stick full scale · %1$d%%</string>
     <string name="gamepad_calib_trigger_limit">Trigger full scale · %1$d%%</string>
     <string name="gamepad_calib_reset">Reset calibration</string>
-    <string name="gamepad_dsu_status_active">Packets sent: %1$d</string>
+    <string name="gamepad_dsu_status_active">TX: %1$d · Requests/ACK: %2$d · Failed: %3$d</string>
     <string name="gamepad_dsu_status_idle">6-axis IMU feed for DSU clients (UDP 26760).</string>
     <string name="wheel_mode_900">900°</string>
     <string name="wheel_mode_slide">Slide</string>

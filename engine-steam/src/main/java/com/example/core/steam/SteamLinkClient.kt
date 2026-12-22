@@ -127,7 +127,10 @@ data class SteamLinkSessionState(
     val fps: Float = 0f,
     val decodedFrames: Long = 0L,
     val receivedVideoPackets: Long = 0L,
+    val droppedVideoPackets: Int = 0,
     val packetsSent: Long = 0L,
+    val packetsAcknowledged: Long = 0L,
+    val packetsFailed: Long = 0L,
     val lastInputSummary: String = "",
     val statusMessage: String = "Ready to discover or connect to a Steam host",
     val error: String? = null
@@ -138,6 +141,7 @@ data class SteamLinkSessionState(
  * - Valve In-Home Streaming UDP :27036 discovery broadcast & unicast probe
  *   (`FFFFFFFF A05F4C21` signature + protobuf `CMsgRemoteClientBroadcastHeader` / `Discovery`)
  * - 4-digit Remote Play PIN authorization request (`CMsgRemoteDeviceAuthorizationRequest`)
+ *   requiring verified `CMsgRemoteDeviceAuthorizationResponse` before recording paired status
  * - Native hardware MediaCodec RTP/UDP H.264/HEVC video decoding onto a bound Surface,
  *   plus honest live RTT/jitter/FPS/bitrate telemetry from real decoded frames.
  */
@@ -152,12 +156,17 @@ class SteamLinkClient {
         private const val MSG_TYPE_DISCOVERY = 0
         private const val MSG_TYPE_STATUS = 1
         private const val MSG_TYPE_DEVICE_AUTH_REQ = 4
+        private const val MSG_TYPE_DEVICE_AUTH_RESP = 5
+        private const val PAIRING_RESPONSE_TIMEOUT_MS = 2_500L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessionGen = AtomicLong(0L)
     private val localClientId: Long = abs(SecureRandom().nextLong()).coerceAtLeast(1000L)
     private var sessionJob: Job? = null
+    private val sentPacketCount = AtomicLong(0L)
+    private val ackPacketCount = AtomicLong(0L)
+    private val failedPacketCount = AtomicLong(0L)
 
     @Volatile
     private var attachedSurface: Surface? = null
@@ -196,11 +205,17 @@ class SteamLinkClient {
                     runCatching {
                         val bcast = InetAddress.getByName("255.255.255.255")
                         sock.send(DatagramPacket(discoveryPacket, discoveryPacket.size, bcast, port))
+                        sentPacketCount.incrementAndGet()
+                    }.onFailure {
+                        failedPacketCount.incrementAndGet()
                     }
                     knownHosts.map { sanitizeHost(it) }.filter { it.isNotBlank() }.distinct().forEach { h ->
                         runCatching {
                             val addr = InetAddress.getByName(h)
                             sock.send(DatagramPacket(discoveryPacket, discoveryPacket.size, addr, port))
+                            sentPacketCount.incrementAndGet()
+                        }.onFailure {
+                            failedPacketCount.incrementAndGet()
                         }
                     }
 
@@ -218,10 +233,13 @@ class SteamLinkClient {
                         val rtt = (System.currentTimeMillis() - sendStart).coerceAtLeast(1L)
                         val parsed = parseStatusPacket(buf, rx.length, hostIp, port, rtt)
                         if (parsed != null) {
+                            ackPacketCount.incrementAndGet()
                             found[hostIp] = parsed.copy(isPaired = hostIp in _state.value.pairedHosts)
                         }
                     }
                 }
+            }.onFailure {
+                failedPacketCount.incrementAndGet()
             }
 
             // 2. TCP fallback probe for known hosts (Tailscale / routed subnets where UDP broadcast won't traverse)
@@ -251,6 +269,9 @@ class SteamLinkClient {
                 it.copy(
                     isDiscovering = false,
                     discoveredHosts = hostsList,
+                    packetsSent = sentPacketCount.get(),
+                    packetsAcknowledged = ackPacketCount.get(),
+                    packetsFailed = failedPacketCount.get(),
                     statusMessage = msg,
                     error = if (hostsList.isEmpty()) msg else null
                 )
@@ -262,6 +283,7 @@ class SteamLinkClient {
         rawHost: String,
         port: Int = DEFAULT_DISCOVERY_PORT,
         deviceName: String = "DockLink Android",
+        responseTimeoutMs: Long = PAIRING_RESPONSE_TIMEOUT_MS,
         onLog: (String) -> Unit = {}
     ) {
         val host = sanitizeHost(rawHost)
@@ -279,45 +301,117 @@ class SteamLinkClient {
                     statusMessage = "Enter PIN $pin in Steam -> Settings -> Remote Play on $host"
                 )
             }
-            onLog("STEAM LINK: Sent pairing PIN $pin to $host:$port")
+            onLog("STEAM LINK: Sending pairing PIN $pin to $host:$port")
 
-            val sent = runCatching {
+            val authOutcome: AuthExchangeResult = runCatching {
                 val authPkt = buildAuthRequestPacket(deviceName = deviceName, pin = pin)
                 DatagramSocket().use { sock ->
-                    sock.soTimeout = 1_500
+                    sock.soTimeout = responseTimeoutMs.coerceIn(250L, 1_000L).toInt()
                     val addr = InetAddress.getByName(host)
                     sock.send(DatagramPacket(authPkt, authPkt.size, addr, port))
-                }
-                true
-            }.getOrDefault(false)
+                    sentPacketCount.incrementAndGet()
 
-            // Verify reachability on TCP :27036 or :27031
-            val rtt = probeTcpRtt(host, port) ?: probeTcpRtt(host, DEFAULT_STREAM_PORT)
-            delay(800L)
-
-            if (sent && rtt != null) {
-                val updatedPaired = _state.value.pairedHosts + host
-                _state.update { cur ->
-                    cur.copy(
-                        isPairing = false,
-                        pairedHosts = updatedPaired,
-                        discoveredHosts = cur.discoveredHosts.map {
-                            if (it.host.equals(host, ignoreCase = true)) it.copy(isPaired = true) else it
-                        },
-                        statusMessage = "PIN $pin sent to $host (${rtt}ms) — approve in Steam to finish pairing",
-                        error = null
-                    )
+                    val deadline = System.currentTimeMillis() + responseTimeoutMs.coerceAtLeast(250L)
+                    val buf = ByteArray(2048)
+                    while (System.currentTimeMillis() < deadline) {
+                        val rx = DatagramPacket(buf, buf.size)
+                        val received = runCatching {
+                            sock.receive(rx)
+                            true
+                        }.getOrDefault(false)
+                        if (!received) continue
+                        val parsed = parseAuthResponsePacket(buf, rx.length)
+                        if (parsed != null) {
+                            ackPacketCount.incrementAndGet()
+                            return@use parsed
+                        }
+                    }
+                    AuthExchangeResult.NoResponse
                 }
-            } else {
-                _state.update {
-                    it.copy(
-                        isPairing = false,
-                        error = "Steam host $host:$port unreachable for pairing",
-                        statusMessage = "Pairing failed: $host:$port unreachable"
-                    )
+            }.getOrElse { err ->
+                failedPacketCount.incrementAndGet()
+                AuthExchangeResult.TransportError(err.message ?: "UDP send failed")
+            }
+
+            when (authOutcome) {
+                is AuthExchangeResult.Approved -> {
+                    val updatedPaired = _state.value.pairedHosts + host
+                    onLog("STEAM LINK: Pairing approved by $host")
+                    _state.update { cur ->
+                        cur.copy(
+                            isPairing = false,
+                            activePairPin = null,
+                            pairedHosts = updatedPaired,
+                            discoveredHosts = cur.discoveredHosts.map {
+                                if (it.host.equals(host, ignoreCase = true)) it.copy(isPaired = true) else it
+                            },
+                            packetsSent = sentPacketCount.get(),
+                            packetsAcknowledged = ackPacketCount.get(),
+                            packetsFailed = failedPacketCount.get(),
+                            statusMessage = "Paired with Steam host $host",
+                            error = null
+                        )
+                    }
+                }
+                is AuthExchangeResult.Rejected -> {
+                    val msg = "Steam host $host rejected pairing (code ${authOutcome.resultCode})"
+                    onLog("STEAM LINK: $msg")
+                    _state.update { cur ->
+                        cur.copy(
+                            isPairing = false,
+                            pairedHosts = cur.pairedHosts - host,
+                            discoveredHosts = cur.discoveredHosts.map {
+                                if (it.host.equals(host, ignoreCase = true)) it.copy(isPaired = false) else it
+                            },
+                            packetsSent = sentPacketCount.get(),
+                            packetsAcknowledged = ackPacketCount.get(),
+                            packetsFailed = failedPacketCount.get(),
+                            statusMessage = msg,
+                            error = msg
+                        )
+                    }
+                }
+                is AuthExchangeResult.NoResponse -> {
+                    val msg = "No pairing authorization response from $host:$port — confirm PIN $pin in Steam"
+                    onLog("STEAM LINK: $msg")
+                    _state.update { cur ->
+                        cur.copy(
+                            isPairing = false,
+                            pairedHosts = cur.pairedHosts - host,
+                            discoveredHosts = cur.discoveredHosts.map {
+                                if (it.host.equals(host, ignoreCase = true)) it.copy(isPaired = false) else it
+                            },
+                            packetsSent = sentPacketCount.get(),
+                            packetsAcknowledged = ackPacketCount.get(),
+                            packetsFailed = failedPacketCount.get(),
+                            statusMessage = msg,
+                            error = msg
+                        )
+                    }
+                }
+                is AuthExchangeResult.TransportError -> {
+                    val msg = "Steam host $host:$port unreachable (${authOutcome.reason})"
+                    onLog("STEAM LINK: $msg")
+                    _state.update { cur ->
+                        cur.copy(
+                            isPairing = false,
+                            packetsSent = sentPacketCount.get(),
+                            packetsAcknowledged = ackPacketCount.get(),
+                            packetsFailed = failedPacketCount.get(),
+                            statusMessage = msg,
+                            error = msg
+                        )
+                    }
                 }
             }
         }
+    }
+
+    private sealed interface AuthExchangeResult {
+        data object Approved : AuthExchangeResult
+        data class Rejected(val resultCode: Int) : AuthExchangeResult
+        data object NoResponse : AuthExchangeResult
+        data class TransportError(val reason: String) : AuthExchangeResult
     }
 
     fun startSession(
@@ -405,6 +499,10 @@ class SteamLinkClient {
                             estimatedBitrateMbps = if (m.isReceivingVideo) m.bitrateMbps else 0f,
                             decodedFrames = m.decodedFrames,
                             receivedVideoPackets = m.receivedVideoPackets,
+                            droppedVideoPackets = m.droppedPackets,
+                            packetsSent = sentPacketCount.get(),
+                            packetsAcknowledged = ackPacketCount.get(),
+                            packetsFailed = failedPacketCount.get(),
                             statusMessage = if (m.isReceivingVideo && m.decodedFrames > 0L) {
                                 "Streaming $resolvedName · ${"%.0f".format(m.fps)} fps · ${"%.1f".format(m.bitrateMbps)} Mbps (${m.decoderName})"
                             } else {
@@ -497,8 +595,10 @@ class SteamLinkClient {
      * Records the request honestly without transmitting invalid UDP frames.
      */
     fun dispatchInput(summary: String) {
+        val failed = failedPacketCount.incrementAndGet()
         _state.update {
             it.copy(
+                packetsFailed = failed,
                 lastInputSummary = "Not sent (use Steam Link app or Moonlight for input): $summary"
             )
         }
@@ -510,12 +610,20 @@ class SteamLinkClient {
         DatagramSocket().use { sock ->
             sock.soTimeout = 900
             val start = System.currentTimeMillis()
-            sock.send(DatagramPacket(pkt, pkt.size, target, port))
+            runCatching {
+                sock.send(DatagramPacket(pkt, pkt.size, target, port))
+                sentPacketCount.incrementAndGet()
+            }.onFailure {
+                failedPacketCount.incrementAndGet()
+                return null
+            }
             val buf = ByteArray(2048)
             val rx = DatagramPacket(buf, buf.size)
             sock.receive(rx)
             val rtt = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-            parseStatusPacket(buf, rx.length, host, port, rtt)
+            parseStatusPacket(buf, rx.length, host, port, rtt)?.also {
+                ackPacketCount.incrementAndGet()
+            }
         }
     }.getOrNull()
 
@@ -597,6 +705,57 @@ class SteamLinkClient {
             rttMs = rttMs,
             lastSeenAtMs = System.currentTimeMillis()
         )
+    }
+
+    private fun parseAuthResponsePacket(raw: ByteArray, length: Int): AuthExchangeResult? {
+        if (length < 16) return null
+        for (i in 0 until 8) {
+            if (raw[i] != VALVE_MAGIC[i]) return null
+        }
+        val headerLen = readIntLE(raw, 8)
+        if (headerLen < 0 || 12 + headerLen + 4 > length) return null
+        val headerEnd = 12 + headerLen
+        val msgType = extractProtobufVarintField(raw, 12, headerEnd, fieldNumber = 2)?.toInt()
+        if (msgType != MSG_TYPE_DEVICE_AUTH_RESP) return null
+
+        val bodyLen = readIntLE(raw, headerEnd)
+        val bodyStart = headerEnd + 4
+        if (bodyLen < 0 || bodyStart + bodyLen > length) return null
+        val resultCode = extractProtobufVarintField(raw, bodyStart, bodyStart + bodyLen, fieldNumber = 1)?.toInt()
+            ?: return null
+        return if (resultCode == 0) {
+            AuthExchangeResult.Approved
+        } else {
+            AuthExchangeResult.Rejected(resultCode)
+        }
+    }
+
+    private fun extractProtobufVarintField(buf: ByteArray, start: Int, end: Int, fieldNumber: Int): Long? {
+        var idx = start
+        while (idx < end) {
+            val (tag, nextIdx) = readVarint(buf, idx, end) ?: break
+            idx = nextIdx
+            val num = (tag ushr 3).toInt()
+            val wireType = (tag and 0x7L).toInt()
+            when (wireType) {
+                0 -> {
+                    val (value, after) = readVarint(buf, idx, end) ?: break
+                    if (num == fieldNumber) return value
+                    idx = after
+                }
+                1 -> idx += 8
+                2 -> {
+                    val (lenLong, afterLen) = readVarint(buf, idx, end) ?: break
+                    val len = lenLong.toInt()
+                    idx = afterLen
+                    if (len < 0 || idx + len > end) break
+                    idx += len
+                }
+                5 -> idx += 4
+                else -> break
+            }
+        }
+        return null
     }
 
     private fun extractProtobufStrings(buf: ByteArray, start: Int, end: Int): List<String> {

@@ -15,10 +15,16 @@ class TailnetAndWireGuardConfigTest {
     fun embeddedTailnetState_localProxyRuleMatchesConnectionState() {
         assertNull(EmbeddedTailnetState().localProxyRule)
         assertNull(EmbeddedTailnetState(isConnected = true, localBridgePort = 0).localProxyRule)
-        assertNull(EmbeddedTailnetState(isConnected = false, localBridgePort = 1055).localProxyRule)
+        assertNull(EmbeddedTailnetState(isConnected = false, localBridgePort = 1055, upstreamProxyActive = true).localProxyRule)
+        // Local listener alone without upstream proxy or native tsnet must not advertise an active proxy rule
+        assertNull(EmbeddedTailnetState(isConnected = true, localBridgePort = 41234, localProxyAvailable = true).localProxyRule)
         assertEquals(
             "127.0.0.1:41234",
-            EmbeddedTailnetState(isConnected = true, localBridgePort = 41234).localProxyRule
+            EmbeddedTailnetState(isConnected = true, localBridgePort = 41234, upstreamProxyActive = true).localProxyRule
+        )
+        assertEquals(
+            "127.0.0.1:41234",
+            EmbeddedTailnetState(isConnected = true, localBridgePort = 41234, hasNativeTsnet = true).localProxyRule
         )
     }
 

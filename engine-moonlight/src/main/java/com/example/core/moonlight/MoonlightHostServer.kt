@@ -92,6 +92,8 @@ data class MoonlightHostState(
     val activeClientIp: String? = null,
     val activeClientVideoPort: Int = 47998,
     val encodedFrames: Long = 0L,
+    val rtpPacketsSent: Long = 0L,
+    val rtpPacketsFailed: Long = 0L,
     val activeFps: Int = 0,
     val inputBackendLabel: String = "View-Only",
     val mdnsAdvertised: Boolean = false,
@@ -167,6 +169,8 @@ class MoonlightHostServer(
     private var audioCaptureJob: Job? = null
     private val rtpAudioSeq = AtomicInteger(1)
     private val encodedFrameCounter = AtomicLong(0L)
+    private val rtpPacketsSentCounter = AtomicLong(0L)
+    private val rtpPacketsFailedCounter = AtomicLong(0L)
     private val ssrc = secureRandom.nextInt()
     private val audioSsrc = secureRandom.nextInt()
     private val h264Packetizer = RtpH264Packetizer(ssrc = ssrc)
@@ -205,6 +209,8 @@ class MoonlightHostServer(
 
         mediaProjection = projection
         encodedFrameCounter.set(0L)
+        rtpPacketsSentCounter.set(0L)
+        rtpPacketsFailedCounter.set(0L)
 
         val callbackThread = HandlerThread("MoonlightHostProjection").apply { start() }
         projectionHandlerThread = callbackThread
@@ -224,6 +230,8 @@ class MoonlightHostServer(
                 lanIp = lanIp,
                 pinCode = pin,
                 encodedFrames = 0L,
+                rtpPacketsSent = 0L,
+                rtpPacketsFailed = 0L,
                 activeFps = 0,
                 inputBackendLabel = backend,
                 statusDetail = "Hosting on $lanIp:${cfg.httpPort} (RTSP :${cfg.rtspPort})",
@@ -301,6 +309,8 @@ class MoonlightHostServer(
                 isStreamingVideo = false,
                 isStreamingAudio = false,
                 activeClientIp = null,
+                rtpPacketsSent = rtpPacketsSentCounter.get(),
+                rtpPacketsFailed = rtpPacketsFailedCounter.get(),
                 activeFps = 0,
                 mdnsAdvertised = false,
                 inputBackendLabel = resolveInputBackendLabel(),
@@ -758,6 +768,8 @@ class MoonlightHostServer(
                                 _state.update {
                                     it.copy(
                                         encodedFrames = total,
+                                        rtpPacketsSent = rtpPacketsSentCounter.get(),
+                                        rtpPacketsFailed = rtpPacketsFailedCounter.get(),
                                         activeFps = measuredFps,
                                         inputBackendLabel = resolveInputBackendLabel()
                                     )
@@ -791,6 +803,10 @@ class MoonlightHostServer(
         for (packet in packets) {
             runCatching {
                 udp.send(DatagramPacket(packet, packet.size, target, port))
+            }.onSuccess {
+                rtpPacketsSentCounter.incrementAndGet()
+            }.onFailure {
+                rtpPacketsFailedCounter.incrementAndGet()
             }
         }
     }
@@ -854,6 +870,10 @@ class MoonlightHostServer(
                         System.arraycopy(pcmChunk, 0, packet, 12, read)
                         runCatching {
                             udp.send(DatagramPacket(packet, packet.size, target, activeClientAudioPort))
+                        }.onSuccess {
+                            rtpPacketsSentCounter.incrementAndGet()
+                        }.onFailure {
+                            rtpPacketsFailedCounter.incrementAndGet()
                         }
                     }
                     sampleTimestamp += (read / 4)

@@ -68,7 +68,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -156,15 +155,7 @@ fun DockAmbientHeader(
     val onlineCount = remember(headerDevices) {
         headerDevices.count { it.isOnline || it.isActiveConnected }
     }
-    val hasAnyConnectedDevice = isConnected || onlineCount > 0
-    var userToggledExpanded by rememberSaveable { mutableStateOf(false) }
-    var expanded by rememberSaveable { mutableStateOf(hasAnyConnectedDevice) }
-
-    LaunchedEffect(hasAnyConnectedDevice) {
-        if (!userToggledExpanded) {
-            expanded = hasAnyConnectedDevice
-        }
-    }
+    var expanded by rememberSaveable { mutableStateOf(false) }
 
     val spotlightDevice = remember(headerDevices, pinnedDeviceKey) {
         headerDevices.firstOrNull { pinnedDeviceKey.isNotBlank() && it.key == pinnedDeviceKey }
@@ -227,10 +218,7 @@ fun DockAmbientHeader(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
-                        .clickable {
-                            userToggledExpanded = true
-                            expanded = !expanded
-                        }
+                        .clickable { expanded = !expanded }
                         .padding(end = 6.dp)
                         .testTag("dock_header_expand_toggle"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -948,7 +936,7 @@ private enum class ControlLaunchOption(
     GAMEPAD("gamepad", "Controller", "Virtual gamepad & macros", Icons.Filled.SportsEsports),
     KEYBOARD("keyboard", "Keyboard", "Live typing & OS modifiers", Icons.Filled.Keyboard),
     MEDIA("media", "Media", "Playback, volume & D-pad", Icons.Filled.PlayCircle),
-    PASSTHROUGH("passthrough", "Share Input", "Forward USB/BT peripherals", Icons.Filled.Usb);
+    PASSTHROUGH("passthrough", "Share Input", "Share Input transport (USB/BT)", Icons.Filled.Usb);
 
     companion object {
         fun fromId(id: String?): ControlLaunchOption = when (id) {

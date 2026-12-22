@@ -57,7 +57,7 @@ internal class RemoteNetworkAndToolsDelegate(
     private val automationRunner: AutomationRoutineRunner,
     private val onInstallFeatureModule: (String) -> Unit,
     private val onSelectRemoteMode: (RemoteMode) -> Unit,
-    private val onSendHidKeyTap: (Byte, Byte) -> Unit,
+    private val onSendHidKeyTap: suspend (Byte, Byte) -> Boolean,
     private val logEvent: (category: String, message: String) -> Unit,
     private val showBanner: (String) -> Unit
 ) {
@@ -416,7 +416,7 @@ internal class RemoteNetworkAndToolsDelegate(
         }
     }
 
-    private suspend fun executeAutomationStep(step: AutomationStep): Result<String> {
+    internal suspend fun executeAutomationStep(step: AutomationStep): Result<String> {
         return when (step.type) {
             AutomationStepType.WAKE_ON_LAN -> {
                 val mac = step.arg1.trim().ifBlank { settingsProvider().homePcMacAddress }
@@ -438,15 +438,12 @@ internal class RemoteNetworkAndToolsDelegate(
             AutomationStepType.LAUNCH_APP -> {
                 val pkg = step.arg1.trim()
                 if (pkg.isBlank()) Result.failure(IllegalArgumentException("Package name required"))
-                else {
-                    deviceLink.launchApp(pkg)
-                    Result.success("Launched $pkg")
-                }
+                else deviceLink.launchAppSuspending(pkg)
             }
             AutomationStepType.SET_VOLUME -> {
-                val vol = step.arg1.trim().toIntOrNull()?.coerceIn(0, 15) ?: 8
-                deviceLink.setVolume(VolumeStreamType.MEDIA, vol)
-                Result.success("Media volume -> $vol")
+                val vol = step.arg1.trim().toIntOrNull()?.coerceIn(0, 15)
+                    ?: return Result.failure(IllegalArgumentException("Invalid volume level: ${step.arg1}"))
+                deviceLink.setVolumeSuspending(VolumeStreamType.MEDIA, vol)
             }
             AutomationStepType.SET_DARK_MODE -> {
                 val mode = when (step.arg1.trim().lowercase(Locale.US)) {
@@ -454,8 +451,7 @@ internal class RemoteNetworkAndToolsDelegate(
                     "no", "off", "light", "false" -> DarkModeState.NO
                     else -> DarkModeState.AUTO
                 }
-                deviceLink.setDarkMode(mode)
-                Result.success("Dark mode -> ${mode.label}")
+                deviceLink.setDarkModeSuspending(mode)
             }
             AutomationStepType.SET_DND -> {
                 val dnd = when (step.arg1.trim().lowercase(Locale.US)) {
@@ -464,20 +460,26 @@ internal class RemoteNetworkAndToolsDelegate(
                     "silence", "none" -> DndMode.SILENCE
                     else -> DndMode.OFF
                 }
-                deviceLink.setDndMode(dnd)
-                Result.success("DND -> ${dnd.label}")
+                deviceLink.setDndModeSuspending(dnd)
             }
             AutomationStepType.QUICK_TOGGLE -> {
                 val key = step.arg1.trim().lowercase(Locale.US)
-                val enable = step.arg2.trim().lowercase(Locale.US) !in setOf("off", "false", "0")
-                deviceLink.toggleQuickSetting(key, enable)
-                Result.success("Toggle $key -> ${if (enable) "ON" else "OFF"}")
+                if (key.isBlank()) {
+                    Result.failure(IllegalArgumentException("Toggle key required"))
+                } else {
+                    val enable = step.arg2.trim().lowercase(Locale.US) !in setOf("off", "false", "0")
+                    deviceLink.toggleQuickSettingSuspending(key, enable)
+                }
             }
             AutomationStepType.HID_KEY_COMBO -> {
                 val usage = step.arg1.trim().toIntOrNull()?.toByte() ?: 0x28.toByte()
                 val mods = step.arg2.trim().toIntOrNull()?.toByte() ?: 0.toByte()
-                onSendHidKeyTap(usage, mods)
-                Result.success("Sent HID key usage=$usage mod=$mods")
+                val sent = onSendHidKeyTap(usage, mods)
+                if (sent) {
+                    Result.success("Sent HID key usage=$usage mod=$mods")
+                } else {
+                    Result.failure(IllegalStateException("Connect Bluetooth HID host first"))
+                }
             }
             AutomationStepType.START_REMOTE_MODE -> {
                 val mode = RemoteMode.fromId(step.arg1.trim())

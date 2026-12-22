@@ -166,16 +166,22 @@ fun BuiltInWebBrowserOverlay(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val tailnetLive = tailnetState.isConnected && tailnetState.hasActiveTailnetTransport
                             val (routeLabel, dotColor, badgeContainer) = when {
-                                tailnetState.isConnected && proxyApplied -> Triple(
+                                tailnetLive && proxyApplied -> Triple(
                                     "TAILNET PROXY :${tailnetState.localBridgePort}",
                                     MaterialTheme.colorScheme.secondary,
                                     MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
                                 )
-                                tailnetState.isConnected -> Triple(
+                                tailnetLive -> Triple(
                                     "EMBEDDED TAILNET",
                                     MaterialTheme.colorScheme.secondary,
                                     MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                                )
+                                tailnetState.localProxyAvailable -> Triple(
+                                    "PROXY OFFLINE :${tailnetState.localBridgePort}",
+                                    MaterialTheme.colorScheme.tertiary,
+                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
                                 )
                                 wireguardState.isConnected && proxyApplied -> Triple(
                                     "WG PROXY :${wireguardState.localBridgePort}",
@@ -357,7 +363,7 @@ fun BuiltInWebBrowserOverlay(
                                 tint = if (desktopMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (!tailnetState.isConnected && !wireguardState.isConnected) {
+                        if (!(tailnetState.isConnected && tailnetState.hasActiveTailnetTransport) && !wireguardState.isConnected) {
                             IconButton(
                                 onClick = {
                                     runCatching {

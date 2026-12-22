@@ -39,6 +39,8 @@ data class DsuServerStatus(
     val port: Int = DsuMotionServer.DEFAULT_PORT,
     val connectedClients: Int = 0,
     val packetsSent: Long = 0L,
+    val packetsAcknowledged: Long = 0L,
+    val packetsFailed: Long = 0L,
     val hasGyroscope: Boolean = false,
     val hasAccelerometer: Boolean = false,
     val lastError: String? = null
@@ -80,6 +82,8 @@ class DsuMotionServer(private val context: Context) {
     private val serverId: Int = SecureRandom().nextInt().let { if (it == 0) 0x444F434B else it }
     private val packetCounter = AtomicInteger(0)
     private val sentCount = AtomicLong(0L)
+    private val ackCount = AtomicLong(0L)
+    private val failedCount = AtomicLong(0L)
 
     // Client endpoint -> last subscription timestamp (ms)
     private val subscribers = ConcurrentHashMap<InetSocketAddress, Long>()
@@ -199,6 +203,8 @@ class DsuMotionServer(private val context: Context) {
             subscribers.clear()
             packetCounter.set(0)
             sentCount.set(0L)
+            ackCount.set(0L)
+            failedCount.set(0L)
             motionTimestampUs = System.nanoTime() / 1000L
 
             registerSensors()
@@ -210,6 +216,8 @@ class DsuMotionServer(private val context: Context) {
                 port = sock.localPort,
                 connectedClients = 0,
                 packetsSent = 0L,
+                packetsAcknowledged = 0L,
+                packetsFailed = 0L,
                 hasGyroscope = gyroSensor != null,
                 hasAccelerometer = accelSensor != null,
                 lastError = null
@@ -325,9 +333,11 @@ class DsuMotionServer(private val context: Context) {
 
             when (msgType) {
                 MSG_TYPE_VERSION -> {
+                    ackCount.incrementAndGet()
                     sendPacket(sock, clientAddr, buildVersionPacket())
                 }
                 MSG_TYPE_PORTS -> {
+                    ackCount.incrementAndGet()
                     val count = if (packet.length >= 24) bb.getInt(20).coerceIn(1, 4) else 1
                     for (i in 0 until count) {
                         val slot = if (packet.length > 24 + i) (buf[24 + i].toInt() and 0xFF) else i
@@ -335,6 +345,7 @@ class DsuMotionServer(private val context: Context) {
                     }
                 }
                 MSG_TYPE_DATA -> {
+                    ackCount.incrementAndGet()
                     subscribers[clientAddr] = System.currentTimeMillis()
                     updateClientCount()
                     sendPacket(sock, clientAddr, buildPadDataPacket())
@@ -364,7 +375,9 @@ class DsuMotionServer(private val context: Context) {
                     it.copy(
                         localIp = currentIp,
                         connectedClients = subscribers.size,
-                        packetsSent = sentCount.get()
+                        packetsSent = sentCount.get(),
+                        packetsAcknowledged = ackCount.get(),
+                        packetsFailed = failedCount.get()
                     )
                 }
             }
@@ -373,13 +386,24 @@ class DsuMotionServer(private val context: Context) {
     }
 
     private fun updateClientCount() {
-        _status.update { it.copy(connectedClients = subscribers.size) }
+        _status.update {
+            it.copy(
+                connectedClients = subscribers.size,
+                packetsSent = sentCount.get(),
+                packetsAcknowledged = ackCount.get(),
+                packetsFailed = failedCount.get()
+            )
+        }
     }
 
     private fun sendPacket(sock: DatagramSocket, target: InetSocketAddress, data: ByteArray) {
         runCatching {
             sock.send(DatagramPacket(data, data.size, target))
+        }.onSuccess {
             sentCount.incrementAndGet()
+        }.onFailure { err ->
+            failedCount.incrementAndGet()
+            _status.update { it.copy(lastError = err.message ?: "DSU UDP send failed") }
         }
     }
 

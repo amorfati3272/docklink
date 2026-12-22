@@ -25,6 +25,17 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
+data class WearPushResult(
+    val targetNodes: Int,
+    val deliveredNodes: Int,
+    val failedNodes: Int,
+    val error: String? = null
+) {
+    val isComplete: Boolean get() = targetNodes > 0 && deliveredNodes == targetNodes && failedNodes == 0
+    val isPartial: Boolean get() = deliveredNodes > 0 && failedNodes > 0
+    val isFailure: Boolean get() = targetNodes == 0 || deliveredNodes == 0
+}
+
 /**
  * Wear OS Data Layer transport using Play Services Wearable [NodeClient] and [MessageClient].
  * Enables automatic paired watch <-> phone communication with zero IP entry and relays RPC
@@ -51,6 +62,9 @@ class WearDataLayerTransport(
 
     private val _incomingStatePush = MutableStateFlow<JSONObject?>(null)
     val incomingStatePush: StateFlow<JSONObject?> = _incomingStatePush.asStateFlow()
+
+    private val _lastPushResult = MutableStateFlow<WearPushResult?>(null)
+    val lastPushResult: StateFlow<WearPushResult?> = _lastPushResult.asStateFlow()
 
     private val pendingResponses = ConcurrentHashMap<String, CompletableDeferred<LinkRpcResponse>>()
     private val handledRequestTimestamps = ConcurrentHashMap<String, Long>()
@@ -256,18 +270,51 @@ class WearDataLayerTransport(
      * directly over the Wear OS MessageClient push path so the peer stays synced without polling.
      */
     fun pushStateSnapshot(payload: JSONObject) {
-        val client = messageClientOrNull() ?: return
+        scope.launch {
+            pushStateSnapshotAndReport(payload)
+        }
+    }
+
+    suspend fun pushStateSnapshotAndReport(payload: JSONObject): WearPushResult {
+        val client = messageClientOrNull() ?: run {
+            val res = WearPushResult(0, 0, 0, "Wearable MessageClient unavailable")
+            _lastPushResult.value = res
+            return res
+        }
         val targetIds = buildSet {
             _connectedNodeId.value?.let { add(it) }
             _peers.value.forEach { add(it.address) }
         }
-        if (targetIds.isEmpty()) return
+        if (targetIds.isEmpty()) {
+            val res = WearPushResult(0, 0, 0, "No connected Wear OS targets")
+            _lastPushResult.value = res
+            return res
+        }
         val bytes = payload.toString().toByteArray(Charsets.UTF_8)
-        scope.launch {
-            targetIds.forEach { nodeId ->
-                runCatching { client.sendMessage(nodeId, PATH_STATE_PUSH, bytes) }
+        var delivered = 0
+        var failed = 0
+        var lastError: String? = null
+        targetIds.forEach { nodeId ->
+            val sendRes = suspendCancellableCoroutine<Result<Unit>> { cont ->
+                client.sendMessage(nodeId, PATH_STATE_PUSH, bytes)
+                    .addOnSuccessListener { if (cont.isActive) cont.resume(Result.success(Unit)) }
+                    .addOnFailureListener { err -> if (cont.isActive) cont.resume(Result.failure(err)) }
+            }
+            if (sendRes.isSuccess) {
+                delivered++
+            } else {
+                failed++
+                lastError = sendRes.exceptionOrNull()?.message ?: "Wear message delivery failed"
             }
         }
+        val summary = WearPushResult(
+            targetNodes = targetIds.size,
+            deliveredNodes = delivered,
+            failedNodes = failed,
+            error = lastError
+        )
+        _lastPushResult.value = summary
+        return summary
     }
 
     /** Quick bidirectional action: ring the paired phone/watch. */

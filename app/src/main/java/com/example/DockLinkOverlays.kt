@@ -95,7 +95,7 @@ internal fun PendingTelemetryPermissionDialog(
                 Text(
                     "Allow DockLink to collect and share small status telemetry " +
                         "(battery, Wi-Fi, temperature, and RAM) for ${item.displayName}. " +
-                        "You can change this anytime in Saved Devices."
+                        "You can change this anytime in Devices."
                 )
             },
             dismissButton = {

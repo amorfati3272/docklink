@@ -41,6 +41,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.link.PeerDeviceTelemetry
+import com.example.core.link.transports.DiscoveredLinkPeer
+import com.example.core.model.DeviceRole
 import com.example.core.model.SavedDeviceProfile
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
@@ -51,9 +53,12 @@ import com.example.ui.components.iconVector
 import com.example.ui.icons.filled.BatteryChargingFull
 import com.example.ui.icons.filled.BatteryStd
 import com.example.ui.icons.filled.Devices
+import com.example.ui.icons.filled.Link
 import com.example.ui.icons.filled.Memory
+import com.example.ui.icons.filled.Radar
 import com.example.ui.icons.filled.Save
 import com.example.ui.icons.filled.Security
+import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.Storage
 import com.example.ui.icons.filled.Thermostat
 import com.example.ui.icons.filled.Wifi
@@ -61,11 +66,90 @@ import com.example.ui.icons.filled.WifiOff
 import com.example.ui.theme.MonoTextStyle
 import java.util.Locale
 
-/**
- * Link-tab DockLink Fleet Telemetry & Sharing Permissions card.
- * Displays this device + all concurrently polled DockLink peers (battery, Wi-Fi, temp, RAM, storage)
- * with 1-tap Refresh All, per-device Allow/Revoke sharing permission, and Save to Profiles.
- */
+@Composable
+internal fun DevicesFleetControlsRow(
+    isRefreshing: Boolean,
+    isScanningLink: Boolean = false,
+    shareTelemetryEnabled: Boolean,
+    backgroundTelemetryEnabled: Boolean,
+    onRefreshAll: () -> Unit,
+    onScanLinkPeers: (() -> Unit)? = null,
+    onStopLinkScan: (() -> Unit)? = null,
+    onSetShareEnabled: (Boolean) -> Unit,
+    onSetBackgroundEnabled: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AssistChip(
+            onClick = onRefreshAll,
+            enabled = !isRefreshing,
+            leadingIcon = {
+                if (isRefreshing) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+            },
+            label = {
+                Text(
+                    text = stringResource(R.string.link_refresh_all),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            },
+            colors = AssistChipDefaults.assistChipColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            ),
+            border = null,
+            modifier = Modifier.testTag("link_fleet_refresh_all_btn")
+        )
+        if (onScanLinkPeers != null || onStopLinkScan != null) {
+            AssistChip(
+                onClick = {
+                    if (isScanningLink) onStopLinkScan?.invoke() else onScanLinkPeers?.invoke()
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (isScanningLink) Icons.Filled.Stop else Icons.Filled.Radar,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = if (isScanningLink) "Stop Scan" else "Scan Link",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                },
+                modifier = Modifier.testTag("devices_scan_link_btn")
+            )
+        }
+        SettingToggleChip(
+            label = "Share Telemetry",
+            selected = shareTelemetryEnabled,
+            onToggle = onSetShareEnabled,
+            testTag = "link_fleet_share_toggle"
+        )
+        SettingToggleChip(
+            label = "5m Background",
+            selected = backgroundTelemetryEnabled,
+            onToggle = onSetBackgroundEnabled,
+            testTag = "link_fleet_bg_toggle"
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DockLinkFleetTelemetryCard(
@@ -114,52 +198,14 @@ fun DockLinkFleetTelemetryCard(
 
         Spacer(Modifier.heightIn(min = 6.dp))
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AssistChip(
-                onClick = onRefreshAll,
-                enabled = !isRefreshing,
-                leadingIcon = {
-                    if (isRefreshing) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                },
-                label = {
-                    Text(
-                        text = stringResource(R.string.link_refresh_all),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                },
-                colors = AssistChipDefaults.assistChipColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                ),
-                border = null,
-                modifier = Modifier.testTag("link_fleet_refresh_all_btn")
-            )
-            SettingToggleChip(
-                label = "Share Telemetry",
-                selected = shareTelemetryEnabled,
-                onToggle = onSetShareEnabled,
-                testTag = "link_fleet_share_toggle"
-            )
-            SettingToggleChip(
-                label = "5m Background",
-                selected = backgroundTelemetryEnabled,
-                onToggle = onSetBackgroundEnabled,
-                testTag = "link_fleet_bg_toggle"
-            )
-        }
+        DevicesFleetControlsRow(
+            isRefreshing = isRefreshing,
+            shareTelemetryEnabled = shareTelemetryEnabled,
+            backgroundTelemetryEnabled = backgroundTelemetryEnabled,
+            onRefreshAll = onRefreshAll,
+            onSetShareEnabled = onSetShareEnabled,
+            onSetBackgroundEnabled = onSetBackgroundEnabled
+        )
 
         if (localTelemetry != null) {
             Spacer(Modifier.heightIn(min = 8.dp))
@@ -207,14 +253,134 @@ fun DockLinkFleetTelemetryCard(
     }
 }
 
+@Composable
+internal fun DiscoveredLinkPeerRow(
+    peer: DiscoveredLinkPeer,
+    isConnected: Boolean,
+    onConnect: () -> Unit,
+    onSaveProfile: (() -> Unit)?
+) {
+    val inferredRole = remember(peer.name, peer.transport) {
+        DeviceRole.infer(
+            name = peer.name,
+            isWear = peer.transport == com.example.core.link.transports.LinkTransportType.WEAR_DATA_LAYER
+        )
+    }
+    val accentColor = if (isConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (isConnected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.25f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isConnected) accentColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dock_discovered_peer_${peer.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = inferredRole.iconVector(),
+                        contentDescription = inferredRole.label,
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = peer.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${peer.transport.shortLabel} · ${peer.address}",
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                TelemetryPill(
+                    label = if (isConnected) "LIVE" else peer.transport.badgeTag,
+                    dotColor = accentColor
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = isConnected,
+                    onClick = onConnect,
+                    leadingIcon = {
+                        Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = {
+                        Text(
+                            text = if (isConnected) "Linked" else "Connect Link",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("dock_peer_connect_${peer.id}")
+                )
+                if (onSaveProfile != null) {
+                    AssistChip(
+                        onClick = onSaveProfile,
+                        leadingIcon = {
+                            Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text(
+                                text = "Save Device",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("dock_peer_save_${peer.id}")
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FleetDeviceTelemetryRow(
+internal fun FleetDeviceTelemetryRow(
     telemetry: PeerDeviceTelemetry,
     isLocal: Boolean,
     isSavedProfile: Boolean,
     onTogglePermission: ((Boolean) -> Unit)?,
-    onSaveProfile: (() -> Unit)?
+    onSaveProfile: (() -> Unit)?,
+    onConnectPeer: (() -> Unit)? = null,
+    isPeerConnected: Boolean = false
 ) {
     val badgeColor = when {
         !telemetry.permissionAllowed -> MaterialTheme.colorScheme.error
@@ -353,7 +519,7 @@ private fun FleetDeviceTelemetryRow(
                 }
             }
 
-            if (onTogglePermission != null || onSaveProfile != null) {
+            if (onConnectPeer != null || onTogglePermission != null || onSaveProfile != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -361,6 +527,24 @@ private fun FleetDeviceTelemetryRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (onConnectPeer != null) {
+                        FilterChip(
+                            selected = isPeerConnected,
+                            onClick = onConnectPeer,
+                            leadingIcon = {
+                                Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = if (isPeerConnected) "Linked" else "Connect Link",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("fleet_connect_${telemetry.deviceKey}")
+                        )
+                    }
                     if (onTogglePermission != null) {
                         FilterChip(
                             selected = telemetry.permissionAllowed,
@@ -391,7 +575,7 @@ private fun FleetDeviceTelemetryRow(
                             },
                             label = {
                                 Text(
-                                    text = "Save Profile",
+                                    text = "Save Device",
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                     softWrap = false

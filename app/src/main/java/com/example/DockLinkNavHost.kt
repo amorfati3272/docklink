@@ -93,20 +93,25 @@ internal fun computeEffectiveStreamTelemetry(
     embeddedStreamWebSession: EmbeddedStreamWebSession?,
     settings: DockSettings
 ): StreamTelemetry = when (mode) {
-    RemoteMode.MOONLIGHT -> streamTelemetry.copy(
-        isStreaming = moonlightSessionState.isStreaming,
-        activeMode = RemoteMode.MOONLIGHT,
-        transportLabel = if (moonlightSessionState.isBackgroundPlayActive) {
-            "Moonlight • BG"
-        } else {
-            moonlightSessionState.hostInfo?.host?.takeIf { it.isNotBlank() }?.let { "Moonlight • $it" }
-                ?: "Moonlight"
-        },
-        fps = moonlightSessionState.fps,
-        decodeLatencyMs = moonlightSessionState.decodeMs,
-        bitrateMbps = moonlightSessionState.effectiveBitrateMbps,
-        statusDetail = moonlightSessionState.statusMessage.ifBlank { "Ready to stream from Sunshine / Apollo" }
-    )
+    RemoteMode.MOONLIGHT -> {
+        val activeStreaming = moonlightSessionState.isStreaming
+        val hostLabel = moonlightSessionState.hostInfo?.host?.takeIf { it.isNotBlank() }
+        streamTelemetry.copy(
+            isStreaming = activeStreaming,
+            activeMode = RemoteMode.MOONLIGHT,
+            transportLabel = when {
+                moonlightSessionState.isBackgroundPlayActive -> "Moonlight • BG"
+                activeStreaming -> hostLabel?.let { "Moonlight • $it" } ?: "Moonlight"
+                moonlightSessionState.isConnected -> hostLabel?.let { "Moonlight • $it (Ctrl)" } ?: "Moonlight • Ctrl"
+                moonlightSessionState.isConnecting -> hostLabel?.let { "Moonlight • $it…" } ?: "Moonlight…"
+                else -> hostLabel?.let { "Moonlight • $it" } ?: "Moonlight"
+            },
+            fps = if (activeStreaming) moonlightSessionState.fps else 0f,
+            decodeLatencyMs = if (activeStreaming) moonlightSessionState.decodeMs else 0f,
+            bitrateMbps = if (activeStreaming) moonlightSessionState.effectiveBitrateMbps else 0f,
+            statusDetail = moonlightSessionState.statusMessage.ifBlank { "Ready to stream from Sunshine / Apollo" }
+        )
+    }
     RemoteMode.RDP -> {
         val activeHost = settings.freeRdpConfig.resolveEndpoint(
             fallbackLan = settings.sunshineHost,
@@ -165,7 +170,8 @@ internal fun computeEffectiveStreamTelemetry(
     }
     RemoteMode.STEAM_REMOTE -> {
         val isDisabled = settings.extraRemoteConfig.isProtocolDisabled(ExtraRemoteProtocol.STEAM_REMOTE)
-        val live = !isDisabled && (steamLinkState.isStreaming || steamLinkState.isConnected)
+        val streamingLive = !isDisabled && steamLinkState.isStreaming
+        val connectedOrStreaming = !isDisabled && (steamLinkState.isStreaming || steamLinkState.isConnected)
         val wgIp = settings.wireguardConfig.peerIp.ifBlank { settings.selfHostedAltIps.wireguardIp }
         val endpoint = settings.extraRemoteConfig.buildEndpointSummary(
             protocolOverride = ExtraRemoteProtocol.STEAM_REMOTE,
@@ -174,21 +180,22 @@ internal fun computeEffectiveStreamTelemetry(
             fallbackWg = wgIp
         )
         streamTelemetry.copy(
-            isStreaming = live,
+            isStreaming = streamingLive,
             activeMode = RemoteMode.STEAM_REMOTE,
             transportLabel = when {
                 isDisabled -> "Steam Link · Off"
-                live -> "Steam Link • ${steamLinkState.activeHostName.ifBlank { steamLinkState.activeHost }}"
+                streamingLive -> "Steam Link • ${steamLinkState.activeHostName.ifBlank { steamLinkState.activeHost }}"
+                connectedOrStreaming -> "Steam Link • ${steamLinkState.activeHostName.ifBlank { steamLinkState.activeHost }} (Ctrl)"
                 steamLinkState.activePairPin != null -> "Steam Link • PIN ${steamLinkState.activePairPin}"
                 else -> "Steam Link"
             },
-            fps = if (live) steamLinkState.fps else streamTelemetry.fps,
-            decodeLatencyMs = if (live) steamLinkState.rttMs.toFloat() else streamTelemetry.decodeLatencyMs,
-            bitrateMbps = if (live) steamLinkState.estimatedBitrateMbps else streamTelemetry.bitrateMbps,
+            fps = if (streamingLive) steamLinkState.fps else 0f,
+            decodeLatencyMs = if (connectedOrStreaming) steamLinkState.rttMs.toFloat() else 0f,
+            bitrateMbps = if (streamingLive) steamLinkState.estimatedBitrateMbps else 0f,
             statusDetail = when {
                 isDisabled -> "Steam Link is disabled"
                 !steamLinkState.error.isNullOrBlank() -> steamLinkState.error.orEmpty()
-                live -> steamLinkState.statusMessage.ifBlank { endpoint }
+                connectedOrStreaming -> steamLinkState.statusMessage.ifBlank { endpoint }
                 steamLinkState.statusMessage.isNotBlank() -> steamLinkState.statusMessage
                 else -> endpoint
             }
@@ -525,6 +532,7 @@ internal fun DockLinkNavHost(
                     val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
                     viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
                 },
+                onStopScanLinkPeers = viewModel.deviceLink::stopScan,
                 onOpenLink = { onNavigateTo(DockDestination.LINK.route) },
                 showStreamDeck = settings.showStreamDeck,
                 showControlDeck = settings.showControlDeck,
@@ -539,8 +547,14 @@ internal fun DockLinkNavHost(
                 heroBannerStyle = settings.deckHeroBannerStyle,
                 pinnedHeaderDeviceKey = settings.pinnedHeaderDeviceKey,
                 onPinHeaderDevice = viewModel::setPinnedHeaderDeviceKey,
+                shareTelemetryEnabled = settings.shareTelemetryWithPeers,
+                backgroundTelemetryEnabled = settings.backgroundTelemetryEnabled,
+                onSetShareTelemetryEnabled = viewModel::setShareTelemetryWithPeers,
+                onSetBackgroundTelemetryEnabled = viewModel::setBackgroundTelemetryEnabled,
                 onRefreshFleetTelemetry = { viewModel.refreshAllPeerTelemetry(silent = false) },
-                onTogglePeerTelemetryPermission = viewModel::setPeerTelemetryPermission
+                onTogglePeerTelemetryPermission = viewModel::setPeerTelemetryPermission,
+                onSavePeerAsProfile = viewModel::saveDockLinkPeerAsProfile,
+                onSaveDiscoveredPeerAsProfile = viewModel::saveDiscoveredLinkPeerAsProfile
             )
         }
 
@@ -668,17 +682,7 @@ internal fun DockLinkNavHost(
                 },
                 onRunShellCommand = { cmd -> viewModel.runTerminalCommand(DockTerminalContext.LINK, cmd) },
                 termuxInstalled = uiState.installedStatus.termuxInstalled,
-                onOpenTermux = viewModel::openExternalTermux,
-                localDeviceTelemetry = uiState.localDeviceTelemetry,
-                peerTelemetryList = uiState.peerTelemetryMap.values.toList(),
-                shareTelemetryEnabled = settings.shareTelemetryWithPeers,
-                backgroundTelemetryEnabled = settings.backgroundTelemetryEnabled,
-                isRefreshingFleetTelemetry = uiState.isRefreshingPeerTelemetry,
-                onRefreshFleetTelemetry = { viewModel.refreshAllPeerTelemetry(silent = false) },
-                onSetShareTelemetryEnabled = viewModel::setShareTelemetryWithPeers,
-                onSetBackgroundTelemetryEnabled = viewModel::setBackgroundTelemetryEnabled,
-                onTogglePeerTelemetryPermission = viewModel::setPeerTelemetryPermission,
-                onSavePeerAsProfile = viewModel::saveDockLinkPeerAsProfile
+                onOpenTermux = viewModel::openExternalTermux
             )
         }
 

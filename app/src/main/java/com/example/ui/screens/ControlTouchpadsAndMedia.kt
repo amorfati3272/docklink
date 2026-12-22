@@ -894,3 +894,180 @@ internal fun RepeatableMediaSurface(
         content = content
     )
 }
+
+@Composable
+internal fun FullScreenKeyboardStage(
+    isBluetoothHid: Boolean,
+    amoledBlack: Boolean,
+    landscapeLocked: Boolean,
+    onToggleRotate: () -> Unit,
+    onToggleAmoled: () -> Unit,
+    onExitFullScreen: () -> Unit,
+    showModifiers: Boolean,
+    onToggleShowModifiers: (Boolean) -> Unit,
+    onSendText: (String) -> Unit,
+    onSendKey: (hidUsage: Byte?, hidMods: Byte, adbKeyCode: Int?) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (amoledBlack) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.background)
+            .testTag("control_fullscreen_container")
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "FULLSCREEN KEYBOARD",
+                style = MonoTextStyle,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                color = if (amoledBlack) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(
+                    onClick = onToggleRotate,
+                    modifier = Modifier.testTag("fullscreen_rotate_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ScreenRotation,
+                        contentDescription = "Rotate full screen",
+                        tint = if (landscapeLocked) MaterialTheme.colorScheme.primary
+                        else if (amoledBlack) androidx.compose.ui.graphics.Color.White
+                        else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onToggleAmoled,
+                    modifier = Modifier.testTag("fullscreen_amoled_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DarkMode,
+                        contentDescription = "Toggle AMOLED Black mode",
+                        tint = if (amoledBlack) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onExitFullScreen,
+                    modifier = Modifier.testTag("fullscreen_exit_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Exit Full Screen",
+                        tint = if (amoledBlack) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            RemoteKeyboardDeck(
+                isBluetoothHid = isBluetoothHid,
+                showModifiers = showModifiers,
+                onToggleShowModifiers = onToggleShowModifiers,
+                stageMode = true,
+                onSendText = onSendText,
+                onSendKey = onSendKey,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+internal fun FullScreenMediaStage(
+    transport: ControlTransport,
+    activeRdMode: com.example.core.model.RemoteMode,
+    settings: DockSettings,
+    amoledBlack: Boolean,
+    landscapeLocked: Boolean,
+    onToggleRotate: () -> Unit,
+    onToggleAmoled: () -> Unit,
+    onExitFullScreen: () -> Unit,
+    onHidConsumerKey: (Int) -> Unit,
+    onDispatchRemoteDesktopInput: (com.example.core.model.RemoteMode, String) -> Unit,
+    onAdbKey: (Int) -> Unit,
+    onSendKeyWithStickyMods: (hidUsage: Byte, adbKeyCode: Int?) -> Unit,
+    onExecuteMediaMacro: (MediaRemoteMacro, Boolean) -> Unit,
+    onShowMediaMacrosDialog: () -> Unit,
+    onShowMediaQuickKeyboard: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (amoledBlack) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.background)
+            .testTag("control_fullscreen_container")
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "FULLSCREEN MEDIA",
+                style = MonoTextStyle,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                color = if (amoledBlack) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(
+                    onClick = onToggleRotate,
+                    modifier = Modifier.testTag("fullscreen_rotate_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ScreenRotation,
+                        contentDescription = "Rotate full screen",
+                        tint = if (landscapeLocked) MaterialTheme.colorScheme.primary
+                        else if (amoledBlack) androidx.compose.ui.graphics.Color.White
+                        else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onToggleAmoled,
+                    modifier = Modifier.testTag("fullscreen_amoled_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DarkMode,
+                        contentDescription = "Toggle AMOLED Black mode",
+                        tint = if (amoledBlack) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onExitFullScreen,
+                    modifier = Modifier.testTag("fullscreen_exit_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Exit Full Screen",
+                        tint = if (amoledBlack) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            ControlMediaPane(
+                transport = transport,
+                activeRdMode = activeRdMode,
+                settings = settings,
+                onHidConsumerKey = onHidConsumerKey,
+                onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
+                onAdbKey = onAdbKey,
+                onSendKeyWithStickyMods = onSendKeyWithStickyMods,
+                onExecuteMediaMacro = onExecuteMediaMacro,
+                onShowMediaMacrosDialog = onShowMediaMacrosDialog,
+                onShowMediaQuickKeyboard = onShowMediaQuickKeyboard
+            )
+        }
+    }
+}
+

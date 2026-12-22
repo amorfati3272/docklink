@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import com.example.ui.icons.filled.DarkMode
+import com.example.ui.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Home
 import com.example.ui.icons.filled.SwapHoriz
 import com.example.ui.icons.filled.Tune
@@ -127,6 +128,8 @@ fun FullScreenVirtualController(
     macros: List<GamepadComboMacro> = emptyList(),
     onOpenCustomize: () -> Unit = {},
     onToggleAmoled: () -> Unit,
+    onToggleRotate: (() -> Unit)? = null,
+    landscapeLocked: Boolean = false,
     onExitFullScreen: () -> Unit,
     overlayMode: Boolean = false,
     overlayHeaderContent: (@Composable () -> Unit)? = null
@@ -265,10 +268,38 @@ fun FullScreenVirtualController(
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) { Text("Settings") }
                     }
-                    TextButton(
+                    if (onToggleRotate != null) {
+                        IconButton(
+                            onClick = onToggleRotate,
+                            modifier = Modifier.testTag("fullscreen_rotate_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ScreenRotation,
+                                contentDescription = "Rotate full screen",
+                                tint = if (landscapeLocked) MaterialTheme.colorScheme.primary else if (amoledBlack) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onToggleAmoled,
+                        modifier = Modifier.testTag("fullscreen_amoled_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DarkMode,
+                            contentDescription = "Toggle AMOLED Black mode",
+                            tint = if (amoledBlack) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
                         onClick = onExitFullScreen,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) { Text("Exit") }
+                        modifier = Modifier.testTag("fullscreen_exit_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Exit Full Screen",
+                            tint = if (amoledBlack) Color.White else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
                 if (overlayMode) overlayHeaderContent?.invoke()
                 if (!hidden) BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
@@ -465,9 +496,21 @@ fun FullScreenVirtualController(
                             )
                         }
                         if (!overlayMode) {
+                            if (onToggleRotate != null) {
+                                IconButton(
+                                    onClick = onToggleRotate,
+                                    modifier = Modifier.testTag("fullscreen_rotate_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ScreenRotation,
+                                        contentDescription = "Rotate full screen",
+                                        tint = if (landscapeLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = onToggleAmoled,
-                                modifier = Modifier.testTag("fullscreen_gamepad_amoled_button")
+                                modifier = Modifier.testTag("fullscreen_gamepad_amoled_button").testTag("fullscreen_amoled_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.DarkMode,
@@ -477,7 +520,7 @@ fun FullScreenVirtualController(
                             }
                             IconButton(
                                 onClick = onExitFullScreen,
-                                modifier = Modifier.testTag("fullscreen_gamepad_exit_button")
+                                modifier = Modifier.testTag("fullscreen_gamepad_exit_button").testTag("fullscreen_exit_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,

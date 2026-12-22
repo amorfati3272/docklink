@@ -123,7 +123,9 @@ class DockLinkWatchTileService : TileService() {
             if (controller != null && isLinked) {
                 linkState = refreshSnapshot(controller, linkState)
                 cachedState = linkState
-                lastRefreshAtMs = System.currentTimeMillis()
+                if (!linkState.isPartialSync && linkState.lastError == null) {
+                    lastRefreshAtMs = System.currentTimeMillis()
+                }
             }
         }
 
@@ -163,12 +165,21 @@ class DockLinkWatchTileService : TileService() {
         if (shortcut == WatchQuickShortcut.WAKE_PC) {
             val mac = settings.homePcMacAddress.trim()
             if (mac.isNotBlank()) {
-                withTimeoutOrNull(1800L) {
+                val localSent = withTimeoutOrNull(1800L) {
                     WakeOnLanClient.sendMagicPacket(
                         macAddress = mac,
                         broadcastIp = settings.homePcBroadcastIp,
                         port = settings.homePcWolPort
-                    )
+                    ).isSuccess
+                } == true
+                if (!localSent && isLinked) {
+                    withTimeoutOrNull(1800L) {
+                        controller.wakePc(
+                            macAddress = mac,
+                            broadcastIp = settings.homePcBroadcastIp,
+                            port = settings.homePcWolPort
+                        )
+                    }
                 }
             }
             return current
@@ -307,19 +318,49 @@ class DockLinkWatchTileService : TileService() {
         previous: DeviceLinkState
     ): DeviceLinkState {
         var next = previous
-        withTimeoutOrNull(2400L) {
+        var succeeded = 0
+        var lastErr: String? = null
+        val completed = withTimeoutOrNull(2400L) {
             serviceScope.let { scope ->
                 val pwr = scope.async { controller.fetchPowerSystemState(previous.powerSystem) }
                 val qt = scope.async { controller.fetchQuickTogglesState(previous.quickToggles) }
                 val sm = scope.async { controller.fetchSoundMediaState(previous.soundMedia) }
                 val disp = scope.async { controller.fetchDisplayState(previous.display) }
-                pwr.await().onSuccess { next = next.copy(powerSystem = it) }
-                qt.await().onSuccess { next = next.copy(quickToggles = it) }
-                sm.await().onSuccess { next = next.copy(soundMedia = it) }
-                disp.await().onSuccess { next = next.copy(display = it) }
+
+                pwr.await().onSuccess {
+                    next = next.copy(powerSystem = it)
+                    succeeded++
+                }.onFailure { lastErr = it.message ?: lastErr }
+
+                qt.await().onSuccess {
+                    next = next.copy(quickToggles = it)
+                    succeeded++
+                }.onFailure { lastErr = it.message ?: lastErr }
+
+                sm.await().onSuccess {
+                    next = next.copy(soundMedia = it)
+                    succeeded++
+                }.onFailure { lastErr = it.message ?: lastErr }
+
+                disp.await().onSuccess {
+                    next = next.copy(display = it)
+                    succeeded++
+                }.onFailure { lastErr = it.message ?: lastErr }
             }
-        }
-        return next
+        } != null
+        val total = 4
+        val partial = succeeded in 1 until total || (!completed && succeeded > 0)
+        val allOk = completed && succeeded == total
+        return next.copy(
+            lastSyncedAtMs = if (allOk) System.currentTimeMillis() else previous.lastSyncedAtMs,
+            isPartialSync = partial,
+            syncSummary = when {
+                allOk -> "Synced ($total/$total)"
+                partial -> "Partial sync ($succeeded/$total)"
+                else -> "Sync failed"
+            },
+            lastError = if (allOk) null else (lastErr ?: if (!completed) "Sync timed out" else "Sync failed")
+        )
     }
 
     private fun shouldRefreshCache(state: DeviceLinkState): Boolean {
@@ -343,12 +384,17 @@ class DockLinkWatchTileService : TileService() {
         val tileWidth = ((screenWidthDp - horizPad * 2f - 8f) / 3f).coerceIn(44f, 64f)
 
         val battColor = when {
+            linkState.isPartialSync -> COLOR_AMBER
+            linkState.lastError != null && batteryPct == null && isLinked -> COLOR_CORAL
             batteryPct == null -> COLOR_MUTED
             batteryPct <= 20 -> COLOR_CORAL
             isCharging -> COLOR_CYAN
             else -> COLOR_EMERALD
         }
         val battLabel = when {
+            linkState.isPartialSync && batteryPct != null -> "⚠ $batteryPct%"
+            linkState.isPartialSync -> "Partial"
+            linkState.lastError != null && batteryPct == null && isLinked -> "Sync Err"
             batteryPct != null && isCharging -> "⚡ $batteryPct%"
             batteryPct != null -> "Phone $batteryPct%"
             isLinked -> "Sync --%"

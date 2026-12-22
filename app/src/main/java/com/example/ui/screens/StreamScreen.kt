@@ -654,7 +654,18 @@ fun StreamScreen(
 
     val isConnectedStreaming = streamTelemetry.isStreaming
     val showPipeline = !isConnectedStreaming && !keyboardOpen
-    val activeStreamFamily = if (uiState.streamConfig.mode.isPcRemote) {
+    var selectedStreamFamilyName by rememberSaveable {
+        mutableStateOf(
+            if (uiState.streamConfig.mode.isPcRemote) {
+                StreamTransportFamily.REMOTE_DESKTOP.name
+            } else {
+                StreamTransportFamily.SCRCPY.name
+            }
+        )
+    }
+    val activeStreamFamily = StreamTransportFamily.entries.firstOrNull {
+        it.name == selectedStreamFamilyName
+    } ?: if (uiState.streamConfig.mode.isPcRemote) {
         StreamTransportFamily.REMOTE_DESKTOP
     } else {
         StreamTransportFamily.SCRCPY
@@ -664,28 +675,37 @@ fun StreamScreen(
     LaunchedEffect(uiState.streamConfig.mode) {
         if (uiState.streamConfig.mode.isPcRemote) {
             lastRdMode = uiState.streamConfig.mode
+            if (activeStreamFamily == StreamTransportFamily.SCRCPY) {
+                selectedStreamFamilyName = StreamTransportFamily.REMOTE_DESKTOP.name
+            }
         } else {
             lastScrcpyMode = uiState.streamConfig.mode
+            if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
+                selectedStreamFamilyName = StreamTransportFamily.SCRCPY.name
+            }
         }
     }
     val selectStreamFamily: (StreamTransportFamily) -> Unit = { targetFamily ->
-        if (targetFamily != activeStreamFamily) {
-            if (targetFamily == StreamTransportFamily.REMOTE_DESKTOP) {
+        selectedStreamFamilyName = targetFamily.name
+        when (targetFamily) {
+            StreamTransportFamily.REMOTE_DESKTOP -> if (!uiState.streamConfig.mode.isPcRemote) {
                 val visibleRd = RemoteMode.entries.filter {
                     it.isPcRemote && it.id !in hiddenModeIds
                 }
                 val nextMode = lastRdMode.takeIf { it in visibleRd } ?: visibleRd.firstOrNull() ?: RemoteMode.MOONLIGHT
                 onSelectMode(nextMode)
-            } else {
+            }
+            StreamTransportFamily.SCRCPY -> if (uiState.streamConfig.mode.isPcRemote) {
                 val visibleScrcpy = RemoteMode.entries.filter {
                     !it.isPcRemote && it.id !in hiddenModeIds
                 }
                 val nextMode = lastScrcpyMode.takeIf { it in visibleScrcpy } ?: visibleScrcpy.firstOrNull() ?: RemoteMode.VIRTUAL_DISPLAY
                 onSelectMode(nextMode)
             }
+            StreamTransportFamily.ALL -> Unit
         }
     }
-    val headerTitle = if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
+    val headerTitle = if (uiState.streamConfig.mode.isPcRemote) {
         when (uiState.streamConfig.mode) {
             RemoteMode.MOONLIGHT -> moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
                 ?: sunshineHost.ifBlank { uiState.streamConfig.mode.title }
@@ -699,8 +719,10 @@ fun StreamScreen(
         append(" · ")
         if (isConnectedStreaming) {
             append(streamTelemetry.transportLabel.ifBlank { "LIVE" })
+        } else if (activeStreamFamily == StreamTransportFamily.ALL) {
+            append("All Transports")
         } else if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
-            append("Tap to switch SCP / RD")
+            append("Tap to switch SCP / RD / ALL")
         } else if (!connectedEndpoint.isNullOrBlank()) {
             append(connectedEndpoint)
         } else {
@@ -718,11 +740,8 @@ fun StreamScreen(
                 statusSubtitle = headerSubtitle,
                 onSelectFamily = selectStreamFamily,
                 onCycleFamily = {
-                    val next = if (activeStreamFamily == StreamTransportFamily.SCRCPY) {
-                        StreamTransportFamily.REMOTE_DESKTOP
-                    } else {
-                        StreamTransportFamily.SCRCPY
-                    }
+                    val entries = StreamTransportFamily.entries
+                    val next = entries[(entries.indexOf(activeStreamFamily) + 1) % entries.size]
                     selectStreamFamily(next)
                 },
                 onOpenTerminal = { showTerminalOverlay = true }
@@ -1103,7 +1122,8 @@ fun StreamScreen(
                                         pendingTerminalPrefill = cmd
                                         showTerminalOverlay = true
                                     },
-                                    onOpenTermux = onOpenTermux
+                                    onOpenTermux = onOpenTermux,
+                                    transportFamily = activeStreamFamily
                                 )
                                 AnimatedVisibility(
                                     visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
@@ -1546,7 +1566,8 @@ fun StreamScreen(
                                     pendingTerminalPrefill = cmd
                                     showTerminalOverlay = true
                                 },
-                                onOpenTermux = onOpenTermux
+                                onOpenTermux = onOpenTermux,
+                                transportFamily = activeStreamFamily
                             )
                             AnimatedVisibility(
                                 visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,

@@ -29,10 +29,14 @@ data class EnetUdpState(
     val endpoint: String = "",
     val packetsSent: Long = 0L,
     val acksReceived: Long = 0L,
+    val packetsFailed: Long = 0L,
     val rttMs: Float = 0f,
     val statusDetail: String = "Idle",
     val lastError: String? = null
-)
+) {
+    val packetsAcknowledged: Long
+        get() = acksReceived
+}
 
 /**
  * Pure-Kotlin ENet-framed reliable/sequenced UDP control & motion client.
@@ -58,6 +62,8 @@ class EnetUdpInputClient {
     private val unseqGroup = AtomicInteger(0)
     private val sentCount = AtomicLong(0L)
     private val ackCount = AtomicLong(0L)
+    private val failedCount = AtomicLong(0L)
+    private var handshakeTimeoutJob: Job? = null
     private val connectId: Int = SecureRandom().nextInt().let { if (it == 0) 0x454E4554 else it }
     @Volatile private var peerId: Short = UNASSIGNED_PEER_ID
     @Volatile private var lastPingSentNs: Long = 0L
@@ -72,6 +78,7 @@ class EnetUdpInputClient {
         val safePort = port.coerceIn(1, 65535)
         _state.value = EnetUdpState(
             isConnecting = true,
+            isConnected = false,
             endpoint = "$cleanHost:$safePort",
             statusDetail = "Opening ENet UDP $cleanHost:$safePort…"
         )
@@ -90,25 +97,47 @@ class EnetUdpInputClient {
                 unseqGroup.set(0)
                 sentCount.set(0L)
                 ackCount.set(0L)
+                failedCount.set(0L)
 
+                receiveJob = scope.launch { runReceiveLoop(sock, cleanHost, safePort) }
                 sendConnectPacket(sock, target)
                 _state.update {
                     it.copy(
-                        isConnecting = false,
-                        isConnected = true,
+                        isConnecting = true,
+                        isConnected = false,
                         packetsSent = sentCount.get(),
-                        statusDetail = "ENet UDP active • $cleanHost:$safePort",
+                        acksReceived = ackCount.get(),
+                        packetsFailed = failedCount.get(),
+                        statusDetail = "ENet handshake sent · awaiting peer ACK ($cleanHost:$safePort)",
                         lastError = null
                     )
                 }
-                receiveJob = scope.launch { runReceiveLoop(sock) }
                 keepAliveJob = scope.launch { runKeepAliveLoop(sock, target) }
+                handshakeTimeoutJob = scope.launch {
+                    delay(HANDSHAKE_TIMEOUT_MS)
+                    val cur = _state.value
+                    if (cur.isConnecting && !cur.isConnected) {
+                        val failed = failedCount.incrementAndGet()
+                        disconnectSocketOnly(sock)
+                        _state.update {
+                            it.copy(
+                                isConnecting = false,
+                                isConnected = false,
+                                packetsFailed = failed,
+                                statusDetail = "ENet handshake timed out",
+                                lastError = "No ENet peer acknowledgment from $cleanHost:$safePort"
+                            )
+                        }
+                    }
+                }
             }.onFailure { err ->
+                val failed = failedCount.incrementAndGet()
                 disconnect()
                 _state.update {
                     it.copy(
                         isConnecting = false,
                         isConnected = false,
+                        packetsFailed = failed,
                         statusDetail = "ENet UDP unavailable",
                         lastError = err.message ?: "Failed to open UDP socket"
                     )
@@ -122,9 +151,12 @@ class EnetUdpInputClient {
         snapshot: DsuMotionSnapshot,
         includeGyro: Boolean
     ): Boolean {
-        val sock = socket ?: return false
-        val target = remoteAddress ?: return false
-        if (sock.isClosed) return false
+        val sock = socket
+        val target = remoteAddress
+        if (!_state.value.isConnected || sock == null || target == null || sock.isClosed) {
+            recordSendFailure("ENet not connected")
+            return false
+        }
         return runCatching {
             val payload = ByteBuffer.allocate(if (includeGyro) 42 else 18)
                 .order(ByteOrder.LITTLE_ENDIAN)
@@ -161,16 +193,22 @@ class EnetUdpInputClient {
                 _state.update { it.copy(packetsSent = sent) }
             }
             true
-        }.getOrDefault(false)
+        }.getOrElse { err ->
+            recordSendFailure(err.message)
+            false
+        }
     }
 
     fun sendPadFrame(
         spoof: MoonlightControllerSpoof,
         pad: com.example.core.hid.PadFrame
     ): Boolean {
-        val sock = socket ?: return false
-        val target = remoteAddress ?: return false
-        if (sock.isClosed) return false
+        val sock = socket
+        val target = remoteAddress
+        if (!_state.value.isConnected || sock == null || target == null || sock.isClosed) {
+            recordSendFailure("ENet not connected")
+            return false
+        }
         return runCatching {
             val lx8 = ((pad.lx.coerceIn(-32767, 32767) / 32767f) * 127f).toInt().coerceIn(-127, 127)
             val ly8 = ((pad.ly.coerceIn(-32767, 32767) / 32767f) * 127f).toInt().coerceIn(-127, 127)
@@ -204,13 +242,19 @@ class EnetUdpInputClient {
                 _state.update { it.copy(packetsSent = sent) }
             }
             true
-        }.getOrDefault(false)
+        }.getOrElse { err ->
+            recordSendFailure(err.message)
+            false
+        }
     }
 
     fun sendReliableAction(summary: String): Boolean {
-        val sock = socket ?: return false
-        val target = remoteAddress ?: return false
-        if (sock.isClosed) return false
+        val sock = socket
+        val target = remoteAddress
+        if (!_state.value.isConnected || sock == null || target == null || sock.isClosed) {
+            recordSendFailure("ENet not connected")
+            return false
+        }
         return runCatching {
             val bytes = summary.take(160).toByteArray(Charsets.UTF_8)
             val packet = buildEnetCommandPacket(
@@ -222,17 +266,47 @@ class EnetUdpInputClient {
             sock.send(DatagramPacket(packet, packet.size, target))
             _state.update { it.copy(packetsSent = sentCount.incrementAndGet()) }
             true
-        }.getOrDefault(false)
+        }.getOrElse { err ->
+            recordSendFailure(err.message)
+            false
+        }
+    }
+
+    private fun recordSendFailure(reason: String?) {
+        val failed = failedCount.incrementAndGet()
+        _state.update {
+            it.copy(
+                packetsFailed = failed,
+                lastError = reason ?: it.lastError
+            )
+        }
+    }
+
+    private fun disconnectSocketOnly(sock: DatagramSocket) {
+        receiveJob?.cancel()
+        receiveJob = null
+        keepAliveJob?.cancel()
+        keepAliveJob = null
+        handshakeTimeoutJob?.cancel()
+        handshakeTimeoutJob = null
+        runCatching { sock.close() }
+        if (socket === sock) {
+            socket = null
+            remoteAddress = null
+            peerId = UNASSIGNED_PEER_ID
+        }
     }
 
     fun disconnect() {
+        handshakeTimeoutJob?.cancel()
+        handshakeTimeoutJob = null
         receiveJob?.cancel()
         receiveJob = null
         keepAliveJob?.cancel()
         keepAliveJob = null
         val sock = socket
         val target = remoteAddress
-        if (sock != null && target != null && !sock.isClosed) {
+        if (sock != null && target != null && !sock.isClosed && _state.value.isConnected) {
             runCatching {
                 val disc = buildEnetCommandPacket(
                     command = CMD_DISCONNECT,
@@ -241,6 +315,7 @@ class EnetUdpInputClient {
                     payload = byteArrayOf(0, 0, 0, 0)
                 )
                 sock.send(DatagramPacket(disc, disc.size, target))
+                sentCount.incrementAndGet()
             }
         }
         runCatching { sock?.close() }
@@ -251,6 +326,9 @@ class EnetUdpInputClient {
             it.copy(
                 isConnecting = false,
                 isConnected = false,
+                packetsSent = sentCount.get(),
+                acksReceived = ackCount.get(),
+                packetsFailed = failedCount.get(),
                 statusDetail = "Idle"
             )
         }
@@ -300,11 +378,13 @@ class EnetUdpInputClient {
                 )
                 sock.send(DatagramPacket(ping, ping.size, target))
                 _state.update { it.copy(packetsSent = sentCount.incrementAndGet()) }
+            }.onFailure { err ->
+                recordSendFailure(err.message)
             }
         }
     }
 
-    private suspend fun runReceiveLoop(sock: DatagramSocket) {
+    private suspend fun runReceiveLoop(sock: DatagramSocket, cleanHost: String, safePort: Int) {
         val buf = ByteArray(512)
         while (scope.isActive && !sock.isClosed) {
             val pkt = DatagramPacket(buf, buf.size)
@@ -325,6 +405,8 @@ class EnetUdpInputClient {
                 peerId = bb.getShort(offset + 4)
             }
             if (cmd == CMD_ACKNOWLEDGE || cmd == CMD_VERIFY_CONNECT) {
+                handshakeTimeoutJob?.cancel()
+                handshakeTimeoutJob = null
                 val acks = ackCount.incrementAndGet()
                 val rtt = if (lastPingSentNs > 0L) {
                     ((System.nanoTime() - lastPingSentNs) / 1_000_000f).coerceIn(0.2f, 999f)
@@ -333,11 +415,29 @@ class EnetUdpInputClient {
                 }
                 _state.update {
                     it.copy(
+                        isConnecting = false,
+                        isConnected = true,
+                        packetsSent = sentCount.get(),
                         acksReceived = acks,
+                        packetsFailed = failedCount.get(),
                         rttMs = rtt,
-                        statusDetail = "ENet ACK • ${"%.1f".format(rtt)}ms"
+                        statusDetail = if (rtt > 0f) {
+                            "ENet ACK • $cleanHost:$safePort · ${"%.1f".format(rtt)}ms"
+                        } else {
+                            "ENet UDP active • $cleanHost:$safePort"
+                        },
+                        lastError = null
                     )
                 }
+            } else if (cmd == CMD_DISCONNECT) {
+                _state.update {
+                    it.copy(
+                        isConnecting = false,
+                        isConnected = false,
+                        statusDetail = "ENet peer disconnected"
+                    )
+                }
+                break
             }
         }
     }
@@ -363,6 +463,7 @@ class EnetUdpInputClient {
 
     companion object {
         const val DEFAULT_CONTROL_PORT = 47999
+        private const val HANDSHAKE_TIMEOUT_MS = 2_500L
         private const val KEEP_ALIVE_MS = 1_500L
         private const val UNASSIGNED_PEER_ID: Short = 0x0FFF
         private const val HEADER_FLAG_SENT_TIME = 0x8000

@@ -355,7 +355,7 @@ fun LazyListScope.wearSettingsWebItems(
     scope: CoroutineScope,
     onFeedback: (String) -> Unit,
     onSaveWatchHubEndpoint: (String, Int, String) -> Unit,
-    onApplyWatchSync: (WatchSyncPayload) -> Unit
+    onApplyWatchSync: suspend (WatchSyncPayload) -> Result<String>
 ) {
     item(key = "wear_settings_web_hub_card") {
         var hostInput by remember(settings.watchHubHost) { mutableStateOf(settings.watchHubHost) }
@@ -478,9 +478,10 @@ fun LazyListScope.wearSettingsWebItems(
                                 )
                                 res.onSuccess { payload ->
                                     onApplyWatchSync(payload)
-                                    onFeedback("Synced (${payload.shortcuts.size} links)")
-                                }.onFailure {
-                                    onFeedback("Sync failed")
+                                        .onSuccess { msg -> onFeedback(msg) }
+                                        .onFailure { err -> onFeedback("Sync failed: ${err.message ?: "save error"}") }
+                                }.onFailure { err ->
+                                    onFeedback("Sync failed: ${err.message ?: "offline"}")
                                 }
                             }
                         },

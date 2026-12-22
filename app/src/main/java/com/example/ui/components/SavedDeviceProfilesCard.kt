@@ -69,9 +69,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.link.PeerDeviceTelemetry
+import com.example.core.link.transports.DiscoveredLinkPeer
+import com.example.core.link.transports.LinkTransportState
+import com.example.core.link.transports.TransportLinkStatus
+import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.DeviceRole
 import com.example.core.model.SavedDeviceProfile
 import com.example.ui.DisplayRecoveryUiState
+import com.example.ui.components.link.DevicesFleetControlsRow
+import com.example.ui.components.link.DiscoveredLinkPeerRow
+import com.example.ui.components.link.FleetDeviceTelemetryRow
 import com.example.ui.components.link.FleetMetricChip
 import com.example.ui.icons.filled.BatteryChargingFull
 import com.example.ui.icons.filled.BatteryStd
@@ -111,6 +118,19 @@ fun SavedDeviceProfilesCard(
     onDeleteProfile: (String) -> Unit,
     onMergeProfiles: (primaryId: String, secondaryId: String) -> Unit,
     peerTelemetryByKey: Map<String, PeerDeviceTelemetry> = emptyMap(),
+    localTelemetry: PeerDeviceTelemetry? = null,
+    linkTransportState: LinkTransportState = LinkTransportState(),
+    shareTelemetryEnabled: Boolean = true,
+    backgroundTelemetryEnabled: Boolean = true,
+    isRefreshingFleetTelemetry: Boolean = false,
+    onRefreshFleetTelemetry: (() -> Unit)? = null,
+    onSetShareTelemetryEnabled: ((Boolean) -> Unit)? = null,
+    onSetBackgroundTelemetryEnabled: ((Boolean) -> Unit)? = null,
+    onScanLinkPeers: (() -> Unit)? = null,
+    onStopLinkScan: (() -> Unit)? = null,
+    onConnectLinkPeer: ((DiscoveredLinkPeer) -> Unit)? = null,
+    onSavePeerAsProfile: ((PeerDeviceTelemetry) -> Unit)? = null,
+    onSaveDiscoveredPeerAsProfile: ((DiscoveredLinkPeer) -> Unit)? = null,
     onToggleTelemetryPermission: ((String, Boolean) -> Unit)? = null,
     openAdbHosts: Set<String> = emptySet(),
     displayRecoveryState: DisplayRecoveryUiState = DisplayRecoveryUiState(),
@@ -351,25 +371,104 @@ fun SavedDeviceProfilesCard(
         )
     }
 
+    val allLinkPeers = remember(linkTransportState.connectedPeer, linkTransportState.discoveredPeers) {
+        (listOfNotNull(linkTransportState.connectedPeer) + linkTransportState.discoveredPeers)
+            .distinctBy { it.id }
+    }
+    val unsavedTelemetryPeers = remember(peerTelemetryByKey, profiles) {
+        peerTelemetryByKey.values.filter { tele ->
+            val cleanIp = tele.ipAddress.trim()
+            val cleanName = tele.deviceName.trim()
+            profiles.none { p ->
+                p.profileId == tele.deviceKey ||
+                    (cleanIp.isNotBlank() && (
+                        p.adbHost.equals(cleanIp, ignoreCase = true) ||
+                            p.tailscaleHost.equals(cleanIp, ignoreCase = true)
+                        )) ||
+                    (cleanName.isNotBlank() && (
+                        p.displayName.equals(cleanName, ignoreCase = true) ||
+                            p.btName.equals(cleanName, ignoreCase = true) ||
+                            p.mdnsServiceName.equals(cleanName, ignoreCase = true) ||
+                            p.nearbyName.equals(cleanName, ignoreCase = true)
+                        ))
+            }
+        }.sortedWith(
+            compareByDescending<PeerDeviceTelemetry> { it.isOnline }
+                .thenByDescending { it.updatedAtMs }
+        )
+    }
+    val unsavedDiscoveredPeers = remember(allLinkPeers, profiles, unsavedTelemetryPeers) {
+        allLinkPeers.filter { peer ->
+            val matchedSaved = DeviceProfileMatcher.findForLinkPeer(
+                profiles = profiles,
+                peerName = peer.name,
+                address = peer.address,
+                transportId = peer.transport.id
+            ) != null
+            val cleanAddr = peer.address.substringBefore(":").trim()
+            val matchedTele = unsavedTelemetryPeers.any { tele ->
+                (cleanAddr.isNotBlank() && tele.ipAddress.equals(cleanAddr, ignoreCase = true)) ||
+                    tele.deviceName.equals(peer.name, ignoreCase = true)
+            }
+            !matchedSaved && !matchedTele
+        }
+    }
+    val totalDeviceCount = profiles.size + unsavedTelemetryPeers.size + unsavedDiscoveredPeers.size
+    val liveDeviceCount = remember(profiles, unsavedTelemetryPeers, unsavedDiscoveredPeers, activeProfileIds, linkTransportState.connectedPeer, isAdbConnected, connectedEndpoint, peerTelemetryByKey) {
+        val profileLiveCount = profiles.count { profile ->
+            val isActive = profile.profileId in activeProfileIds
+            val isAdbEndpointActive = isAdbConnected && profile.adbHost.isNotBlank() && (
+                connectedEndpoint == "${profile.adbHost}:${profile.adbPort}" ||
+                    connectedEndpoint?.substringBefore(":") == profile.adbHost
+                )
+            val teleOnline = peerTelemetryByKey[profile.profileId]?.isOnline == true ||
+                peerTelemetryByKey.values.any {
+                    profile.adbHost.isNotBlank() && it.ipAddress.equals(profile.adbHost, ignoreCase = true) && it.isOnline
+                }
+            val linkPeerOnline = linkTransportState.connectedPeer?.let { cp ->
+                DeviceProfileMatcher.findForLinkPeer(
+                    profiles = listOf(profile),
+                    peerName = cp.name,
+                    address = cp.address,
+                    transportId = cp.transport.id
+                ) != null
+            } == true
+            isActive || isAdbEndpointActive || teleOnline || linkPeerOnline
+        }
+        profileLiveCount + unsavedTelemetryPeers.count { it.isOnline } +
+            unsavedDiscoveredPeers.count { linkTransportState.connectedPeer?.id == it.id }
+    }
+
     MachinedCard(modifier = modifier) {
         SectionHeader(
-            title = "${stringResource(R.string.section_device_profiles)} (${profiles.size})",
-            icon = Icons.Filled.BookmarkAdded,
+            title = "${stringResource(R.string.section_device_profiles)} ($totalDeviceCount)",
+            icon = Icons.Filled.Devices,
             trailing = {
-                val chevronRotation by animateFloatAsState(
-                    targetValue = if (expanded) 0f else -180f,
-                    animationSpec = tween(durationMillis = 200),
-                    label = "saved_devices_chevron"
-                )
-                IconButton(
-                    onClick = { expanded = !expanded },
-                    modifier = Modifier.testTag("toggle_device_profiles_card")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.ExpandLess,
-                        contentDescription = if (expanded) "Collapse device profiles" else "Expand device profiles",
-                        modifier = Modifier.graphicsLayer { rotationZ = chevronRotation }
+                    if (totalDeviceCount > 0 || localTelemetry != null) {
+                        TelemetryPill(
+                            label = if (totalDeviceCount == 0) "LOCAL" else "$liveDeviceCount/$totalDeviceCount LIVE",
+                            dotColor = if (liveDeviceCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    val chevronRotation by animateFloatAsState(
+                        targetValue = if (expanded) 0f else -180f,
+                        animationSpec = tween(durationMillis = 200),
+                        label = "saved_devices_chevron"
                     )
+                    IconButton(
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier.testTag("toggle_device_profiles_card")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ExpandLess,
+                            contentDescription = if (expanded) "Collapse devices" else "Expand devices",
+                            modifier = Modifier.graphicsLayer { rotationZ = chevronRotation }
+                        )
+                    }
                 }
             }
         )
@@ -383,9 +482,39 @@ fun SavedDeviceProfilesCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (profiles.isEmpty()) {
+                if (onRefreshFleetTelemetry != null ||
+                    onSetShareTelemetryEnabled != null ||
+                    onSetBackgroundTelemetryEnabled != null ||
+                    onScanLinkPeers != null
+                ) {
+                    val isScanningLink = linkTransportState.isScanning ||
+                        linkTransportState.status == TransportLinkStatus.DISCOVERING
+                    DevicesFleetControlsRow(
+                        isRefreshing = isRefreshingFleetTelemetry,
+                        isScanningLink = isScanningLink,
+                        shareTelemetryEnabled = shareTelemetryEnabled,
+                        backgroundTelemetryEnabled = backgroundTelemetryEnabled,
+                        onRefreshAll = onRefreshFleetTelemetry ?: {},
+                        onScanLinkPeers = onScanLinkPeers,
+                        onStopLinkScan = onStopLinkScan,
+                        onSetShareEnabled = onSetShareTelemetryEnabled ?: {},
+                        onSetBackgroundEnabled = onSetBackgroundTelemetryEnabled ?: {}
+                    )
+                }
+
+                if (localTelemetry != null) {
+                    FleetDeviceTelemetryRow(
+                        telemetry = localTelemetry,
+                        isLocal = true,
+                        isSavedProfile = true,
+                        onTogglePermission = null,
+                        onSaveProfile = null
+                    )
+                }
+
+                if (totalDeviceCount == 0) {
                     Text(
                         text = stringResource(R.string.profiles_empty_hint),
                         style = MaterialTheme.typography.bodySmall,
@@ -402,17 +531,31 @@ fun SavedDeviceProfilesCard(
                             ?: peerTelemetryByKey.values.firstOrNull {
                                 profile.adbHost.isNotBlank() && it.ipAddress.equals(profile.adbHost, ignoreCase = true)
                             }
+                        val matchedLinkPeer = allLinkPeers.firstOrNull { peer ->
+                            DeviceProfileMatcher.findForLinkPeer(
+                                profiles = listOf(profile),
+                                peerName = peer.name,
+                                address = peer.address,
+                                transportId = peer.transport.id
+                            ) != null
+                        }
+                        val isLinkPeerActive = matchedLinkPeer != null &&
+                            linkTransportState.connectedPeer?.id == matchedLinkPeer.id
                         val hasOpenAdbWarning = profile.adbHost.isNotBlank() &&
                             profile.adbHost.lowercase() in openAdbHosts
                         SavedDeviceProfileItemRow(
                             profile = profile,
-                            isActive = isActive || isAdbEndpointActive,
+                            isActive = isActive || isAdbEndpointActive || isLinkPeerActive,
                             isAdbEndpointActive = isAdbEndpointActive,
                             isAdbStillOpen = hasOpenAdbWarning,
                             liveTelemetry = liveSnap,
                             onConnectAdb = onConnectAdb?.takeIf { profile.adbHost.isNotBlank() }?.let { cb ->
                                 { cb(profile) }
                             },
+                            onConnectLink = if (matchedLinkPeer != null && onConnectLinkPeer != null) {
+                                { onConnectLinkPeer(matchedLinkPeer) }
+                            } else null,
+                            isLinkConnected = isLinkPeerActive,
                             onApply = { onApplyProfile(profile) },
                             onSaveCurrent = { onSaveCurrentToProfile(profile.profileId) },
                             onShowInfo = { infoProfile = profile },
@@ -422,6 +565,36 @@ fun SavedDeviceProfilesCard(
                             onToggleTelemetryPermission = onToggleTelemetryPermission?.let { cb ->
                                 { allowed -> cb(profile.profileId, allowed) }
                             }
+                        )
+                    }
+
+                    unsavedTelemetryPeers.forEach { tele ->
+                        val matchingPeer = allLinkPeers.firstOrNull { peer ->
+                            val cleanAddr = peer.address.substringBefore(":").trim()
+                            (cleanAddr.isNotBlank() && tele.ipAddress.equals(cleanAddr, ignoreCase = true)) ||
+                                peer.name.equals(tele.deviceName, ignoreCase = true)
+                        }
+                        FleetDeviceTelemetryRow(
+                            telemetry = tele,
+                            isLocal = false,
+                            isSavedProfile = false,
+                            onTogglePermission = onToggleTelemetryPermission?.let { cb ->
+                                { allowed -> cb(tele.deviceKey, allowed) }
+                            },
+                            onSaveProfile = onSavePeerAsProfile?.let { cb -> { cb(tele) } },
+                            onConnectPeer = if (matchingPeer != null && onConnectLinkPeer != null) {
+                                { onConnectLinkPeer(matchingPeer) }
+                            } else null,
+                            isPeerConnected = matchingPeer != null && linkTransportState.connectedPeer?.id == matchingPeer.id
+                        )
+                    }
+
+                    unsavedDiscoveredPeers.forEach { peer ->
+                        DiscoveredLinkPeerRow(
+                            peer = peer,
+                            isConnected = linkTransportState.connectedPeer?.id == peer.id,
+                            onConnect = { onConnectLinkPeer?.invoke(peer) },
+                            onSaveProfile = onSaveDiscoveredPeerAsProfile?.let { cb -> { cb(peer) } }
                         )
                     }
                 }
@@ -439,6 +612,8 @@ private fun SavedDeviceProfileItemRow(
     isAdbStillOpen: Boolean = false,
     liveTelemetry: PeerDeviceTelemetry? = null,
     onConnectAdb: (() -> Unit)? = null,
+    onConnectLink: (() -> Unit)? = null,
+    isLinkConnected: Boolean = false,
     onApply: () -> Unit,
     onSaveCurrent: () -> Unit,
     onShowInfo: () -> Unit,
@@ -769,6 +944,24 @@ private fun SavedDeviceProfileItemRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (onConnectLink != null && !isLinkConnected) {
+                            FilledTonalButton(
+                                onClick = onConnectLink,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("connect_link_profile_${profile.profileId}")
+                            ) {
+                                Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Link",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                         FilledTonalButton(
                             onClick = onApply,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),

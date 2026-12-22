@@ -105,7 +105,7 @@ internal fun ControlMediaPane(
                     when (transport) {
                         ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_PREV_TRACK)
                         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media PrevTrack")
-                        ControlTransport.SCRCPY -> onAdbKey(88)
+                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(88)
                     }
                 },
                 shape = RoundedCornerShape(24.dp),
@@ -129,7 +129,7 @@ internal fun ControlMediaPane(
                     when (transport) {
                         ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_PLAY_PAUSE)
                         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media PlayPause")
-                        ControlTransport.SCRCPY -> onAdbKey(85)
+                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(85)
                     }
                 },
                 shape = RoundedCornerShape(24.dp),
@@ -158,7 +158,7 @@ internal fun ControlMediaPane(
                     when (transport) {
                         ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_NEXT_TRACK)
                         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media NextTrack")
-                        ControlTransport.SCRCPY -> onAdbKey(87)
+                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(87)
                     }
                 },
                 shape = RoundedCornerShape(24.dp),
@@ -323,7 +323,7 @@ internal fun ControlMediaPane(
                     // Custom Media Macros Row (placed directly on top of Volume keys) + Tune button
                     // In BT HID & RS modes only Media Key macros are shown; ADB mode shows TV app launchers & URLs too.
                     val visibleMediaMacros = remember(settings.mediaMacros, transport) {
-                        if (transport != ControlTransport.SCRCPY) {
+                        if (transport != ControlTransport.SCRCPY && transport != ControlTransport.ALL) {
                             settings.mediaMacros.filter { it.actionType == MediaMacroActionType.MEDIA_KEY }
                         } else {
                             settings.mediaMacros
@@ -479,7 +479,7 @@ internal fun ControlMediaPane(
                                         when (transport) {
                                             ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_DOWN)
                                             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media VolDown")
-                                            ControlTransport.SCRCPY -> onAdbKey(25)
+                                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(25)
                                         }
                                     },
                                     shape = RoundedCornerShape(20.dp),
@@ -526,7 +526,7 @@ internal fun ControlMediaPane(
                                                 when (transport) {
                                                     ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_MUTE)
                                                     ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Mute")
-                                                    ControlTransport.SCRCPY -> onAdbKey(164)
+                                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(164)
                                                 }
                                             },
                                             onLongClick = {
@@ -570,7 +570,7 @@ internal fun ControlMediaPane(
                                         when (transport) {
                                             ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_UP)
                                             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media VolUp")
-                                            ControlTransport.SCRCPY -> onAdbKey(24)
+                                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(24)
                                         }
                                     },
                                     shape = RoundedCornerShape(20.dp),
@@ -631,7 +631,7 @@ internal fun ControlMediaPane(
                     when (transport) {
                         ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_BACK)
                         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Back")
-                        ControlTransport.SCRCPY -> onAdbKey(4)
+                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(4)
                     }
                 },
                 shape = RoundedCornerShape(26.dp),
@@ -657,7 +657,7 @@ internal fun ControlMediaPane(
                             when (transport) {
                                 ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_HOME)
                                 ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Home")
-                                ControlTransport.SCRCPY -> onAdbKey(3)
+                                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(3)
                             }
                         },
                         onLongClick = {

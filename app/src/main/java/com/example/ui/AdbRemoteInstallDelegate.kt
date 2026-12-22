@@ -358,17 +358,20 @@ class AdbRemoteInstallDelegate(
 
     private suspend fun launchSelfInternal() {
         val candidates = (listOf(app.packageName) + KNOWN_DOCKLINK_PACKAGES).distinct()
+        val activities = listOf("com.example.MainActivity", "com.example.wear.WearMainActivity")
         var lastError: String? = null
         for (pkg in candidates) {
-            appendShellOutput("$ adb shell am start -n $pkg/com.example.MainActivity")
-            val res = adbClient.verifyAndLaunchPackage(pkg, "com.example.MainActivity")
-            if (res.isSuccess) {
-                val out = res.getOrNull().orEmpty()
-                appendShellOutput(out.ifBlank { "Launched $pkg on target" })
-                showBanner("Launched DockLink on target")
-                return
+            for (activity in activities) {
+                appendShellOutput("$ adb shell am start -n $pkg/$activity")
+                val res = adbClient.verifyAndLaunchPackage(pkg, activity)
+                if (res.isSuccess) {
+                    val out = res.getOrNull().orEmpty()
+                    appendShellOutput(out.ifBlank { "Launched $pkg on target" })
+                    showBanner("Launched DockLink on target")
+                    return
+                }
+                lastError = res.exceptionOrNull()?.message
             }
-            lastError = res.exceptionOrNull()?.message
         }
         appendShellOutput("error: ${lastError ?: "launch failed"}")
         showBanner(lastError ?: "DockLink not found on target yet")

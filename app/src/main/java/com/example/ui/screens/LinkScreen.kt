@@ -73,8 +73,6 @@ import com.example.data.local.TargetDeviceEntity
 import com.example.ui.components.DockMotion
 import com.example.ui.components.DockTerminalOverlay
 import com.example.ui.components.MachinedCard
-import com.example.core.link.PeerDeviceTelemetry
-import com.example.ui.components.link.DockLinkFleetTelemetryCard
 import com.example.ui.components.link.LinkDisplaySection
 import com.example.ui.components.link.LinkPowerSystemSection
 import com.example.ui.components.link.LinkSoundMediaSection
@@ -163,16 +161,6 @@ fun LinkScreen(
     onRunShellCommand: (String) -> Unit = {},
     termuxInstalled: Boolean = false,
     onOpenTermux: () -> Unit = {},
-    localDeviceTelemetry: PeerDeviceTelemetry? = null,
-    peerTelemetryList: List<PeerDeviceTelemetry> = emptyList(),
-    shareTelemetryEnabled: Boolean = true,
-    backgroundTelemetryEnabled: Boolean = true,
-    isRefreshingFleetTelemetry: Boolean = false,
-    onRefreshFleetTelemetry: () -> Unit = {},
-    onSetShareTelemetryEnabled: (Boolean) -> Unit = {},
-    onSetBackgroundTelemetryEnabled: (Boolean) -> Unit = {},
-    onTogglePeerTelemetryPermission: (String, Boolean) -> Unit = { _, _ -> },
-    onSavePeerAsProfile: (PeerDeviceTelemetry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedCategoryId by rememberSaveable { mutableStateOf(LinkCategory.SOUND_MEDIA.id) }
@@ -296,9 +284,8 @@ fun LinkScreen(
 
             // 2. SCROLLABLE STAGE (keeps Control's pinned top chrome while remaining freely scrollable)
             SmoothPullToRefreshBox(
-                isRefreshing = isRefreshingFleetTelemetry || state.isRefreshing,
+                isRefreshing = state.isRefreshing,
                 onRefresh = {
-                    onRefreshFleetTelemetry()
                     onScanPeers()
                     if (isConnected) {
                         onRefreshCategory(selectedCategory, true)
@@ -403,22 +390,6 @@ fun LinkScreen(
                             }
                         }
                     }
-                }
-
-                item(key = "link_fleet_telemetry_card") {
-                    DockLinkFleetTelemetryCard(
-                        localTelemetry = localDeviceTelemetry,
-                        peerTelemetryList = peerTelemetryList,
-                        savedDeviceProfiles = savedDeviceProfiles,
-                        shareTelemetryEnabled = shareTelemetryEnabled,
-                        backgroundTelemetryEnabled = backgroundTelemetryEnabled,
-                        isRefreshing = isRefreshingFleetTelemetry,
-                        onRefreshAll = onRefreshFleetTelemetry,
-                        onSetShareEnabled = onSetShareTelemetryEnabled,
-                        onSetBackgroundEnabled = onSetBackgroundTelemetryEnabled,
-                        onTogglePeerPermission = onTogglePeerTelemetryPermission,
-                        onSavePeerAsProfile = onSavePeerAsProfile
-                    )
                 }
 
                 item { Spacer(Modifier.height(16.dp)) }

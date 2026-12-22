@@ -210,6 +210,7 @@ fun DockScreen(
     onSelectLinkTransport: (LinkTransportType) -> Unit = {},
     onConnectLinkPeer: (DiscoveredLinkPeer) -> Unit = {},
     onScanLinkPeers: () -> Unit = {},
+    onStopScanLinkPeers: () -> Unit = {},
     onOpenLink: () -> Unit = {},
     showStreamDeck: Boolean = true,
     showControlDeck: Boolean = true,
@@ -224,8 +225,14 @@ fun DockScreen(
     heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
     pinnedHeaderDeviceKey: String = "",
     onPinHeaderDevice: (String) -> Unit = {},
+    shareTelemetryEnabled: Boolean = true,
+    backgroundTelemetryEnabled: Boolean = true,
+    onSetShareTelemetryEnabled: (Boolean) -> Unit = {},
+    onSetBackgroundTelemetryEnabled: (Boolean) -> Unit = {},
     onRefreshFleetTelemetry: () -> Unit = {},
     onTogglePeerTelemetryPermission: (String, Boolean) -> Unit = { _, _ -> },
+    onSavePeerAsProfile: (com.example.core.link.PeerDeviceTelemetry) -> Unit = {},
+    onSaveDiscoveredPeerAsProfile: (DiscoveredLinkPeer) -> Unit = {},
     displayRecoveryState: com.example.ui.DisplayRecoveryUiState = com.example.ui.DisplayRecoveryUiState(),
     autoRestoreOnReconnect: Boolean = true,
     restoreOnIntentionalDisconnect: Boolean = true,
@@ -1088,7 +1095,7 @@ fun DockScreen(
             }
         }
 
-        // Unified Saved Devices (ADB Targets + BT HID + Link peers in one card)
+        // Unified Devices (ADB Targets + BT HID + Link peers + Telemetry in one card)
         item {
             val savedOpenAdbHosts = remember(discoveredServices, savedDevices, savedDeviceProfiles) {
                 val savedHosts = buildSet {
@@ -1118,6 +1125,19 @@ fun DockScreen(
                 onDeleteProfile = onDeleteSavedDeviceProfile,
                 onMergeProfiles = onMergeDeviceProfiles,
                 peerTelemetryByKey = uiState.peerTelemetryMap,
+                localTelemetry = uiState.localDeviceTelemetry,
+                linkTransportState = linkTransportState,
+                shareTelemetryEnabled = shareTelemetryEnabled,
+                backgroundTelemetryEnabled = backgroundTelemetryEnabled,
+                isRefreshingFleetTelemetry = uiState.isRefreshingPeerTelemetry,
+                onRefreshFleetTelemetry = onRefreshFleetTelemetry,
+                onSetShareTelemetryEnabled = onSetShareTelemetryEnabled,
+                onSetBackgroundTelemetryEnabled = onSetBackgroundTelemetryEnabled,
+                onScanLinkPeers = onScanLinkPeers,
+                onStopLinkScan = onStopScanLinkPeers,
+                onConnectLinkPeer = onConnectLinkPeer,
+                onSavePeerAsProfile = onSavePeerAsProfile,
+                onSaveDiscoveredPeerAsProfile = onSaveDiscoveredPeerAsProfile,
                 onToggleTelemetryPermission = onTogglePeerTelemetryPermission,
                 openAdbHosts = savedOpenAdbHosts,
                 displayRecoveryState = displayRecoveryState,

@@ -10,8 +10,8 @@ android {
     defaultConfig {
         minSdk = 29
         targetSdk = 37
-        versionCode = 26
-        versionName = "26.0"
+        versionCode = 10028
+        versionName = "28.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -45,7 +45,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isCrunchPngs = false
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
@@ -65,21 +67,24 @@ android {
         checkReleaseBuilds = false
         abortOnError = false
     }
+    bundle {
+        abi {
+            enableSplit = true
+        }
+        density {
+            enableSplit = true
+        }
+        language {
+            enableSplit = true
+        }
+    }
 }
 
-// :wear is a standalone Wear OS app (not embedded inside :app) with R8 enabled on release builds.
-// Skip :wear variants during unflavored root assemble/bundle runs to prevent duplicate R8 passes
-// and gateway timeouts during phone bundling, while keeping explicit :wear:* CI tasks intact.
+// Keep :wear's googlePlay flavor enabled on unflavored root builds (matching :app) so Wear OS
+// artifacts are always built alongside phone builds; skip only the duplicate github flavor unless
+// explicitly requested.
 androidComponents {
   val requestedTasks = gradle.startParameter.taskNames
-  val wearRequested =
-    requestedTasks.isEmpty() ||
-      requestedTasks.any {
-        it.contains("wear", ignoreCase = true) ||
-          it.endsWith("tasks", ignoreCase = true) ||
-          it.equals("check", ignoreCase = true) ||
-          it.startsWith("test", ignoreCase = true)
-      }
   val githubRequested =
     requestedTasks.isEmpty() ||
       requestedTasks.any {
@@ -87,12 +92,48 @@ androidComponents {
           it.endsWith("tasks", ignoreCase = true)
       }
   beforeVariants { variantBuilder ->
-    if (!wearRequested) {
-      variantBuilder.enable = false
-    } else if (variantBuilder.flavorName == "github" && !githubRequested) {
+    if (variantBuilder.flavorName == "github" && !githubRequested) {
       variantBuilder.enable = false
     }
   }
+}
+
+val copyWearGooglePlayReleaseBundle = tasks.register<Copy>("copyWearGooglePlayReleaseBundle") {
+    dependsOn("signGooglePlayReleaseBundle")
+    from(layout.buildDirectory.file("outputs/bundle/googlePlayRelease/wear-googlePlay-release.aab"))
+    into(layout.buildDirectory.dir("outputs/bundle/release"))
+    rename { "wear-release.aab" }
+}
+
+val copyWearGooglePlayReleaseBundleToBuildOutputs =
+    tasks.register<Copy>("copyWearGooglePlayReleaseBundleToBuildOutputs") {
+        dependsOn("signGooglePlayReleaseBundle")
+        from(layout.buildDirectory.file("outputs/bundle/googlePlayRelease/wear-googlePlay-release.aab"))
+        into(rootProject.layout.projectDirectory.dir(".build-outputs"))
+        rename { "wear-release.aab" }
+    }
+
+tasks.matching { it.name == "bundleGooglePlayRelease" }.configureEach {
+    dependsOn(copyWearGooglePlayReleaseBundle, copyWearGooglePlayReleaseBundleToBuildOutputs)
+}
+
+val copyWearGooglePlayDebugApk = tasks.register<Copy>("copyWearGooglePlayDebugApk") {
+    dependsOn("packageGooglePlayDebug")
+    from(layout.buildDirectory.file("outputs/apk/googlePlay/debug/wear-googlePlay-debug.apk"))
+    into(layout.buildDirectory.dir("outputs/apk/debug"))
+    rename { "wear-debug.apk" }
+}
+
+val copyWearGooglePlayDebugApkToBuildOutputs =
+    tasks.register<Copy>("copyWearGooglePlayDebugApkToBuildOutputs") {
+        dependsOn("packageGooglePlayDebug")
+        from(layout.buildDirectory.file("outputs/apk/googlePlay/debug/wear-googlePlay-debug.apk"))
+        into(rootProject.layout.projectDirectory.dir(".build-outputs"))
+        rename { "wear-debug.apk" }
+    }
+
+tasks.matching { it.name == "assembleGooglePlayDebug" }.configureEach {
+    dependsOn(copyWearGooglePlayDebugApk, copyWearGooglePlayDebugApkToBuildOutputs)
 }
 
 dependencies {

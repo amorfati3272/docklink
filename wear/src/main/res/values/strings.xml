@@ -3,4 +3,16 @@
     <string name="app_name">DockLink Wear</string>
     <string name="watch_tile_label">DockLink Quick Card</string>
     <string name="watch_tile_desc">Phone battery and quick remote toggles from your watch</string>
+    <string name="wear_tab_dock">Dock</string>
+    <string name="wear_tab_link">Link</string>
+    <string name="wear_tab_settings">Settings</string>
+    <string name="wear_mode_touchpad">Touchpad</string>
+    <string name="wear_mode_air_mouse">Air Mouse</string>
+    <string name="wear_mode_media">Media</string>
+    <string name="wear_mode_slides">Slides</string>
+    <string name="wear_l_click">L Click</string>
+    <string name="wear_r_click">R Click</string>
+    <string name="wear_sync_standby">Wear Data Layer standby</string>
+    <string name="wear_wake_pc">Wake PC</string>
+    <string name="wear_pair_host">Pair Host</string>
 </resources>

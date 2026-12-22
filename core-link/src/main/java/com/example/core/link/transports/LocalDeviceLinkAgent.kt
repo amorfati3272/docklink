@@ -385,13 +385,42 @@ class LocalDeviceLinkAgent(
                 }
 
                 "wear_mouse_click" -> {
-                    val button = args.optInt("button", 1)
+                    val rawButton = args.opt("button")
+                    val button = when (rawButton) {
+                        is Number -> rawButton.toInt()
+                        is String -> when (rawButton.trim().lowercase()) {
+                            "right", "2" -> 2
+                            "middle", "3" -> 3
+                            else -> 1
+                        }
+                        else -> 1
+                    }
                     when (button) {
                         1 -> shizukuBridge.injectTap(wearCursorX, wearCursorY)
                         2 -> shizukuBridge.injectKeyEvent(KeyEvent.KEYCODE_BACK)
                         else -> shizukuBridge.injectKeyEvent(KeyEvent.KEYCODE_HOME)
                     }
                     JSONObject().put("status", "ok")
+                }
+
+                "wear_key_event" -> {
+                    val keyCode = args.optInt("keyCode", 0)
+                    require(keyCode > 0) { "Invalid keyCode" }
+                    shizukuBridge.injectKeyEvent(keyCode)
+                    JSONObject().put("status", "ok")
+                }
+
+                "wake_pc" -> {
+                    val mac = args.optString("mac").trim()
+                    val broadcastIp = args.optString("broadcast", "255.255.255.255").trim().ifBlank { "255.255.255.255" }
+                    val port = args.optInt("port", 9).coerceIn(1, 65535)
+                    require(mac.isNotBlank()) { "PC MAC address is required" }
+                    val result = com.example.core.integrations.WakeOnLanClient.sendMagicPacket(
+                        macAddress = mac,
+                        broadcastIp = broadcastIp,
+                        port = port
+                    ).getOrThrow()
+                    JSONObject().put("output", "Magic packet sent to $result")
                 }
 
                 else -> error("Unsupported Link op: ${req.op}")

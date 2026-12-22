@@ -98,6 +98,7 @@ import com.example.ui.components.MoonlightDisplaySettingsSection
 import com.example.ui.components.RemoteHostVolumeStrip
 import com.example.ui.components.PipelineInlineFieldEditor
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.StreamTransportFamily
 import com.example.ui.components.VncDisplaySettingsSection
 import com.example.ui.components.resolveCustomModeIcon
 import com.example.ui.icons.automirrored.filled.OpenInNew
@@ -190,7 +191,12 @@ internal fun StreamTuningCard(
     hostVolumeState: HostVolumeState = HostVolumeState(),
     onSetRemoteHostVolume: (Int) -> Unit = {},
     onToggleRemoteHostMute: () -> Unit = {},
-    onRefreshRemoteHostVolume: () -> Unit = {}
+    onRefreshRemoteHostVolume: () -> Unit = {},
+    transportFamily: StreamTransportFamily = if (config.mode.isPcRemote) {
+        StreamTransportFamily.REMOTE_DESKTOP
+    } else {
+        StreamTransportFamily.SCRCPY
+    }
 ) {
     val clipboard = LocalClipboardManager.current
     val cmd = remember(
@@ -545,8 +551,9 @@ internal fun StreamTuningCard(
             )
         }
 
-        // Remote Mode selector rows separated by active transport family (scrcpy vs Remote Desktop):
-        val isRdFamilyActive = config.mode.isPcRemote
+        // Remote Mode selector rows separated by active transport family (scrcpy, Remote Desktop, or All):
+        val showScrcpyModes = transportFamily != StreamTransportFamily.REMOTE_DESKTOP || isCreatingCustomMode
+        val showRdModes = transportFamily != StreamTransportFamily.SCRCPY || isCreatingCustomMode
         val visibleBuiltInModes = remember(isCreatingCustomMode, hiddenModeIds) {
             val base = if (isCreatingCustomMode) RemoteMode.entries
             else RemoteMode.entries.filterNot { it.id in hiddenModeIds }
@@ -568,7 +575,7 @@ internal fun StreamTuningCard(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy((-8).dp)
         ) {
-        if (!isRdFamilyActive || isCreatingCustomMode) {
+        if (showScrcpyModes) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -750,8 +757,8 @@ internal fun StreamTuningCard(
         }
         }
 
-        // Row 2 (Remote Desktop modes only): PC / Remote options (Moonlight, Windows RD, VNC, Chrome RD, RustDesk, Xpra, Selkies, NoMachine, Deskflow, Steam Link)
-        if ((isRdFamilyActive || isCreatingCustomMode) && visiblePcRemoteModes.isNotEmpty()) {
+        // Row 2 (Remote Desktop modes): PC / Remote options (Moonlight, Windows RD, VNC, Chrome RD, RustDesk, Xpra, Selkies, NoMachine, Deskflow, Steam Link)
+        if (showRdModes && visiblePcRemoteModes.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

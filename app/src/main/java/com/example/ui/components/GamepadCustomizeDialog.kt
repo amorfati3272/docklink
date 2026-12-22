@@ -882,7 +882,12 @@ fun GamepadCustomizeDialog(
                                 }
                                 Text(
                                     text = if (dsuServerStatus.isRunning) {
-                                        stringResource(R.string.gamepad_dsu_status_active, dsuServerStatus.packetsSent)
+                                        stringResource(
+                                            R.string.gamepad_dsu_status_active,
+                                            dsuServerStatus.packetsSent,
+                                            dsuServerStatus.packetsAcknowledged,
+                                            dsuServerStatus.packetsFailed
+                                        )
                                     } else {
                                         stringResource(R.string.gamepad_dsu_status_idle)
                                     },

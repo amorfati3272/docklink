@@ -88,6 +88,8 @@ import com.example.ui.components.FullScreenVirtualController
 import com.example.ui.components.RemoteKeyboardDeck
 import com.example.ui.components.VirtualControllerPanel
 import com.example.ui.components.rememberVirtualGamepadState
+import com.example.ui.icons.filled.Devices
+import com.example.ui.icons.filled.Fullscreen
 import com.example.ui.icons.filled.Bluetooth
 import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
@@ -104,18 +106,55 @@ import kotlinx.coroutines.launch
 
 
 internal enum class ControlTransport(val label: String, val shortCode: String) {
+    ALL("All Solutions", "ALL"),
     SCRCPY("scrcpy / ADB", "SCP"),
     BLUETOOTH_HID("Bluetooth HID", "BT"),
-    REMOTE_DESKTOP("Remote Desktop Control", "RD")
+    REMOTE_DESKTOP("Remote Desktop Control", "RD"),
+    SHARE_INPUT("Share Input", "SH")
 }
 
-private enum class ControlPane(val labelRes: Int, val icon: ImageVector) {
+internal enum class ShareInputTarget(val label: String, val shortCode: String) {
+    ADB_UHID("ADB UHID", "UHID"),
+    BLUETOOTH_HID("Bluetooth HID", "BT"),
+    MOONLIGHT("Moonlight", "ML")
+}
+
+internal enum class ControlPane(val labelRes: Int, val icon: ImageVector) {
     TRACKPAD(R.string.control_pane_mouse, Icons.Filled.Mouse),
     GAMEPAD(R.string.control_pane_gamepad, Icons.Filled.SportsEsports),
     KEYBOARD(R.string.control_pane_keyboard, Icons.Filled.Keyboard),
-    MEDIA(R.string.control_pane_media, Icons.Filled.PlayCircle),
-    PASSTHROUGH(R.string.control_pane_share, Icons.Filled.Usb)
+    MEDIA(R.string.control_pane_media, Icons.Filled.PlayCircle)
 }
+
+internal fun resolveEffectiveControlTransport(
+    transport: ControlTransport,
+    shareTarget: ShareInputTarget
+): ControlTransport = when (transport) {
+    ControlTransport.SHARE_INPUT -> when (shareTarget) {
+        ShareInputTarget.ADB_UHID -> ControlTransport.SCRCPY
+        ShareInputTarget.BLUETOOTH_HID -> ControlTransport.BLUETOOTH_HID
+        ShareInputTarget.MOONLIGHT -> ControlTransport.REMOTE_DESKTOP
+    }
+    ControlTransport.ALL -> ControlTransport.BLUETOOTH_HID
+    else -> transport
+}
+
+internal fun resolveEffectiveRdMode(
+    transport: ControlTransport,
+    shareTarget: ShareInputTarget,
+    activeRdMode: RemoteMode
+): RemoteMode = if (transport == ControlTransport.SHARE_INPUT && shareTarget == ShareInputTarget.MOONLIGHT) {
+    RemoteMode.MOONLIGHT
+} else {
+    activeRdMode
+}
+
+internal fun isPhysicalGamepadSharingActive(
+    transport: ControlTransport,
+    canShare: Boolean,
+    selectedPadId: Int?,
+    selectedTarget: String?
+): Boolean = transport == ControlTransport.SHARE_INPUT && canShare && selectedPadId != null && !selectedTarget.isNullOrBlank()
 
 /**
  * Bluke-inspired Wireless Controller Screen turning the phone into a Bluetooth HID
@@ -247,10 +286,10 @@ fun ControlScreen(
     var transport by remember {
         mutableStateOf(
             if (openSharePaneInitially || initialControlMode == "passthrough") {
-                ControlTransport.SCRCPY
+                ControlTransport.SHARE_INPUT
             } else {
                 when (settings.controlDeckTransportScope) {
-                    ControlDeckTransportScope.ALL -> ControlTransport.SCRCPY
+                    ControlDeckTransportScope.ALL -> ControlTransport.ALL
                     ControlDeckTransportScope.ADB_CONTROL -> ControlTransport.SCRCPY
                     ControlDeckTransportScope.BT_CONTROL -> ControlTransport.BLUETOOTH_HID
                     ControlDeckTransportScope.MOONLIGHT_CONTROL -> ControlTransport.REMOTE_DESKTOP
@@ -258,17 +297,21 @@ fun ControlScreen(
             }
         )
     }
+    var shareTargetId by rememberSaveable { mutableStateOf(ShareInputTarget.ADB_UHID.name) }
+    var connectionExpanded by rememberSaveable {
+        mutableStateOf(openSharePaneInitially || initialControlMode == "passthrough")
+    }
     LaunchedEffect(settings.controlDeckTransportScope) {
         if (!openSharePaneInitially && initialControlMode != "passthrough") {
             when (settings.controlDeckTransportScope) {
-                ControlDeckTransportScope.ALL -> Unit
-                ControlDeckTransportScope.ADB_CONTROL -> transport = ControlTransport.SCRCPY
+                ControlDeckTransportScope.ALL -> if (transport != ControlTransport.SHARE_INPUT) transport = ControlTransport.ALL
+                ControlDeckTransportScope.ADB_CONTROL -> if (transport != ControlTransport.SHARE_INPUT) transport = ControlTransport.SCRCPY
                 ControlDeckTransportScope.BT_CONTROL -> transport = ControlTransport.BLUETOOTH_HID
                 ControlDeckTransportScope.MOONLIGHT_CONTROL -> transport = ControlTransport.REMOTE_DESKTOP
             }
         }
     }
-    var activePane by remember { mutableStateOf(if (openSharePaneInitially) ControlPane.PASSTHROUGH else ControlPane.TRACKPAD) }
+    var activePane by remember { mutableStateOf(ControlPane.TRACKPAD) }
     var airMouseMode by remember { mutableStateOf(false) }
     var longPressHeld by remember { mutableStateOf(false) }
     var touchpadLeftHeld by remember { mutableStateOf(false) }
@@ -317,19 +360,39 @@ fun ControlScreen(
     LaunchedEffect(availableTransports, transport) {
         if (transport !in availableTransports) transport = availableTransports.first()
     }
-    val bluetooth = transport == ControlTransport.BLUETOOTH_HID
-    val moonPad = transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT
-    val vnc = transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.VNC
     val generic = settings.gamepadHidProfile in listOf(
         HidControllerProfile.WINDOWS_DINPUT,
         HidControllerProfile.ANDROID_GAMEPAD,
         HidControllerProfile.ADVANCED_GAMEPAD
     )
+    val availableShareTargets = ShareInputTarget.entries.filter { target ->
+        when (target) {
+            ShareInputTarget.ADB_UHID -> true
+            ShareInputTarget.BLUETOOTH_HID -> hidState.isSupported && generic
+            ShareInputTarget.MOONLIGHT -> RemoteMode.MOONLIGHT in enabledRemoteDesktopModes
+        }
+    }
+    val shareTarget = availableShareTargets.firstOrNull { it.name == shareTargetId } ?: ShareInputTarget.ADB_UHID
+    val effectiveTransport = remember(transport, shareTarget, hidState.connectedHostName, adbState, moonlightSessionState.enetConnected, vncSessionState.isConnected) {
+        if (transport == ControlTransport.ALL) {
+            when {
+                hidState.connectedHostName != null -> ControlTransport.BLUETOOTH_HID
+                adbState == AdbConnectionState.CONNECTED -> ControlTransport.SCRCPY
+                moonlightSessionState.enetConnected || vncSessionState.isConnected -> ControlTransport.REMOTE_DESKTOP
+                else -> ControlTransport.BLUETOOTH_HID
+            }
+        } else {
+            resolveEffectiveControlTransport(transport, shareTarget)
+        }
+    }
+    val effectiveRdMode = resolveEffectiveRdMode(transport, shareTarget, activeRdMode)
+    val bluetooth = effectiveTransport == ControlTransport.BLUETOOTH_HID
+    val moonPad = effectiveTransport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.MOONLIGHT
+    val vnc = effectiveTransport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.VNC
     val analog = moonPad || (bluetooth && generic)
     val canShare = !vnc && (!bluetooth || generic)
     val panes = ControlPane.entries.filter { pane ->
         when (pane) {
-            ControlPane.PASSTHROUGH -> canShare
             ControlPane.GAMEPAD -> !vnc
             ControlPane.TRACKPAD -> !moonPad && !(bluetooth && hidState.padOnly)
             else -> !moonPad && !(bluetooth && hidState.padOnly)
@@ -355,8 +418,8 @@ fun ControlScreen(
 
     LaunchedEffect(openSharePaneInitially) {
         if (openSharePaneInitially) {
-            transport = ControlTransport.SCRCPY
-            activePane = ControlPane.PASSTHROUGH
+            transport = ControlTransport.SHARE_INPUT
+            connectionExpanded = true
             onConsumedInitialPane()
         }
     }
@@ -377,8 +440,8 @@ fun ControlScreen(
                 "keyboard" -> activePane = ControlPane.KEYBOARD
                 "media" -> activePane = ControlPane.MEDIA
                 "passthrough" -> {
-                    transport = ControlTransport.SCRCPY
-                    activePane = ControlPane.PASSTHROUGH
+                    transport = ControlTransport.SHARE_INPUT
+                    connectionExpanded = true
                 }
             }
             onConsumedInitialControlMode()
@@ -457,18 +520,29 @@ fun ControlScreen(
     // Air Mouse sensor controller (reused inside Trackpad -> Air Mouse mode)
     val context = LocalContext.current
     val dock = context.applicationContext as? com.example.DockLinkApplication
-    val selectedTarget = when {
-        bluetooth -> hidState.connectedHostAddress
-        moonPad -> if (moonlightSessionState.enetConnected) sunshineHost else null
-        else -> connectedEndpoint?.takeIf {
-            streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Kernel HID") &&
+    val selectedTarget = when (shareTarget) {
+        ShareInputTarget.BLUETOOTH_HID -> hidState.connectedHostAddress
+        ShareInputTarget.MOONLIGHT -> if (moonlightSessionState.enetConnected) sunshineHost else null
+        ShareInputTarget.ADB_UHID -> connectedEndpoint?.takeIf {
+            streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID") &&
                 dock?.scrcpyClient?.gamepadReady() == true
         }
     }
     val padDevices = physicalPads?.devices.orEmpty()
-    var source by remember(transport, selectedTarget, activePane, padDevices, canShare) { mutableStateOf<Int?>(null) }
-    val sharing = activePane == ControlPane.PASSTHROUGH && canShare && source != null
-    DisposableEffect(sharing, source, transport, selectedTarget, physicalPads) {
+    // Preserve active physical gamepad sharing across Trackpad / Gamepad / Keyboard / Media pane switches.
+    var source by rememberSaveable(selectedTarget) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(padDevices) {
+        if (source != null && padDevices.none { it.first == source }) {
+            source = null
+        }
+    }
+    val sharing = isPhysicalGamepadSharingActive(
+        transport = transport,
+        canShare = canShare,
+        selectedPadId = source,
+        selectedTarget = selectedTarget
+    )
+    DisposableEffect(sharing, source, shareTarget, selectedTarget, physicalPads) {
         val selected = source
         if (sharing && selected != null && dock != null) {
             physicalPads?.route(selected) { p ->
@@ -479,17 +553,17 @@ fun ControlScreen(
                 val lt8 = ((p.lt.coerceIn(0, 65535) / 65535f) * 255f).toInt().coerceIn(0, 255)
                 val rt8 = ((p.rt.coerceIn(0, 65535) / 65535f) * 255f).toInt().coerceIn(0, 255)
                 onUpdateDsuGamepadState(p.buttons, p.hat, lx8, ly8, rx8, ry8, lt8, rt8)
-                when {
-                    bluetooth -> dock.bluetoothHidController.state.value.connectedHostAddress == selectedTarget &&
+                when (shareTarget) {
+                    ShareInputTarget.BLUETOOTH_HID -> dock.bluetoothHidController.state.value.connectedHostAddress == selectedTarget &&
                         p.emit(dock.bluetoothHidController::sendGamepadReport16)
-                    moonPad -> dock.moonlightSessionClient.sendPad(p)
-                    else -> dock.scrcpyClient.forwardHardwareGamepadReport(p.buttons, p.hat, lx8, ly8, rx8, ry8, lt8, rt8)
+                    ShareInputTarget.MOONLIGHT -> dock.moonlightSessionClient.sendPad(p)
+                    ShareInputTarget.ADB_UHID -> dock.scrcpyClient.forwardHardwareGamepadReport(p.buttons, p.hat, lx8, ly8, rx8, ry8, lt8, rt8)
                 }
             }
         }
         onDispose { if (sharing) physicalPads?.route(null, null) }
     }
-    val latestTransport by rememberUpdatedState(transport)
+    val latestTransport by rememberUpdatedState(effectiveTransport)
     val latestOnHidMove by rememberUpdatedState(onHidMouseMove)
     val latestOnHidClick by rememberUpdatedState(onHidMouseClick)
     val latestOnSetHidBtn by rememberUpdatedState(onSetHidMouseButton)
@@ -499,7 +573,7 @@ fun ControlScreen(
     val latestOnAdbTap by rememberUpdatedState(onAdbTap)
     val latestOnAdbSwipe by rememberUpdatedState(onAdbSwipe)
     val latestOnAdbKey by rememberUpdatedState(onAdbKey)
-    val latestActiveRdMode by rememberUpdatedState(activeRdMode)
+    val latestActiveRdMode by rememberUpdatedState(effectiveRdMode)
     val latestOnDispatchRdInput by rememberUpdatedState(onDispatchRemoteDesktopInput)
     val latestVolumeClickMode by rememberUpdatedState(settings.volumeKeyClickMode)
     val latestNaturalScroll by rememberUpdatedState(settings.naturalScroll)
@@ -508,45 +582,45 @@ fun ControlScreen(
     val useRelativeMouse = true
 
     val effectiveMouseMove: (Int, Int, Int) -> Unit = { dx, dy, wheel ->
-        when (transport) {
+        when (effectiveTransport) {
             ControlTransport.BLUETOOTH_HID -> onHidMouseMove(dx, dy, wheel)
-            ControlTransport.SCRCPY -> onScrcpyMouseMove(dx, dy, wheel)
-            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Mouse ($dx,$dy) wheel=$wheel")
+            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseMove(dx, dy, wheel)
+            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse ($dx,$dy) wheel=$wheel")
         }
     }
     val effectiveMouseClick: (Int) -> Unit = { buttonBit ->
-        when (transport) {
+        when (effectiveTransport) {
             ControlTransport.BLUETOOTH_HID -> onHidMouseClick(buttonBit)
-            ControlTransport.SCRCPY -> onScrcpyMouseClick(buttonBit)
+            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseClick(buttonBit)
             ControlTransport.REMOTE_DESKTOP -> {
                 val label = when (buttonBit) {
                     BluetoothHidController.MOUSE_RIGHT -> "right"
                     BluetoothHidController.MOUSE_MIDDLE -> "middle"
                     else -> "left"
                 }
-                onDispatchRemoteDesktopInput(activeRdMode, "Mouse $label click")
+                onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse $label click")
             }
         }
     }
     val effectiveSetMouseButton: (Int, Boolean) -> Unit = { buttonBit, pressed ->
-        when (transport) {
+        when (effectiveTransport) {
             ControlTransport.BLUETOOTH_HID -> onSetHidMouseButton(buttonBit, pressed)
-            ControlTransport.SCRCPY -> onSetScrcpyMouseButton(buttonBit, pressed)
+            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onSetScrcpyMouseButton(buttonBit, pressed)
             ControlTransport.REMOTE_DESKTOP -> {
                 val label = when (buttonBit) {
                     BluetoothHidController.MOUSE_RIGHT -> "right"
                     BluetoothHidController.MOUSE_MIDDLE -> "middle"
                     else -> "left"
                 }
-                onDispatchRemoteDesktopInput(activeRdMode, "Mouse $label ${if (pressed) "down" else "up"}")
+                onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse $label ${if (pressed) "down" else "up"}")
             }
         }
     }
     val effectiveZoomWheel: (Int) -> Unit = { wheel ->
-        when (transport) {
+        when (effectiveTransport) {
             ControlTransport.BLUETOOTH_HID -> onHidZoomWheel(wheel)
-            ControlTransport.SCRCPY -> onScrcpyMouseMove(0, 0, wheel)
-            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Mouse zoom wheel=$wheel")
+            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseMove(0, 0, wheel)
+            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse zoom wheel=$wheel")
         }
     }
 
@@ -556,21 +630,21 @@ fun ControlScreen(
             onPointerDelta = { dx, dy ->
                 when (latestTransport) {
                     ControlTransport.BLUETOOTH_HID -> latestOnHidMove(dx, dy, 0)
-                    ControlTransport.SCRCPY -> latestOnScrcpyMove(dx, dy, 0)
+                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> latestOnScrcpyMove(dx, dy, 0)
                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse ($dx,$dy)")
                 }
             },
             onDoublePinchClick = {
                 when (latestTransport) {
                     ControlTransport.BLUETOOTH_HID -> latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
-                    ControlTransport.SCRCPY -> latestOnScrcpyClick(BluetoothHidController.MOUSE_LEFT)
+                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> latestOnScrcpyClick(BluetoothHidController.MOUSE_LEFT)
                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse left click")
                 }
             },
             onLeftButtonHoldChanged = { held ->
                 when (latestTransport) {
                     ControlTransport.BLUETOOTH_HID -> latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, held)
-                    ControlTransport.SCRCPY -> latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, held)
+                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, held)
                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse left ${if (held) "down" else "up"}")
                 }
             },
@@ -652,7 +726,7 @@ fun ControlScreen(
                                         }
                                     }
                                 }
-                                ControlTransport.SCRCPY -> {
+                                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> {
                                     if (isDown) {
                                         volumeLeftHoldJob?.cancel()
                                         volumeLeftHoldActive = false
@@ -685,7 +759,7 @@ fun ControlScreen(
                             if (isDown) {
                                 when (latestTransport) {
                                     ControlTransport.BLUETOOTH_HID -> latestOnHidClick(BluetoothHidController.MOUSE_RIGHT)
-                                    ControlTransport.SCRCPY -> latestOnScrcpyClick(BluetoothHidController.MOUSE_RIGHT)
+                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> latestOnScrcpyClick(BluetoothHidController.MOUSE_RIGHT)
                                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse right click")
                                 }
                             }
@@ -706,7 +780,7 @@ fun ControlScreen(
                 airMouseLeftHeld = false
                 if (latestTransport == ControlTransport.BLUETOOTH_HID) {
                     latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
-                } else if (latestTransport == ControlTransport.SCRCPY) {
+                } else if (latestTransport == ControlTransport.SCRCPY || latestTransport == ControlTransport.SHARE_INPUT || latestTransport == ControlTransport.ALL) {
                     latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, false)
                 }
             }
@@ -724,7 +798,7 @@ fun ControlScreen(
         ).toByte()
 
     fun sendKeyWithStickyMods(hidUsage: Byte, adbKeyCode: Int? = null) {
-        when (transport) {
+        when (effectiveTransport) {
             ControlTransport.BLUETOOTH_HID -> {
                 onHidKeyTap(hidUsage, activeModifiers)
                 ctrlHeld = false
@@ -733,20 +807,20 @@ fun ControlScreen(
                 metaHeld = false
             }
             ControlTransport.REMOTE_DESKTOP -> {
-                onDispatchRemoteDesktopInput(activeRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${activeModifiers.toInt() and 0xFF}")
+                onDispatchRemoteDesktopInput(effectiveRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${activeModifiers.toInt() and 0xFF}")
                 ctrlHeld = false
                 altHeld = false
                 shiftHeld = false
                 metaHeld = false
             }
-            ControlTransport.SCRCPY -> {
+            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> {
                 if (adbKeyCode != null) onAdbKey(adbKeyCode)
             }
         }
     }
 
     val effectiveHidGamepadReport: (Int, Int, Int, Int, Int, Int, Int, Int) -> Unit = { buttonsMask, hat, lx, ly, rx, ry, lt, rt ->
-        if (transport == ControlTransport.REMOTE_DESKTOP) {
+        if (effectiveTransport == ControlTransport.REMOTE_DESKTOP) {
             if (moonPad) {
                 dock?.moonlightSessionClient?.sendPad(
                     com.example.core.hid.PadFrame(
@@ -766,7 +840,7 @@ fun ControlScreen(
         }
     }
 
-    DisposableEffect(transport, activeRdMode, activePane) {
+    DisposableEffect(effectiveTransport, effectiveRdMode, activePane) {
         val wasGamepad = activePane == ControlPane.GAMEPAD
         onDispose {
             if (wasGamepad) {
@@ -777,12 +851,12 @@ fun ControlScreen(
     }
 
     val gamepadState = rememberVirtualGamepadState(
-        isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID || transport == ControlTransport.REMOTE_DESKTOP,
+        isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID || effectiveTransport == ControlTransport.REMOTE_DESKTOP,
         digitalTriggerButtonsEnabled = settings.gamepadDigitalTriggerButtonsEnabled,
         onSendHidGamepad = effectiveHidGamepadReport,
-        onSendHidGamepad16 = if (transport == ControlTransport.REMOTE_DESKTOP) null else onHidGamepadReport16,
+        onSendHidGamepad16 = if (effectiveTransport == ControlTransport.REMOTE_DESKTOP) null else onHidGamepadReport16,
         onResetHidGamepad = {
-            if (transport == ControlTransport.REMOTE_DESKTOP) {
+            if (effectiveTransport == ControlTransport.REMOTE_DESKTOP) {
                 if (moonPad) dock?.moonlightSessionClient?.sendPad(com.example.core.hid.PadFrame())
             } else {
                 onResetHidGamepad()
@@ -826,15 +900,15 @@ fun ControlScreen(
             )
         }
     }
-    val activeControllerProfileName = when (transport) {
-        ControlTransport.REMOTE_DESKTOP -> if (activeRdMode == RemoteMode.MOONLIGHT) {
+    val activeControllerProfileName = when (effectiveTransport) {
+        ControlTransport.REMOTE_DESKTOP -> if (effectiveRdMode == RemoteMode.MOONLIGHT) {
             moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
-                ?: sunshineHost.ifBlank { activeRdMode.title }
+                ?: sunshineHost.ifBlank { effectiveRdMode.title }
         } else {
-            activeRdMode.title
+            effectiveRdMode.title
         }
         ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName ?: hidState.connectedHostName
-        ControlTransport.SCRCPY -> activeAdbProfile?.displayName ?: connectedEndpoint
+        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> activeAdbProfile?.displayName ?: connectedEndpoint
     }
 
     ControlScreenDialogs(
@@ -892,8 +966,8 @@ fun ControlScreen(
         onResetMediaMacros = onResetMediaMacros,
         showMediaQuickKeyboard = showMediaQuickKeyboard,
         onDismissMediaQuickKeyboard = { showMediaQuickKeyboard = false },
-        transport = transport,
-        activeRdMode = activeRdMode,
+        transport = effectiveTransport,
+        activeRdMode = effectiveRdMode,
         onHidText = onHidText,
         onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
         onAdbText = onAdbText,
@@ -904,7 +978,7 @@ fun ControlScreen(
         if (activePane == ControlPane.GAMEPAD) {
             FullScreenVirtualController(
                 gamepadState = gamepadState,
-                isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
                 amoledBlack = amoledBlack,
                 controlScale = settings.gamepadScale,
                 controlOpacity = settings.gamepadOpacity,
@@ -920,7 +994,7 @@ fun ControlScreen(
                 analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled &&
                     analog &&
                     settings.gamepadStyle != GamepadStyle.NINTENDO &&
-                    !(transport == ControlTransport.REMOTE_DESKTOP && moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.SWITCH_PRO),
+                    !(effectiveTransport == ControlTransport.REMOTE_DESKTOP && moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.SWITCH_PRO),
                 freeSticksEnabled = settings.gamepadFreeSticksEnabled,
                 abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
                 stickClickL3R3Enabled = settings.gamepadStickClickL3R3Enabled,
@@ -943,12 +1017,12 @@ fun ControlScreen(
                 onCycleStyle = cycleGamepadStyle,
                 onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },
                 onTouchpadMove = { dx, dy ->
-                    if (transport == ControlTransport.BLUETOOTH_HID) {
+                    if (effectiveTransport == ControlTransport.BLUETOOTH_HID) {
                         onHidMouseMove(dx, dy, 0)
                     }
                 },
                 onTouchpadClick = {
-                    if (transport == ControlTransport.BLUETOOTH_HID) {
+                    if (effectiveTransport == ControlTransport.BLUETOOTH_HID) {
                         onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
                     } else {
                         gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, true)
@@ -962,37 +1036,75 @@ fun ControlScreen(
                     amoledBlack = next
                     onSetAmoledFullScreen(next)
                 },
-                onExitFullScreen = {
+                onToggleRotate = {
+                    val next = !fullScreenLandscapeLocked
+                    fullScreenLandscapeLocked = next
                     enteredFullScreenByRotation = false
-                    fullScreenLandscapeLocked = false
-                    onFullScreenChanged(false, false)
-                }
-            )
-        } else if (airMouseMode) {
-            FullScreenAirMousePad(
-                volumeClickMode = settings.volumeKeyClickMode,
-                isBluetoothHid = useRelativeMouse,
-                leftHeld = airMouseLeftHeld,
-                naturalScroll = settings.naturalScroll,
-                amoledBlack = amoledBlack,
-                onRecenter = {
-                    sensorController.recenter()
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onFullScreenChanged(true, next)
                 },
-                onHidMove = effectiveMouseMove,
-                onAdbSwipe = onAdbSwipe,
+                landscapeLocked = fullScreenLandscapeLocked,
                 onExitFullScreen = {
                     enteredFullScreenByRotation = false
                     fullScreenLandscapeLocked = false
                     onFullScreenChanged(false, false)
                 }
             )
-        } else {
-            FullScreenMousePad(
-                isBluetoothHid = useRelativeMouse,
-                sensitivity = trackpadSensitivity,
-                naturalScroll = settings.naturalScroll,
-                dragLocked = dragLocked,
+        } else if (activePane == ControlPane.TRACKPAD) {
+            if (airMouseMode) {
+                FullScreenAirMousePad(
+                    volumeClickMode = settings.volumeKeyClickMode,
+                    isBluetoothHid = useRelativeMouse,
+                    leftHeld = airMouseLeftHeld,
+                    naturalScroll = settings.naturalScroll,
+                    amoledBlack = amoledBlack,
+                    onRecenter = {
+                        sensorController.recenter()
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                    onHidMove = effectiveMouseMove,
+                    onAdbSwipe = onAdbSwipe,
+                    onExitFullScreen = {
+                        enteredFullScreenByRotation = false
+                        fullScreenLandscapeLocked = false
+                        onFullScreenChanged(false, false)
+                    }
+                )
+            } else {
+                FullScreenMousePad(
+                    isBluetoothHid = useRelativeMouse,
+                    sensitivity = trackpadSensitivity,
+                    naturalScroll = settings.naturalScroll,
+                    dragLocked = dragLocked,
+                    amoledBlack = amoledBlack,
+                    landscapeLocked = fullScreenLandscapeLocked,
+                    onToggleRotate = {
+                        val next = !fullScreenLandscapeLocked
+                        fullScreenLandscapeLocked = next
+                        enteredFullScreenByRotation = false
+                        onFullScreenChanged(true, next)
+                    },
+                    onToggleAmoled = {
+                        val next = !amoledBlack
+                        amoledBlack = next
+                        onSetAmoledFullScreen(next)
+                    },
+                    onExitFullScreen = {
+                        enteredFullScreenByRotation = false
+                        fullScreenLandscapeLocked = false
+                        onFullScreenChanged(false, false)
+                    },
+                    onHidMove = effectiveMouseMove,
+                    onHidClick = effectiveMouseClick,
+                    onSetHidButton = effectiveSetMouseButton,
+                    onPinchZoom = effectiveZoomWheel,
+                    accelCurve = settings.trackpadAccelCurve,
+                    onAdbTap = onAdbTap,
+                    onAdbSwipe = onAdbSwipe
+                )
+            }
+        } else if (activePane == ControlPane.KEYBOARD) {
+            FullScreenKeyboardStage(
+                isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
                 amoledBlack = amoledBlack,
                 landscapeLocked = fullScreenLandscapeLocked,
                 onToggleRotate = {
@@ -1011,43 +1123,108 @@ fun ControlScreen(
                     fullScreenLandscapeLocked = false
                     onFullScreenChanged(false, false)
                 },
-                onHidMove = effectiveMouseMove,
-                onHidClick = effectiveMouseClick,
-                onSetHidButton = effectiveSetMouseButton,
-                onPinchZoom = effectiveZoomWheel,
-                accelCurve = settings.trackpadAccelCurve,
-                onAdbTap = onAdbTap,
-                onAdbSwipe = onAdbSwipe
+                showModifiers = settings.showKeyboardModifiers,
+                onToggleShowModifiers = onSetShowKeyboardModifiers,
+                onSendText = { payload ->
+                    when (effectiveTransport) {
+                        ControlTransport.BLUETOOTH_HID -> onHidText(payload)
+                        ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
+                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
+                    }
+                },
+                onSendKey = { hidUsage, hidMods, adbKey ->
+                    when (effectiveTransport) {
+                        ControlTransport.BLUETOOTH_HID -> if (hidUsage != null) onHidKeyTap(hidUsage, hidMods)
+                        ControlTransport.REMOTE_DESKTOP -> if (hidUsage != null) {
+                            onDispatchRemoteDesktopInput(effectiveRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${hidMods.toInt() and 0xFF}")
+                        } else if (adbKey != null) {
+                            onDispatchRemoteDesktopInput(effectiveRdMode, "Key adb=$adbKey")
+                        }
+                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> if (adbKey != null) onAdbKey(adbKey)
+                    }
+                }
+            )
+        } else {
+            FullScreenMediaStage(
+                transport = effectiveTransport,
+                activeRdMode = effectiveRdMode,
+                settings = settings,
+                amoledBlack = amoledBlack,
+                landscapeLocked = fullScreenLandscapeLocked,
+                onToggleRotate = {
+                    val next = !fullScreenLandscapeLocked
+                    fullScreenLandscapeLocked = next
+                    enteredFullScreenByRotation = false
+                    onFullScreenChanged(true, next)
+                },
+                onToggleAmoled = {
+                    val next = !amoledBlack
+                    amoledBlack = next
+                    onSetAmoledFullScreen(next)
+                },
+                onExitFullScreen = {
+                    enteredFullScreenByRotation = false
+                    fullScreenLandscapeLocked = false
+                    onFullScreenChanged(false, false)
+                },
+                onHidConsumerKey = onHidConsumerKey,
+                onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
+                onAdbKey = onAdbKey,
+                onSendKeyWithStickyMods = ::sendKeyWithStickyMods,
+                onExecuteMediaMacro = onExecuteMediaMacro,
+                onShowMediaMacrosDialog = { showMediaMacrosDialog = true },
+                onShowMediaQuickKeyboard = { showMediaQuickKeyboard = true }
             )
         }
         return
     }
 
-    var connectionExpanded by remember { mutableStateOf(false) }
     var speedPanelExpanded by remember { mutableStateOf(false) }
 
+    val uhidShareActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share")
     val isLiveConnected = when (transport) {
-        ControlTransport.REMOTE_DESKTOP -> when (activeRdMode) {
+        ControlTransport.ALL -> (hidState.connectedHostName != null) || (adbState == AdbConnectionState.CONNECTED) || moonlightSessionState.enetConnected || (vncSessionState.isConnected && vncSessionState.inputReady) || sharing || uhidShareActive
+        ControlTransport.REMOTE_DESKTOP -> when (effectiveRdMode) {
             RemoteMode.VNC -> vncSessionState.isConnected && vncSessionState.inputReady
             RemoteMode.MOONLIGHT -> moonlightSessionState.enetConnected
             else -> true
         }
         ControlTransport.BLUETOOTH_HID -> hidState.connectedHostName != null
         ControlTransport.SCRCPY -> adbState == AdbConnectionState.CONNECTED
+        ControlTransport.SHARE_INPUT -> sharing || uhidShareActive || selectedTarget != null
     }
     val statusDotColor = when {
-        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.VNC && vncSessionState.inputReady -> MaterialTheme.colorScheme.secondary
-        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.VNC && vncSessionState.isConnected -> MaterialTheme.colorScheme.tertiary
-        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.enetConnected -> MaterialTheme.colorScheme.secondary
-        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.hostInfo?.isPaired == true -> MaterialTheme.colorScheme.primary
+        transport == ControlTransport.ALL && isLiveConnected -> MaterialTheme.colorScheme.secondary
+        transport == ControlTransport.ALL -> MaterialTheme.colorScheme.primary
+        transport == ControlTransport.SHARE_INPUT && (sharing || uhidShareActive) -> MaterialTheme.colorScheme.secondary
+        transport == ControlTransport.SHARE_INPUT && selectedTarget != null -> MaterialTheme.colorScheme.primary
+        transport == ControlTransport.SHARE_INPUT -> MaterialTheme.colorScheme.tertiary
+        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.VNC && vncSessionState.inputReady -> MaterialTheme.colorScheme.secondary
+        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.VNC && vncSessionState.isConnected -> MaterialTheme.colorScheme.tertiary
+        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.enetConnected -> MaterialTheme.colorScheme.secondary
+        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.hostInfo?.isPaired == true -> MaterialTheme.colorScheme.primary
         transport == ControlTransport.REMOTE_DESKTOP -> MaterialTheme.colorScheme.tertiary
         transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> MaterialTheme.colorScheme.secondary
         transport == ControlTransport.SCRCPY && adbState == AdbConnectionState.CONNECTED -> MaterialTheme.colorScheme.primary
         transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.outline
     }
+    val sharedPadName = padDevices.firstOrNull { it.first == source }?.second
     val compactConnectionTitle = when (transport) {
-        ControlTransport.REMOTE_DESKTOP -> when (activeRdMode) {
+        ControlTransport.ALL -> when {
+            hidState.connectedHostName != null -> "All · BT LIVE (${hidState.connectedHostName})"
+            adbState == AdbConnectionState.CONNECTED -> "All · scrcpy LIVE (${connectedEndpoint ?: ""})"
+            moonlightSessionState.enetConnected -> "All · Moonlight LIVE"
+            vncSessionState.isConnected -> "All · VNC LIVE"
+            sharing || uhidShareActive -> "All · UHID Share LIVE"
+            else -> "All Solutions · Merged BT • SCP • RD • SH"
+        }
+        ControlTransport.SHARE_INPUT -> when {
+            sharing && sharedPadName != null -> "Share · $sharedPadName → ${shareTarget.shortCode}"
+            uhidShareActive -> "Share · ${shareTarget.label} LIVE"
+            else -> "Share Input · ${shareTarget.label}"
+        }
+        ControlTransport.REMOTE_DESKTOP -> when (effectiveRdMode) {
             RemoteMode.VNC -> {
                 val target = vncSessionState.endpoint.ifBlank { "VNC" }
                 "$target · RFB"
@@ -1057,7 +1234,7 @@ fun ControlScreen(
                     ?: sunshineHost.ifBlank { "Moonlight" }
                 "$target · ${moonlightVPlusConfig.controllerSpoof.shortLabel}"
             }
-            else -> "${activeRdMode.title} · RD"
+            else -> "${effectiveRdMode.title} · RD"
         }
         ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName
             ?: hidState.connectedHostName
@@ -1134,11 +1311,17 @@ fun ControlScreen(
                                 )
                                 Text(
                                     text = when {
-                                        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.VNC && vncSessionState.inputReady ->
+                                        transport == ControlTransport.SHARE_INPUT && sharing ->
+                                            "SHARING PAD LIVE • tap to configure"
+                                        transport == ControlTransport.SHARE_INPUT && uhidShareActive ->
+                                            "UHID SHARE LIVE • ${padDevices.size} USB/BT"
+                                        transport == ControlTransport.SHARE_INPUT ->
+                                            "SHARE TRANSPORT • tap to select pad or start UHID"
+                                        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.VNC && vncSessionState.inputReady ->
                                             "RFB INPUT ON"
-                                        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.VNC ->
+                                        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.VNC ->
                                             "VNC STANDBY"
-                                        transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.enetConnected ->
+                                        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.enetConnected ->
                                             stringResource(R.string.control_gs_live)
                                         transport == ControlTransport.REMOTE_DESKTOP ->
                                             stringResource(R.string.control_gs_ready)
@@ -1161,7 +1344,7 @@ fun ControlScreen(
                         }
                     }
 
-                    // Context-aware Control Terminal trigger immediately left of BT/ADB/GS transport pill
+                    // Context-aware Control Terminal trigger immediately left of BT/ADB/GS/SH transport pill
                     CompactTerminalIconPill(
                         onClick = { showTerminalOverlay = true },
                         contentDescription = "Open Control Terminal",
@@ -1169,13 +1352,17 @@ fun ControlScreen(
                         accentColor = MaterialTheme.colorScheme.secondary
                     )
 
-                    // Standard-size 4-way BT / ADB / SCP / RD cycle tile (matches Link tab)
+                    // Standard-size 4-way SCP / BT / RD / SH / ALL cycle tile
                     val isBtTransport = transport == ControlTransport.BLUETOOTH_HID
                     val isGsTransport = transport == ControlTransport.REMOTE_DESKTOP
                     val isScpTransport = transport == ControlTransport.SCRCPY
+                    val isShareTransport = transport == ControlTransport.SHARE_INPUT
+                    val isAllTransport = transport == ControlTransport.ALL
                     com.example.ui.components.StandardTransportCycleTile(
                         label = transport.shortCode,
                         icon = when {
+                            isAllTransport -> Icons.Filled.Devices
+                            isShareTransport -> Icons.Filled.Usb
                             isGsTransport -> Icons.Filled.SportsEsports
                             isBtTransport -> Icons.Filled.Bluetooth
                             isScpTransport -> Icons.Filled.Touchpad
@@ -1183,16 +1370,22 @@ fun ControlScreen(
                         },
                         contentDescription = stringResource(R.string.control_toggle_transport_cd),
                         containerColor = when {
+                            isAllTransport -> MaterialTheme.colorScheme.tertiaryContainer
+                            isShareTransport -> MaterialTheme.colorScheme.secondaryContainer
                             isGsTransport -> MaterialTheme.colorScheme.tertiaryContainer
                             isBtTransport -> MaterialTheme.colorScheme.secondaryContainer
                             else -> MaterialTheme.colorScheme.primaryContainer
                         },
                         contentColor = when {
+                            isAllTransport -> MaterialTheme.colorScheme.onTertiaryContainer
+                            isShareTransport -> MaterialTheme.colorScheme.onSecondaryContainer
                             isGsTransport -> MaterialTheme.colorScheme.onTertiaryContainer
                             isBtTransport -> MaterialTheme.colorScheme.onSecondaryContainer
                             else -> MaterialTheme.colorScheme.onPrimaryContainer
                         },
                         borderColor = when {
+                            isAllTransport -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f)
+                            isShareTransport -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)
                             isGsTransport -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
                             isBtTransport -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
                             isScpTransport -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
@@ -1200,7 +1393,11 @@ fun ControlScreen(
                         },
                         onClick = {
                             val entries = availableTransports
-                            transport = entries[(entries.indexOf(transport) + 1) % entries.size]
+                            val next = entries[(entries.indexOf(transport) + 1) % entries.size]
+                            transport = next
+                            if (next == ControlTransport.SHARE_INPUT && source == null) {
+                                connectionExpanded = true
+                            }
                         },
                         testTag = "control_transport_toggle"
                     )
@@ -1210,10 +1407,15 @@ fun ControlScreen(
                     visible = connectionExpanded,
                     transport = transport,
                     availableTransports = availableTransports,
-                    onSelectTransport = { transport = it },
+                    onSelectTransport = { selected ->
+                        transport = selected
+                        if (selected == ControlTransport.SHARE_INPUT && source == null) {
+                            connectionExpanded = true
+                        }
+                    },
                     onCollapseDrawer = { connectionExpanded = false },
                     availableRdModes = availableRdModes,
-                    activeRdMode = activeRdMode,
+                    activeRdMode = effectiveRdMode,
                     onSelectRdModeId = { selectedRdModeId = it },
                     onOpenRemoteDesktopTab = onOpenRemoteDesktopTab,
                     moonlightVPlusConfig = moonlightVPlusConfig,
@@ -1236,113 +1438,92 @@ fun ControlScreen(
                     onConnectScrcpyControl = onConnectScrcpyControl,
                     onScrcpyExpandNotifs = onScrcpyExpandNotifs,
                     onScrcpyRotate = onScrcpyRotate,
-                    onScrcpyBackOrWake = onScrcpyBackOrWake
+                    onScrcpyBackOrWake = onScrcpyBackOrWake,
+                    availableShareTargets = availableShareTargets,
+                    shareTarget = shareTarget,
+                    onSelectShareTarget = { shareTargetId = it.name },
+                    shareTargetConnected = selectedTarget != null,
+                    padDevices = padDevices,
+                    sharedPadId = source,
+                    onToggleSharedPad = { id -> source = if (source == id) null else id },
+                    streamConfig = streamConfig,
+                    streamTelemetry = streamTelemetry,
+                    onUpdateStreamConfig = onUpdateStreamConfig,
+                    onStartInputPassthrough = onStartInputPassthrough,
+                    onStopInputPassthrough = onStopInputPassthrough
                 )
 
-                val corePanes = panes.filterNot { it == ControlPane.PASSTHROUGH }
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val passthroughButtonWidth = ((maxWidth - 24.dp) / 5f).coerceAtLeast(62.dp)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(0.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        corePanes.forEachIndexed { index, pane ->
-                            val selected = activePane == pane
-                            if (index > 0) {
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Surface(
-                                onClick = {
-                                    activePane = pane
-                                    connectionExpanded = false
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                ),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    panes.forEach { pane ->
+                        val selected = activePane == pane
+                        Surface(
+                            onClick = {
+                                activePane = pane
+                                connectionExpanded = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("control_pane_${pane.name.lowercase()}")
+                        ) {
+                            Column(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("control_pane_${pane.name.lowercase()}")
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = pane.icon,
-                                        contentDescription = null,
-                                        tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(pane.labelRes),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Icon(
+                                    imageVector = pane.icon,
+                                    contentDescription = null,
+                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(pane.labelRes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
-
-                        AnimatedVisibility(
-                            visible = canShare,
-                            enter = DockMotion.chipEnter,
-                            exit = DockMotion.chipExit
+                    }
+                    Surface(
+                        onClick = {
+                            enteredFullScreenByRotation = false
+                            fullScreenLandscapeLocked = false
+                            onFullScreenChanged(true, false)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("control_fullscreen_toggle_btn")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            val selected = activePane == ControlPane.PASSTHROUGH
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Spacer(Modifier.width(6.dp))
-                                Surface(
-                                    onClick = {
-                                        activePane = ControlPane.PASSTHROUGH
-                                        connectionExpanded = false
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = BorderStroke(
-                                        width = if (selected) 1.5.dp else 1.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                    ),
-                                    modifier = Modifier
-                                        .width(passthroughButtonWidth)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("control_pane_${ControlPane.PASSTHROUGH.name.lowercase()}")
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = ControlPane.PASSTHROUGH.icon,
-                                            contentDescription = null,
-                                            tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = stringResource(ControlPane.PASSTHROUGH.labelRes),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Fullscreen,
+                                contentDescription = "Enter full screen control",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -1402,8 +1583,8 @@ fun ControlScreen(
                             volumeRightPressed = volumeRightPressed,
                             showRecenteredBadge = showRecenteredBadge,
                             useRelativeMouse = useRelativeMouse,
-                            transport = transport,
-                            activeRdMode = activeRdMode,
+                            transport = effectiveTransport,
+                            activeRdMode = effectiveRdMode,
                             onHidMove = onHidMouseMove,
                             onScrcpyMove = onScrcpyMouseMove,
                             onDispatchRdInput = onDispatchRemoteDesktopInput,
@@ -1426,7 +1607,7 @@ fun ControlScreen(
                         ) {
                             VirtualControllerPanel(
                                 gamepadState = gamepadState,
-                                isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                                isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
                                 controlScale = settings.gamepadScale,
                                 controlOpacity = settings.gamepadOpacity,
                                 hapticsEnabled = settings.gamepadHapticsEnabled,
@@ -1441,7 +1622,7 @@ fun ControlScreen(
                                 analogTriggersEnabled = settings.gamepadAnalogTriggersEnabled &&
                                     analog &&
                                     settings.gamepadStyle != GamepadStyle.NINTENDO &&
-                                    !(transport == ControlTransport.REMOTE_DESKTOP && moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.SWITCH_PRO),
+                                    !(effectiveTransport == ControlTransport.REMOTE_DESKTOP && moonlightVPlusConfig.controllerSpoof == MoonlightControllerSpoof.SWITCH_PRO),
                                 freeSticksEnabled = settings.gamepadFreeSticksEnabled,
                                 abxyHoldLockEnabled = settings.gamepadAbxyHoldLockEnabled,
                                 stickClickL3R3Enabled = settings.gamepadStickClickL3R3Enabled,
@@ -1464,16 +1645,16 @@ fun ControlScreen(
                                 onCycleStyle = cycleGamepadStyle,
                                 onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },
                                 onTouchpadMove = { dx, dy ->
-                                    if (transport == ControlTransport.BLUETOOTH_HID) {
+                                    if (effectiveTransport == ControlTransport.BLUETOOTH_HID) {
                                         onHidMouseMove(dx, dy, 0)
-                                    } else if (transport == ControlTransport.SCRCPY) {
+                                    } else if (effectiveTransport == ControlTransport.SCRCPY) {
                                         onScrcpyMouseMove(dx, dy, 0)
                                     }
                                 },
                                 onTouchpadClick = {
-                                    if (transport == ControlTransport.BLUETOOTH_HID) {
+                                    if (effectiveTransport == ControlTransport.BLUETOOTH_HID) {
                                         onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
-                                    } else if (transport == ControlTransport.SCRCPY) {
+                                    } else if (effectiveTransport == ControlTransport.SCRCPY) {
                                         onScrcpyMouseClick(BluetoothHidController.MOUSE_LEFT)
                                     } else {
                                         gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, true)
@@ -1482,7 +1663,7 @@ fun ControlScreen(
                                 },
                                 macros = settings.gamepadMacros,
                                 onOpenCustomize = { showGamepadCustomize = true },
-                                onEnterFullScreenLandscape = { onFullScreenChanged(true, true) },
+                                onEnterFullScreenLandscape = { onFullScreenChanged(true, false) },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -1490,26 +1671,26 @@ fun ControlScreen(
 
                     ControlPane.KEYBOARD -> {
                         RemoteKeyboardDeck(
-                            isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                            isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
                             showModifiers = settings.showKeyboardModifiers,
                             onToggleShowModifiers = onSetShowKeyboardModifiers,
                             stageMode = true,
                             onSendText = { payload ->
-                                when (transport) {
+                                when (effectiveTransport) {
                                     ControlTransport.BLUETOOTH_HID -> onHidText(payload)
-                                    ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Text: $payload")
-                                    ControlTransport.SCRCPY -> onAdbText(payload)
+                                    ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
+                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
                                 }
                             },
                             onSendKey = { hidUsage, hidMods, adbKey ->
-                                when (transport) {
+                                when (effectiveTransport) {
                                     ControlTransport.BLUETOOTH_HID -> if (hidUsage != null) onHidKeyTap(hidUsage, hidMods)
                                     ControlTransport.REMOTE_DESKTOP -> if (hidUsage != null) {
-                                        onDispatchRemoteDesktopInput(activeRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${hidMods.toInt() and 0xFF}")
+                                        onDispatchRemoteDesktopInput(effectiveRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${hidMods.toInt() and 0xFF}")
                                     } else if (adbKey != null) {
-                                        onDispatchRemoteDesktopInput(activeRdMode, "Key adb=$adbKey")
+                                        onDispatchRemoteDesktopInput(effectiveRdMode, "Key adb=$adbKey")
                                     }
-                                    ControlTransport.SCRCPY -> if (adbKey != null) onAdbKey(adbKey)
+                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> if (adbKey != null) onAdbKey(adbKey)
                                 }
                             }
                         )
@@ -1517,8 +1698,8 @@ fun ControlScreen(
 
                     ControlPane.MEDIA -> {
                         ControlMediaPane(
-                            transport = transport,
-                            activeRdMode = activeRdMode,
+                            transport = effectiveTransport,
+                            activeRdMode = effectiveRdMode,
                             settings = settings,
                             onHidConsumerKey = onHidConsumerKey,
                             onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
@@ -1528,72 +1709,6 @@ fun ControlScreen(
                             onShowMediaMacrosDialog = { showMediaMacrosDialog = true },
                             onShowMediaQuickKeyboard = { showMediaQuickKeyboard = true }
                         )
-                    }
-
-                    ControlPane.PASSTHROUGH -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.share_input_header, transport.label),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            if (padDevices.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.share_input_empty),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (selectedTarget == null) {
-                                Text(
-                                    text = stringResource(
-                                        if (bluetooth || moonPad) R.string.share_input_connect_target
-                                        else R.string.share_input_start_uhid
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                padDevices.forEach { (id, name) ->
-                                    OutlinedButton(
-                                        enabled = selectedTarget != null,
-                                        onClick = { source = if (source == id) null else id },
-                                        modifier = Modifier.testTag("share_pad_$id")
-                                    ) {
-                                        Text(
-                                            text = if (source == id) {
-                                                stringResource(R.string.share_input_stop_device, name)
-                                            } else {
-                                                stringResource(R.string.share_input_start_device, name, id)
-                                            },
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                            }
-                            if (!bluetooth && !moonPad) {
-                                InputDeviceShareCard(
-                                    adbState = adbState,
-                                    connectedEndpoint = connectedEndpoint,
-                                    streamConfig = streamConfig,
-                                    streamTelemetry = streamTelemetry,
-                                    onUpdateStreamConfig = onUpdateStreamConfig,
-                                    onStartPassthrough = onStartInputPassthrough,
-                                    onStopPassthrough = onStopInputPassthrough
-                                )
-                            }
-                        }
                     }
                 }
             }
