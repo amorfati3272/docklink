@@ -1,6 +1,0 @@
-{
-  "name": "DockLink",
-  "description": "Low-latency Android dock control deck with pure-Kotlin ADB over Wi-Fi, scrcpy video streaming modes, local Web Hub for remote input & monitoring, and Moonlight/Sunshine/Tailscale shortcuts.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
