@@ -258,7 +258,8 @@
     <string name="action_save">Kaydet</string>
     <string name="link_cat_sound">Ses</string>
     <string name="link_cat_display">Ekran</string>
-    <string name="link_cat_power">Güç</string>
+    <string name="link_cat_power">Sistem</string>
+    <string name="link_cat_quick">Hızlı</string>
     <string name="remove_mode_dialog_title">%1$s modu kaldırılsın mı?</string>
     <string name="remove_mode_dialog_body_with_profile">Bu mod yalnızca %1$s profilinden mi gizlensin yoksa tüm profillerden mi kaldırılsın?</string>
     <string name="remove_mode_dialog_body_global_only">Bu mod tüm cihaz profillerinden kaldırılsın mı?</string>

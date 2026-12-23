@@ -125,6 +125,7 @@ data class LinkTransportState(
     val activeTransport: LinkTransportType = LinkTransportType.WIRELESS_ADB,
     val status: TransportLinkStatus = TransportLinkStatus.IDLE,
     val connectedPeer: DiscoveredLinkPeer? = null,
+    val isControllingLocalDevice: Boolean = false,
     val isWatchConnected: Boolean = false,
     val connectedWatchPeer: DiscoveredLinkPeer? = null,
     val hostServerRunning: Boolean = false,
@@ -486,6 +487,8 @@ object LinkRpcCodec {
         .put("mobileData", state.mobileDataEnabled)
         .put("flashlight", state.flashlightEnabled)
         .put("tether", state.tetherEnabled)
+        .put("wifiSsid", state.wifiSsid)
+        .put("localIp", state.localIp)
 
     fun decodeQuickToggles(obj: JSONObject, fallback: QuickTogglesState): QuickTogglesState =
         fallback.copy(
@@ -493,6 +496,8 @@ object LinkRpcCodec {
             bluetoothEnabled = obj.optBoolean("bt", fallback.bluetoothEnabled),
             mobileDataEnabled = obj.optBoolean("mobileData", fallback.mobileDataEnabled),
             flashlightEnabled = obj.optBoolean("flashlight", fallback.flashlightEnabled),
-            tetherEnabled = obj.optBoolean("tether", fallback.tetherEnabled)
+            tetherEnabled = obj.optBoolean("tether", fallback.tetherEnabled),
+            wifiSsid = obj.optString("wifiSsid", fallback.wifiSsid),
+            localIp = obj.optString("localIp", fallback.localIp)
         )
 }

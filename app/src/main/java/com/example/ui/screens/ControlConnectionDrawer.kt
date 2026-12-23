@@ -58,6 +58,12 @@ import com.example.ui.icons.filled.ScreenRotation
 import com.example.ui.icons.filled.SwapHoriz
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
+import com.example.ui.icons.filled.Keyboard
+import com.example.ui.icons.filled.Mouse
+import com.example.ui.icons.filled.PlayCircle
+import com.example.ui.icons.filled.SportsEsports
+import com.example.ui.icons.filled.SwapVert
+import com.example.ui.icons.filled.Terminal
 import com.example.ui.icons.filled.Touchpad
 import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.Usb
@@ -106,7 +112,24 @@ internal fun ControlConnectionDrawer(
     streamTelemetry: StreamTelemetry = StreamTelemetry(),
     onUpdateStreamConfig: ((StreamConfig) -> StreamConfig) -> Unit = {},
     onStartInputPassthrough: () -> Unit = {},
-    onStopInputPassthrough: () -> Unit = {}
+    onStopInputPassthrough: () -> Unit = {},
+    activePane: ControlPane = ControlPane.TRACKPAD,
+    airMouseMode: Boolean = false,
+    onSetAirMouseMode: (Boolean) -> Unit = {},
+    activeMouseSensitivity: Float = 1.4f,
+    showPhysicalButtons: Boolean = true,
+    onTogglePhysicalButtons: () -> Unit = {},
+    onSetNaturalScroll: (Boolean) -> Unit = {},
+    onOpenMouseTuning: () -> Unit = {},
+    onSelectGamepadStyle: (GamepadStyle) -> Unit = {},
+    gyroEnabled: Boolean = false,
+    onToggleGyro: () -> Unit = {},
+    editGamepadLayoutMode: Boolean = false,
+    onToggleEditGamepadLayout: () -> Unit = {},
+    onOpenGamepadCustomize: () -> Unit = {},
+    onToggleKeyboardModifiers: () -> Unit = {},
+    onOpenMediaMacros: () -> Unit = {},
+    onOpenTerminal: () -> Unit = {}
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -148,6 +171,242 @@ internal fun ControlConnectionDrawer(
                         modifier = Modifier.testTag("control_input_chip_${option.shortCode.lowercase()}")
                     )
                 }
+            }
+
+            // Active Input Pane Controls + Terminal shortcut (moved from per-pane sub-toolbars)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                when (activePane) {
+                    ControlPane.TRACKPAD -> {
+                        FilterChip(
+                            selected = !airMouseMode,
+                            onClick = { onSetAirMouseMode(false) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Touchpad, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.control_mode_trackpad),
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("control_drawer_mode_trackpad")
+                        )
+                        FilterChip(
+                            selected = airMouseMode,
+                            onClick = { onSetAirMouseMode(true) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Mouse, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.control_mode_air_mouse),
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("control_drawer_mode_airmouse")
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                onCollapseDrawer()
+                                onOpenMouseTuning()
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = "${"%.1f".format(activeMouseSensitivity)}x",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("control_drawer_mouse_speed")
+                        )
+                        if (!airMouseMode) {
+                            FilterChip(
+                                selected = showPhysicalButtons,
+                                onClick = onTogglePhysicalButtons,
+                                label = {
+                                    Text(
+                                        text = stringResource(
+                                            if (showPhysicalButtons) R.string.control_buttons_shown else R.string.control_buttons_hidden
+                                        ),
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag("control_drawer_mouse_buttons")
+                            )
+                        }
+                        FilterChip(
+                            selected = settings.naturalScroll,
+                            onClick = { onSetNaturalScroll(!settings.naturalScroll) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.SwapVert, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.control_natural_scroll),
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("control_drawer_natural_scroll")
+                        )
+                    }
+
+                    ControlPane.GAMEPAD -> {
+                        GamepadStyle.entries.forEach { style ->
+                            val code = when (style) {
+                                GamepadStyle.XBOX -> "XBOX"
+                                GamepadStyle.DUALSENSE -> "DS"
+                                GamepadStyle.NINTENDO -> "NS"
+                            }
+                            FilterChip(
+                                selected = settings.gamepadStyle == style,
+                                onClick = { onSelectGamepadStyle(style) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(15.dp))
+                                },
+                                label = {
+                                    Text(
+                                        text = "${style.label} ($code)",
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag("control_drawer_gamepad_${style.id}")
+                            )
+                        }
+                        FilterChip(
+                            selected = gyroEnabled,
+                            onClick = onToggleGyro,
+                            leadingIcon = {
+                                Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(if (gyroEnabled) R.string.gamepad_gyro_on else R.string.gamepad_gyro_off),
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("control_drawer_gamepad_gyro")
+                        )
+                        FilterChip(
+                            selected = editGamepadLayoutMode,
+                            onClick = {
+                                onCollapseDrawer()
+                                onToggleEditGamepadLayout()
+                            },
+                            label = {
+                                Text(
+                                    text = if (editGamepadLayoutMode) "Editing Layout" else "Edit Layout",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("control_drawer_gamepad_edit_layout")
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                onCollapseDrawer()
+                                onOpenGamepadCustomize()
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.stream_tune_badge),
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("control_drawer_gamepad_tune")
+                        )
+                    }
+
+                    ControlPane.KEYBOARD -> {
+                        FilterChip(
+                            selected = settings.showKeyboardModifiers,
+                            onClick = onToggleKeyboardModifiers,
+                            leadingIcon = {
+                                Icon(Icons.Filled.Keyboard, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = if (settings.showKeyboardModifiers) "Modifiers ON" else "Modifiers",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("control_drawer_kb_modifiers")
+                        )
+                    }
+
+                    ControlPane.MEDIA -> {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                onCollapseDrawer()
+                                onOpenMediaMacros()
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Filled.PlayCircle, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = "Media Macros",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("control_drawer_media_macros")
+                        )
+                    }
+                }
+
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        onCollapseDrawer()
+                        onOpenTerminal()
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(15.dp))
+                    },
+                    label = {
+                        Text(
+                            text = "Terminal",
+                            style = MonoTextStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("control_header_terminal_btn")
+                )
             }
 
             when (transport) {
@@ -227,7 +486,7 @@ internal fun ControlConnectionDrawer(
 
                         // 2. scrcpy / ADB Solution
                         MergedSolutionCard(
-                            title = "scrcpy Control (SCP)",
+                            title = "scrcpy Control",
                             subtitle = if (adbState == AdbConnectionState.CONNECTED) "Connected • ${connectedEndpoint ?: ""}" else "ADB Standby",
                             icon = Icons.Filled.Touchpad,
                             active = adbState == AdbConnectionState.CONNECTED,

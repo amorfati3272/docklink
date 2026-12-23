@@ -240,11 +240,16 @@ class DeviceLinkDelegate(
     fun scanPeers(
         savedDevices: List<TargetDeviceEntity>,
         extraTailscalePeers: List<Pair<String, String>> = emptyList(),
-        allowAutoConnect: Boolean = true
+        allowAutoConnect: Boolean = true,
+        scanAllTransports: Boolean = false
     ) {
         userStoppedScan = false
         if (allowAutoConnect) userManuallyDisconnected = false
-        transportRouter.scanForPeers(savedDevices, extraTailscalePeers)
+        transportRouter.scanForPeers(
+            savedDevices = savedDevices,
+            extraTailscalePeers = extraTailscalePeers,
+            scanAllTransports = scanAllTransports
+        )
     }
 
     fun stopScan() {
@@ -353,6 +358,14 @@ class DeviceLinkDelegate(
         }
     }
 
+    fun selectLocalDevice() {
+        userManuallyDisconnected = true
+        transportRouter.connectLocalDevice()
+        logEvent("LINK", "Switched Link to This Device (local settings)")
+        showBanner("Controlling This Device")
+        refreshCategory(LinkCategory.QUICK_TOOLS, force = true)
+    }
+
     fun disconnectDirectPeer() {
         userManuallyDisconnected = true
         transportRouter.disconnectDirectPeersOnly(includeWear = false)
@@ -385,6 +398,22 @@ class DeviceLinkDelegate(
                 }
                 LinkCategory.POWER_SYSTEM -> controller.fetchPowerSystemState(_state.value.powerSystem).map { updated ->
                     _state.update { it.copy(powerSystem = updated) }
+                }
+                LinkCategory.QUICK_TOOLS -> {
+                    val qtRes = controller.fetchQuickTogglesState(_state.value.quickToggles).onSuccess { updated ->
+                        _state.update { it.copy(quickToggles = updated) }
+                    }
+                    val smRes = controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { updated ->
+                        _state.update { it.copy(soundMedia = updated.copy(isFindingDevice = it.soundMedia.isFindingDevice)) }
+                    }
+                    val dispRes = controller.fetchDisplayState(_state.value.display).onSuccess { updated ->
+                        _state.update { it.copy(display = updated) }
+                    }
+                    if (qtRes.isSuccess || smRes.isSuccess || dispRes.isSuccess) {
+                        Result.success(Unit)
+                    } else {
+                        qtRes.map { Unit }
+                    }
                 }
             }
             _state.update { cur ->
@@ -493,6 +522,121 @@ class DeviceLinkDelegate(
             _state.update { it.copy(quickToggles = updated) }
             logEvent("LINK", "Quick toggle $key -> $message")
             message
+        }
+    }
+
+    // --- Clipboard & Quick Actions ---
+
+    fun pushClipboard(text: String, isAllowed: Boolean) {
+        if (!hasControlBackend()) {
+            showBanner("Connect a device in Link first")
+            return
+        }
+        if (!isAllowed) {
+            showBanner("Clipboard permission is revoked for this device in Saved Devices")
+            return
+        }
+        if (text.isBlank()) {
+            showBanner("Local clipboard is empty")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            controller.pushClipboard(text)
+                .onSuccess { msg ->
+                    _state.update { it.copy(lastClipboardPreview = text.take(240)) }
+                    logEvent("LINK", "Pushed clipboard (${text.length} chars)")
+                    showBanner(msg)
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "Failed to push clipboard"
+                    logEvent("LINK", "Clipboard push failed: $msg")
+                    showBanner(msg)
+                }
+        }
+    }
+
+    fun pullClipboard(isAllowed: Boolean, onPulled: (String) -> Unit) {
+        if (!hasControlBackend()) {
+            showBanner("Connect a device in Link first")
+            return
+        }
+        if (!isAllowed) {
+            showBanner("Clipboard permission is revoked for this device in Saved Devices")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            controller.pullClipboard()
+                .onSuccess { pulled ->
+                    if (pulled.isBlank()) {
+                        showBanner("Remote clipboard is empty")
+                    } else {
+                        _state.update { it.copy(lastClipboardPreview = pulled.take(240)) }
+                        onPulled(pulled)
+                        logEvent("LINK", "Pulled clipboard (${pulled.length} chars)")
+                        showBanner("Copied from target device")
+                    }
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "Failed to pull clipboard"
+                    logEvent("LINK", "Clipboard pull failed: $msg")
+                    showBanner(msg)
+                }
+        }
+    }
+
+    fun openUrlOnTarget(rawUrl: String) {
+        if (!hasControlBackend()) {
+            showBanner("Connect a device in Link first")
+            return
+        }
+        val clean = rawUrl.trim()
+        if (clean.isBlank()) {
+            showBanner("Enter a URL first")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            controller.openUrlOnTarget(clean)
+                .onSuccess { msg ->
+                    logEvent("LINK", msg)
+                    showBanner(msg)
+                }
+                .onFailure { err ->
+                    showBanner(err.message ?: "Failed to open URL on target")
+                }
+        }
+    }
+
+    fun takeRemoteScreenshot() {
+        if (!hasControlBackend()) {
+            showBanner("Connect a device in Link first")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            controller.takeRemoteScreenshot()
+                .onSuccess { msg ->
+                    logEvent("LINK", msg)
+                    showBanner(msg)
+                }
+                .onFailure { err ->
+                    showBanner(err.message ?: "Failed to trigger screenshot")
+                }
+        }
+    }
+
+    fun lockRemoteScreen() {
+        if (!hasControlBackend()) {
+            showBanner("Connect a device in Link first")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            controller.lockRemoteScreen()
+                .onSuccess { msg ->
+                    logEvent("LINK", msg)
+                    showBanner(msg)
+                }
+                .onFailure { err ->
+                    showBanner(err.message ?: "Failed to lock target screen")
+                }
         }
     }
 

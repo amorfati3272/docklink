@@ -20,11 +20,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import com.example.ui.icons.filled.Bolt
+import com.example.ui.icons.filled.DeveloperBoard
 import com.example.ui.icons.filled.DisplaySettings
 import com.example.ui.icons.filled.GraphicEq
 import com.example.ui.icons.filled.Radar
 import com.example.ui.icons.filled.Stop
+import com.example.ui.icons.filled.ToggleOn
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import com.example.ui.components.SmoothPullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,6 +75,7 @@ import com.example.ui.components.DockTerminalOverlay
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.link.LinkDisplaySection
 import com.example.ui.components.link.LinkPowerSystemSection
+import com.example.ui.components.link.LinkQuickToolsSection
 import com.example.ui.components.link.LinkSoundMediaSection
 import com.example.ui.components.link.LinkTransportHeaderCard
 import androidx.compose.material3.CircularProgressIndicator
@@ -97,6 +98,7 @@ fun LinkScreen(
     onStopScan: () -> Unit = {},
     onConnectPeer: (DiscoveredLinkPeer) -> Unit,
     onConnectDevice: (TargetDeviceEntity) -> Unit,
+    onSelectLocalDevice: () -> Unit = {},
     onDisconnectLink: () -> Unit,
     onSwitchToWatch: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
@@ -161,14 +163,24 @@ fun LinkScreen(
     onRunShellCommand: (String) -> Unit = {},
     termuxInstalled: Boolean = false,
     onOpenTermux: () -> Unit = {},
+    // Quick Toggles & Clipboard / Quick Actions
+    clipboardAllowedForTarget: Boolean = true,
+    onToggleQuickSetting: (String, Boolean) -> Unit = { _, _ -> },
+    onPushClipboard: () -> Unit = {},
+    onPullClipboard: () -> Unit = {},
+    onOpenUrlOnTarget: (String) -> Unit = {},
+    onTakeRemoteScreenshot: () -> Unit = {},
+    onLockRemoteScreen: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedCategoryId by rememberSaveable { mutableStateOf(LinkCategory.SOUND_MEDIA.id) }
+    var selectedCategoryId by rememberSaveable { mutableStateOf(LinkCategory.QUICK_TOOLS.id) }
     var connectionExpanded by rememberSaveable { mutableStateOf(false) }
     var showLinkSettings by rememberSaveable { mutableStateOf(false) }
     var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
-    val selectedCategory = LinkCategory.entries.firstOrNull { it.id == selectedCategoryId } ?: LinkCategory.SOUND_MEDIA
-    val isConnected = transportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
+    val selectedCategory = LinkCategory.entries.firstOrNull { it.id == selectedCategoryId } ?: LinkCategory.QUICK_TOOLS
+    val isConnected = transportState.isControllingLocalDevice ||
+        transportState.isDirectPeerConnected ||
+        adbState == AdbConnectionState.CONNECTED
 
     LaunchedEffect(Unit) {
         if (!isConnected) {
@@ -176,7 +188,13 @@ fun LinkScreen(
         }
     }
 
-    LaunchedEffect(isConnected, transportState.connectedPeer?.id, connectedEndpoint, selectedCategory) {
+    LaunchedEffect(
+        isConnected,
+        transportState.isControllingLocalDevice,
+        transportState.connectedPeer?.id,
+        connectedEndpoint,
+        selectedCategory
+    ) {
         if (isConnected) {
             onRefreshCategory(selectedCategory, true)
         }
@@ -230,6 +248,7 @@ fun LinkScreen(
                     onStopScan = onStopScan,
                     onConnectPeer = onConnectPeer,
                     onConnectAdbDevice = onConnectDevice,
+                    onSelectLocalDevice = onSelectLocalDevice,
                     onDisconnectLink = onDisconnectLink,
                     onSwitchToWatch = onSwitchToWatch,
                     onRefresh = { onRefreshCategory(selectedCategory, true) },
@@ -283,24 +302,13 @@ fun LinkScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             // 2. SCROLLABLE STAGE (keeps Control's pinned top chrome while remaining freely scrollable)
-            SmoothPullToRefreshBox(
-                isRefreshing = state.isRefreshing,
-                onRefresh = {
-                    onScanPeers()
-                    if (isConnected) {
-                        onRefreshCategory(selectedCategory, true)
-                    }
-                },
+            LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .testTag("link_devices_pull_refresh")
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
                 if (!isConnected) {
                     val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
                     item {
@@ -313,6 +321,7 @@ fun LinkScreen(
                             onStopScan = onStopScan,
                             onConnectPeer = onConnectPeer,
                             onConnectDevice = onConnectDevice,
+                            onSelectLocalDevice = onSelectLocalDevice,
                             onOpenSettings = {
                                 connectionExpanded = true
                                 showLinkSettings = true
@@ -385,7 +394,29 @@ fun LinkScreen(
                                     onRunShellCommand = onRunShellCommand,
                                     connectedEndpoint = connectedEndpoint,
                                     termuxInstalled = termuxInstalled,
-                                    onOpenTermux = onOpenTermux
+                                    onOpenTermux = onOpenTermux,
+                                    clipboardAllowedForTarget = clipboardAllowedForTarget,
+                                    lastClipboardPreview = state.lastClipboardPreview,
+                                    onPushClipboard = onPushClipboard,
+                                    onPullClipboard = onPullClipboard
+                                )
+
+                                LinkCategory.QUICK_TOOLS -> LinkQuickToolsSection(
+                                    quickToggles = state.quickToggles,
+                                    soundMedia = state.soundMedia,
+                                    display = state.display,
+                                    onToggleQuickSetting = onToggleQuickSetting,
+                                    onMediaAction = onMediaAction,
+                                    onSeekMedia = onSeekMedia,
+                                    onToggleShuffle = onToggleShuffle,
+                                    onCycleRepeat = onCycleRepeat,
+                                    onSelectMediaApp = onSelectMediaApp,
+                                    onSetBrightness = onSetBrightness,
+                                    onSetAutoBrightness = onSetAutoBrightness,
+                                    onSetKeepScreenAwake = onSetKeepScreenAwake,
+                                    onOpenUrlOnTarget = onOpenUrlOnTarget,
+                                    onTakeRemoteScreenshot = onTakeRemoteScreenshot,
+                                    onLockRemoteScreen = onLockRemoteScreen
                                 )
                             }
                         }
@@ -393,7 +424,6 @@ fun LinkScreen(
                 }
 
                 item { Spacer(Modifier.height(16.dp)) }
-                }
             }
         }
 
@@ -430,11 +460,13 @@ private fun LinkCategorySelector(
         LinkCategory.entries.forEach { cat ->
             val isSelected = selected == cat
             val icon: ImageVector = when (cat) {
+                LinkCategory.QUICK_TOOLS -> Icons.Filled.ToggleOn
                 LinkCategory.SOUND_MEDIA -> Icons.Filled.GraphicEq
                 LinkCategory.DISPLAY -> Icons.Filled.DisplaySettings
-                LinkCategory.POWER_SYSTEM -> Icons.Filled.Bolt
+                LinkCategory.POWER_SYSTEM -> Icons.Filled.DeveloperBoard
             }
             val shortLabel = when (cat) {
+                LinkCategory.QUICK_TOOLS -> stringResource(R.string.link_cat_quick)
                 LinkCategory.SOUND_MEDIA -> stringResource(R.string.link_cat_sound)
                 LinkCategory.DISPLAY -> stringResource(R.string.link_cat_display)
                 LinkCategory.POWER_SYSTEM -> stringResource(R.string.link_cat_power)
@@ -494,6 +526,7 @@ private fun AutoConnectingLinkCard(
     onStopScan: () -> Unit,
     onConnectPeer: (DiscoveredLinkPeer) -> Unit,
     onConnectDevice: (TargetDeviceEntity) -> Unit,
+    onSelectLocalDevice: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     MachinedCard {
@@ -533,10 +566,60 @@ private fun AutoConnectingLinkCard(
                 )
                 if (peers.isEmpty() && savedDevices.isEmpty()) {
                     Text(
-                        text = "Tap Scan to discover nearby devices on Wi-Fi or Bluetooth.",
+                        text = "Tap This Device for local settings, or Scan to discover nearby devices.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    onClick = onSelectLocalDevice,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("link_auto_this_device_row")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "This Device",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = android.os.Build.MODEL.orEmpty().ifBlank { "Sound, Display & Power settings" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "LOCAL",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
 

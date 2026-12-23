@@ -21,6 +21,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.example.core.hid.BluetoothHidState
 import com.example.core.link.DeviceLinkState
+import com.example.core.link.VolumeStreamType
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceProfileMatcher
@@ -528,11 +529,30 @@ internal fun DockLinkNavHost(
                     viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
                 },
                 onConnectLinkPeer = viewModel.deviceLink::connectPeer,
+                onSelectLocalDevice = viewModel.deviceLink::selectLocalDevice,
+                onConnectDirectIp = viewModel.deviceLink::connectManualTailscale,
                 onScanLinkPeers = {
                     val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
                     viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
                 },
                 onStopScanLinkPeers = viewModel.deviceLink::stopScan,
+                onSearchAllDevices = {
+                    val tsPeers = homeServerState.homeSnapshot?.peers.orEmpty().map { it.ip to it.name }
+                    viewModel.deviceLink.scanPeers(
+                        savedDevices = savedDevices,
+                        extraTailscalePeers = tsPeers,
+                        scanAllTransports = true
+                    )
+                    if (!isMdnsScanning) {
+                        viewModel.toggleMdnsDiscovery()
+                    }
+                },
+                onStopSearchAllDevices = {
+                    viewModel.deviceLink.stopScan()
+                    if (isMdnsScanning) {
+                        viewModel.toggleMdnsDiscovery()
+                    }
+                },
                 onOpenLink = { onNavigateTo(DockDestination.LINK.route) },
                 showStreamDeck = settings.showStreamDeck,
                 showControlDeck = settings.showControlDeck,
@@ -544,7 +564,26 @@ internal fun DockLinkNavHost(
                 onSetShowTerminalDeck = viewModel::setShowTerminalDeck,
                 deckOrder = settings.dockDeckOrder,
                 onMoveDeckOrder = viewModel::moveDockDeck,
+                deckLayoutStyle = settings.dockDeckLayoutStyle,
+                expandedDeckIds = settings.dockExpandedDeckIds,
+                onToggleDeckExpanded = viewModel::toggleDockDeckExpanded,
+                onLinkMediaAction = viewModel.deviceLink::sendMediaAction,
+                onLinkToggleMute = {
+                    val mediaVol = deviceLinkState.soundMedia.volumes[VolumeStreamType.MEDIA]
+                    val current = mediaVol?.current ?: 0
+                    val max = (mediaVol?.max ?: 15).coerceAtLeast(1)
+                    val target = if (current > 0) 0 else (max / 2).coerceAtLeast(1)
+                    viewModel.deviceLink.setVolume(VolumeStreamType.MEDIA, target)
+                },
+                onLinkSetVolume = { target ->
+                    viewModel.deviceLink.setVolume(VolumeStreamType.MEDIA, target)
+                },
+                onLinkSetBrightness = viewModel.deviceLink::setBrightness,
+                onLinkToggleAutoBrightness = {
+                    viewModel.deviceLink.setAutoBrightness(!deviceLinkState.display.autoBrightness)
+                },
                 heroBannerStyle = settings.deckHeroBannerStyle,
+                customHeroBannerPath = settings.customHeroBannerPath,
                 pinnedHeaderDeviceKey = settings.pinnedHeaderDeviceKey,
                 onPinHeaderDevice = viewModel::setPinnedHeaderDeviceKey,
                 shareTelemetryEnabled = settings.shareTelemetryWithPeers,
@@ -553,6 +592,7 @@ internal fun DockLinkNavHost(
                 onSetBackgroundTelemetryEnabled = viewModel::setBackgroundTelemetryEnabled,
                 onRefreshFleetTelemetry = { viewModel.refreshAllPeerTelemetry(silent = false) },
                 onTogglePeerTelemetryPermission = viewModel::setPeerTelemetryPermission,
+                onTogglePeerClipboardPermission = viewModel::setPeerClipboardPermission,
                 onSavePeerAsProfile = viewModel::saveDockLinkPeerAsProfile,
                 onSaveDiscoveredPeerAsProfile = viewModel::saveDiscoveredLinkPeerAsProfile
             )
@@ -600,8 +640,9 @@ internal fun DockLinkNavHost(
                 onStopScan = viewModel.deviceLink::stopScan,
                 onConnectPeer = viewModel.deviceLink::connectPeer,
                 onConnectDevice = viewModel::connectAdb,
+                onSelectLocalDevice = viewModel.deviceLink::selectLocalDevice,
                 onDisconnectLink = {
-                    if (linkTransportState.isDirectPeerConnected) {
+                    if (linkTransportState.isControllingLocalDevice || linkTransportState.isDirectPeerConnected) {
                         viewModel.deviceLink.disconnectDirectPeer()
                     } else {
                         viewModel.disconnectAdb()
@@ -682,7 +723,21 @@ internal fun DockLinkNavHost(
                 },
                 onRunShellCommand = { cmd -> viewModel.runTerminalCommand(DockTerminalContext.LINK, cmd) },
                 termuxInstalled = uiState.installedStatus.termuxInstalled,
-                onOpenTermux = viewModel::openExternalTermux
+                onOpenTermux = viewModel::openExternalTermux,
+                clipboardAllowedForTarget = remember(
+                    settings.savedDeviceProfiles,
+                    linkTransportState.connectedPeer,
+                    connectedEndpoint,
+                    linkTransportState.isControllingLocalDevice
+                ) {
+                    viewModel.isClipboardAllowedForActiveLinkTarget()
+                },
+                onToggleQuickSetting = { key, enabled -> viewModel.deviceLink.toggleQuickSetting(key, enabled) },
+                onPushClipboard = { viewModel.pushLinkClipboard() },
+                onPullClipboard = viewModel::pullLinkClipboard,
+                onOpenUrlOnTarget = viewModel.deviceLink::openUrlOnTarget,
+                onTakeRemoteScreenshot = viewModel.deviceLink::takeRemoteScreenshot,
+                onLockRemoteScreen = viewModel.deviceLink::lockRemoteScreen
             )
         }
 
@@ -729,9 +784,15 @@ internal fun DockLinkNavHost(
                 onSetShowLinkDeck = viewModel::setShowLinkDeck,
                 onSetShowTerminalDeck = viewModel::setShowTerminalDeck,
                 onMoveDeckOrder = viewModel::moveDockDeck,
+                onSetDeckLayoutStyle = viewModel::setDockDeckLayoutStyle,
+                onToggleDeckExpanded = viewModel::toggleDockDeckExpanded,
                 onSetDeckHeroBannerStyle = viewModel::setDeckHeroBannerStyle,
+                onPickCustomHeroBanner = viewModel::setCustomHeroBannerFromUri,
+                onClearCustomHeroBanner = viewModel::clearCustomHeroBanner,
                 onSetShareTelemetryWithPeers = viewModel::setShareTelemetryWithPeers,
                 onSetBackgroundTelemetryEnabled = viewModel::setBackgroundTelemetryEnabled,
+                onSetBackgroundTelemetryIntervalMinutes = viewModel::setBackgroundTelemetryIntervalMinutes,
+                onOpenStartupGuide = onOpenStartupGuide,
                 onOpenExternalUrl = viewModel::openInBuiltInBrowser,
                 onNavigateBack = { navController.popBackStack() }
             )
@@ -1247,8 +1308,14 @@ internal fun DockLinkNavHost(
                 },
                 onStopMoonlightHost = viewModel::stopMoonlightHost,
                 onRotateMoonlightHostPin = viewModel::rotateMoonlightHostPin,
+                onSubmitMoonlightHostPin = viewModel::submitMoonlightHostPin,
+                onCancelMoonlightHostPairing = viewModel::cancelMoonlightHostPairing,
+                onUnpairMoonlightHostClient = viewModel::unpairMoonlightHostClient,
+                onUnpairAllMoonlightHostClients = viewModel::unpairAllMoonlightHostClients,
                 onUpdateMoonlightHostConfig = viewModel::updateMoonlightHostConfig,
                 onSendClipboardToTarget = viewModel::sendRemoteText,
+                onUpdateWebHubPort = viewModel::updateWebHubPort,
+                onSetAllowRemoteAdbShell = viewModel::setAllowRemoteAdbShell,
                 onOpenSettings = {
                     navController.navigate(ROUTE_SETTINGS) {
                         launchSingleTop = true

@@ -75,6 +75,9 @@ class LinkTransportRouter(
     private var linkViewDetachedFromWatch: Boolean = false
 
     @Volatile
+    private var controllingLocalDevice: Boolean = false
+
+    @Volatile
     private var cachedSavedDevices: List<TargetDeviceEntity> = emptyList()
 
     @Volatile
@@ -229,7 +232,8 @@ class LinkTransportRouter(
 
     fun scanForPeers(
         savedDevices: List<TargetDeviceEntity> = cachedSavedDevices,
-        extraTailscalePeers: List<Pair<String, String>> = cachedExtraTailscalePeers
+        extraTailscalePeers: List<Pair<String, String>> = cachedExtraTailscalePeers,
+        scanAllTransports: Boolean = false
     ) {
         cachedSavedDevices = savedDevices
         if (extraTailscalePeers.isNotEmpty()) {
@@ -247,20 +251,22 @@ class LinkTransportRouter(
 
         scanJob = scope.launch {
             try {
-                if (isActive && target == LinkTransportType.NEARBY) {
+                if (isActive && (scanAllTransports || target == LinkTransportType.NEARBY)) {
                     if (avail.playServicesAvailable && avail.nearbyPermissionsGranted) {
-                        nearby.startAdvertising()
+                        if (target == LinkTransportType.NEARBY) {
+                            nearby.startAdvertising()
+                        }
                         nearby.startDiscovery()
                     }
                 }
-                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.WIFI_MDNS)) {
+                if (isActive && (scanAllTransports || target == LinkTransportType.AUTO || target == LinkTransportType.WIFI_MDNS || target == LinkTransportType.WIRELESS_ADB)) {
                     wifiMdns.startDiscovery()
                     tailscale.refreshTailscalePeers(cachedSavedDevices, cachedExtraTailscalePeers)
                 }
-                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.BT_RFCOMM)) {
+                if (isActive && (scanAllTransports || target == LinkTransportType.AUTO || target == LinkTransportType.BT_RFCOMM)) {
                     rfcomm.refreshPairedPeers()
                 }
-                if (isActive && (target == LinkTransportType.AUTO || target == LinkTransportType.WEAR_DATA_LAYER)) {
+                if (isActive && (scanAllTransports || target == LinkTransportType.AUTO || target == LinkTransportType.WEAR_DATA_LAYER)) {
                     if (avail.playServicesAvailable) {
                         wearDataLayer.refreshConnectedNodes()
                     }
@@ -304,6 +310,7 @@ class LinkTransportRouter(
         }
 
         // Disconnect any other non-wear direct P2P link first, keeping the Wear OS watch always connected
+        controllingLocalDevice = false
         disconnectNonWearDirectPeers()
         linkViewDetachedFromWatch = false
 
@@ -386,8 +393,19 @@ class LinkTransportRouter(
         rfcomm.disconnect()
     }
 
+    fun connectLocalDevice() {
+        disconnectNonWearDirectPeers()
+        if (wearDataLayer.connectedNodeId.value != null) {
+            linkViewDetachedFromWatch = true
+        }
+        controllingLocalDevice = true
+        _state.update { it.copy(connectedPeer = null, isControllingLocalDevice = true, lastError = null) }
+        recomputeState()
+    }
+
     fun disconnectDirectPeersOnly(includeWear: Boolean = false) {
         val wasViewingWatchOnly = currentLiveDirectTransport() == LinkTransportType.WEAR_DATA_LAYER
+        controllingLocalDevice = false
         disconnectNonWearDirectPeers()
         if (includeWear) {
             wearDataLayer.disconnect()
@@ -396,16 +414,16 @@ class LinkTransportRouter(
             // Detach Link screen focus from the watch while keeping the watch companion live in background
             linkViewDetachedFromWatch = true
         }
-        _state.update { it.copy(connectedPeer = null) }
+        _state.update { it.copy(connectedPeer = null, isControllingLocalDevice = false) }
         recomputeState()
     }
 
     fun isUsingDirectPeerTransport(): Boolean {
-        return currentLiveDirectTransport() != null
+        return controllingLocalDevice || currentLiveDirectTransport() != null
     }
 
     fun isAnyLinkConnected(): Boolean {
-        return currentLiveDirectTransport() != null || adbClient.isConnected()
+        return controllingLocalDevice || currentLiveDirectTransport() != null || adbClient.isConnected()
     }
 
     fun isWatchConnected(): Boolean {
@@ -423,6 +441,20 @@ class LinkTransportRouter(
     }
 
     suspend fun sendRpc(op: String, args: JSONObject = JSONObject(), timeoutMs: Long = 8_000L): Result<LinkRpcResponse> {
+        if (controllingLocalDevice) {
+            val response = agent.handleRequest(
+                LinkRpcRequest(
+                    id = "local_${System.nanoTime()}",
+                    op = op,
+                    args = args
+                )
+            )
+            return if (response.ok) {
+                Result.success(response)
+            } else {
+                Result.failure(IllegalStateException(response.error ?: "Local device command failed"))
+            }
+        }
         return when (currentLiveDirectTransport()) {
             LinkTransportType.NEARBY -> nearby.sendRequest(op, args, timeoutMs)
             LinkTransportType.WIFI_MDNS -> tcpChannel.sendRequest(op, args, timeoutMs)
@@ -489,7 +521,7 @@ class LinkTransportRouter(
         val activelyScanning = (scanJob?.isActive == true) || nearby.isDiscovering.value || wifiMdns.isScanning.value
 
         val status = when {
-            liveDirect != null || adbConnected -> TransportLinkStatus.CONNECTED
+            controllingLocalDevice || liveDirect != null || adbConnected -> TransportLinkStatus.CONNECTED
             adbConnecting -> TransportLinkStatus.CONNECTING
             activelyScanning -> TransportLinkStatus.DISCOVERING
             (selected == LinkTransportType.NEARBY || selected == LinkTransportType.WEAR_DATA_LAYER) && !avail.playServicesAvailable ->
@@ -502,6 +534,7 @@ class LinkTransportRouter(
         }
 
         val detail = when {
+            controllingLocalDevice -> "This Device • ${Build.MODEL.orEmpty().ifBlank { "Local Settings" }}"
             liveDirect != null && peer != null -> "${peer.transport.title} • ${peer.name}"
             adbConnected -> "Wireless ADB • ${adbClient.connectedEndpoint.value ?: "Connected"}"
             status == TransportLinkStatus.DISCOVERING -> "Searching for Link devices…"
@@ -533,6 +566,7 @@ class LinkTransportRouter(
             it.copy(
                 activeTransport = active,
                 connectedPeer = peer,
+                isControllingLocalDevice = controllingLocalDevice,
                 isWatchConnected = watchPeer != null,
                 connectedWatchPeer = watchPeer,
                 tlsEnabled = tcpChannel.tlsEnabled,

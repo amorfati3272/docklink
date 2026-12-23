@@ -101,6 +101,10 @@ fun LinkPowerSystemSection(
     connectedEndpoint: String? = null,
     termuxInstalled: Boolean = false,
     onOpenTermux: () -> Unit = {},
+    clipboardAllowedForTarget: Boolean = true,
+    lastClipboardPreview: String = "",
+    onPushClipboard: () -> Unit = {},
+    onPullClipboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showRebootDialog by remember { mutableStateOf(false) }
@@ -302,6 +306,14 @@ fun LinkPowerSystemSection(
                 testTag = "link_battery_saver_switch"
             )
         }
+
+        // 1b. Clipboard Copy & Paste
+        LinkClipboardCard(
+            clipboardAllowedForTarget = clipboardAllowedForTarget,
+            lastClipboardPreview = lastClipboardPreview,
+            onPushClipboard = onPushClipboard,
+            onPullClipboard = onPullClipboard
+        )
 
         // 2. Storage, RAM, Thermals & Uptime
         val storageFraction = if (state.storageTotalBytes > 0L) {

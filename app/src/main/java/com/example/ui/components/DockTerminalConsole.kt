@@ -610,13 +610,14 @@ fun CompactTerminalIconPill(
     contentDescription: String,
     testTag: String,
     modifier: Modifier = Modifier,
-    accentColor: Color = MaterialTheme.colorScheme.tertiary
+    @Suppress("UNUSED_PARAMETER")
+    accentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
             .widthIn(min = 48.dp)
             .heightIn(min = 48.dp)
@@ -629,7 +630,7 @@ fun CompactTerminalIconPill(
             Icon(
                 imageVector = Icons.Filled.Terminal,
                 contentDescription = contentDescription,
-                tint = accentColor,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
         }

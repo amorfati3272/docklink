@@ -6,6 +6,8 @@ import android.app.ActivityManager
 import android.app.NotificationManager
 import android.app.UiModeManager
 import android.bluetooth.BluetoothManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -20,6 +22,7 @@ import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
@@ -52,6 +55,7 @@ import com.example.core.link.SoundMediaState
 import com.example.core.link.ThermalThrottleStatus
 import com.example.core.link.VolumeStreamState
 import com.example.core.link.VolumeStreamType
+import java.net.Inet4Address
 import java.net.NetworkInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -92,6 +96,9 @@ class LocalDeviceLinkAgent(
 
     @Volatile
     private var torchEnabled: Boolean = false
+
+    @Volatile
+    var isClipboardAllowed: () -> Boolean = { true }
 
     @Volatile
     private var torchCallbackRegistered: Boolean = false
@@ -362,6 +369,42 @@ class LocalDeviceLinkAgent(
                     val msg = applyQuickToggle(key, enabled)
                     val updated = readQuickTogglesState()
                     LinkRpcCodec.encodeQuickToggles(updated).put("output", msg)
+                }
+
+                "get_clipboard" -> {
+                    if (!isClipboardAllowed()) {
+                        throw SecurityException("Clipboard permission is disabled for this device in Saved Devices")
+                    }
+                    val text = readLocalClipboardText()
+                    JSONObject().put("text", text)
+                }
+
+                "set_clipboard" -> {
+                    if (!isClipboardAllowed()) {
+                        throw SecurityException("Clipboard permission is disabled for this device in Saved Devices")
+                    }
+                    val text = args.optString("text", "")
+                    writeLocalClipboardText(text)
+                    JSONObject().put("status", "ok").put("length", text.length)
+                }
+
+                "open_url" -> {
+                    val safeUrl = sanitizeWebUrl(args.optString("url", ""))
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    appContext.startActivity(intent)
+                    JSONObject().put("status", "ok").put("url", safeUrl)
+                }
+
+                "take_screenshot" -> {
+                    val output = triggerLocalScreenshot()
+                    JSONObject().put("status", "ok").put("output", output)
+                }
+
+                "lock_screen" -> {
+                    triggerLocalLockScreen()
+                    JSONObject().put("status", "ok").put("output", "Screen locked")
                 }
 
                 "wear_pointer_delta" -> {
@@ -1051,13 +1094,127 @@ class LocalDeviceLinkAgent(
             }
         }.getOrDefault(false)
 
+        val wifiSsid = readWifiSsid(wifi)
+        val localIp = readLocalIpv4Address()
+
         return QuickTogglesState(
             wifiEnabled = wifi,
             bluetoothEnabled = bt,
             mobileDataEnabled = mobileData,
             flashlightEnabled = torchEnabled,
-            tetherEnabled = tether
+            tetherEnabled = tether,
+            wifiSsid = wifiSsid,
+            localIp = localIp
         )
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun readWifiSsid(wifiEnabled: Boolean): String {
+        if (!wifiEnabled) return ""
+        val fromManager = runCatching {
+            val raw = wifiManager?.connectionInfo?.ssid.orEmpty().trim().removeSurrounding("\"")
+            if (raw.isBlank() || raw.equals("<unknown ssid>", ignoreCase = true) || raw.equals("0x", ignoreCase = true)) {
+                ""
+            } else raw
+        }.getOrDefault("")
+        if (fromManager.isNotBlank()) return fromManager
+        if (shizukuBridge.status.value.isReady) {
+            val out = shizukuBridge.runShell(
+                "dumpsys wifi 2>/dev/null | grep -m1 'mWifiInfo SSID:' | sed -E 's/.*SSID: \"?([^\",]+)\"?.*/\\1/'"
+            ).getOrNull()?.trim().orEmpty()
+            if (out.isNotBlank() && !out.equals("<unknown ssid>", ignoreCase = true)) {
+                return out
+            }
+        }
+        return ""
+    }
+
+    private fun readLocalIpv4Address(): String {
+        return runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            val candidates = ifaces
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { ni ->
+                    ni.inetAddresses.toList()
+                        .filterIsInstance<Inet4Address>()
+                        .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                        .map { addr -> ni.name to (addr.hostAddress ?: "") }
+                }
+                .filter { it.second.isNotBlank() }
+            candidates.firstOrNull { it.first.startsWith("wlan") || it.first.startsWith("eth") }?.second
+                ?: candidates.firstOrNull()?.second
+                ?: ""
+        }.getOrDefault("")
+    }
+
+    private suspend fun readLocalClipboardText(): String {
+        val direct = withContext(Dispatchers.Main) {
+            runCatching {
+                val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = cm?.primaryClip
+                if (clip != null && clip.itemCount > 0) {
+                    clip.getItemAt(0).coerceToText(appContext)?.toString().orEmpty()
+                } else ""
+            }.getOrDefault("")
+        }
+        if (direct.isNotBlank()) return direct
+        if (shizukuBridge.status.value.isReady) {
+            val shellOut = shizukuBridge.runShell("cmd clipboard get-text 2>/dev/null").getOrNull()?.trim().orEmpty()
+            if (shellOut.isNotBlank() && !shellOut.startsWith("Unknown command", ignoreCase = true)) {
+                return shellOut
+            }
+        }
+        return direct
+    }
+
+    private suspend fun writeLocalClipboardText(text: String) {
+        withContext(Dispatchers.Main) {
+            val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                ?: error("Clipboard service unavailable")
+            cm.setPrimaryClip(ClipData.newPlainText("DockLink", text))
+        }
+    }
+
+    private fun sanitizeWebUrl(raw: String): String {
+        val trimmed = raw.trim()
+        require(trimmed.isNotBlank()) { "Enter a URL to open" }
+        val lower = trimmed.lowercase()
+        require(
+            !lower.startsWith("javascript:") &&
+                !lower.startsWith("file:") &&
+                !lower.startsWith("content:") &&
+                !lower.startsWith("intent:")
+        ) { "Only http:// and https:// URLs are allowed" }
+        val normalized = if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        val uri = Uri.parse(normalized)
+        val scheme = uri.scheme?.lowercase()
+        require((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) {
+            "Enter a valid web URL"
+        }
+        return normalized
+    }
+
+    private suspend fun triggerLocalScreenshot(): String {
+        if (shizukuBridge.status.value.isReady) {
+            val fileName = "DockLink_${System.currentTimeMillis()}.png"
+            val path = "/sdcard/Pictures/$fileName"
+            val cmd = "mkdir -p /sdcard/Pictures && screencap -p $path && am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$path >/dev/null 2>&1 || input keyevent 120"
+            shizukuBridge.runShell(cmd).getOrThrow()
+            return "Saved $fileName"
+        }
+        error("Screenshot requires Shizuku or Wireless ADB on target device")
+    }
+
+    private suspend fun triggerLocalLockScreen() {
+        if (shizukuBridge.status.value.isReady) {
+            shizukuBridge.runShell("input keyevent 223 || input keyevent 26").getOrThrow()
+            return
+        }
+        error("Screen lock requires Shizuku or Wireless ADB on target device")
     }
 
     @Suppress("DEPRECATION")

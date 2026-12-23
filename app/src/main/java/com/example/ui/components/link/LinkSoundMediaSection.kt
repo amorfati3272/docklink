@@ -332,7 +332,7 @@ fun LinkSoundMediaSection(
 }
 
 @Composable
-private fun NowPlayingCard(
+internal fun NowPlayingCard(
     media: MediaSessionInfo,
     availableMediaApps: List<Pair<String, String>>,
     onMediaAction: (String) -> Unit,

@@ -116,9 +116,9 @@ fun StandardTransportCycleTile(
     label: String,
     icon: ImageVector,
     contentDescription: String,
-    containerColor: Color,
-    contentColor: Color,
-    borderColor: Color,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier
@@ -129,14 +129,14 @@ fun StandardTransportCycleTile(
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
-            .width(114.dp)
+            .width(122.dp)
             .height(48.dp)
             .testTag(testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {

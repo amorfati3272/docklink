@@ -53,9 +53,14 @@ internal class FleetTelemetryDelegate(
             collectAndStoreLocalTelemetry()
             delay(1_200L)
             refreshAllPeerTelemetry(silent = true)
+            var lastSyncAtMs = System.currentTimeMillis()
             while (isActive) {
-                delay(DOCKLINK_TELEMETRY_INTERVAL_MS)
-                if (settingsProvider().backgroundTelemetryEnabled) {
+                delay(15_000L)
+                val cfg = settingsProvider()
+                val intervalMs = cfg.backgroundTelemetryIntervalMinutes.coerceIn(1, 60) * 60_000L
+                val now = System.currentTimeMillis()
+                if (cfg.backgroundTelemetryEnabled && now - lastSyncAtMs >= intervalMs) {
+                    lastSyncAtMs = now
                     collectAndStoreLocalTelemetry()
                     refreshAllPeerTelemetry(silent = true)
                 }
@@ -95,6 +100,60 @@ internal class FleetTelemetryDelegate(
                 if (allowed) "Restored telemetry permission for $cleanKey" else "Revoked telemetry permission for $cleanKey"
             )
         }
+    }
+
+    fun setPeerClipboardPermission(deviceKey: String, allowed: Boolean) {
+        val cleanKey = deviceKey.trim()
+        if (cleanKey.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            val cur = settingsProvider()
+            val profile = cur.savedDeviceProfiles.firstOrNull {
+                it.profileId == cleanKey ||
+                    it.adbHost.equals(cleanKey, ignoreCase = true) ||
+                    it.tailscaleHost.equals(cleanKey, ignoreCase = true)
+            }
+            if (profile != null) {
+                preferences.updateSavedDeviceProfile(profile.profileId) {
+                    it.copy(clipboardPermissionGranted = allowed, updatedAtMs = System.currentTimeMillis())
+                }
+                val label = profile.effectiveDisplayName()
+                logEvent(
+                    "LINK",
+                    if (allowed) "Allowed clipboard copy/paste for $label" else "Revoked clipboard copy/paste for $label"
+                )
+                showBanner(
+                    if (allowed) "Clipboard allowed for $label" else "Clipboard revoked for $label"
+                )
+            }
+        }
+    }
+
+    fun isClipboardAllowedForDevice(
+        connectedPeer: com.example.core.link.transports.DiscoveredLinkPeer?,
+        connectedEndpoint: String?,
+        isControllingLocalDevice: Boolean
+    ): Boolean {
+        if (isControllingLocalDevice) return true
+        val profiles = settingsProvider().savedDeviceProfiles
+        val matched = when {
+            connectedPeer != null -> DeviceProfileMatcher.findForLinkPeer(
+                profiles = profiles,
+                peerName = connectedPeer.name,
+                address = connectedPeer.address,
+                transportId = connectedPeer.transport.id
+            )
+            !connectedEndpoint.isNullOrBlank() -> {
+                val host = connectedEndpoint.substringBefore(":").trim()
+                val port = connectedEndpoint.substringAfter(":", "5555").toIntOrNull() ?: 5555
+                DeviceProfileMatcher.findForAdb(
+                    profiles = profiles,
+                    host = host,
+                    port = port
+                )
+            }
+            else -> null
+        }
+        return matched?.clipboardPermissionGranted ?: true
     }
 
     fun maybePromptTelemetryPermission(profile: SavedDeviceProfile) {

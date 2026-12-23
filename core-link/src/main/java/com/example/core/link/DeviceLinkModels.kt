@@ -1,9 +1,10 @@
 package com.example.core.link
 
 enum class LinkCategory(val id: String, val label: String) {
+    QUICK_TOOLS("quick_tools", "Quick"),
     SOUND_MEDIA("sound_media", "Sound & Media"),
     DISPLAY("display", "Display"),
-    POWER_SYSTEM("power_system", "Power & System")
+    POWER_SYSTEM("power_system", "System")
 }
 
 enum class VolumeStreamType(val streamId: Int, val label: String) {
@@ -183,7 +184,9 @@ data class QuickTogglesState(
     val bluetoothEnabled: Boolean = false,
     val mobileDataEnabled: Boolean = false,
     val flashlightEnabled: Boolean = false,
-    val tetherEnabled: Boolean = false
+    val tetherEnabled: Boolean = false,
+    val wifiSsid: String = "",
+    val localIp: String = ""
 )
 
 data class DeviceLinkState(
@@ -195,5 +198,6 @@ data class DeviceLinkState(
     val soundMedia: SoundMediaState = SoundMediaState(),
     val display: DisplayControlState = DisplayControlState(),
     val powerSystem: PowerSystemState = PowerSystemState(),
-    val quickToggles: QuickTogglesState = QuickTogglesState()
+    val quickToggles: QuickTogglesState = QuickTogglesState(),
+    val lastClipboardPreview: String = ""
 )

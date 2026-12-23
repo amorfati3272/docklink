@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude ADB private keys, certificates, security tokens, and PIN/preferences from cloud backup -->
+    <exclude domain="file" path="docklink_adb_private.der" />
+    <exclude domain="file" path="docklink_adb_public.der" />
+    <exclude domain="file" path="docklink_adb_cert.der" />
+    <exclude domain="file" path="datastore/docklink_prefs.preferences_pb" />
+    <exclude domain="sharedpref" path="docklink_security.xml" />
+    <exclude domain="sharedpref" path="docklink_identity.xml" />
+</full-backup-content>

@@ -66,7 +66,7 @@ class DockAppRobolectricTest {
     fun `read string resources from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertTrue(context.getString(R.string.app_name).isNotEmpty())
-        assertEquals("Devices", context.getString(R.string.section_device_profiles))
+        assertEquals("Saved Devices", context.getString(R.string.section_device_profiles))
     }
 
     @Test
@@ -113,6 +113,7 @@ class DockAppRobolectricTest {
             detail = "LAN"
         )
 
+        var searchAllClicked = false
         var savedPeerFromClick: DiscoveredLinkPeer? = null
 
         composeRule.setContent {
@@ -139,8 +140,8 @@ class DockAppRobolectricTest {
                         onRefreshFleetTelemetry = {},
                         onSetShareTelemetryEnabled = {},
                         onSetBackgroundTelemetryEnabled = {},
-                        onScanLinkPeers = {},
-                        onStopLinkScan = {},
+                        onSearchAllDevices = { searchAllClicked = true },
+                        onStopSearchAllDevices = {},
                         onSavePeerAsProfile = {},
                         onSaveDiscoveredPeerAsProfile = { savedPeerFromClick = it }
                     )
@@ -149,16 +150,15 @@ class DockAppRobolectricTest {
         }
 
         // Merged total: 1 saved profile + 1 unsaved telemetry peer + 1 unsaved discovered Link peer = 3
-        composeRule.onNodeWithText("DEVICES (3)").assertIsDisplayed()
-        composeRule.onNodeWithText("Pixel Phone").assertIsDisplayed()
+        composeRule.onNodeWithText("SAVED DEVICES (3)").assertIsDisplayed()
+        composeRule.onNodeWithTag("saved_devices_quick_switch_prof_phone-1").assertIsDisplayed()
         composeRule.onNodeWithTag("link_fleet_refresh_all_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("devices_scan_link_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("link_fleet_share_toggle").assertIsDisplayed()
-        composeRule.onNodeWithTag("link_fleet_bg_toggle").assertIsDisplayed()
-        composeRule.onNodeWithTag("fleet_save_profile_${unsavedTelemetry.deviceKey}").assertIsDisplayed()
-        composeRule.onNodeWithTag("dock_discovered_peer_${unsavedLinkPeer.id}").assertIsDisplayed()
+        composeRule.onNodeWithTag("devices_search_all_btn").assertIsDisplayed().performClick()
+        assertTrue(searchAllClicked)
+        composeRule.onNodeWithTag("fleet_save_profile_${unsavedTelemetry.deviceKey}").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_discovered_peer_${unsavedLinkPeer.id}").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithTag("dock_peer_save_${unsavedLinkPeer.id}").performClick()
+        composeRule.onNodeWithTag("dock_peer_save_${unsavedLinkPeer.id}").performScrollTo().performClick()
         assertEquals(unsavedLinkPeer, savedPeerFromClick)
     }
 
@@ -322,7 +322,7 @@ class DockAppRobolectricTest {
         // Expand header drawer and select All Transports (ALL)
         composeRule.onNodeWithTag("stream_connection_drawer_toggle").performClick()
         composeRule.onNodeWithTag("stream_family_chip_all").assertIsDisplayed()
-        composeRule.onNodeWithTag("stream_family_chip_scp").assertIsDisplayed()
+        composeRule.onNodeWithTag("stream_family_chip_scrcpy").assertIsDisplayed()
         composeRule.onNodeWithTag("stream_family_chip_rd").assertIsDisplayed()
         composeRule.onNodeWithTag("stream_family_chip_all").performClick()
 
@@ -373,11 +373,11 @@ class DockAppRobolectricTest {
         }
 
         // Transport chips should all be available
-        composeRule.onNodeWithTag("control_input_chip_all").assertIsDisplayed()
-        composeRule.onNodeWithTag("control_input_chip_bt").assertIsDisplayed()
-        composeRule.onNodeWithTag("control_input_chip_scp").assertIsDisplayed()
-        composeRule.onNodeWithTag("control_input_chip_rd").assertIsDisplayed()
-        composeRule.onNodeWithTag("control_input_chip_sh").assertIsDisplayed()
+        composeRule.onNodeWithTag("control_input_chip_all").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("control_input_chip_bt").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("control_input_chip_scrcpy").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("control_input_chip_rd").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("control_input_chip_sh").performScrollTo().assertIsDisplayed()
 
         // Under ALL, merged solutions cards are present
         composeRule.onNodeWithTag("merged_solution_card_bt").assertIsDisplayed()

@@ -67,6 +67,10 @@ android {
         checkReleaseBuilds = false
         abortOnError = false
     }
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = true
+    }
     bundle {
         abi {
             enableSplit = true

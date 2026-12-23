@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -13,9 +14,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +45,7 @@ import com.example.ui.icons.filled.Radar
 import com.example.ui.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Settings
 import com.example.ui.icons.filled.SportsEsports
+import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.Videocam
 import com.example.ui.icons.filled.VpnKey
 import com.example.ui.icons.filled.Wifi
@@ -108,27 +112,34 @@ import com.example.core.terminal.DockTerminalContext
 import com.example.data.ControlDeckTransportScope
 import com.example.data.DeckHeroBannerStyle
 import com.example.data.DockDeckId
+import com.example.data.DockDeckLayoutStyle
 import com.example.data.StreamDeckModeScope
 import com.example.data.TermuxDeckModeScope
 import com.example.data.local.TargetDeviceEntity
 import com.example.ui.DockUiState
 import com.example.ui.components.AddDeviceDialog
 import com.example.ui.components.ControlDeckBanner
+import com.example.ui.components.ControlGridDeckTile
 import com.example.ui.components.CustomModeEditorDialog
 import com.example.ui.components.DockAmbientHeader
+import com.example.ui.components.DockGridEditRestoreStrip
 import com.example.ui.components.DockHeroBanner
+import com.example.ui.components.EditableDockDeckWrapper
 import com.example.ui.components.ExpandedDockDeck
 import com.example.ui.components.ExpandedDockDeckOverlay
 import com.example.ui.components.LinkDeckBanner
 import com.example.ui.components.LinkDeckDeviceCandidate
+import com.example.ui.components.LinkGridDeckTile
 import com.example.ui.components.LiveTargetTelemetryCard
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.PairWirelessAdbDialog
 import com.example.ui.components.PinnedRemoteAppsCard
 import com.example.ui.components.SavedDeviceProfilesCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.StreamGridDeckTile
 import com.example.ui.components.TelemetryPill
 import com.example.ui.components.TerminalDeckBanner
+import com.example.ui.components.TerminalGridDeckTile
 import com.example.ui.components.buildLinkDeckDeviceCandidates
 import com.example.ui.components.compactConnectionError
 import com.example.ui.components.tvFocusHighlight
@@ -209,8 +220,18 @@ fun DockScreen(
     onCycleLinkTransport: () -> Unit = {},
     onSelectLinkTransport: (LinkTransportType) -> Unit = {},
     onConnectLinkPeer: (DiscoveredLinkPeer) -> Unit = {},
+    onSelectLocalDevice: () -> Unit = {},
+    onConnectDirectIp: (String, String) -> Unit = { _, _ -> },
     onScanLinkPeers: () -> Unit = {},
     onStopScanLinkPeers: () -> Unit = {},
+    onSearchAllDevices: () -> Unit = {
+        onScanLinkPeers()
+        if (!isMdnsScanning) onToggleMdnsScan()
+    },
+    onStopSearchAllDevices: () -> Unit = {
+        onStopScanLinkPeers()
+        if (isMdnsScanning) onToggleMdnsScan()
+    },
     onOpenLink: () -> Unit = {},
     showStreamDeck: Boolean = true,
     showControlDeck: Boolean = true,
@@ -222,7 +243,16 @@ fun DockScreen(
     onSetShowTerminalDeck: (Boolean) -> Unit = {},
     deckOrder: List<DockDeckId> = DockDeckId.DEFAULT_ORDER,
     onMoveDeckOrder: (DockDeckId, Int) -> Unit = { _, _ -> },
+    deckLayoutStyle: DockDeckLayoutStyle = DockDeckLayoutStyle.CLASSIC_BANNERS,
+    expandedDeckIds: Set<String> = setOf(DockDeckId.LINK.id, DockDeckId.STREAM.id),
+    onToggleDeckExpanded: (DockDeckId) -> Unit = {},
+    onLinkMediaAction: (String) -> Unit = {},
+    onLinkToggleMute: () -> Unit = {},
+    onLinkSetVolume: (Int) -> Unit = {},
+    onLinkSetBrightness: (Int) -> Unit = {},
+    onLinkToggleAutoBrightness: () -> Unit = {},
     heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
+    customHeroBannerPath: String = "",
     pinnedHeaderDeviceKey: String = "",
     onPinHeaderDevice: (String) -> Unit = {},
     shareTelemetryEnabled: Boolean = true,
@@ -231,6 +261,7 @@ fun DockScreen(
     onSetBackgroundTelemetryEnabled: (Boolean) -> Unit = {},
     onRefreshFleetTelemetry: () -> Unit = {},
     onTogglePeerTelemetryPermission: (String, Boolean) -> Unit = { _, _ -> },
+    onTogglePeerClipboardPermission: (String, Boolean) -> Unit = { _, _ -> },
     onSavePeerAsProfile: (com.example.core.link.PeerDeviceTelemetry) -> Unit = {},
     onSaveDiscoveredPeerAsProfile: (DiscoveredLinkPeer) -> Unit = {},
     displayRecoveryState: com.example.ui.DisplayRecoveryUiState = com.example.ui.DisplayRecoveryUiState(),
@@ -263,7 +294,53 @@ fun DockScreen(
         DockTerminalContext.entries.firstOrNull { it.name == activeTerminalContextName } ?: DockTerminalContext.DOCK
     }
     var selectedLinkDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isEditingDecks by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(deckLayoutStyle) {
+        if (deckLayoutStyle != DockDeckLayoutStyle.COMPACT_GRID && isEditingDecks) {
+            isEditingDecks = false
+        }
+    }
+    BackHandler(enabled = isEditingDecks && expandedDeck == ExpandedDockDeck.NONE) {
+        isEditingDecks = false
+    }
     val normalizedDeckOrder = remember(deckOrder) { DockDeckId.normalizeOrder(deckOrder) }
+    val visibleDecks = remember(normalizedDeckOrder, showLinkDeck, showControlDeck, showStreamDeck, showTerminalDeck) {
+        normalizedDeckOrder.filter { deckId ->
+            when (deckId) {
+                DockDeckId.LINK -> showLinkDeck
+                DockDeckId.CONTROL -> showControlDeck
+                DockDeckId.STREAM -> showStreamDeck
+                DockDeckId.TERMINAL -> showTerminalDeck
+            }
+        }
+    }
+    val hiddenDecks = remember(normalizedDeckOrder, showLinkDeck, showControlDeck, showStreamDeck, showTerminalDeck) {
+        normalizedDeckOrder.filterNot { deckId ->
+            when (deckId) {
+                DockDeckId.LINK -> showLinkDeck
+                DockDeckId.CONTROL -> showControlDeck
+                DockDeckId.STREAM -> showStreamDeck
+                DockDeckId.TERMINAL -> showTerminalDeck
+            }
+        }
+    }
+    fun setDeckVisible(deckId: DockDeckId, visible: Boolean) {
+        when (deckId) {
+            DockDeckId.LINK -> onSetShowLinkDeck(visible)
+            DockDeckId.CONTROL -> onSetShowControlDeck(visible)
+            DockDeckId.STREAM -> onSetShowStreamDeck(visible)
+            DockDeckId.TERMINAL -> onSetShowTerminalDeck(visible)
+        }
+    }
+    fun openDeckConfig(deckId: DockDeckId) {
+        isEditingDecks = false
+        expandedDeckName = when (deckId) {
+            DockDeckId.LINK -> ExpandedDockDeck.LINK.name
+            DockDeckId.CONTROL -> ExpandedDockDeck.CONTROL.name
+            DockDeckId.STREAM -> ExpandedDockDeck.STREAM.name
+            DockDeckId.TERMINAL -> ExpandedDockDeck.TERMINAL.name
+        }
+    }
     val linkDevices = remember(linkTransportState, adbState, connectedEndpoint, savedDeviceProfiles, savedDevices) {
         buildLinkDeckDeviceCandidates(
             linkTransportState = linkTransportState,
@@ -372,11 +449,10 @@ fun DockScreen(
     Box(modifier = modifier.fillMaxSize()) {
     SmoothPullToRefreshBox(
         isRefreshing = uiState.isRefreshingPeerTelemetry,
-        enabled = expandedDeck == ExpandedDockDeck.NONE,
+        enabled = expandedDeck == ExpandedDockDeck.NONE && !isEditingDecks,
         onRefresh = {
             onRefreshFleetTelemetry()
-            onScanLinkPeers()
-            if (!isMdnsScanning) onToggleMdnsScan()
+            onSearchAllDevices()
         },
         modifier = Modifier
             .fillMaxSize()
@@ -571,132 +647,280 @@ fun DockScreen(
                 localTelemetry = uiState.localDeviceTelemetry,
                 isRefreshingFleetTelemetry = uiState.isRefreshingPeerTelemetry,
                 onRefreshFleetTelemetry = onRefreshFleetTelemetry,
+                isEditingDecks = isEditingDecks && deckLayoutStyle == DockDeckLayoutStyle.COMPACT_GRID,
+                onDoneEditingDecks = { isEditingDecks = false },
                 onOpenSettings = onOpenSettings
             )
         }
 
-        // 1..4 Orderable Dock Decks (default: Link -> Control -> Stream -> Terminal)
-        normalizedDeckOrder.forEach { deckId ->
-            when (deckId) {
-                DockDeckId.LINK -> if (showLinkDeck) {
-                    item(key = "link_deck_card") {
-                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        LinkDeckBanner(
-                            linkTransportState = linkTransportState,
-                            adbState = adbState,
-                            connectedEndpoint = connectedEndpoint,
-                            activeDeviceName = activeLinkDevice?.name.orEmpty(),
-                            activeDeviceRole = activeLinkDevice?.role ?: DeviceRole.OTHER,
-                            activeDeviceSubtitle = activeLinkDevice?.subtitle.orEmpty(),
-                            deviceCount = linkDevices.size,
-                            heroBannerStyle = heroBannerStyle,
-                            onCycleTransport = onCycleLinkTransport,
-                            onOpenLink = onOpenLink,
-                            onExpandDeck = { expandedDeckName = ExpandedDockDeck.LINK.name }
-                        )
+        // 0b. Compact "+ Add" chip strip while editing Touch Grid (Done lives in the collapsed top header)
+        if (isEditingDecks && deckLayoutStyle == DockDeckLayoutStyle.COMPACT_GRID && hiddenDecks.isNotEmpty()) {
+            item(key = "dock_deck_edit_toolbar") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    DockGridEditRestoreStrip(
+                        hiddenDecks = hiddenDecks,
+                        onRestoreDeck = { setDeckVisible(it, true) }
+                    )
+                }
+            }
+        }
+
+        // 1..4 User-ordered Dock Decks (Classic Banners OR configurable Touch Grid)
+        val scopedCustomModes = when (streamDeckModeScope) {
+            StreamDeckModeScope.ALL -> customDockModes
+            StreamDeckModeScope.ADB_MODES -> customDockModes.filter { !RemoteMode.fromId(it.baseModeId).isPcRemote }
+            StreamDeckModeScope.REMOTE_DESKTOP -> customDockModes.filter { RemoteMode.fromId(it.baseModeId).isPcRemote }
+        }
+        val pinnedDeckModes = scopedCustomModes.filter { it.pinToDockDeck }
+        val visibleStreamModes = run {
+            val base = RemoteMode.entries.filterNot { it.id in hiddenModeIds }
+            val scoped = when (streamDeckModeScope) {
+                StreamDeckModeScope.ALL -> base
+                StreamDeckModeScope.ADB_MODES -> base.filter { !it.isPcRemote }
+                StreamDeckModeScope.REMOTE_DESKTOP -> base.filter { it.isPcRemote }
+            }
+            scoped.ifEmpty { base.ifEmpty { RemoteMode.entries } }
+        }
+
+        if (deckLayoutStyle == DockDeckLayoutStyle.CLASSIC_BANNERS) {
+            visibleDecks.forEach { deckId ->
+                item(key = "dock_deck_${deckId.id}") {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        when (deckId) {
+                            DockDeckId.LINK -> LinkDeckBanner(
+                                linkTransportState = linkTransportState,
+                                adbState = adbState,
+                                connectedEndpoint = connectedEndpoint,
+                                activeDeviceName = activeLinkDevice?.name.orEmpty(),
+                                activeDeviceRole = activeLinkDevice?.role ?: DeviceRole.OTHER,
+                                activeDeviceSubtitle = activeLinkDevice?.subtitle.orEmpty(),
+                                deviceCount = linkDevices.size,
+                                heroBannerStyle = heroBannerStyle,
+                                customHeroBannerPath = customHeroBannerPath,
+                                onCycleTransport = {
+                                    if (linkDevices.size > 1) {
+                                        val curIdx = linkDevices.indexOfFirst { it.id == activeLinkDevice?.id }.coerceAtLeast(0)
+                                        val next = linkDevices[(curIdx + 1) % linkDevices.size]
+                                        activateLinkDevice(next)
+                                    } else {
+                                        onCycleLinkTransport()
+                                    }
+                                },
+                                onOpenLink = onOpenLink,
+                                onExpandDeck = { openDeckConfig(DockDeckId.LINK) }
+                            )
+
+                            DockDeckId.CONTROL -> ControlDeckBanner(
+                                activeInputModeId = activeControlInputMode,
+                                controlDeckTransportScope = controlDeckTransportScope,
+                                onCycleInputMode = onSelectControlInputMode,
+                                onOpenControl = onOpenControlMode,
+                                heroBannerStyle = heroBannerStyle,
+                                customHeroBannerPath = customHeroBannerPath,
+                                onExpandDeck = { openDeckConfig(DockDeckId.CONTROL) }
+                            )
+
+                            DockDeckId.STREAM -> DockHeroBanner(
+                                uiState = uiState,
+                                adbState = adbState,
+                                connectedEndpoint = connectedEndpoint,
+                                isTv = isTv,
+                                streamTelemetry = streamTelemetry,
+                                pinnedCustomModes = pinnedDeckModes,
+                                allCustomModes = scopedCustomModes,
+                                streamDeckModeScope = streamDeckModeScope,
+                                heroBannerStyle = heroBannerStyle,
+                                customHeroBannerPath = customHeroBannerPath,
+                                onCycleMode = {
+                                    val mIdx = visibleStreamModes.indexOf(uiState.streamConfig.mode)
+                                    val next = visibleStreamModes[(if (mIdx < 0) 0 else mIdx + 1) % visibleStreamModes.size]
+                                    onSelectMode(next)
+                                },
+                                onSelectCustomMode = onApplyCustomDockMode,
+                                onEditCustomMode = { mode ->
+                                    editingDeckCustomMode = mode
+                                    showDeckCustomModeDialog = true
+                                },
+                                onLaunchStream = {
+                                    if (uiState.activeCustomModeId == null && uiState.streamConfig.mode !in visibleStreamModes) {
+                                        onSelectMode(visibleStreamModes.first())
+                                    }
+                                    onOpenAndStartStream()
+                                },
+                                onOpenSettings = onOpenSettings,
+                                onExpandDeck = { openDeckConfig(DockDeckId.STREAM) }
+                            )
+
+                            DockDeckId.TERMINAL -> TerminalDeckBanner(
+                                adbState = adbState,
+                                connectedEndpoint = connectedEndpoint,
+                                lastTerminalLine = uiState.adbShellOutput.lastOrNull(),
+                                termuxInstalled = uiState.installedStatus.termuxInstalled,
+                                termuxApps = uiState.installedStatus.termuxApps,
+                                selectedTerminalModeId = selectedTerminalModeId,
+                                termuxDeckModeScope = termuxDeckModeScope,
+                                onSelectTerminalMode = onSelectTerminalMode,
+                                onExpandTerminal = { openDeckConfig(DockDeckId.TERMINAL) },
+                                onLaunchEmbeddedTerminal = {
+                                    activeTerminalContextName = DockTerminalContext.DOCK.name
+                                    expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
+                                },
+                                onOpenTermux = onOpenTermux,
+                                onOpenTermuxPackage = onOpenTermuxPackage,
+                                heroBannerStyle = heroBannerStyle,
+                                customHeroBannerPath = customHeroBannerPath
+                            )
                         }
                     }
                 }
-
-                DockDeckId.CONTROL -> if (showControlDeck) {
-                    item(key = "control_deck_card") {
-                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        ControlDeckBanner(
-                            activeInputModeId = activeControlInputMode,
-                            controlDeckTransportScope = controlDeckTransportScope,
-                            onCycleInputMode = { nextId -> onSelectControlInputMode(nextId) },
-                            onOpenControl = onOpenControlMode,
-                            heroBannerStyle = heroBannerStyle,
-                            onExpandDeck = { expandedDeckName = ExpandedDockDeck.CONTROL.name }
-                        )
+            }
+        } else {
+            // Touch Grid layout: expanded decks span full width; consecutive compact decks pair 2-up
+            val gridRows = buildList<List<Pair<Int, DockDeckId>>> {
+                val compactBuffer = mutableListOf<Pair<Int, DockDeckId>>()
+                visibleDecks.forEachIndexed { idx, deckId ->
+                    if (deckId.id in expandedDeckIds) {
+                        if (compactBuffer.isNotEmpty()) {
+                            add(compactBuffer.toList())
+                            compactBuffer.clear()
+                        }
+                        add(listOf(idx to deckId))
+                    } else {
+                        compactBuffer.add(idx to deckId)
+                        if (compactBuffer.size == 2) {
+                            add(compactBuffer.toList())
+                            compactBuffer.clear()
                         }
                     }
                 }
+                if (compactBuffer.isNotEmpty()) {
+                    add(compactBuffer.toList())
+                }
+            }
 
-                DockDeckId.STREAM -> if (showStreamDeck) {
-                    item(key = "stream_deck_card") {
-                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        val scopedCustomModes = remember(customDockModes, streamDeckModeScope) {
-                            when (streamDeckModeScope) {
-                                StreamDeckModeScope.ALL -> customDockModes
-                                StreamDeckModeScope.ADB_MODES -> customDockModes.filter { !RemoteMode.fromId(it.baseModeId).isPcRemote }
-                                StreamDeckModeScope.REMOTE_DESKTOP -> customDockModes.filter { RemoteMode.fromId(it.baseModeId).isPcRemote }
+            gridRows.forEach { rowEntries ->
+                val rowKey = "dock_grid_row_" + rowEntries.joinToString("_") { it.second.id }
+                item(key = rowKey) {
+                    val isPairedRow = rowEntries.size == 2
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .then(if (isPairedRow && !isEditingDecks) Modifier.height(IntrinsicSize.Max) else Modifier),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        rowEntries.forEach { (idx, deckId) ->
+                            val isExpandedTile = deckId.id in expandedDeckIds
+                            val tileWeightMod = if (isPairedRow) {
+                                Modifier.weight(1f).then(if (!isEditingDecks) Modifier.fillMaxHeight() else Modifier)
+                            } else {
+                                Modifier.fillMaxWidth()
                             }
-                        }
-                        val pinnedDeckModes = remember(scopedCustomModes) {
-                            scopedCustomModes.filter { it.pinToDockDeck }
-                        }
-                        val visibleModes = remember(hiddenModeIds, streamDeckModeScope) {
-                            val base = RemoteMode.entries.filterNot { it.id in hiddenModeIds }
-                            val scoped = when (streamDeckModeScope) {
-                                StreamDeckModeScope.ALL -> base
-                                StreamDeckModeScope.ADB_MODES -> base.filter { !it.isPcRemote }
-                                StreamDeckModeScope.REMOTE_DESKTOP -> base.filter { it.isPcRemote }
-                            }
-                            scoped.ifEmpty { base.ifEmpty { RemoteMode.entries } }
-                        }
-                        DockHeroBanner(
-                            uiState = uiState,
-                            adbState = adbState,
-                            connectedEndpoint = connectedEndpoint,
-                            isTv = isTv,
-                            streamTelemetry = streamTelemetry,
-                            pinnedCustomModes = pinnedDeckModes,
-                            allCustomModes = scopedCustomModes,
-                            onCycleMode = {
-                                val idx = visibleModes.indexOf(uiState.streamConfig.mode)
-                                val next = if (idx < 0) visibleModes.first() else visibleModes[(idx + 1).mod(visibleModes.size)]
-                                onSelectMode(next)
-                            },
-                            onSelectCustomMode = onApplyCustomDockMode,
-                            onEditCustomMode = { mode ->
-                                editingDeckCustomMode = mode
-                                showDeckCustomModeDialog = true
-                            },
-                            onLaunchStream = {
-                                if (uiState.activeCustomModeId == null && uiState.streamConfig.mode !in visibleModes) {
-                                    onSelectMode(visibleModes.first())
+                            EditableDockDeckWrapper(
+                                deckId = deckId,
+                                isEditing = isEditingDecks,
+                                jiggleSeed = idx,
+                                canMoveEarlier = idx > 0,
+                                canMoveLater = idx < visibleDecks.lastIndex,
+                                supportsResize = true,
+                                isExpandedTile = isExpandedTile,
+                                onRemove = { setDeckVisible(deckId, false) },
+                                onMoveEarlier = { onMoveDeckOrder(deckId, -1) },
+                                onMoveLater = { onMoveDeckOrder(deckId, 1) },
+                                onToggleExpand = { onToggleDeckExpanded(deckId) },
+                                onConfigure = { openDeckConfig(deckId) },
+                                modifier = tileWeightMod
+                            ) {
+                                val tileFillMod = if (isPairedRow && !isEditingDecks) Modifier.fillMaxHeight() else Modifier
+                                when (deckId) {
+                                    DockDeckId.LINK -> LinkGridDeckTile(
+                                        isExpandedTile = isExpandedTile,
+                                        linkTransportState = linkTransportState,
+                                        linkDeviceState = linkDeviceState,
+                                        adbState = adbState,
+                                        activeDeviceName = activeLinkDevice?.name.orEmpty(),
+                                        fallbackBatteryPercent = uiState.deviceTelemetry.batteryLevel.takeIf { it in 0..100 },
+                                        fallbackIsCharging = uiState.deviceTelemetry.isCharging,
+                                        onOpenLink = { if (!isEditingDecks) onOpenLink() },
+                                        onLongClick = { isEditingDecks = true },
+                                        onOpenDeckOptions = { openDeckConfig(DockDeckId.LINK) },
+                                        onMediaAction = { act -> if (!isEditingDecks) onLinkMediaAction(act) },
+                                        onToggleMute = { if (!isEditingDecks) onLinkToggleMute() },
+                                        onSetVolume = { v -> if (!isEditingDecks) onLinkSetVolume(v) },
+                                        onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
+                                        onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
+                                        modifier = tileFillMod
+                                    )
+
+                                    DockDeckId.CONTROL -> ControlGridDeckTile(
+                                        isExpandedTile = isExpandedTile,
+                                        activeInputModeId = activeControlInputMode,
+                                        controlDeckTransportScope = controlDeckTransportScope,
+                                        isConnected = adbState == AdbConnectionState.CONNECTED || linkTransportState.isDirectPeerConnected,
+                                        onSelectInputMode = { mode -> if (!isEditingDecks) onSelectControlInputMode(mode) },
+                                        onOpenControl = { mode -> if (!isEditingDecks) onOpenControlMode(mode) },
+                                        onLongClick = { isEditingDecks = true },
+                                        onOpenDeckOptions = { openDeckConfig(DockDeckId.CONTROL) },
+                                        modifier = tileFillMod
+                                    )
+
+                                    DockDeckId.STREAM -> StreamGridDeckTile(
+                                        isExpandedTile = isExpandedTile,
+                                        uiState = uiState,
+                                        streamTelemetry = streamTelemetry,
+                                        visibleModes = visibleStreamModes,
+                                        pinnedCustomModes = pinnedDeckModes,
+                                        streamDeckModeScope = streamDeckModeScope,
+                                        onSelectMode = { m -> if (!isEditingDecks) onSelectMode(m) },
+                                        onSelectCustomMode = { cm -> if (!isEditingDecks) onApplyCustomDockMode(cm) },
+                                        onLaunchStream = {
+                                            if (isEditingDecks) return@StreamGridDeckTile
+                                            if (uiState.activeCustomModeId == null && uiState.streamConfig.mode !in visibleStreamModes) {
+                                                onSelectMode(visibleStreamModes.first())
+                                            }
+                                            onOpenAndStartStream()
+                                        },
+                                        onLongClick = { isEditingDecks = true },
+                                        onOpenDeckOptions = { openDeckConfig(DockDeckId.STREAM) },
+                                        modifier = tileFillMod
+                                    )
+
+                                    DockDeckId.TERMINAL -> TerminalGridDeckTile(
+                                        isExpandedTile = isExpandedTile,
+                                        adbState = adbState,
+                                        lastTerminalLine = uiState.adbShellOutput.lastOrNull(),
+                                        termuxInstalled = uiState.installedStatus.termuxInstalled,
+                                        termuxApps = uiState.installedStatus.termuxApps,
+                                        selectedTerminalModeId = selectedTerminalModeId,
+                                        termuxDeckModeScope = termuxDeckModeScope,
+                                        onSelectTerminalMode = { id -> if (!isEditingDecks) onSelectTerminalMode(id) },
+                                        onLaunchEmbeddedTerminal = {
+                                            if (isEditingDecks) return@TerminalGridDeckTile
+                                            activeTerminalContextName = DockTerminalContext.DOCK.name
+                                            expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
+                                        },
+                                        onRunQuickCommand = { cmd ->
+                                            if (isEditingDecks) return@TerminalGridDeckTile
+                                            activeTerminalContextName = DockTerminalContext.DOCK.name
+                                            expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
+                                            onRunTerminalCommandForContext(DockTerminalContext.DOCK, cmd)
+                                        },
+                                        onOpenTermuxPackage = { pkg -> if (!isEditingDecks) onOpenTermuxPackage(pkg) },
+                                        onLongClick = { isEditingDecks = true },
+                                        onOpenDeckOptions = { openDeckConfig(DockDeckId.TERMINAL) },
+                                        modifier = tileFillMod
+                                    )
                                 }
-                                onOpenAndStartStream()
-                            },
-                            onOpenSettings = onOpenSettings,
-                            streamDeckModeScope = streamDeckModeScope,
-                            heroBannerStyle = heroBannerStyle,
-                            onExpandDeck = { expandedDeckName = ExpandedDockDeck.STREAM.name }
-                        )
-                        }
-                    }
-                }
-
-                DockDeckId.TERMINAL -> if (showTerminalDeck) {
-                    item(key = "terminal_deck_card") {
-                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        TerminalDeckBanner(
-                            adbState = adbState,
-                            connectedEndpoint = connectedEndpoint,
-                            lastTerminalLine = uiState.adbShellOutput.lastOrNull(),
-                            termuxInstalled = uiState.installedStatus.termuxInstalled,
-                            termuxApps = uiState.installedStatus.termuxApps,
-                            selectedTerminalModeId = selectedTerminalModeId,
-                            termuxDeckModeScope = termuxDeckModeScope,
-                            onSelectTerminalMode = onSelectTerminalMode,
-                            onExpandTerminal = { expandedDeckName = ExpandedDockDeck.TERMINAL.name },
-                            onLaunchEmbeddedTerminal = {
-                                activeTerminalContextName = DockTerminalContext.DOCK.name
-                                expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
-                            },
-                            onOpenTermux = onOpenTermux,
-                            onOpenTermuxPackage = onOpenTermuxPackage,
-                            heroBannerStyle = heroBannerStyle
-                        )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 1e. Compact 1-tap restore strip when any Dock deck has been removed
-        if (!showLinkDeck || !showControlDeck || !showStreamDeck || !showTerminalDeck) {
+        // 1e. Compact 1-tap restore strip when any Dock deck has been removed (hidden while Edit Toolbar is visible)
+        if (!isEditingDecks && hiddenDecks.isNotEmpty()) {
             item(key = "hidden_decks_restore_bar") {
                 Row(
                     modifier = Modifier
@@ -706,41 +930,13 @@ fun DockScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    normalizedDeckOrder.forEach { deckId ->
-                        when (deckId) {
-                            DockDeckId.LINK -> if (!showLinkDeck) {
-                                AssistChip(
-                                    onClick = { onSetShowLinkDeck(true) },
-                                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    label = { Text("Link Deck", maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.testTag("restore_link_deck_chip")
-                                )
-                            }
-                            DockDeckId.CONTROL -> if (!showControlDeck) {
-                                AssistChip(
-                                    onClick = { onSetShowControlDeck(true) },
-                                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    label = { Text("Control Deck", maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.testTag("restore_control_deck_chip")
-                                )
-                            }
-                            DockDeckId.STREAM -> if (!showStreamDeck) {
-                                AssistChip(
-                                    onClick = { onSetShowStreamDeck(true) },
-                                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    label = { Text("Stream Deck", maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.testTag("restore_stream_deck_chip")
-                                )
-                            }
-                            DockDeckId.TERMINAL -> if (!showTerminalDeck) {
-                                AssistChip(
-                                    onClick = { onSetShowTerminalDeck(true) },
-                                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    label = { Text("Terminal Deck", maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.testTag("restore_terminal_deck_chip")
-                                )
-                            }
-                        }
+                    hiddenDecks.forEach { deckId ->
+                        AssistChip(
+                            onClick = { setDeckVisible(deckId, true) },
+                            leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(deckId.label, maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("restore_${deckId.id}_deck_chip")
+                        )
                     }
                 }
             }
@@ -818,12 +1014,24 @@ fun DockScreen(
                     FilledTonalButton(
                         onClick = onToggleMdnsScan,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        colors = if (isMdnsScanning) {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("quick_scan_mdns_button")
                     ) {
-                        Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            imageVector = if (isMdnsScanning) Icons.Filled.Stop else Icons.Filled.Radar,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = if (isMdnsScanning) "Stop" else "Scan",
@@ -1125,7 +1333,6 @@ fun DockScreen(
                 onDeleteProfile = onDeleteSavedDeviceProfile,
                 onMergeProfiles = onMergeDeviceProfiles,
                 peerTelemetryByKey = uiState.peerTelemetryMap,
-                localTelemetry = uiState.localDeviceTelemetry,
                 linkTransportState = linkTransportState,
                 shareTelemetryEnabled = shareTelemetryEnabled,
                 backgroundTelemetryEnabled = backgroundTelemetryEnabled,
@@ -1135,10 +1342,22 @@ fun DockScreen(
                 onSetBackgroundTelemetryEnabled = onSetBackgroundTelemetryEnabled,
                 onScanLinkPeers = onScanLinkPeers,
                 onStopLinkScan = onStopScanLinkPeers,
+                isMdnsScanning = isMdnsScanning,
+                onToggleMdnsScan = onToggleMdnsScan,
+                onSearchAllDevices = onSearchAllDevices,
+                onStopSearchAllDevices = onStopSearchAllDevices,
+                onOpenPairAdb = {
+                    pairPrefillHost = uiState.selectedDevice?.host ?: ""
+                    pairPrefillPort = ""
+                    showPairDialog = true
+                },
+                onOpenAddIp = { showAddDialog = true },
+                onConnectDirectIp = onConnectDirectIp,
                 onConnectLinkPeer = onConnectLinkPeer,
                 onSavePeerAsProfile = onSavePeerAsProfile,
                 onSaveDiscoveredPeerAsProfile = onSaveDiscoveredPeerAsProfile,
                 onToggleTelemetryPermission = onTogglePeerTelemetryPermission,
+                onToggleClipboardPermission = onTogglePeerClipboardPermission,
                 openAdbHosts = savedOpenAdbHosts,
                 displayRecoveryState = displayRecoveryState,
                 autoRestoreOnReconnect = autoRestoreOnReconnect,
@@ -1208,7 +1427,9 @@ fun DockScreen(
             linkDevices = linkDevices,
             selectedLinkDeviceId = activeLinkDevice?.id,
             onSelectLinkDevice = { activateLinkDevice(it) },
+            onSelectLocalDevice = onSelectLocalDevice,
             onScanLinkPeers = onScanLinkPeers,
+            onStopScanLinkPeers = onStopScanLinkPeers,
             onSelectLinkTransport = onSelectLinkTransport,
             onOpenLink = onOpenLink,
             onHideStreamDeck = { onSetShowStreamDeck(false) },
@@ -1241,6 +1462,7 @@ fun DockScreen(
             } else null,
             onOpenSettings = onOpenSettings,
             heroBannerStyle = heroBannerStyle,
+            customHeroBannerPath = customHeroBannerPath,
             onClose = { expandedDeckName = ExpandedDockDeck.NONE.name }
         )
     }

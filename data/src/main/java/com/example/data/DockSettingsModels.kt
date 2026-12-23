@@ -46,13 +46,16 @@ enum class DeckHeroBannerStyle(val id: String, val label: String, val descriptio
     STUDIO_CONTROL("studio_control", "Precision Pad", "Tactile grid artwork on all decks"),
     STUDIO_STREAM("studio_stream", "Broadcast Deck", "Circuit console artwork on all decks"),
     STUDIO_TERMINAL("studio_terminal", "Signal Console", "Amber bus artwork on all decks"),
-    MINIMAL("minimal", "Clean Solid", "Minimal flat cards with no backdrop");
+    MINIMAL("minimal", "Clean Solid", "Minimal flat cards with no backdrop"),
+    CUSTOM_IMAGE("custom_image", "Custom Photo", "Your chosen image from phone storage");
 
     companion object {
         fun fromId(id: String?): DeckHeroBannerStyle =
             entries.firstOrNull { it.id == id } ?: STUDIO_DEFAULT
     }
 }
+
+val TELEMETRY_INTERVAL_MINUTES_PRESETS: List<Int> = listOf(1, 2, 5, 10, 15, 30)
 
 enum class VolumeKeyClickMode(val id: String, val label: String) {
     UP_LEFT_DOWN_RIGHT("up_left", "Vol+ Left, Vol− Right"),
@@ -364,6 +367,16 @@ enum class DockDeckId(val id: String, val label: String) {
     }
 }
 
+enum class DockDeckLayoutStyle(val id: String, val label: String, val description: String) {
+    CLASSIC_BANNERS("classic", "Classic Banners", "Full-width rich hero deck banners"),
+    COMPACT_GRID("compact_grid", "Touch Grid", "Customizable 2-column & expanded live widget tiles");
+
+    companion object {
+        fun fromId(id: String?): DockDeckLayoutStyle =
+            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: CLASSIC_BANNERS
+    }
+}
+
 data class DockSettings(
     val webHubPort: Int = 8765,
     val webHubPin: String = "",
@@ -486,9 +499,13 @@ data class DockSettings(
     val showLinkDeck: Boolean = true,
     val showTerminalDeck: Boolean = true,
     val dockDeckOrder: List<DockDeckId> = DockDeckId.DEFAULT_ORDER,
+    val dockDeckLayoutStyle: DockDeckLayoutStyle = DockDeckLayoutStyle.CLASSIC_BANNERS,
+    val dockExpandedDeckIds: Set<String> = setOf(DockDeckId.LINK.id, DockDeckId.STREAM.id),
     val deckHeroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
+    val customHeroBannerPath: String = "",
     val shareTelemetryWithPeers: Boolean = true,
     val backgroundTelemetryEnabled: Boolean = true,
+    val backgroundTelemetryIntervalMinutes: Int = 5,
     val revokedTelemetryPeerIds: Set<String> = emptySet(),
     val cachedPeerTelemetryRaw: String = "",
     val automationRoutines: List<com.example.core.automation.AutomationRoutine> =

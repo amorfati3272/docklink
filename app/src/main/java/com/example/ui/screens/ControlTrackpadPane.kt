@@ -63,7 +63,6 @@ import com.example.ui.components.SettingOptionChipStrip
 import com.example.ui.components.SettingToggleChip
 import com.example.ui.components.TrackpadSurface
 import com.example.ui.icons.filled.CenterFocusStrong
-import com.example.ui.icons.filled.Fullscreen
 import com.example.ui.icons.filled.Mouse
 import com.example.ui.icons.filled.SwapHoriz
 import com.example.ui.icons.filled.SwapVert
@@ -83,7 +82,6 @@ internal fun ControlTrackpadPane(
     onToggleSpeedPanel: () -> Unit,
     showPhysicalButtons: Boolean,
     onTogglePhysicalButtons: () -> Unit,
-    onEnterFullScreen: () -> Unit,
     settings: DockSettings,
     onSetNaturalScroll: (Boolean) -> Unit,
     onRecenterAirMouse: () -> Unit,
@@ -110,7 +108,8 @@ internal fun ControlTrackpadPane(
     effectiveZoomWheel: (Int) -> Unit,
     onAdbTap: (Float, Float) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit,
-    onAdbKey: (Int) -> Unit
+    onAdbKey: (Int) -> Unit,
+    showTopToolbar: Boolean = true
 ) {
     val haptics = LocalHapticFeedback.current
     val latestNaturalScroll by rememberUpdatedState(settings.naturalScroll)
@@ -127,6 +126,7 @@ internal fun ControlTrackpadPane(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (showTopToolbar) {
         // Compact Pinned Trackpad / Air Mouse Toolbar (fitted full-width row, no horizontal sliding)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -221,7 +221,7 @@ internal fun ControlTrackpadPane(
                         if (showPhysicalButtons) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
                     ),
                     modifier = Modifier
-                        .weight(0.84f)
+                        .weight(0.92f)
                         .heightIn(min = 48.dp)
                         .testTag("control_buttons_toggle")
                 ) {
@@ -243,29 +243,7 @@ internal fun ControlTrackpadPane(
                     }
                 }
             }
-            Button(
-                onClick = onEnterFullScreen,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .weight(0.86f)
-                    .heightIn(min = 48.dp)
-                    .testTag("control_fullscreen_rotate_btn")
-            ) {
-                Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(3.dp))
-                Text(
-                    text = stringResource(R.string.control_fullscreen_btn),
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        }
         }
 
         AnimatedVisibility(visible = speedPanelExpanded) {
@@ -312,6 +290,17 @@ internal fun ControlTrackpadPane(
                             icon = Icons.Filled.SwapVert,
                             testTag = "control_natural_scroll_toggle"
                         )
+                        if (!airMouseMode) {
+                            SettingToggleChip(
+                                label = stringResource(
+                                    if (showPhysicalButtons) R.string.control_buttons_shown else R.string.control_buttons_hidden
+                                ),
+                                selected = showPhysicalButtons,
+                                onToggle = { onTogglePhysicalButtons() },
+                                icon = Icons.Filled.Touchpad,
+                                testTag = "control_tune_buttons_toggle"
+                            )
+                        }
                         if (airMouseMode) {
                             FilterChip(
                                 selected = true,

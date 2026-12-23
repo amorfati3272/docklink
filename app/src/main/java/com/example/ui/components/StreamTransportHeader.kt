@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,16 +42,19 @@ import com.example.ui.icons.filled.Devices
 import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.PhoneAndroid
+import com.example.ui.icons.filled.Stop
+import com.example.ui.icons.filled.Terminal
 
 enum class StreamTransportFamily(val label: String, val shortCode: String) {
-    SCRCPY("Screen Copy", "SCP"),
-    REMOTE_DESKTOP("Remote Desktop", "RD"),
-    ALL("All Transports", "ALL")
+    ALL("All Transports", "ALL"),
+    SCRCPY("Screen Copy", "SCRCPY"),
+    REMOTE_DESKTOP("Remote Desktop", "RD")
 }
 
 /**
  * Pinned top bar matching ControlScreen and LinkTransportHeader:
- * Expandable mode/status pill + Terminal icon pill + SCP/RD/ALL transport cycle tile.
+ * Expandable mode/status pill + quick Start/Stop Stream pill + ALL/SCRCPY/RD transport cycle tile.
+ * Terminal is cleanly housed inside the expandable top dropdown.
  */
 @Composable
 fun StreamTransportHeader(
@@ -60,6 +65,7 @@ fun StreamTransportHeader(
     statusSubtitle: String,
     onSelectFamily: (StreamTransportFamily) -> Unit,
     onCycleFamily: () -> Unit,
+    onToggleStream: () -> Unit = {},
     onOpenTerminal: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -139,12 +145,29 @@ fun StreamTransportHeader(
                 }
             }
 
-            CompactTerminalIconPill(
-                onClick = onOpenTerminal,
-                contentDescription = "Open Stream Terminal",
-                testTag = "stream_header_terminal_btn",
-                accentColor = MaterialTheme.colorScheme.primary
-            )
+            // Quick 48dp Start/Stop Stream pill (replaces Terminal button in top bar)
+            Surface(
+                onClick = onToggleStream,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .widthIn(min = 48.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("stream_header_quick_toggle_btn")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isStreaming) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                        contentDescription = if (isStreaming) "Stop Stream" else "Start Stream",
+                        tint = if (isStreaming) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
 
             StandardTransportCycleTile(
                 label = activeFamily.shortCode,
@@ -154,21 +177,6 @@ fun StreamTransportHeader(
                     StreamTransportFamily.ALL -> Icons.Filled.Devices
                 },
                 contentDescription = "Cycle Screen Copy, Remote Desktop, or All Transports",
-                containerColor = when {
-                    isRdFamily -> MaterialTheme.colorScheme.tertiaryContainer
-                    isAllFamily -> MaterialTheme.colorScheme.secondaryContainer
-                    else -> MaterialTheme.colorScheme.primaryContainer
-                },
-                contentColor = when {
-                    isRdFamily -> MaterialTheme.colorScheme.onTertiaryContainer
-                    isAllFamily -> MaterialTheme.colorScheme.onSecondaryContainer
-                    else -> MaterialTheme.colorScheme.onPrimaryContainer
-                },
-                borderColor = when {
-                    isRdFamily -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
-                    isAllFamily -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
-                    else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                },
                 onClick = onCycleFamily,
                 testTag = "stream_transport_cycle_btn"
             )
@@ -220,15 +228,38 @@ fun StreamTransportHeader(
                             modifier = Modifier.testTag("stream_family_chip_${family.shortCode.lowercase()}")
                         )
                     }
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            drawerExpanded = false
+                            onOpenTerminal()
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Terminal,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "Terminal",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("stream_header_terminal_btn")
+                    )
                 }
                 Text(
                     text = when (activeFamily) {
                         StreamTransportFamily.ALL ->
                             "Active: ${activeMode.title} • Showing all Screen Copy & Remote Desktop transports"
                         StreamTransportFamily.REMOTE_DESKTOP ->
-                            "Active: ${activeMode.title} • Tap RD/ALL/SCP tile to switch transports"
+                            "Active: ${activeMode.title} • Tap RD/ALL/SCRCPY tile to switch transports"
                         StreamTransportFamily.SCRCPY ->
-                            "Active: ${activeMode.title} • Tap SCP/RD/ALL tile to switch transports"
+                            "Active: ${activeMode.title} • Tap SCRCPY/RD/ALL tile to switch transports"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -111,6 +111,7 @@ data class SavedDeviceProfile(
     val isDockLinkPeer: Boolean = false,
     val telemetryPermissionGranted: Boolean = true,
     val telemetryPermissionAsked: Boolean = false,
+    val clipboardPermissionGranted: Boolean = true,
     val webHubPort: Int = 8765,
     val lastBatteryPercent: Int = -1,
     val lastIsCharging: Boolean = false,
@@ -201,6 +202,7 @@ object SavedDeviceProfileCodec {
                 .put("isDockLinkPeer", p.isDockLinkPeer)
                 .put("telemetryPermissionGranted", p.telemetryPermissionGranted)
                 .put("telemetryPermissionAsked", p.telemetryPermissionAsked)
+                .put("clipboardPermissionGranted", p.clipboardPermissionGranted)
                 .put("webHubPort", p.webHubPort)
                 .put("lastBatteryPercent", p.lastBatteryPercent)
                 .put("lastIsCharging", p.lastIsCharging)
@@ -305,6 +307,7 @@ object SavedDeviceProfileCodec {
                             } else {
                                 obj.optLong("lastTelemetryAtMs", 0L) > 0L
                             },
+                            clipboardPermissionGranted = obj.optBoolean("clipboardPermissionGranted", true),
                             webHubPort = obj.optInt("webHubPort", 8765).coerceIn(1024, 65535),
                             lastBatteryPercent = obj.optInt("lastBatteryPercent", -1).coerceIn(-1, 100),
                             lastIsCharging = obj.optBoolean("lastIsCharging", false),

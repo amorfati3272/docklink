@@ -22,6 +22,7 @@ import android.os.HandlerThread
 import androidx.core.content.ContextCompat
 import com.example.core.adb.ShizukuBridge
 import com.example.core.crypto.SelfSignedX509Generator
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,6 +34,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -81,6 +84,20 @@ data class MoonlightHostConfig(
     val controlPort: Int = 47999
 )
 
+data class MoonlightPendingPairRequest(
+    val uniqueId: String,
+    val clientIp: String,
+    val deviceName: String,
+    val requestedAtMs: Long = System.currentTimeMillis()
+)
+
+data class MoonlightPairedClient(
+    val uniqueId: String,
+    val name: String,
+    val clientIp: String = "",
+    val pairedAtMs: Long = System.currentTimeMillis()
+)
+
 data class MoonlightHostState(
     val isRunning: Boolean = false,
     val isStreamingVideo: Boolean = false,
@@ -88,6 +105,10 @@ data class MoonlightHostState(
     val config: MoonlightHostConfig = MoonlightHostConfig(),
     val lanIp: String = "0.0.0.0",
     val pinCode: String = "0000",
+    val pendingPairRequest: MoonlightPendingPairRequest? = null,
+    val armedPinCode: String? = null,
+    val pairingFeedback: String? = null,
+    val pairedClients: List<MoonlightPairedClient> = emptyList(),
     val pairedClientsCount: Int = 0,
     val activeClientIp: String? = null,
     val activeClientVideoPort: Int = 47998,
@@ -124,6 +145,49 @@ class MoonlightHostServer(
         ("docklink-sunshine-host-${Build.FINGERPRINT}").toByteArray(Charsets.UTF_8)
     ).toString().uppercase(Locale.US)
 
+    private val prefs by lazy {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+    private val hostMacAddress: String = run {
+        val digest = sha256(hostUniqueId.toByteArray(Charsets.UTF_8))
+        val b0 = (digest[0].toInt() and 0xFE) or 0x02 // locally administered unicast MAC
+        "%02X:%02X:%02X:%02X:%02X:%02X".format(
+            Locale.US,
+            b0,
+            digest[1].toInt() and 0xFF,
+            digest[2].toInt() and 0xFF,
+            digest[3].toInt() and 0xFF,
+            digest[4].toInt() and 0xFF,
+            digest[5].toInt() and 0xFF
+        )
+    }
+
+    private data class PairPinSubmission(
+        val pin: String,
+        val clientName: String = "",
+        val submittedAtMs: Long = System.currentTimeMillis()
+    )
+
+    private data class PendingPinWaiter(
+        val request: MoonlightPendingPairRequest,
+        val deferred: CompletableDeferred<PairPinSubmission?>
+    )
+
+    private data class PairSession(
+        val aesKey: ByteArray,
+        val clientIp: String,
+        val clientName: String,
+        val serverChallenge: ByteArray = ByteArray(16),
+        val serverSecret: ByteArray = ByteArray(16)
+    )
+
+    private val pairedClients = ConcurrentHashMap<String, MoonlightPairedClient>()
+    private val pendingPairSessions = ConcurrentHashMap<String, PairSession>()
+    private val pendingPinWaiters = ConcurrentHashMap<String, PendingPinWaiter>()
+    private val pairLock = Any()
+    private val sslLock = Any()
+    @Volatile private var armedPinSubmission: PairPinSubmission? = null
+
     private val _state = MutableStateFlow(
         MoonlightHostState(
             lanIp = detectLanIp(),
@@ -132,15 +196,6 @@ class MoonlightHostServer(
         )
     )
     val state: StateFlow<MoonlightHostState> = _state.asStateFlow()
-
-    private data class PairSession(
-        val aesKey: ByteArray,
-        val serverChallenge: ByteArray = ByteArray(16),
-        val serverSecret: ByteArray = ByteArray(16)
-    )
-
-    private val pairedClients = ConcurrentHashMap<String, String>()
-    private val pendingPairSessions = ConcurrentHashMap<String, PairSession>()
 
     @Volatile private var httpServerSocket: ServerSocket? = null
     @Volatile private var httpsServerSocket: SSLServerSocket? = null
@@ -161,6 +216,7 @@ class MoonlightHostServer(
     @Volatile private var activeClientVideoPort: Int = 47998
     @Volatile private var activeClientAudioPort: Int = 48000
 
+    @Volatile private var cachedSslContext: SSLContext? = null
     @Volatile private var hostCert: X509Certificate? = null
     @Volatile private var hostPrivateKey: PrivateKey? = null
     @Volatile private var cachedHostCertHex: String? = null
@@ -175,24 +231,123 @@ class MoonlightHostServer(
     private val audioSsrc = secureRandom.nextInt()
     private val h264Packetizer = RtpH264Packetizer(ssrc = ssrc)
 
+    init {
+        loadPersistedState()
+    }
+
     fun updateConfig(transform: (MoonlightHostConfig) -> MoonlightHostConfig) {
+        var nextConfig: MoonlightHostConfig? = null
         _state.update { current ->
             val updated = transform(current.config).let { c ->
                 c.copy(
+                    hostName = c.hostName.trim().take(32).ifBlank { Build.MODEL.ifBlank { "DockLink-Android" } },
                     width = c.width.coerceIn(640, 2560),
                     height = c.height.coerceIn(360, 1440),
                     fps = c.fps.coerceIn(24, 120),
                     bitrateMbps = c.bitrateMbps.coerceIn(2, 60)
                 )
             }
+            nextConfig = updated
             current.copy(config = updated)
         }
+        nextConfig?.let(::persistConfig)
     }
 
     fun rotatePin(): String {
         val nextPin = generateFourDigitPin()
         _state.update { it.copy(pinCode = nextPin) }
         return nextPin
+    }
+
+    /**
+     * Submits the 4-digit PIN displayed on a remote Moonlight client.
+     * - If a Moonlight client is currently waiting on `/pair?phrase=getservercert`, unlocks it immediately.
+     * - Otherwise arms the PIN for 90 seconds so the next incoming pairing request completes immediately.
+     */
+    fun submitPairingPin(pin: String, clientName: String = ""): Boolean {
+        val cleanPin = pin.filter(Char::isDigit)
+        if (cleanPin.length != 4) {
+            _state.update { it.copy(pairingFeedback = "Enter a 4-digit PIN from Moonlight") }
+            return false
+        }
+        val cleanName = clientName.trim().take(40)
+        val submission = PairPinSubmission(pin = cleanPin, clientName = cleanName)
+
+        var resolvedWaiter: PendingPinWaiter? = null
+        synchronized(pairLock) {
+            val activeKey = _state.value.pendingPairRequest?.uniqueId
+            resolvedWaiter = (activeKey?.let { pendingPinWaiters.remove(it) })
+                ?: pendingPinWaiters.entries.firstOrNull()?.let { pendingPinWaiters.remove(it.key) }
+            if (resolvedWaiter == null) {
+                armedPinSubmission = submission
+            } else {
+                armedPinSubmission = null
+            }
+        }
+
+        val waiter = resolvedWaiter
+        return if (waiter != null) {
+            waiter.deferred.complete(submission)
+            _state.update {
+                it.copy(
+                    pendingPairRequest = pendingPinWaiters.values.firstOrNull()?.request,
+                    armedPinCode = null,
+                    pairingFeedback = "PIN submitted for ${waiter.request.deviceName.ifBlank { waiter.request.clientIp }}…"
+                )
+            }
+            true
+        } else {
+            _state.update {
+                it.copy(
+                    armedPinCode = cleanPin,
+                    pairingFeedback = "PIN $cleanPin armed — tap this host in Moonlight on the other device"
+                )
+            }
+            true
+        }
+    }
+
+    fun cancelPendingPairing() {
+        val cancelled = mutableListOf<PendingPinWaiter>()
+        synchronized(pairLock) {
+            armedPinSubmission = null
+            cancelled.addAll(pendingPinWaiters.values)
+            pendingPinWaiters.clear()
+        }
+        cancelled.forEach { it.deferred.complete(null) }
+        _state.update {
+            it.copy(
+                pendingPairRequest = null,
+                armedPinCode = null,
+                pairingFeedback = "Pairing cancelled"
+            )
+        }
+    }
+
+    fun unpairClient(uniqueId: String) {
+        val removed = pairedClients.remove(uniqueId)
+        persistPairedClients()
+        val list = pairedClientsList()
+        _state.update {
+            it.copy(
+                pairedClients = list,
+                pairedClientsCount = list.size,
+                pairingFeedback = if (removed != null) "Unpaired ${removed.name}" else it.pairingFeedback
+            )
+        }
+    }
+
+    fun unpairAllClients() {
+        pairedClients.clear()
+        pendingPairSessions.clear()
+        persistPairedClients()
+        _state.update {
+            it.copy(
+                pairedClients = emptyList(),
+                pairedClientsCount = 0,
+                pairingFeedback = "All paired clients cleared"
+            )
+        }
     }
 
     fun refreshInputBackend() {
@@ -301,6 +456,15 @@ class MoonlightHostServer(
         runCatching { projectionHandlerThread?.quitSafely() }
         projectionHandlerThread = null
 
+        val cancelled = mutableListOf<PendingPinWaiter>()
+        synchronized(pairLock) {
+            armedPinSubmission = null
+            cancelled.addAll(pendingPinWaiters.values)
+            pendingPinWaiters.clear()
+        }
+        cancelled.forEach { it.deferred.complete(null) }
+        pendingPairSessions.clear()
+
         activeClientAddress = null
 
         _state.update {
@@ -308,6 +472,8 @@ class MoonlightHostServer(
                 isRunning = false,
                 isStreamingVideo = false,
                 isStreamingAudio = false,
+                pendingPairRequest = null,
+                armedPinCode = null,
                 activeClientIp = null,
                 rtpPacketsSent = rtpPacketsSentCounter.get(),
                 rtpPacketsFailed = rtpPacketsFailedCounter.get(),
@@ -344,7 +510,7 @@ class MoonlightHostServer(
     private fun startHttpsServer(cfg: MoonlightHostConfig) {
         scope.launch {
             runCatching {
-                val sslContext = buildHostSslContext(cfg.hostName)
+                val sslContext = getOrBuildHostSslContext(cfg.hostName)
                 val server = (sslContext.serverSocketFactory.createServerSocket(cfg.httpsPort) as SSLServerSocket).apply {
                     reuseAddress = true
                 }
@@ -362,10 +528,10 @@ class MoonlightHostServer(
         }
     }
 
-    private fun handleHttpClient(socket: Socket, cfg: MoonlightHostConfig) {
+    private suspend fun handleHttpClient(socket: Socket, cfg: MoonlightHostConfig) {
         socket.use { s ->
             runCatching {
-                s.soTimeout = 10_000
+                s.soTimeout = 15_000
                 val reader = BufferedReader(InputStreamReader(s.getInputStream()))
                 val requestLine = reader.readLine() ?: return
                 // Drain headers
@@ -379,11 +545,16 @@ class MoonlightHostServer(
                 val path = rawTarget.substringBefore("?")
                 val query = parseQueryParams(rawTarget.substringAfter("?", ""))
                 val clientIp = s.inetAddress?.hostAddress ?: "127.0.0.1"
-                val uniqueId = query["uniqueid"] ?: clientIp
+                val uniqueId = query["uniqueid"]?.takeIf { it.isNotBlank() } ?: clientIp
+
+                if (path == "/pair") {
+                    // Real Moonlight clients keep /pair?phrase=getservercert open until user enters PIN on host
+                    s.soTimeout = 120_000
+                }
 
                 val xmlBody = when (path) {
-                    "/serverinfo" -> buildServerInfoXml(cfg, uniqueId)
-                    "/pair" -> handlePairRequest(query, uniqueId)
+                    "/serverinfo" -> buildServerInfoXml(cfg, uniqueId, clientIp)
+                    "/pair" -> handlePairRequest(query, uniqueId, clientIp)
                     "/applist" -> buildAppListXml()
                     "/launch", "/resume" -> {
                         activeClientAddress = s.inetAddress
@@ -408,7 +579,14 @@ class MoonlightHostServer(
                     }
                     "/unpair" -> {
                         pairedClients.remove(uniqueId)
-                        _state.update { it.copy(pairedClientsCount = pairedClients.size) }
+                        persistPairedClients()
+                        val list = pairedClientsList()
+                        _state.update {
+                            it.copy(
+                                pairedClients = list,
+                                pairedClientsCount = list.size
+                            )
+                        }
                         """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>0</paired></root>"""
                     }
                     else -> """<?xml version="1.0" encoding="utf-8"?><root status_code="404" status_message="Not Found"/>"""
@@ -429,7 +607,11 @@ class MoonlightHostServer(
         }
     }
 
-    private fun handlePairRequest(query: Map<String, String>, uniqueId: String): String {
+    private suspend fun handlePairRequest(
+        query: Map<String, String>,
+        uniqueId: String,
+        clientIp: String
+    ): String {
         val phrase = query["phrase"]
         val salt = query["salt"]
         val clientCert = query["clientcert"]
@@ -437,17 +619,28 @@ class MoonlightHostServer(
         val serverChallengeResp = query["serverchallengeresp"]
         val clientPairingSecret = query["clientpairingsecret"]
         val pinParam = query["pin"]
+        val deviceNameParam = query["devicename"]?.takeIf { it.isNotBlank() && !it.equals("roth", ignoreCase = true) }
 
         // Simple direct PIN verification (DockLink client fast-path)
         if (!pinParam.isNullOrBlank()) {
-            val matched = pinParam.trim() == _state.value.pinCode
+            val matched = pinParam.trim() == _state.value.pinCode || pinParam.trim() == armedPinSubmission?.pin
             if (matched) {
-                pairedClients[uniqueId] = clientCert ?: "pin-paired"
+                val clientRecord = MoonlightPairedClient(
+                    uniqueId = uniqueId,
+                    name = deviceNameParam ?: "Moonlight ($clientIp)",
+                    clientIp = clientIp
+                )
+                pairedClients[uniqueId] = clientRecord
+                persistPairedClients()
+                val list = pairedClientsList()
                 _state.update {
                     it.copy(
-                        pairedClientsCount = pairedClients.size,
+                        pairedClients = list,
+                        pairedClientsCount = list.size,
                         pinCode = generateFourDigitPin(),
-                        statusDetail = "Paired client $uniqueId"
+                        armedPinCode = null,
+                        pairingFeedback = "Paired with ${clientRecord.name}",
+                        statusDetail = "Paired client ${clientRecord.name}"
                     )
                 }
             }
@@ -459,12 +652,74 @@ class MoonlightHostServer(
             phrase == "getservercert" && !salt.isNullOrBlank() -> {
                 val certHex = getOrGenerateHostCertPemHex()
                 val saltBytes = hexToBytes(salt)
-                val pinBytes = _state.value.pinCode.toByteArray(Charsets.UTF_8)
+                if (saltBytes.isEmpty()) {
+                    return """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>0</paired></root>"""
+                }
+
+                // Wait for user to enter the 4-digit PIN displayed on the remote Moonlight client
+                // (or consume a recently armed PIN if entered right before tapping the host)
+                val now = System.currentTimeMillis()
+                val reqLabel = deviceNameParam ?: "Moonlight ($clientIp)"
+                var immediatePin: PairPinSubmission? = null
+                var waiter: PendingPinWaiter? = null
+
+                synchronized(pairLock) {
+                    val armed = armedPinSubmission
+                    if (armed != null && (now - armed.submittedAtMs) <= PIN_ARM_WINDOW_MS) {
+                        immediatePin = armed
+                        armedPinSubmission = null
+                    } else {
+                        armedPinSubmission = null
+                        pendingPinWaiters.remove(uniqueId)?.deferred?.complete(null)
+                        val request = MoonlightPendingPairRequest(
+                            uniqueId = uniqueId,
+                            clientIp = clientIp,
+                            deviceName = reqLabel,
+                            requestedAtMs = now
+                        )
+                        val deferred = CompletableDeferred<PairPinSubmission?>()
+                        val entry = PendingPinWaiter(request = request, deferred = deferred)
+                        pendingPinWaiters[uniqueId] = entry
+                        waiter = entry
+                    }
+                }
+
+                val submission = immediatePin ?: run {
+                    val activeWaiter = waiter!!
+                    _state.update {
+                        it.copy(
+                            pendingPairRequest = activeWaiter.request,
+                            armedPinCode = null,
+                            pairingFeedback = "Enter the 4-digit PIN shown on ${activeWaiter.request.deviceName}"
+                        )
+                    }
+                    val awaited = withTimeoutOrNull(PAIR_WAIT_TIMEOUT_MS) {
+                        activeWaiter.deferred.await()
+                    }
+                    synchronized(pairLock) {
+                        pendingPinWaiters.remove(uniqueId)
+                    }
+                    if (awaited == null) {
+                        _state.update {
+                            it.copy(
+                                pendingPairRequest = pendingPinWaiters.values.firstOrNull()?.request,
+                                pairingFeedback = "Pairing timed out or cancelled"
+                            )
+                        }
+                        return """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>0</paired></root>"""
+                    }
+                    awaited
+                }
+
+                val pinBytes = submission.pin.toByteArray(Charsets.UTF_8)
                 val aesKey = sha256(saltBytes, pinBytes).copyOf(16)
                 val serverChallenge = ByteArray(16).also { secureRandom.nextBytes(it) }
                 val serverSecret = ByteArray(16).also { secureRandom.nextBytes(it) }
+                val resolvedName = submission.clientName.ifBlank { reqLabel }
                 pendingPairSessions[uniqueId] = PairSession(
                     aesKey = aesKey,
+                    clientIp = clientIp,
+                    clientName = resolvedName,
                     serverChallenge = serverChallenge,
                     serverSecret = serverSecret
                 )
@@ -505,23 +760,43 @@ class MoonlightHostServer(
                 """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>1</paired><pairingsecret>$secretHex</pairingsecret></root>"""
             }
             !clientPairingSecret.isNullOrBlank() || phrase == "pairchallenge" -> {
-                pairedClients[uniqueId] = clientCert ?: "gamestream-paired"
-                pendingPairSessions.remove(uniqueId)
-                _state.update {
-                    it.copy(
-                        pairedClientsCount = pairedClients.size,
-                        pinCode = generateFourDigitPin(),
-                        statusDetail = "Paired Moonlight client ($uniqueId)"
+                val session = pendingPairSessions.remove(uniqueId)
+                val existing = pairedClients[uniqueId]
+                val finalName = session?.clientName
+                    ?: existing?.name
+                    ?: deviceNameParam
+                    ?: "Moonlight ($clientIp)"
+                if (session != null || existing != null || !clientPairingSecret.isNullOrBlank()) {
+                    pairedClients[uniqueId] = MoonlightPairedClient(
+                        uniqueId = uniqueId,
+                        name = finalName,
+                        clientIp = session?.clientIp ?: existing?.clientIp ?: clientIp
                     )
+                    persistPairedClients()
+                    val list = pairedClientsList()
+                    _state.update {
+                        it.copy(
+                            pairedClients = list,
+                            pairedClientsCount = list.size,
+                            pendingPairRequest = pendingPinWaiters.values.firstOrNull()?.request,
+                            armedPinCode = null,
+                            pairingFeedback = "Paired with $finalName",
+                            statusDetail = "Paired Moonlight client ($finalName)"
+                        )
+                    }
+                    """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>1</paired></root>"""
+                } else {
+                    """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>0</paired></root>"""
                 }
-                """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>1</paired></root>"""
             }
             else -> """<?xml version="1.0" encoding="utf-8"?><root status_code="200"><paired>0</paired></root>"""
         }
     }
 
-    private fun buildServerInfoXml(cfg: MoonlightHostConfig, uniqueId: String): String {
-        val paired = if (pairedClients.containsKey(uniqueId)) 1 else 0
+    private fun buildServerInfoXml(cfg: MoonlightHostConfig, uniqueId: String, clientIp: String): String {
+        val isPaired = pairedClients.containsKey(uniqueId) ||
+            pairedClients.values.any { it.clientIp == clientIp && clientIp != "127.0.0.1" }
+        val paired = if (isPaired) 1 else 0
         val currentGame = if (activeClientAddress != null) 1 else 0
         val serverState = if (currentGame == 1) "SUNSHINE_SERVER_BUSY" else "SUNSHINE_SERVER_FREE"
         val ip = _state.value.lanIp
@@ -534,7 +809,7 @@ class MoonlightHostServer(
   <HttpsPort>${cfg.httpsPort}</HttpsPort>
   <ExternalPort>${cfg.httpPort}</ExternalPort>
   <MaxLumaPixelsHEVC>0</MaxLumaPixelsHEVC>
-  <mac>00:00:00:00:00:00</mac>
+  <mac>$hostMacAddress</mac>
   <LocalIP>$ip</LocalIP>
   <ServerCodecModeSupport>257</ServerCodecModeSupport>
   <SupportedDisplayMode>
@@ -990,7 +1265,8 @@ class MoonlightHostServer(
         }
     }
 
-    private fun buildHostSslContext(hostName: String): SSLContext {
+    private fun getOrBuildHostSslContext(hostName: String): SSLContext = synchronized(sslLock) {
+        cachedSslContext?.let { return it }
         val kpg = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
         val keyPair = kpg.generateKeyPair()
         val now = System.currentTimeMillis()
@@ -1018,15 +1294,99 @@ class MoonlightHostServer(
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
             init(ks, charArrayOf())
         }
-        return SSLContext.getInstance("TLS").apply {
+        val ctx = SSLContext.getInstance("TLS").apply {
             init(kmf.keyManagers, null, secureRandom)
+        }
+        cachedSslContext = ctx
+        ctx
+    }
+
+    private fun getOrGenerateHostCertPemHex(): String = synchronized(sslLock) {
+        cachedHostCertHex?.let { return it }
+        getOrBuildHostSslContext(_state.value.config.hostName)
+        return cachedHostCertHex.orEmpty()
+    }
+
+    private fun pairedClientsList(): List<MoonlightPairedClient> =
+        pairedClients.values.sortedByDescending { it.pairedAtMs }
+
+    private fun loadPersistedState() {
+        runCatching {
+            val savedName = prefs.getString(KEY_HOST_NAME, null)?.takeIf { it.isNotBlank() }
+            val savedWidth = prefs.getInt(KEY_WIDTH, 1280).coerceIn(640, 2560)
+            val savedHeight = prefs.getInt(KEY_HEIGHT, 720).coerceIn(360, 1440)
+            val savedFps = prefs.getInt(KEY_FPS, 60).coerceIn(24, 120)
+            val savedBitrate = prefs.getInt(KEY_BITRATE, 12).coerceIn(2, 60)
+
+            val rawClients = prefs.getString(KEY_PAIRED_CLIENTS, null)
+            if (!rawClients.isNullOrBlank()) {
+                val arr = JSONArray(rawClients)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val uid = obj.optString("uniqueId").takeIf { it.isNotBlank() } ?: continue
+                    pairedClients[uid] = MoonlightPairedClient(
+                        uniqueId = uid,
+                        name = obj.optString("name", uid).ifBlank { uid },
+                        clientIp = obj.optString("clientIp", ""),
+                        pairedAtMs = obj.optLong("pairedAtMs", System.currentTimeMillis())
+                    )
+                }
+            }
+            val list = pairedClientsList()
+            _state.update { current ->
+                current.copy(
+                    config = current.config.copy(
+                        hostName = savedName ?: current.config.hostName,
+                        width = savedWidth,
+                        height = savedHeight,
+                        fps = savedFps,
+                        bitrateMbps = savedBitrate
+                    ),
+                    pairedClients = list,
+                    pairedClientsCount = list.size
+                )
+            }
         }
     }
 
-    private fun getOrGenerateHostCertPemHex(): String {
-        cachedHostCertHex?.let { return it }
-        buildHostSslContext(_state.value.config.hostName)
-        return cachedHostCertHex.orEmpty()
+    private fun persistConfig(cfg: MoonlightHostConfig) {
+        runCatching {
+            prefs.edit()
+                .putString(KEY_HOST_NAME, cfg.hostName)
+                .putInt(KEY_WIDTH, cfg.width)
+                .putInt(KEY_HEIGHT, cfg.height)
+                .putInt(KEY_FPS, cfg.fps)
+                .putInt(KEY_BITRATE, cfg.bitrateMbps)
+                .apply()
+        }
+    }
+
+    private fun persistPairedClients() {
+        runCatching {
+            val arr = JSONArray()
+            pairedClientsList().forEach { client ->
+                arr.put(
+                    JSONObject()
+                        .put("uniqueId", client.uniqueId)
+                        .put("name", client.name)
+                        .put("clientIp", client.clientIp)
+                        .put("pairedAtMs", client.pairedAtMs)
+                )
+            }
+            prefs.edit().putString(KEY_PAIRED_CLIENTS, arr.toString()).apply()
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "docklink_moonlight_host"
+        private const val KEY_HOST_NAME = "host_name"
+        private const val KEY_WIDTH = "width"
+        private const val KEY_HEIGHT = "height"
+        private const val KEY_FPS = "fps"
+        private const val KEY_BITRATE = "bitrate"
+        private const val KEY_PAIRED_CLIENTS = "paired_clients"
+        private const val PAIR_WAIT_TIMEOUT_MS = 90_000L
+        private const val PIN_ARM_WINDOW_MS = 90_000L
     }
 
     private fun sha256(vararg chunks: ByteArray): ByteArray {

@@ -582,7 +582,9 @@ class DeviceLinkController(
             append("echo '===WIFI==='; settings get global wifi_on 2>/dev/null; ")
             append("echo '===BT==='; settings get global bluetooth_on 2>/dev/null; ")
             append("echo '===DATA==='; settings get global mobile_data 2>/dev/null; ")
-            append("echo '===AP==='; dumpsys wifi 2>/dev/null | grep -E 'SoftApManager|mWifiApState|curState=Started' | head -n 10")
+            append("echo '===AP==='; dumpsys wifi 2>/dev/null | grep -E 'SoftApManager|mWifiApState|curState=Started' | head -n 10; ")
+            append("echo '===SSID==='; dumpsys wifi 2>/dev/null | grep -m1 'mWifiInfo SSID:' | sed -E 's/.*SSID: \"?([^\",]+)\"?.*/\\1/'; ")
+            append("echo '===IP==='; ip -4 addr show wlan0 2>/dev/null | grep -m1 'inet ' | awk '{print \$2}' | cut -d/ -f1")
         }
         val raw = runShell(script, timeoutMs = 5_000L).getOrElse { return Result.failure(it) }
         val s = splitSections(raw)
@@ -592,12 +594,19 @@ class DeviceLinkController(
         val apRaw = s["AP"].orEmpty()
         val tether = apRaw.contains("curState=Started", ignoreCase = true) ||
             apRaw.contains("WIFI_AP_STATE_ENABLED", ignoreCase = true)
+        val ssidRaw = s["SSID"]?.trim().orEmpty().removeSurrounding("\"")
+        val wifiSsid = if (wifi && ssidRaw.isNotBlank() && !ssidRaw.equals("<unknown ssid>", ignoreCase = true)) {
+            ssidRaw
+        } else ""
+        val localIp = s["IP"]?.trim().orEmpty()
         return Result.success(
             previous.copy(
                 wifiEnabled = wifi,
                 bluetoothEnabled = bt,
                 mobileDataEnabled = data,
-                tetherEnabled = tether
+                tetherEnabled = tether,
+                wifiSsid = wifiSsid,
+                localIp = localIp
             )
         )
     }
@@ -646,6 +655,77 @@ class DeviceLinkController(
                 else -> "Flashlight"
             }
             state to label
+        }
+    }
+
+    suspend fun pullClipboard(): Result<String> {
+        directRouterOrNull()?.let { router ->
+            return router.sendRpc("get_clipboard").map { resp ->
+                resp.data.optString("text", "")
+            }
+        }
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
+        return runShell("cmd clipboard get-text 2>/dev/null", 3_500L).map { raw ->
+            val cleaned = raw.trim()
+            if (cleaned.startsWith("Unknown command", ignoreCase = true)) "" else cleaned
+        }
+    }
+
+    suspend fun pushClipboard(text: String): Result<String> {
+        directRouterOrNull()?.let { router ->
+            return router.sendRpc("set_clipboard", JSONObject().put("text", text)).map {
+                "Pushed ${text.length} chars to target clipboard"
+            }
+        }
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
+        val escaped = text.replace("'", "'\"'\"'")
+        return runShell("cmd clipboard set-text '$escaped' 2>/dev/null || am broadcast -a clipper.set -e text '$escaped' >/dev/null 2>&1", 4_000L).map {
+            "Pushed ${text.length} chars to target clipboard"
+        }
+    }
+
+    suspend fun openUrlOnTarget(rawUrl: String): Result<String> {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return Result.failure(IllegalArgumentException("Enter a URL to open"))
+        val lower = trimmed.lowercase()
+        if (lower.startsWith("javascript:") || lower.startsWith("file:") || lower.startsWith("content:") || lower.startsWith("intent:")) {
+            return Result.failure(IllegalArgumentException("Only http:// and https:// URLs are allowed"))
+        }
+        val normalized = if (lower.startsWith("http://") || lower.startsWith("https://")) trimmed else "https://$trimmed"
+        if (useDirectPeer()) {
+            return sendRpcOk("open_url", JSONObject().put("url", normalized)).map {
+                "Opened $normalized"
+            }
+        }
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
+        val escaped = normalized.replace("'", "'\"'\"'")
+        return runShell("am start -a android.intent.action.VIEW -d '$escaped'", 4_000L).map {
+            "Opened $normalized"
+        }
+    }
+
+    suspend fun takeRemoteScreenshot(): Result<String> {
+        directRouterOrNull()?.let { router ->
+            return router.sendRpc("take_screenshot").map { resp ->
+                resp.data.optString("output", "Screenshot captured")
+            }
+        }
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
+        val fileName = "DockLink_${System.currentTimeMillis()}.png"
+        val path = "/sdcard/Pictures/$fileName"
+        return runShell(
+            "mkdir -p /sdcard/Pictures && screencap -p $path && am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$path >/dev/null 2>&1 || input keyevent 120",
+            6_000L
+        ).map { "Saved $fileName" }
+    }
+
+    suspend fun lockRemoteScreen(): Result<String> {
+        if (useDirectPeer()) {
+            return sendRpcOk("lock_screen").map { "Target screen locked" }
+        }
+        if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
+        return runShell("input keyevent 223 || input keyevent 26", 3_500L).map {
+            "Target screen locked"
         }
     }
 

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +35,7 @@ import com.example.ui.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.SwapHoriz
+import com.example.ui.icons.filled.Terminal
 import com.example.ui.icons.filled.Watch
 import com.example.ui.icons.filled.Wifi
 import androidx.compose.material3.CircularProgressIndicator
@@ -111,13 +113,16 @@ fun LinkTransportHeaderCard(
     onStopScan: () -> Unit = {},
     onConnectPeer: (DiscoveredLinkPeer) -> Unit,
     onConnectAdbDevice: (TargetDeviceEntity) -> Unit,
+    onSelectLocalDevice: () -> Unit = {},
     onDisconnectLink: () -> Unit,
     onSwitchToWatch: () -> Unit = {},
     onRefresh: () -> Unit,
     onOpenTerminal: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
-    val isConnected = transportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
+    val isConnected = transportState.isControllingLocalDevice ||
+        transportState.isDirectPeerConnected ||
+        adbState == AdbConnectionState.CONNECTED
     val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
     val avail = transportState.availability
     val needsPermissions = !avail.nearbyPermissionsGranted || !avail.bluetoothPermissionsGranted
@@ -160,6 +165,7 @@ fun LinkTransportHeaderCard(
 
     val connectedPeer = transportState.connectedPeer
     val headerTitle = when {
+        transportState.isControllingLocalDevice -> "This Device"
         activePeerProfile != null && isConnected -> activePeerProfile.displayName
         connectedPeer != null -> connectedPeer.name
         adbState == AdbConnectionState.CONNECTED -> activeDeviceName ?: stringResource(R.string.link_connected_device)
@@ -167,6 +173,10 @@ fun LinkTransportHeaderCard(
     }
 
     val headerSubtitle = when {
+        transportState.isControllingLocalDevice -> {
+            val localModel = android.os.Build.MODEL.orEmpty().ifBlank { "Local Settings" }
+            "LOCAL LIVE · $localModel"
+        }
         connectedPeer != null -> {
             val roleTag = activePeerProfile?.role?.shortBadge?.let { "$it • " } ?: ""
             "$roleTag${connectedPeer.transport.badgeTag} LIVE"
@@ -242,33 +252,57 @@ fun LinkTransportHeaderCard(
                 }
             }
 
-            com.example.ui.components.CompactTerminalIconPill(
-                onClick = onOpenTerminal,
-                contentDescription = "Open Link Terminal",
-                testTag = "link_header_terminal_btn",
-                accentColor = MaterialTheme.colorScheme.primary
-            )
+            // Context-aware 48dp Sync / Scan action pill (replaces Terminal button in top bar)
+            Surface(
+                onClick = {
+                    when {
+                        isConnected -> onRefresh()
+                        isScanning -> onStopScan()
+                        else -> onScanPeers()
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .widthIn(min = 48.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("link_header_quick_action_btn")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    if (isConnected && isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when {
+                                isConnected -> Icons.Filled.Refresh
+                                isScanning -> Icons.Filled.Stop
+                                else -> Icons.Filled.Radar
+                            },
+                            contentDescription = when {
+                                isConnected -> stringResource(R.string.action_refresh)
+                                isScanning -> stringResource(R.string.link_stop_scan)
+                                else -> stringResource(R.string.link_scan_peers)
+                            },
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
 
             // Standard-size Transport Toggle Tile (matches Control tab's transport cycle tile)
             com.example.ui.components.StandardTransportCycleTile(
                 label = transportState.selectedTransport.badgeTag,
                 icon = transportState.selectedTransport.iconVector(),
                 contentDescription = stringResource(R.string.cd_link_cycle_transport),
-                containerColor = if (isAdbSelected) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.secondaryContainer
-                },
-                contentColor = if (isAdbSelected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                },
-                borderColor = if (isAdbSelected) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                } else {
-                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
-                },
                 onClick = onCycleTransport,
                 testTag = "link_transport_cycle_btn"
             )
@@ -500,6 +534,26 @@ fun LinkTransportHeaderCard(
                         },
                         modifier = Modifier.testTag("open_wear_preview_button")
                     )
+
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            onDrawerExpandedChange(false)
+                            onOpenTerminal()
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(15.dp))
+                        },
+                        label = {
+                            Text(
+                                text = "Terminal",
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("link_header_terminal_btn")
+                    )
                 }
 
                 // Inline Link Settings Chips (tight, scannable, moved from SettingsScreen)
@@ -713,14 +767,39 @@ fun LinkTransportHeaderCard(
                             }
                     }
                 }
-                if (dedupedPeers.isNotEmpty() || dedupedSavedDevices.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        dedupedPeers.forEach { (peer, matchedProfile) ->
+                // Row 3: This Device + Discovered Peers & Saved Devices as Chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = transportState.isControllingLocalDevice,
+                        onClick = {
+                            if (!transportState.isControllingLocalDevice) {
+                                onSelectLocalDevice()
+                                onDrawerExpandedChange(false)
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.PhoneAndroid,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "This Device",
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("link_this_device_chip")
+                    )
+                    dedupedPeers.forEach { (peer, matchedProfile) ->
                             val isSelected = transportState.connectedPeer?.id == peer.id
                             val peerLabel = "${matchedProfile?.displayName ?: peer.name} • ${peer.transport.badgeTag}"
                             FilterChip(
@@ -784,7 +863,6 @@ fun LinkTransportHeaderCard(
                             )
                         }
                     }
-                }
             }
         }
     }

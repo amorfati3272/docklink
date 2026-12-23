@@ -356,7 +356,8 @@
     <string name="link_open_settings">Link Settings</string>
     <string name="link_cat_sound">Sound</string>
     <string name="link_cat_display">Display</string>
-    <string name="link_cat_power">Power</string>
+    <string name="link_cat_power">System</string>
+    <string name="link_cat_quick">Quick</string>
     <string name="link_disconnected_title">Searching for Devices</string>
     <string name="link_open_dock_button">Open Dock Tab</string>
     <string name="cd_link_refresh_state">Refresh linked device state</string>

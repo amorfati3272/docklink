@@ -485,6 +485,18 @@ internal fun StreamViewportCard(
                                     )
                                 }
                             }
+                            if (onEnterFullScreen != null && uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
+                                IconButton(
+                                    onClick = onEnterFullScreen,
+                                    modifier = Modifier.testTag("hud_fullscreen_stream_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Fullscreen,
+                                        contentDescription = "Fullscreen stream",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
                             if (telemetry.isStreaming && uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
                                 if (isInlineWebStreaming) {
                                     IconButton(
@@ -494,18 +506,6 @@ internal fun StreamViewportCard(
                                         Icon(
                                             imageVector = Icons.Filled.Refresh,
                                             contentDescription = "Reload",
-                                            tint = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                                if (onEnterFullScreen != null) {
-                                    IconButton(
-                                        onClick = onEnterFullScreen,
-                                        modifier = Modifier.testTag("hud_fullscreen_stream_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Fullscreen,
-                                            contentDescription = "Fullscreen stream",
                                             tint = MaterialTheme.colorScheme.onSurface
                                         )
                                     }

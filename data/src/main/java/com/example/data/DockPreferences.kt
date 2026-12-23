@@ -183,9 +183,17 @@ class DockPreferences(private val context: Context) {
             showLinkDeck = prefs[KEY_SHOW_LINK_DECK] ?: true,
             showTerminalDeck = prefs[KEY_SHOW_TERMINAL_DECK] ?: true,
             dockDeckOrder = DockDeckId.deserializeOrder(prefs[KEY_DOCK_DECK_ORDER]),
+            dockDeckLayoutStyle = DockDeckLayoutStyle.fromId(prefs[KEY_DOCK_DECK_LAYOUT_STYLE]),
+            dockExpandedDeckIds = when (val raw = prefs[KEY_DOCK_EXPANDED_DECK_IDS]) {
+                null -> setOf(DockDeckId.LINK.id, DockDeckId.STREAM.id)
+                "__none__" -> emptySet()
+                else -> raw.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet()
+            },
             deckHeroBannerStyle = DeckHeroBannerStyle.fromId(prefs[KEY_DECK_HERO_BANNER_STYLE]),
+            customHeroBannerPath = prefs[KEY_CUSTOM_HERO_BANNER_PATH] ?: "",
             shareTelemetryWithPeers = prefs[KEY_SHARE_TELEMETRY_WITH_PEERS] ?: true,
             backgroundTelemetryEnabled = prefs[KEY_BACKGROUND_TELEMETRY_ENABLED] ?: true,
+            backgroundTelemetryIntervalMinutes = (prefs[KEY_BACKGROUND_TELEMETRY_INTERVAL_MIN] ?: 5).coerceIn(1, 60),
             revokedTelemetryPeerIds = prefs[KEY_REVOKED_TELEMETRY_PEERS]
                 ?.split('\n')?.map { it.trim() }?.filter { it.isNotBlank() }?.toSet()
                 ?: emptySet(),
@@ -913,6 +921,11 @@ class DockPreferences(private val context: Context) {
             )
             prefs[KEY_GLOBALLY_HIDDEN_MODE_IDS] = ""
             prefs[KEY_DOCK_DECK_ORDER] = DockDeckId.serializeOrder(DockDeckId.DEFAULT_ORDER)
+            prefs[KEY_DOCK_DECK_LAYOUT_STYLE] = DockDeckLayoutStyle.CLASSIC_BANNERS.id
+            prefs[KEY_DOCK_EXPANDED_DECK_IDS] = "${DockDeckId.LINK.id},${DockDeckId.STREAM.id}"
+            prefs[KEY_DECK_HERO_BANNER_STYLE] = DeckHeroBannerStyle.STUDIO_DEFAULT.id
+            prefs[KEY_CUSTOM_HERO_BANNER_PATH] = ""
+            prefs[KEY_BACKGROUND_TELEMETRY_INTERVAL_MIN] = 5
         }
     }
 
@@ -1056,8 +1069,23 @@ class DockPreferences(private val context: Context) {
         context.dockDataStore.edit { it[KEY_DOCK_DECK_ORDER] = DockDeckId.serializeOrder(order) }
     }
 
+    suspend fun setDockDeckLayoutStyle(style: DockDeckLayoutStyle) {
+        context.dockDataStore.edit { it[KEY_DOCK_DECK_LAYOUT_STYLE] = style.id }
+    }
+
+    suspend fun setDockExpandedDeckIds(ids: Set<String>) {
+        val clean = ids.map { it.trim() }.filter { it.isNotBlank() }.sorted()
+        context.dockDataStore.edit {
+            it[KEY_DOCK_EXPANDED_DECK_IDS] = if (clean.isEmpty()) "__none__" else clean.joinToString(",")
+        }
+    }
+
     suspend fun setDeckHeroBannerStyle(style: DeckHeroBannerStyle) {
         context.dockDataStore.edit { it[KEY_DECK_HERO_BANNER_STYLE] = style.id }
+    }
+
+    suspend fun setCustomHeroBannerPath(path: String) {
+        context.dockDataStore.edit { it[KEY_CUSTOM_HERO_BANNER_PATH] = path.trim() }
     }
 
     suspend fun setShareTelemetryWithPeers(enabled: Boolean) {
@@ -1066,6 +1094,10 @@ class DockPreferences(private val context: Context) {
 
     suspend fun setBackgroundTelemetryEnabled(enabled: Boolean) {
         context.dockDataStore.edit { it[KEY_BACKGROUND_TELEMETRY_ENABLED] = enabled }
+    }
+
+    suspend fun setBackgroundTelemetryIntervalMinutes(minutes: Int) {
+        context.dockDataStore.edit { it[KEY_BACKGROUND_TELEMETRY_INTERVAL_MIN] = minutes.coerceIn(1, 60) }
     }
 
     suspend fun setRevokedTelemetryPeerIds(ids: Set<String>) {
@@ -1204,9 +1236,13 @@ class DockPreferences(private val context: Context) {
         private val KEY_SHOW_LINK_DECK = booleanPreferencesKey("show_link_deck")
         private val KEY_SHOW_TERMINAL_DECK = booleanPreferencesKey("show_terminal_deck")
         private val KEY_DOCK_DECK_ORDER = stringPreferencesKey("dock_deck_order")
+        private val KEY_DOCK_DECK_LAYOUT_STYLE = stringPreferencesKey("dock_deck_layout_style")
+        private val KEY_DOCK_EXPANDED_DECK_IDS = stringPreferencesKey("dock_expanded_deck_ids")
         private val KEY_DECK_HERO_BANNER_STYLE = stringPreferencesKey("deck_hero_banner_style")
+        private val KEY_CUSTOM_HERO_BANNER_PATH = stringPreferencesKey("custom_hero_banner_path")
         private val KEY_SHARE_TELEMETRY_WITH_PEERS = booleanPreferencesKey("share_telemetry_with_peers")
         private val KEY_BACKGROUND_TELEMETRY_ENABLED = booleanPreferencesKey("background_telemetry_enabled")
+        private val KEY_BACKGROUND_TELEMETRY_INTERVAL_MIN = intPreferencesKey("background_telemetry_interval_min")
         private val KEY_REVOKED_TELEMETRY_PEERS = stringPreferencesKey("revoked_telemetry_peers")
         private val KEY_CACHED_PEER_TELEMETRY = stringPreferencesKey("cached_peer_telemetry")
         private val KEY_AUTOMATION_ROUTINES = stringPreferencesKey("automation_routines_v1")

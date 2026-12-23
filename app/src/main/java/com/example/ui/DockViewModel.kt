@@ -542,6 +542,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { profileCoordinator.onAdbTargetSaved(target) }
             }
             deviceLink.updateCachedTargets(savedDevicesList)
+            deviceLink.transportRouter.agent.isClipboardAllowed = {
+                isClipboardAllowedForActiveLinkTarget()
+            }
             deviceLink.transportRouter.setHostServerEnabled(savedSettings.linkHostServerEnabled)
             deviceLink.selectTransport(
                 com.example.core.link.transports.LinkTransportType.fromId(savedSettings.lastLinkTransportId)
@@ -901,6 +904,33 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun rotateMoonlightHostPin() {
         val pin = moonlightHostServer.rotatePin()
         showBanner("Moonlight Host PIN rotated: $pin")
+    }
+
+    fun submitMoonlightHostPin(pin: String, clientName: String = "") {
+        val accepted = moonlightHostServer.submitPairingPin(pin, clientName)
+        if (accepted) {
+            logEvent("MOONLIGHT_HOST", "Submitted pairing PIN for Moonlight client")
+            moonlightHostServer.state.value.pairingFeedback?.let { showBanner(it) }
+        } else {
+            showBanner("Enter a 4-digit PIN from Moonlight")
+        }
+    }
+
+    fun cancelMoonlightHostPairing() {
+        moonlightHostServer.cancelPendingPairing()
+        showBanner("Moonlight Host pairing cancelled")
+    }
+
+    fun unpairMoonlightHostClient(uniqueId: String) {
+        moonlightHostServer.unpairClient(uniqueId)
+        logEvent("MOONLIGHT_HOST", "Unpaired Moonlight client $uniqueId")
+        showBanner("Unpaired Moonlight client")
+    }
+
+    fun unpairAllMoonlightHostClients() {
+        moonlightHostServer.unpairAllClients()
+        logEvent("MOONLIGHT_HOST", "Cleared all paired Moonlight clients")
+        showBanner("All Moonlight clients unpaired")
     }
 
     fun startMoonlightHost(resultCode: Int, data: android.content.Intent) {
@@ -2174,8 +2204,67 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) { preferences.setDockDeckOrder(current) }
     }
 
+    fun setDockDeckLayoutStyle(style: com.example.data.DockDeckLayoutStyle) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setDockDeckLayoutStyle(style) }
+    }
+
+    fun toggleDockDeckExpanded(deckId: com.example.data.DockDeckId) {
+        val current = settings.value.dockExpandedDeckIds
+        val updated = if (deckId.id in current) current - deckId.id else current + deckId.id
+        viewModelScope.launch(Dispatchers.IO) { preferences.setDockExpandedDeckIds(updated) }
+    }
+
     fun setDeckHeroBannerStyle(style: com.example.data.DeckHeroBannerStyle) {
         viewModelScope.launch(Dispatchers.IO) { preferences.setDeckHeroBannerStyle(style) }
+    }
+
+    fun setCustomHeroBannerFromUri(uri: android.net.Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<DockLinkApplication>()
+            runCatching {
+                val resolver = app.contentResolver
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                val maxDim = 1600
+                var sampleSize = 1
+                while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val bmp = resolver.openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: error("Could not read selected image")
+                val oldPath = settings.value.customHeroBannerPath
+                val destFile = java.io.File(app.filesDir, "custom_hero_banner_${System.currentTimeMillis()}.jpg")
+                java.io.FileOutputStream(destFile).use { out ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+                }
+                bmp.recycle()
+                if (oldPath.isNotBlank() && oldPath != destFile.absolutePath) {
+                    runCatching { java.io.File(oldPath).delete() }
+                }
+                preferences.setCustomHeroBannerPath(destFile.absolutePath)
+                preferences.setDeckHeroBannerStyle(com.example.data.DeckHeroBannerStyle.CUSTOM_IMAGE)
+                showBanner("Custom hero banner applied")
+            }.onFailure { err ->
+                showBanner("Could not load banner image: ${err.message ?: "unsupported format"}")
+            }
+        }
+    }
+
+    fun clearCustomHeroBanner() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val oldPath = settings.value.customHeroBannerPath
+            if (oldPath.isNotBlank()) {
+                runCatching { java.io.File(oldPath).delete() }
+            }
+            preferences.setCustomHeroBannerPath("")
+            if (settings.value.deckHeroBannerStyle == com.example.data.DeckHeroBannerStyle.CUSTOM_IMAGE) {
+                preferences.setDeckHeroBannerStyle(com.example.data.DeckHeroBannerStyle.STUDIO_DEFAULT)
+            }
+        }
     }
 
     fun setShareTelemetryWithPeers(enabled: Boolean) {
@@ -2185,11 +2274,55 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setBackgroundTelemetryEnabled(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) { preferences.setBackgroundTelemetryEnabled(enabled) }
-        logEvent("LINK", if (enabled) "5-min background battery/Wi-Fi collector enabled" else "Background telemetry collector paused")
+        val mins = settings.value.backgroundTelemetryIntervalMinutes
+        logEvent("LINK", if (enabled) "${mins}m background telemetry sync enabled" else "Background telemetry sync paused")
+    }
+
+    fun setBackgroundTelemetryIntervalMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(1, 60)
+        viewModelScope.launch(Dispatchers.IO) { preferences.setBackgroundTelemetryIntervalMinutes(clamped) }
+        logEvent("POWER", "Telemetry sync interval set to ${clamped}m")
     }
 
     fun setPeerTelemetryPermission(deviceKey: String, allowed: Boolean) =
         fleetTelemetry.setPeerTelemetryPermission(deviceKey, allowed)
+
+    fun setPeerClipboardPermission(deviceKey: String, allowed: Boolean) =
+        fleetTelemetry.setPeerClipboardPermission(deviceKey, allowed)
+
+    fun isClipboardAllowedForActiveLinkTarget(): Boolean =
+        fleetTelemetry.isClipboardAllowedForDevice(
+            connectedPeer = linkTransportState.value.connectedPeer,
+            connectedEndpoint = adbClient.connectedEndpoint.value,
+            isControllingLocalDevice = linkTransportState.value.isControllingLocalDevice
+        )
+
+    fun pushLinkClipboard(overrideText: String? = null) {
+        val allowed = isClipboardAllowedForActiveLinkTarget()
+        val textToSend = overrideText?.takeIf { it.isNotBlank() } ?: run {
+            val cm = getApplication<DockLinkApplication>()
+                .getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cm?.primaryClip?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.coerceToText(getApplication<DockLinkApplication>())
+                ?.toString()
+                .orEmpty()
+        }
+        deviceLink.pushClipboard(textToSend, isAllowed = allowed)
+    }
+
+    fun pullLinkClipboard() {
+        val allowed = isClipboardAllowedForActiveLinkTarget()
+        deviceLink.pullClipboard(isAllowed = allowed) { pulled ->
+            viewModelScope.launch(Dispatchers.Main) {
+                runCatching {
+                    val cm = getApplication<DockLinkApplication>()
+                        .getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("DockLink", pulled))
+                }
+            }
+        }
+    }
 
     fun setPinnedHeaderDeviceKey(deviceKey: String) {
         viewModelScope.launch(Dispatchers.IO) {

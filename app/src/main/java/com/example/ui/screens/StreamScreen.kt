@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -386,6 +387,8 @@ fun StreamScreen(
     var virtualCursorY by remember { mutableFloatStateOf(0.5f) }
     var virtualDragHeld by remember { mutableStateOf(false) }
     var targetScreenOn by remember { mutableStateOf(true) }
+    var fullScreenLandscape by rememberSaveable { mutableStateOf(false) }
+    var fullScreenPipelineVisible by rememberSaveable { mutableStateOf(true) }
 
     val enterFullScreenOverlay = {
         fullScreenOverlay = when (activeInput) {
@@ -393,7 +396,12 @@ fun StreamScreen(
             StreamInputMode.GAMEPAD -> FullScreenStreamOverlay.GAMEPAD
             else -> FullScreenStreamOverlay.TOUCH
         }
-        onFullScreenChanged(true, true)
+        val useLandscape = streamTelemetry.isStreaming
+        fullScreenLandscape = useLandscape
+        if (!streamTelemetry.isStreaming) {
+            fullScreenPipelineVisible = true
+        }
+        onFullScreenChanged(true, useLandscape)
     }
 
     val cycleGamepadStyle = {
@@ -524,18 +532,58 @@ fun StreamScreen(
         manualRotationOffsetDeg = (manualRotationOffsetDeg + 90) % 360
     }
 
-    // Edge-to-edge Fullscreen Stream Mode with Touch, Touchpad, or Gamepad overlay
+    val isConnectedStreaming = streamTelemetry.isStreaming
+    val showPipeline = !isConnectedStreaming && !keyboardOpen
+    var selectedStreamFamilyName by rememberSaveable {
+        mutableStateOf(StreamTransportFamily.ALL.name)
+    }
+    val activeStreamFamily = StreamTransportFamily.entries.firstOrNull {
+        it.name == selectedStreamFamilyName
+    } ?: StreamTransportFamily.ALL
+    var lastScrcpyMode by rememberSaveable { mutableStateOf(RemoteMode.VIRTUAL_DISPLAY) }
+    var lastRdMode by rememberSaveable { mutableStateOf(RemoteMode.MOONLIGHT) }
+    LaunchedEffect(uiState.streamConfig.mode) {
+        if (uiState.streamConfig.mode.isPcRemote) {
+            lastRdMode = uiState.streamConfig.mode
+            if (activeStreamFamily == StreamTransportFamily.SCRCPY) {
+                selectedStreamFamilyName = StreamTransportFamily.REMOTE_DESKTOP.name
+            }
+        } else {
+            lastScrcpyMode = uiState.streamConfig.mode
+            if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
+                selectedStreamFamilyName = StreamTransportFamily.SCRCPY.name
+            }
+        }
+    }
+    val selectStreamFamily: (StreamTransportFamily) -> Unit = { targetFamily ->
+        selectedStreamFamilyName = targetFamily.name
+        when (targetFamily) {
+            StreamTransportFamily.REMOTE_DESKTOP -> if (!uiState.streamConfig.mode.isPcRemote) {
+                val visibleRd = RemoteMode.entries.filter {
+                    it.isPcRemote && it.id !in hiddenModeIds
+                }
+                val nextMode = lastRdMode.takeIf { it in visibleRd } ?: visibleRd.firstOrNull() ?: RemoteMode.MOONLIGHT
+                onSelectMode(nextMode)
+            }
+            StreamTransportFamily.SCRCPY -> if (uiState.streamConfig.mode.isPcRemote) {
+                val visibleScrcpy = RemoteMode.entries.filter {
+                    !it.isPcRemote && it.id !in hiddenModeIds
+                }
+                val nextMode = lastScrcpyMode.takeIf { it in visibleScrcpy } ?: visibleScrcpy.firstOrNull() ?: RemoteMode.VIRTUAL_DISPLAY
+                onSelectMode(nextMode)
+            }
+            StreamTransportFamily.ALL -> Unit
+        }
+    }
+
+    // Edge-to-edge Fullscreen Stream Mode with pre-stream Pipeline overlay (auto-hides once stream starts)
     if (isFullScreen) {
         BackHandler {
             setVirtualDragHeld(false)
+            fullScreenLandscape = false
             onFullScreenChanged(false, false)
         }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .testTag("stream_fullscreen_container")
-        ) {
+        val fullscreenViewport: @Composable (Modifier, Boolean) -> Unit = { viewportMod, fillHeight ->
             StreamViewportCard(
                 uiState = uiState,
                 telemetry = streamTelemetry,
@@ -557,8 +605,9 @@ fun StreamScreen(
                 },
                 onSendTouch = onSendTouch,
                 isFullScreen = true,
+                fillViewportHeight = fillHeight,
                 onEnterPipMode = onEnterPipMode,
-                showVirtualCursor = fullScreenOverlay == FullScreenStreamOverlay.TOUCHPAD,
+                showVirtualCursor = isConnectedStreaming && fullScreenOverlay == FullScreenStreamOverlay.TOUCHPAD,
                 cursorX = virtualCursorX,
                 cursorY = virtualCursorY,
                 cursorHeld = virtualDragHeld,
@@ -566,6 +615,16 @@ fun StreamScreen(
                 fallbackWireGuardIp = fallbackWireGuardIp,
                 moonlightVPlusConfig = moonlightVPlusConfig,
                 moonlightSessionState = moonlightSessionState,
+                moonlightModuleReady = moonlightModuleState.isReady,
+                moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
+                moonlightRoutingPreference = moonlightRoutingPreference,
+                onProbeMoonlightHost = onProbeMoonlightHost,
+                onPairMoonlightHost = onPairMoonlightHost,
+                onSelectMoonlightApp = { app ->
+                    onUpdateMoonlightVPlusConfig { cfg ->
+                        cfg.copy(selectedAppId = app.id, selectedAppTitle = app.title)
+                    }
+                },
                 extraRemoteConfig = extraRemoteConfig,
                 extraRemoteState = extraRemoteState,
                 rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
@@ -586,8 +645,337 @@ fun StreamScreen(
                 onPairSteamHost = onPairSteamHost,
                 onConnectSteamClient = onConnectSteamClient,
                 onDisconnectSteamClient = onDisconnectSteamClient,
-                modifier = Modifier.fillMaxSize()
+                onLaunchChromeRemote = onLaunchChromeRemote,
+                onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
+                onOpenChromeRemoteStore = onOpenChromeRemoteStore,
+                modifier = viewportMod
             )
+        }
+        val fullscreenPipelineItems: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                StreamMiddleControlDeck(
+                    mode = uiState.streamConfig.mode,
+                    adbControlBar = {
+                        RemoteControlBar(
+                            keyboardActive = keyboardOpen,
+                            onSendKey = onSendKey,
+                            onOpenKeyboard = {
+                                activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
+                            },
+                            onTogglePower = {
+                                targetScreenOn = !targetScreenOn
+                                onTogglePower(targetScreenOn)
+                            }
+                        )
+                    },
+                    sunshineHost = sunshineHost,
+                    moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
+                    routingPreference = moonlightRoutingPreference,
+                    moduleState = moonlightModuleState,
+                    vPlusConfig = moonlightVPlusConfig,
+                    sessionState = moonlightSessionState,
+                    onSetRoutingPreference = onSetMoonlightRoutingPreference,
+                    onInstallModule = onInstallMoonlightModule,
+                    onLaunchInstalledApp = onLaunchInstalledMoonlightApp,
+                    onUpdateHost = onUpdateSunshineHost,
+                    onProbeHost = onProbeMoonlightHost,
+                    onPairHost = onPairMoonlightHost,
+                    onOpenSunshineWebUi = onOpenSunshineWebUi,
+                    onUpdateVPlusConfig = onUpdateMoonlightVPlusConfig,
+                    onStartEmbeddedStream = onStartMoonlightEmbeddedStream,
+                    onStopEmbeddedStream = onStopMoonlightEmbeddedStream,
+                    onEnterPipMode = onEnterPipMode,
+                    onLaunchRdpClient = onLaunchRdpClient,
+                    onOpenRdpStore = onOpenRdpStore,
+                    onLaunchChromeRemote = onLaunchChromeRemote,
+                    onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
+                    onOpenChromeRemoteStore = onOpenChromeRemoteStore,
+                    vncInstalled = uiState.installedStatus.vncInstalled,
+                    vncPackage = uiState.installedStatus.vncPackage,
+                    vncApps = uiState.installedStatus.vncApps,
+                    vncRoutingPreference = vncRoutingPreference,
+                    vncModuleState = vncModuleState,
+                    vncConfig = vncConfig,
+                    vncState = vncSessionState,
+                    onSetVncRoutingPreference = onSetVncRoutingPreference,
+                    onUpdateVncConfig = onUpdateVncConfig,
+                    onSelectVncApp = onSelectVncApp,
+                    onEnableVncModule = onEnableVncModule,
+                    onProbeVncHost = onProbeVncHost,
+                    onConnectVncEmbedded = onConnectVncEmbedded,
+                    onDisconnectVncEmbedded = onDisconnectVncEmbedded,
+                    onOpenVncApp = onOpenVncApp,
+                    rdpInstalled = uiState.installedStatus.rdpInstalled,
+                    freeRdpAppInstalled = uiState.installedStatus.freeRdpInstalled,
+                    freeRdpRoutingPreference = freeRdpRoutingPreference,
+                    freeRdpModuleState = freeRdpModuleState,
+                    freeRdpConfig = freeRdpConfig,
+                    freeRdpState = freeRdpSessionState,
+                    onSetFreeRdpRoutingPreference = onSetFreeRdpRoutingPreference,
+                    onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                    onEnableFreeRdpModule = onEnableFreeRdpModule,
+                    onProbeFreeRdpHost = onProbeFreeRdpHost,
+                    onConnectFreeRdpEmbedded = onConnectFreeRdpEmbedded,
+                    onDisconnectFreeRdpEmbedded = onDisconnectFreeRdpEmbedded,
+                    extraRemoteModuleState = extraRemoteModuleState,
+                    extraRemoteConfig = extraRemoteConfig,
+                    extraRemoteState = extraRemoteState,
+                    rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
+                    nomachineInstalled = uiState.installedStatus.nomachineInstalled,
+                    steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
+                    isInlineWebActive = !embeddedStreamWebUrl.isNullOrBlank(),
+                    onEnableExtraRemoteModule = onEnableExtraRemoteModule,
+                    onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                    onProbeOrConnectExtraRemote = onProbeOrConnectExtraRemote,
+                    onDisconnectDeskflow = onDisconnectDeskflow,
+                    onEmbedExtraWebClient = onEmbedExtraWebClient,
+                    onStopEmbeddedWeb = onStopEmbeddedWeb,
+                    onOpenExtraFullBrowser = onOpenExtraFullBrowser,
+                    onOpenExtraExternalApp = onOpenExtraExternalApp,
+                    onEmbedSteamBigPicture = onEmbedSteamBigPicture,
+                    onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
+                    onRemoveRemoteModeFromList = { m -> onRemoveMode(m.id, false, true) },
+                    fallbackWireGuardIp = fallbackWireGuardIp,
+                    discoveredRemoteHosts = discoveredRemoteHosts,
+                    scanningRemoteServices = scanningRemoteServices,
+                    onScanRemoteHosts = onScanRemoteHosts,
+                    onSelectDiscoveredRemoteHost = onSelectDiscoveredRemoteHost,
+                    onNotify = onNotify
+                )
+                StreamTuningCard(
+                    config = uiState.streamConfig,
+                    activeCustomModeId = uiState.activeCustomModeId,
+                    customDockModes = customDockModes,
+                    hiddenModeIds = hiddenModeIds,
+                    aspectRatioOptions = uiState.aspectRatioOptions,
+                    resolutionLabelStyle = resolutionLabelStyle,
+                    activeDeviceName = activeDeviceName,
+                    hasSavedDeviceProfile = hasSavedDeviceProfile,
+                    lastCustomWidth = lastCustomWidth,
+                    lastCustomHeight = lastCustomHeight,
+                    lastCustomRatioW = lastCustomRatioW,
+                    lastCustomRatioH = lastCustomRatioH,
+                    serial = connectedEndpoint ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" } ?: "192.168.1.42:5555",
+                    autoRotateCamera = autoRotateCamera,
+                    manualRotationOffsetDeg = manualRotationOffsetDeg,
+                    onToggleAutoRotateCamera = { autoRotateCamera = !autoRotateCamera },
+                    onRotateCamera90 = ::rotateCamera90,
+                    onSelectMode = onSelectMode,
+                    onApplyCustomDockMode = onApplyCustomDockMode,
+                    onSaveCustomDockMode = onSaveCustomDockMode,
+                    onDeleteCustomDockMode = onDeleteCustomDockMode,
+                    onRemoveMode = onRemoveMode,
+                    onRestoreHiddenModes = onRestoreHiddenModes,
+                    onUpdateConfig = onUpdateConfig,
+                    onResetDeviceProfile = onResetDeviceProfile,
+                    onApplyTargetResolution = onApplyTargetResolution,
+                    sunshineHost = sunshineHost,
+                    fallbackWireGuardIp = fallbackWireGuardIp,
+                    moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
+                    moonlightRoutingPreference = moonlightRoutingPreference,
+                    moonlightModuleState = moonlightModuleState,
+                    moonlightVPlusConfig = moonlightVPlusConfig,
+                    moonlightSessionState = moonlightSessionState,
+                    onProbeMoonlightHost = onProbeMoonlightHost,
+                    onSetMoonlightRoutingPreference = onSetMoonlightRoutingPreference,
+                    onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
+                    onSetSyncedBrightness = onSetSyncedBrightness,
+                    hostVolumeState = hostVolumeState,
+                    onSetRemoteHostVolume = onSetRemoteHostVolume,
+                    onToggleRemoteHostMute = onToggleRemoteHostMute,
+                    onRefreshRemoteHostVolume = onRefreshRemoteHostVolume,
+                    onWakeMoonlightHost = onWakeMoonlightHost,
+                    vncInstalled = uiState.installedStatus.vncInstalled,
+                    vncRoutingPreference = vncRoutingPreference,
+                    vncModuleState = vncModuleState,
+                    vncConfig = vncConfig,
+                    vncSessionState = vncSessionState,
+                    onSetVncRoutingPreference = onSetVncRoutingPreference,
+                    onUpdateVncConfig = onUpdateVncConfig,
+                    onVncSpecialAction = onVncSpecialAction,
+                    rdpInstalled = uiState.installedStatus.rdpInstalled,
+                    freeRdpRoutingPreference = freeRdpRoutingPreference,
+                    freeRdpModuleState = freeRdpModuleState,
+                    freeRdpConfig = freeRdpConfig,
+                    freeRdpSessionState = freeRdpSessionState,
+                    onSetFreeRdpRoutingPreference = onSetFreeRdpRoutingPreference,
+                    onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                    extraRemoteConfig = extraRemoteConfig,
+                    onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
+                    steamLinkState = steamLinkState,
+                    onDiscoverSteamHosts = onDiscoverSteamHosts,
+                    onPairSteamHost = onPairSteamHost,
+                    onConnectSteamClient = onConnectSteamClient,
+                    onDisconnectSteamClient = onDisconnectSteamClient,
+                    onLaunchMoonlightSteam = onLaunchMoonlightSteam,
+                    onSaveSteamGame = onSaveSteamGame,
+                    onDeleteSteamGame = onDeleteSteamGame,
+                    termuxInstalled = uiState.installedStatus.termuxInstalled,
+                    onOpenTerminalInDock = { cmd ->
+                        pendingTerminalPrefill = cmd
+                        showTerminalOverlay = true
+                    },
+                    onOpenTermux = onOpenTermux,
+                    transportFamily = activeStreamFamily
+                )
+                AnimatedVisibility(
+                    visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
+                    enter = DockMotion.panelEnter,
+                    exit = DockMotion.panelExit
+                ) {
+                    GameModeAppPickerCard(
+                        targetApps = uiState.targetApps,
+                        isLoadingApps = uiState.isLoadingApps,
+                        selectedPackage = uiState.streamConfig.launchAppPackage,
+                        pinnedPackages = pinnedPackages,
+                        isAdbConnected = connectedEndpoint != null,
+                        onRefreshApps = onLoadTargetApps,
+                        onLaunchApp = onLaunchGameApp,
+                        onTogglePinApp = onTogglePinApp
+                    )
+                }
+            }
+        }
+
+        if (!isConnectedStreaming) {
+            // Pre-stream Fullscreen Viewport + Pipeline overlay (automatically transitions to pure stream when live)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .safeDrawingPadding()
+                    .testTag("stream_fullscreen_container")
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            TelemetryPill(
+                                label = "${uiState.streamConfig.mode.shortLabel} · FULLSCREEN",
+                                dotColor = MaterialTheme.colorScheme.primary
+                            )
+                            FilterChip(
+                                selected = fullScreenPipelineVisible,
+                                onClick = { fullScreenPipelineVisible = !fullScreenPipelineVisible },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = {
+                                    Text(
+                                        text = if (fullScreenPipelineVisible) "Pipeline On" else "Pipeline",
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("stream_fullscreen_pipeline_toggle")
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    val next = !fullScreenLandscape
+                                    fullScreenLandscape = next
+                                    onFullScreenChanged(true, next)
+                                },
+                                modifier = Modifier.testTag("stream_fullscreen_rotate_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ScreenRotation,
+                                    contentDescription = "Rotate fullscreen viewport",
+                                    tint = if (fullScreenLandscape) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    setVirtualDragHeld(false)
+                                    fullScreenLandscape = false
+                                    onFullScreenChanged(false, false)
+                                },
+                                modifier = Modifier.testTag("stream_fullscreen_exit_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Exit fullscreen",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    val isWideFullscreen = maxWidth >= 700.dp
+                    if (!fullScreenPipelineVisible) {
+                        fullscreenViewport(Modifier.fillMaxSize(), true)
+                    } else if (isWideFullscreen) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            fullscreenViewport(
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                true
+                            )
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(1.05f)
+                                    .fillMaxHeight(),
+                                contentPadding = PaddingValues(bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item(key = "fullscreen_wide_pipeline") {
+                                    fullscreenPipelineItems()
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            item(key = "fullscreen_portrait_viewport") {
+                                fullscreenViewport(Modifier.fillMaxWidth(), false)
+                            }
+                            item(key = "fullscreen_portrait_pipeline") {
+                                fullscreenPipelineItems()
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .testTag("stream_fullscreen_container")
+        ) {
+            fullscreenViewport(Modifier.fillMaxSize(), true)
 
             if (fullScreenOverlay == FullScreenStreamOverlay.TOUCHPAD) {
                 TrackpadSurface(
@@ -642,68 +1030,44 @@ fun StreamScreen(
                     onToggleAmoled = {},
                     onExitFullScreen = {
                         setVirtualDragHeld(false)
+                        fullScreenLandscape = false
                         onFullScreenChanged(false, false)
                     },
                     overlayMode = true,
                     overlayHeaderContent = null
                 )
+            } else {
+                Surface(
+                    onClick = {
+                        setVirtualDragHeld(false)
+                        fullScreenLandscape = false
+                        onFullScreenChanged(false, false)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .safeDrawingPadding()
+                        .padding(10.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("stream_fullscreen_exit_btn")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Exit fullscreen",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
         }
         return
-    }
-
-    val isConnectedStreaming = streamTelemetry.isStreaming
-    val showPipeline = !isConnectedStreaming && !keyboardOpen
-    var selectedStreamFamilyName by rememberSaveable {
-        mutableStateOf(
-            if (uiState.streamConfig.mode.isPcRemote) {
-                StreamTransportFamily.REMOTE_DESKTOP.name
-            } else {
-                StreamTransportFamily.SCRCPY.name
-            }
-        )
-    }
-    val activeStreamFamily = StreamTransportFamily.entries.firstOrNull {
-        it.name == selectedStreamFamilyName
-    } ?: if (uiState.streamConfig.mode.isPcRemote) {
-        StreamTransportFamily.REMOTE_DESKTOP
-    } else {
-        StreamTransportFamily.SCRCPY
-    }
-    var lastScrcpyMode by rememberSaveable { mutableStateOf(RemoteMode.VIRTUAL_DISPLAY) }
-    var lastRdMode by rememberSaveable { mutableStateOf(RemoteMode.MOONLIGHT) }
-    LaunchedEffect(uiState.streamConfig.mode) {
-        if (uiState.streamConfig.mode.isPcRemote) {
-            lastRdMode = uiState.streamConfig.mode
-            if (activeStreamFamily == StreamTransportFamily.SCRCPY) {
-                selectedStreamFamilyName = StreamTransportFamily.REMOTE_DESKTOP.name
-            }
-        } else {
-            lastScrcpyMode = uiState.streamConfig.mode
-            if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
-                selectedStreamFamilyName = StreamTransportFamily.SCRCPY.name
-            }
-        }
-    }
-    val selectStreamFamily: (StreamTransportFamily) -> Unit = { targetFamily ->
-        selectedStreamFamilyName = targetFamily.name
-        when (targetFamily) {
-            StreamTransportFamily.REMOTE_DESKTOP -> if (!uiState.streamConfig.mode.isPcRemote) {
-                val visibleRd = RemoteMode.entries.filter {
-                    it.isPcRemote && it.id !in hiddenModeIds
-                }
-                val nextMode = lastRdMode.takeIf { it in visibleRd } ?: visibleRd.firstOrNull() ?: RemoteMode.MOONLIGHT
-                onSelectMode(nextMode)
-            }
-            StreamTransportFamily.SCRCPY -> if (uiState.streamConfig.mode.isPcRemote) {
-                val visibleScrcpy = RemoteMode.entries.filter {
-                    !it.isPcRemote && it.id !in hiddenModeIds
-                }
-                val nextMode = lastScrcpyMode.takeIf { it in visibleScrcpy } ?: visibleScrcpy.firstOrNull() ?: RemoteMode.VIRTUAL_DISPLAY
-                onSelectMode(nextMode)
-            }
-            StreamTransportFamily.ALL -> Unit
-        }
     }
     val headerTitle = if (uiState.streamConfig.mode.isPcRemote) {
         when (uiState.streamConfig.mode) {
@@ -722,7 +1086,7 @@ fun StreamScreen(
         } else if (activeStreamFamily == StreamTransportFamily.ALL) {
             append("All Transports")
         } else if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
-            append("Tap to switch SCP / RD / ALL")
+            append("Tap to switch SCRCPY / RD / ALL")
         } else if (!connectedEndpoint.isNullOrBlank()) {
             append(connectedEndpoint)
         } else {
@@ -743,6 +1107,9 @@ fun StreamScreen(
                     val entries = StreamTransportFamily.entries
                     val next = entries[(entries.indexOf(activeStreamFamily) + 1) % entries.size]
                     selectStreamFamily(next)
+                },
+                onToggleStream = {
+                    if (isConnectedStreaming) onStopStream() else onStartStream()
                 },
                 onOpenTerminal = { showTerminalOverlay = true }
             )
@@ -1005,6 +1372,7 @@ fun StreamScreen(
                             gamepadButtonBoxLabels = gamepadButtonBoxLabels,
                             onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
                             onCycleGamepadStyle = cycleGamepadStyle,
+                            onSelectGamepadStyle = onSetGamepadStyle,
                             onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
                             gamepadMacros = gamepadMacros,
                             activeRouteLabel = if (isMoonlightMode) {
@@ -1187,7 +1555,7 @@ fun StreamScreen(
                             onToggleTopBarHidden = { topBarHidden = !topBarHidden },
                             onEnterFullScreen = enterFullScreenOverlay,
                             onEnterPipMode = onEnterPipMode,
-                            onOpenTerminal = { showTerminalOverlay = true },
+                            onOpenTerminal = null,
                             fillViewportHeight = false,
                             sunshineHost = sunshineHost,
                             fallbackWireGuardIp = fallbackWireGuardIp,
@@ -1282,6 +1650,7 @@ fun StreamScreen(
                             gamepadButtonBoxLabels = gamepadButtonBoxLabels,
                             onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
                             onCycleGamepadStyle = cycleGamepadStyle,
+                            onSelectGamepadStyle = onSetGamepadStyle,
                             onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
                             gamepadMacros = gamepadMacros,
                             activeRouteLabel = if (isMoonlightMode) {

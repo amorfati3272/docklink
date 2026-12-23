@@ -81,7 +81,6 @@ import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
 import com.example.data.VolumeKeyClickMode
-import com.example.ui.components.CompactTerminalIconPill
 import com.example.ui.components.DockMotion
 import com.example.ui.components.DockTerminalOverlay
 import com.example.ui.components.FullScreenVirtualController
@@ -98,6 +97,7 @@ import com.example.ui.icons.filled.Mouse
 import com.example.ui.icons.filled.PlayCircle
 import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.Touchpad
+import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.Usb
 import com.example.ui.icons.filled.Wifi
 import kotlinx.coroutines.Job
@@ -107,7 +107,7 @@ import kotlinx.coroutines.launch
 
 internal enum class ControlTransport(val label: String, val shortCode: String) {
     ALL("All Solutions", "ALL"),
-    SCRCPY("scrcpy / ADB", "SCP"),
+    SCRCPY("scrcpy / ADB", "SCRCPY"),
     BLUETOOTH_HID("Bluetooth HID", "BT"),
     REMOTE_DESKTOP("Remote Desktop Control", "RD"),
     SHARE_INPUT("Share Input", "SH")
@@ -868,9 +868,7 @@ fun ControlScreen(
         onGamepadSnapshot = onUpdateDsuGamepadState
     )
 
-    val cycleGamepadStyle = {
-        val styles = GamepadStyle.entries
-        val nextStyle = styles[(settings.gamepadStyle.ordinal + 1) % styles.size]
+    val selectGamepadStyle: (GamepadStyle) -> Unit = { nextStyle ->
         onSetGamepadStyle(nextStyle)
         val mappedSpoof = when (nextStyle) {
             GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
@@ -878,6 +876,11 @@ fun ControlScreen(
             GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
         }
         onUpdateMoonlightVPlusConfig { it.copy(controllerSpoof = mappedSpoof) }
+    }
+
+    val cycleGamepadStyle = {
+        val styles = GamepadStyle.entries
+        selectGamepadStyle(styles[(settings.gamepadStyle.ordinal + 1) % styles.size])
     }
 
     val activeBtProfile = remember(settings.savedDeviceProfiles, hidState.connectedHostAddress, hidState.connectedHostName) {
@@ -1217,7 +1220,7 @@ fun ControlScreen(
             moonlightSessionState.enetConnected -> "All · Moonlight LIVE"
             vncSessionState.isConnected -> "All · VNC LIVE"
             sharing || uhidShareActive -> "All · UHID Share LIVE"
-            else -> "All Solutions · Merged BT • SCP • RD • SH"
+            else -> "All Solutions · Merged BT • SCRCPY • RD • SH"
         }
         ControlTransport.SHARE_INPUT -> when {
             sharing && sharedPadName != null -> "Share · $sharedPadName → ${shareTarget.shortCode}"
@@ -1327,7 +1330,7 @@ fun ControlScreen(
                                             stringResource(R.string.control_gs_ready)
                                         transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> "HID LIVE"
                                         transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> "HID READY"
-                                        transport == ControlTransport.SCRCPY && adbState == AdbConnectionState.CONNECTED -> "SCP / ADB LIVE"
+                                        transport == ControlTransport.SCRCPY && adbState == AdbConnectionState.CONNECTED -> "SCRCPY / ADB LIVE"
                                         else -> stringResource(R.string.control_tap_pairing_hosts)
                                     },
                                     style = MaterialTheme.typography.labelSmall,
@@ -1344,13 +1347,47 @@ fun ControlScreen(
                         }
                     }
 
-                    // Context-aware Control Terminal trigger immediately left of BT/ADB/GS/SH transport pill
-                    CompactTerminalIconPill(
-                        onClick = { showTerminalOverlay = true },
-                        contentDescription = "Open Control Terminal",
-                        testTag = "control_header_terminal_btn",
-                        accentColor = MaterialTheme.colorScheme.secondary
-                    )
+                    // Context-aware Tune button (replaces Terminal; Terminal moved inside top dropdown)
+                    val tuneActive = (activePane == ControlPane.TRACKPAD && speedPanelExpanded) ||
+                        (activePane == ControlPane.KEYBOARD && settings.showKeyboardModifiers)
+                    Surface(
+                        onClick = {
+                            connectionExpanded = false
+                            when (activePane) {
+                                ControlPane.TRACKPAD -> speedPanelExpanded = !speedPanelExpanded
+                                ControlPane.GAMEPAD -> showGamepadCustomize = true
+                                ControlPane.KEYBOARD -> onSetShowKeyboardModifiers(!settings.showKeyboardModifiers)
+                                ControlPane.MEDIA -> showMediaMacrosDialog = true
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (tuneActive) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(
+                            1.dp,
+                            if (tuneActive) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .widthIn(min = 48.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("control_header_tune_btn")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = when (activePane) {
+                                    ControlPane.TRACKPAD -> "Tune mouse and trackpad"
+                                    ControlPane.GAMEPAD -> stringResource(R.string.cd_customize_gamepad)
+                                    ControlPane.KEYBOARD -> "Toggle keyboard modifiers"
+                                    ControlPane.MEDIA -> "Open media macros"
+                                },
+                                tint = if (tuneActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
 
                     // Standard-size 4-way SCP / BT / RD / SH / ALL cycle tile
                     val isBtTransport = transport == ControlTransport.BLUETOOTH_HID
@@ -1369,28 +1406,6 @@ fun ControlScreen(
                             else -> Icons.Filled.Wifi
                         },
                         contentDescription = stringResource(R.string.control_toggle_transport_cd),
-                        containerColor = when {
-                            isAllTransport -> MaterialTheme.colorScheme.tertiaryContainer
-                            isShareTransport -> MaterialTheme.colorScheme.secondaryContainer
-                            isGsTransport -> MaterialTheme.colorScheme.tertiaryContainer
-                            isBtTransport -> MaterialTheme.colorScheme.secondaryContainer
-                            else -> MaterialTheme.colorScheme.primaryContainer
-                        },
-                        contentColor = when {
-                            isAllTransport -> MaterialTheme.colorScheme.onTertiaryContainer
-                            isShareTransport -> MaterialTheme.colorScheme.onSecondaryContainer
-                            isGsTransport -> MaterialTheme.colorScheme.onTertiaryContainer
-                            isBtTransport -> MaterialTheme.colorScheme.onSecondaryContainer
-                            else -> MaterialTheme.colorScheme.onPrimaryContainer
-                        },
-                        borderColor = when {
-                            isAllTransport -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f)
-                            isShareTransport -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)
-                            isGsTransport -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
-                            isBtTransport -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
-                            isScpTransport -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                            else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                        },
                         onClick = {
                             val entries = availableTransports
                             val next = entries[(entries.indexOf(transport) + 1) % entries.size]
@@ -1450,7 +1465,28 @@ fun ControlScreen(
                     streamTelemetry = streamTelemetry,
                     onUpdateStreamConfig = onUpdateStreamConfig,
                     onStartInputPassthrough = onStartInputPassthrough,
-                    onStopInputPassthrough = onStopInputPassthrough
+                    onStopInputPassthrough = onStopInputPassthrough,
+                    activePane = activePane,
+                    airMouseMode = airMouseMode,
+                    onSetAirMouseMode = { airMouseMode = it },
+                    activeMouseSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity,
+                    showPhysicalButtons = showPhysicalButtons,
+                    onTogglePhysicalButtons = {
+                        val next = !showPhysicalButtons
+                        showPhysicalButtons = next
+                        onSetShowTrackpadButtons(next)
+                    },
+                    onSetNaturalScroll = onSetNaturalScroll,
+                    onOpenMouseTuning = { speedPanelExpanded = true },
+                    onSelectGamepadStyle = selectGamepadStyle,
+                    gyroEnabled = analog && settings.gamepadGyroEnabled,
+                    onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },
+                    editGamepadLayoutMode = editGamepadLayoutMode,
+                    onToggleEditGamepadLayout = { editGamepadLayoutMode = !editGamepadLayoutMode },
+                    onOpenGamepadCustomize = { showGamepadCustomize = true },
+                    onToggleKeyboardModifiers = { onSetShowKeyboardModifiers(!settings.showKeyboardModifiers) },
+                    onOpenMediaMacros = { showMediaMacrosDialog = true },
+                    onOpenTerminal = { showTerminalOverlay = true }
                 )
 
                 Row(
@@ -1460,9 +1496,39 @@ fun ControlScreen(
                 ) {
                     panes.forEach { pane ->
                         val selected = activePane == pane
+                        val paneIcon = when {
+                            pane == ControlPane.TRACKPAD && selected ->
+                                if (airMouseMode) Icons.Filled.Mouse else Icons.Filled.Touchpad
+                            else -> pane.icon
+                        }
+                        val paneLabel = when {
+                            pane == ControlPane.TRACKPAD && selected -> stringResource(
+                                if (airMouseMode) R.string.control_mode_air_mouse else R.string.control_mode_trackpad
+                            )
+                            pane == ControlPane.GAMEPAD && selected -> when (settings.gamepadStyle) {
+                                GamepadStyle.XBOX -> "Xbox"
+                                GamepadStyle.DUALSENSE -> "DS"
+                                GamepadStyle.NINTENDO -> "NS"
+                            }
+                            else -> stringResource(pane.labelRes)
+                        }
                         Surface(
                             onClick = {
-                                activePane = pane
+                                if (selected) {
+                                    when (pane) {
+                                        ControlPane.TRACKPAD -> {
+                                            airMouseMode = !airMouseMode
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        ControlPane.GAMEPAD -> {
+                                            cycleGamepadStyle()
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        else -> Unit
+                                    }
+                                } else {
+                                    activePane = pane
+                                }
                                 connectionExpanded = false
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -1484,13 +1550,13 @@ fun ControlScreen(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Icon(
-                                    imageVector = pane.icon,
+                                    imageVector = paneIcon,
                                     contentDescription = null,
                                     tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = stringResource(pane.labelRes),
+                                    text = paneLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1560,11 +1626,6 @@ fun ControlScreen(
                                 showPhysicalButtons = next
                                 onSetShowTrackpadButtons(next)
                             },
-                            onEnterFullScreen = {
-                                enteredFullScreenByRotation = false
-                                fullScreenLandscapeLocked = false
-                                onFullScreenChanged(true, false)
-                            },
                             settings = settings,
                             onSetNaturalScroll = onSetNaturalScroll,
                             onRecenterAirMouse = {
@@ -1594,7 +1655,8 @@ fun ControlScreen(
                             effectiveZoomWheel = effectiveZoomWheel,
                             onAdbTap = onAdbTap,
                             onAdbSwipe = onAdbSwipe,
-                            onAdbKey = onAdbKey
+                            onAdbKey = onAdbKey,
+                            showTopToolbar = false
                         )
                     }
 
@@ -1643,6 +1705,7 @@ fun ControlScreen(
                                 onUpdateAdvancedGyroAxes = onHidAdvancedGyroAxes,
                                 onResetSpecialized = onResetHidGamepad,
                                 onCycleStyle = cycleGamepadStyle,
+                                onSelectStyle = selectGamepadStyle,
                                 onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },
                                 onTouchpadMove = { dx, dy ->
                                     if (effectiveTransport == ControlTransport.BLUETOOTH_HID) {
@@ -1663,7 +1726,8 @@ fun ControlScreen(
                                 },
                                 macros = settings.gamepadMacros,
                                 onOpenCustomize = { showGamepadCustomize = true },
-                                onEnterFullScreenLandscape = { onFullScreenChanged(true, false) },
+                                onEnterFullScreenLandscape = null,
+                                showToolbar = false,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

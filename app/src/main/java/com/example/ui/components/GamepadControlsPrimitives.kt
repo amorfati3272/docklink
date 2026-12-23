@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1141,10 +1142,17 @@ internal fun GyroToggleChip(
     enabled: Boolean,
     available: Boolean,
     onToggle: () -> Unit,
+    showLabel: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val active = enabled && available
-    val bgColor = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val bgColor = if (active) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else if (!showLabel) {
+        MaterialTheme.colorScheme.surfaceContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
     val fgColor = when {
         !available -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
         active -> MaterialTheme.colorScheme.onPrimaryContainer
@@ -1155,37 +1163,61 @@ internal fun GyroToggleChip(
     Surface(
         onClick = onToggle,
         enabled = available,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(if (showLabel) 10.dp else 14.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
-        modifier = modifier.heightIn(min = 48.dp)
+        modifier = if (showLabel) {
+            modifier.heightIn(min = 48.dp)
+        } else {
+            modifier
+                .widthIn(min = 48.dp)
+                .heightIn(min = 48.dp)
+        }
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Filled.ScreenRotation,
-                contentDescription = if (active) "Disable gyro aim" else "Enable gyro aim",
-                tint = fgColor,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = stringResource(
-                    when {
-                        !available -> R.string.gamepad_no_gyro
-                        active -> R.string.gamepad_gyro_on
-                        else -> R.string.gamepad_gyro_off
-                    }
-                ),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = fgColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+        if (showLabel) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ScreenRotation,
+                    contentDescription = if (active) "Disable gyro aim" else "Enable gyro aim",
+                    tint = fgColor,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = stringResource(
+                        when {
+                            !available -> R.string.gamepad_no_gyro
+                            active -> R.string.gamepad_gyro_on
+                            else -> R.string.gamepad_gyro_off
+                        }
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fgColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ScreenRotation,
+                    contentDescription = when {
+                        !available -> stringResource(R.string.gamepad_no_gyro)
+                        active -> "Disable gyro aim"
+                        else -> "Enable gyro aim"
+                    },
+                    tint = fgColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }

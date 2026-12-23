@@ -1,16 +1,12 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -34,21 +29,15 @@ import androidx.compose.material.icons.filled.Home
 import com.example.ui.icons.filled.SwapHoriz
 import com.example.ui.icons.filled.Tune
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,19 +46,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.experimental.controller.ControllerFamily
-import com.example.experimental.controller.ControllerLayouts
-import com.example.experimental.controller.FullscreenContext
-import com.example.experimental.controller.LayoutPreset
 import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.HidControllerProfile
@@ -171,269 +153,6 @@ fun FullScreenVirtualController(
     CompositionLocalProvider(
         LocalControllerVibrationIntensity provides vibrationIntensity.coerceIn(0.2f, 1.0f)
     ) {
-        val mode = if (overlayMode) FullscreenContext.STREAM else FullscreenContext.CONTROL
-        val prefs = LocalContext.current.getSharedPreferences("layoutLab", 0)
-        val slot = "$mode.$gamepadStyle.$hidProfile"
-        var selected by remember(slot) { mutableStateOf(prefs.getString(slot, "CLASSIC")) }
-        var hidden by remember(slot) { mutableStateOf(false) }
-        var editing by remember(slot, selected) { mutableStateOf(false) }
-        var menu by remember { mutableStateOf(false) }
-        val preset = LayoutPreset.entries.firstOrNull { it.name == selected }
-        if (!isSpecialistStage && hidProfile != HidControllerProfile.ADVANCED_GAMEPAD && preset != null && !editLayoutMode) {
-            val family = if (selected == "RETRO") ControllerFamily.PLATFORMER
-            else ControllerFamily.entries.firstOrNull { it.name == gamepadStyle.name } ?: ControllerFamily.XBOX
-            val layout = remember(slot, preset, useAsymmetricLayout, showTouchpad, showL3R3) {
-                ControllerLayouts.create(family, mode, preset, useAsymmetricLayout, showTouchpad, showL3R3)
-            }
-            val group = "$slot.$preset.$useAsymmetricLayout."
-            val moved = remember(group) { mutableStateMapOf<String, Offset>() }
-            DisposableEffect(gamepadState, group, editing, hidden) {
-                onDispose { gamepadState.resetAll() }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(bgColor)
-                    .safeDrawingPadding()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box {
-                        TextButton(
-                            onClick = { menu = true },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("layout_preset_menu_btn")
-                        ) {
-                            Text("${family.displayName} ▾")
-                        }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            (LayoutPreset.entries.map { it.name } + "Legacy").forEach { name ->
-                                val itemLabel = if (name == "RETRO") "Platformer" else name.replace('_', ' ')
-                                DropdownMenuItem(
-                                    text = { Text(itemLabel) },
-                                    onClick = {
-                                        selected = name
-                                        prefs.edit().putString(slot, name).apply()
-                                        menu = false
-                                        hidden = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    TextButton(
-                        onClick = { hidden = !hidden },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("layout_hide_toggle_btn")
-                    ) {
-                        Text(if (hidden) "Restore" else "Hide")
-                    }
-                    if (!hidden) {
-                        TextButton(
-                            onClick = { editing = !editing },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("layout_move_toggle_btn")
-                        ) {
-                            Text(if (editing) "Done" else "Move")
-                        }
-                        if (editing) {
-                            TextButton(
-                                onClick = {
-                                    val editor = prefs.edit()
-                                    prefs.all.keys.filter { it.startsWith(group) }.forEach { editor.remove(it) }
-                                    editor.apply()
-                                    moved.clear()
-                                    editing = false
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("layout_reset_btn")
-                            ) {
-                                Text("Reset")
-                            }
-                        }
-                        TextButton(
-                            onClick = onCycleStyle,
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) { Text("Style") }
-                        TextButton(
-                            onClick = onOpenCustomize,
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) { Text("Settings") }
-                    }
-                    if (onToggleRotate != null) {
-                        IconButton(
-                            onClick = onToggleRotate,
-                            modifier = Modifier.testTag("fullscreen_rotate_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ScreenRotation,
-                                contentDescription = "Rotate full screen",
-                                tint = if (landscapeLocked) MaterialTheme.colorScheme.primary else if (amoledBlack) Color.White else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onToggleAmoled,
-                        modifier = Modifier.testTag("fullscreen_amoled_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DarkMode,
-                            contentDescription = "Toggle AMOLED Black mode",
-                            tint = if (amoledBlack) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(
-                        onClick = onExitFullScreen,
-                        modifier = Modifier.testTag("fullscreen_exit_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Exit Full Screen",
-                            tint = if (amoledBlack) Color.White else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                if (overlayMode) overlayHeaderContent?.invoke()
-                if (!hidden) BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                    val w = maxWidth
-                    val h = maxHeight
-                    val px = constraints.maxWidth.coerceAtLeast(1)
-                    val py = constraints.maxHeight.coerceAtLeast(1)
-                    layout.controls.forEach { base ->
-                        key(group, base.id) {
-                            val id = base.id
-                            val pos = moved[id] ?: Offset(
-                                prefs.getFloat(group + id + "x", base.x),
-                                prefs.getFloat(group + id + "y", base.y)
-                            )
-                            val c = ControllerLayouts.adjust(
-                                base, pos.x, pos.y, 1f,
-                                safeOpacity * layout.opacity,
-                                false, overlayMode
-                            )
-                            val size = minOf(w * c.width, h * c.height) * safeScale.coerceIn(0.65f, 1f)
-                            val left = id.startsWith("L")
-                            val accent = if (left) palette.leftAccent else palette.rightAccent
-                            val place = Modifier
-                                .absoluteOffset(w * c.x, h * c.y)
-                                .size(w * c.width, h * c.height)
-                            if (editing) {
-                                Box(
-                                    place
-                                        .background(accent.copy(alpha = 0.55f))
-                                        .pointerInput(px, py) {
-                                            var x = c.x
-                                            var y = c.y
-                                            fun save() {
-                                                val p = ControllerLayouts.adjust(base, x, y, 1f, 1f, true, overlayMode)
-                                                x = p.x
-                                                y = p.y
-                                                moved[id] = Offset(x, y)
-                                                prefs.edit()
-                                                    .putFloat(group + id + "x", x)
-                                                    .putFloat(group + id + "y", y)
-                                                    .apply()
-                                            }
-                                            detectDragGestures(
-                                                onDragEnd = { save() },
-                                                onDragCancel = { save() }
-                                            ) { change, delta ->
-                                                change.consume()
-                                                x += delta.x / px
-                                                y += delta.y / py
-                                                moved[id] = Offset(x, y)
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) { Text(id) }
-                            } else Box(place.alpha(c.opacity), contentAlignment = Alignment.Center) {
-                                when {
-                                    id == "D-pad" -> DpadCluster(
-                                        hat = gamepadState.hat,
-                                        onHatChanged = { gamepadState.updateHat(it) },
-                                        buttonSize = size / 2.7f,
-                                        hapticsEnabled = hapticsEnabled,
-                                        accent = palette.leftAccent,
-                                        armCornerDp = palette.dpadCornerDp
-                                    )
-                                    id == "ABXY" -> AbxyCluster(
-                                        buttonsMask = gamepadState.buttonsMask,
-                                        onAbxyMaskChanged = { gamepadState.updateAbxyMask(it) },
-                                        buttonSize = size / 2.7f,
-                                        hapticsEnabled = hapticsEnabled,
-                                        gamepadStyle = gamepadStyle,
-                                        holdLockEnabled = abxyHoldLockEnabled
-                                    )
-                                    id.startsWith("Touch") -> DualSenseTouchpadSurface(
-                                        hapticsEnabled = hapticsEnabled,
-                                        onMove = onTouchpadMove,
-                                        onClick = onTouchpadClick,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    id == "LS" || id == "RS" -> AnalogStickPad(
-                                        label = id,
-                                        accent = accent,
-                                        size = size,
-                                        freeStick = freeSticksEnabled,
-                                        hapticsEnabled = hapticsEnabled,
-                                        stickClickEnabled = stickClickL3R3Enabled,
-                                        stickClickLocked = if (left) gamepadState.l3StickyLocked else gamepadState.r3StickyLocked,
-                                        onStickClickTap = { pulseStickClick(left) },
-                                        onStickClickDoubleTap = { gamepadState.toggleStickClickSticky(left) },
-                                        onAxisChanged = { x, y ->
-                                            if (left) gamepadState.updateLeftStick(x, y)
-                                            else gamepadState.updateRightStick(x, y)
-                                        }
-                                    )
-                                    else -> {
-                                        val index = listOf("A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Select", "Start", "L3", "R3", "Home").indexOf(id)
-                                        if (index < 0) return@Box
-                                        val bit = 1 shl index
-                                        val adb = listOf(96, 97, 99, 100, 102, 103, 104, 105, 109, 108, 106, 107, 3)[index]
-                                        val label = with(gamepadStyle) {
-                                            listOf(
-                                                bottomLabel, rightLabel, leftLabel, topLabel,
-                                                l1Label, r1Label, l2Label, r2Label,
-                                                selectShortLabel, startShortLabel, "L3", "R3", "Home"
-                                            )[index]
-                                        }
-                                        if (effectiveAnalogTriggers && index in 6..7) {
-                                            AnalogTriggerSlider(
-                                                label = label,
-                                                value = (if (left) gamepadState.leftTrigger16 else gamepadState.rightTrigger16) / 65535f,
-                                                fillFromRight = left,
-                                                accent = accent,
-                                                hapticsEnabled = hapticsEnabled,
-                                                onValueChanged = { gamepadState.setAnalogTrigger(left, it) },
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            HoldablePadButton(
-                                                label = label,
-                                                pressed = (gamepadState.buttonsMask and bit) != 0,
-                                                accent = accent,
-                                                onPressChanged = { gamepadState.setButton(bit, adb, it) },
-                                                modifier = Modifier.fillMaxSize(),
-                                                hapticsEnabled = hapticsEnabled
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            return@CompositionLocalProvider
-        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -556,25 +275,6 @@ fun FullScreenVirtualController(
                     )
                 }
             } else {
-                if (selected == "Legacy") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Start,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(
-                            onClick = {
-                                selected = "CLASSIC"
-                                prefs.edit().remove(slot).apply()
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("layout_return_from_legacy_btn")
-                        ) {
-                            Text("Layouts")
-                        }
-                    }
-                }
                 if (editLayoutMode) {
                     GamepadEditToolbar(
                         hasOffsets = controlOffsets.isNotEmpty(),
@@ -694,6 +394,7 @@ fun FullScreenVirtualController(
                             enabled = gyroEnabled,
                             available = hasGyro,
                             onToggle = onToggleGyro,
+                            showLabel = false,
                             modifier = Modifier.testTag("fullscreen_gamepad_gyro_toggle_chip")
                         )
                         IconButton(
@@ -1058,6 +759,7 @@ fun FullScreenVirtualController(
                                                 enabled = gyroEnabled,
                                                 available = hasGyro,
                                                 onToggle = onToggleGyro,
+                                                showLabel = false,
                                                 modifier = Modifier.testTag("fullscreen_gamepad_gyro_toggle_chip")
                                             )
                                             IconButton(

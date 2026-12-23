@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
@@ -55,6 +56,9 @@ import com.example.ui.icons.filled.BatteryStd
 import com.example.ui.icons.filled.Devices
 import com.example.ui.icons.filled.Link
 import com.example.ui.icons.filled.Memory
+import com.example.ui.icons.filled.MergeType
+import com.example.ui.icons.filled.Pin
+import com.example.ui.icons.filled.Public
 import com.example.ui.icons.filled.Radar
 import com.example.ui.icons.filled.Save
 import com.example.ui.icons.filled.Security
@@ -70,11 +74,21 @@ import java.util.Locale
 internal fun DevicesFleetControlsRow(
     isRefreshing: Boolean,
     isScanningLink: Boolean = false,
+    isMdnsScanning: Boolean = false,
+    directIpVisible: Boolean = false,
+    canMergeProfiles: Boolean = false,
     shareTelemetryEnabled: Boolean,
     backgroundTelemetryEnabled: Boolean,
     onRefreshAll: () -> Unit,
+    onSearchAllDevices: (() -> Unit)? = null,
+    onStopSearchAllDevices: (() -> Unit)? = null,
     onScanLinkPeers: (() -> Unit)? = null,
     onStopLinkScan: (() -> Unit)? = null,
+    onToggleMdnsScan: (() -> Unit)? = null,
+    onOpenPairAdb: (() -> Unit)? = null,
+    onOpenAddIp: (() -> Unit)? = null,
+    onToggleDirectIp: (() -> Unit)? = null,
+    onOpenMergeDialog: (() -> Unit)? = null,
     onSetShareEnabled: (Boolean) -> Unit,
     onSetBackgroundEnabled: (Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -112,27 +126,131 @@ internal fun DevicesFleetControlsRow(
             border = null,
             modifier = Modifier.testTag("link_fleet_refresh_all_btn")
         )
-        if (onScanLinkPeers != null || onStopLinkScan != null) {
+        val hasSearchAction = onSearchAllDevices != null ||
+            onStopSearchAllDevices != null ||
+            onScanLinkPeers != null ||
+            onStopLinkScan != null ||
+            onToggleMdnsScan != null
+        if (hasSearchAction) {
+            val isSearchingAny = isScanningLink || isMdnsScanning
             AssistChip(
                 onClick = {
-                    if (isScanningLink) onStopLinkScan?.invoke() else onScanLinkPeers?.invoke()
+                    if (isSearchingAny) {
+                        if (onStopSearchAllDevices != null) {
+                            onStopSearchAllDevices()
+                        } else {
+                            if (isScanningLink) onStopLinkScan?.invoke()
+                            if (isMdnsScanning) onToggleMdnsScan?.invoke()
+                        }
+                    } else {
+                        if (onSearchAllDevices != null) {
+                            onSearchAllDevices()
+                        } else {
+                            onScanLinkPeers?.invoke()
+                            if (!isMdnsScanning) onToggleMdnsScan?.invoke()
+                        }
+                    }
                 },
                 leadingIcon = {
                     Icon(
-                        imageVector = if (isScanningLink) Icons.Filled.Stop else Icons.Filled.Radar,
+                        imageVector = if (isSearchingAny) Icons.Filled.Stop else Icons.Filled.Radar,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
                 },
                 label = {
                     Text(
-                        text = if (isScanningLink) "Stop Scan" else "Scan Link",
+                        text = if (isSearchingAny) "Stop Search" else "Search All",
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false
                     )
                 },
-                modifier = Modifier.testTag("devices_scan_link_btn")
+                colors = if (isSearchingAny) {
+                    AssistChipDefaults.assistChipColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        labelColor = MaterialTheme.colorScheme.onErrorContainer,
+                        leadingIconContentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                } else {
+                    AssistChipDefaults.assistChipColors()
+                },
+                modifier = Modifier.testTag("devices_search_all_btn")
+            )
+        }
+        if (onToggleDirectIp != null) {
+            FilterChip(
+                selected = directIpVisible,
+                onClick = onToggleDirectIp,
+                leadingIcon = {
+                    Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                label = {
+                    Text(
+                        text = "Direct IP",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                },
+                modifier = Modifier.testTag("devices_direct_ip_btn")
+            )
+        }
+        if (onOpenPairAdb != null) {
+            AssistChip(
+                onClick = onOpenPairAdb,
+                leadingIcon = {
+                    Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                label = {
+                    Text(
+                        text = "Pair ADB",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                },
+                modifier = Modifier.testTag("devices_pair_adb_btn")
+            )
+        }
+        if (onOpenAddIp != null) {
+            AssistChip(
+                onClick = onOpenAddIp,
+                leadingIcon = {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                label = {
+                    Text(
+                        text = "Add IP",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                },
+                modifier = Modifier.testTag("devices_add_ip_btn")
+            )
+        }
+        if (canMergeProfiles && onOpenMergeDialog != null) {
+            AssistChip(
+                onClick = onOpenMergeDialog,
+                leadingIcon = {
+                    Icon(Icons.Filled.MergeType, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                label = {
+                    Text(
+                        text = "Merge",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                },
+                colors = AssistChipDefaults.assistChipColors(
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    labelColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    leadingIconContentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                ),
+                border = null,
+                modifier = Modifier.testTag("devices_open_merge_dialog_btn")
             )
         }
         SettingToggleChip(

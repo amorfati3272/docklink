@@ -76,7 +76,7 @@ private val STARTUP_GUIDE_STEPS = listOf(
         title = "Connect Your Devices",
         summary = "Start on the same Wi-Fi, Tailnet, or WireGuard subnet — or pair over Bluetooth.",
         bullets = listOf(
-            "Wireless ADB / scrcpy (SCP): Enable Wireless Debugging on your target and connect once from Dock.",
+            "Wireless ADB / scrcpy: Enable Wireless Debugging on your target and connect once from Dock.",
             "Bluetooth HID: Turn on HID in Control and pair your PC, TV, or tablet like a real keyboard/mouse/gamepad.",
             "Wear OS Sync: Keep the companion watch app open for live battery, display, and media controls."
         )
