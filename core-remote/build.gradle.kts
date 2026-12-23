@@ -8,7 +8,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    minSdk = 29
+    minSdk = 24
   }
 
   compileOptions {

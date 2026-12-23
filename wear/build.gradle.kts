@@ -8,7 +8,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 0 } }
 
     defaultConfig {
-        minSdk = 29
+        minSdk = 26
         targetSdk = 34
         versionCode = 10029
         versionName = "29.0"

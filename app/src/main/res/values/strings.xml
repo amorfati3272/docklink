@@ -10,7 +10,7 @@
 
     <string name="hero_subtitle">Low-Latency ADB &amp; scrcpy Control Deck</string>
     <string name="section_remote_modes">Remote Control Modes</string>
-    <string name="section_wireless_devices">Wireless ADB Devices</string>
+    <string name="section_wireless_devices">Devices</string>
     <string name="section_hardware_pipeline">Pipeline</string>
     <string name="section_adb_console">ADB Shell Console</string>
     <string name="section_web_hub_server">Local Web Hub Server</string>
@@ -380,7 +380,7 @@
     <string name="link_play_services_free">No Play Services Needed</string>
 
     <!-- Unified Devices (ADB, Bluetooth HID, & Link Peers) -->
-    <string name="section_device_profiles">Devices</string>
+    <string name="section_device_profiles">Saved Devices</string>
     <string name="profiles_empty_hint">Connect any device over Wireless ADB, Bluetooth HID, or Link to remember its identity, role, stream setup, and controller profile automatically.</string>
     <string name="profiles_save_current">Save Here</string>
     <string name="profiles_apply">Apply</string>

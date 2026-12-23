@@ -39,9 +39,6 @@
 
     <!-- Android TV / Wear OS compatibility (Wear OS UI activates automatically at runtime on watches) -->
     <uses-feature
-        android:name="android.hardware.type.watch"
-        android:required="false" />
-    <uses-feature
         android:name="android.software.leanback"
         android:required="false" />
     <uses-feature
