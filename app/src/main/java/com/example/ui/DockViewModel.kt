@@ -227,9 +227,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         app = app,
         scope = viewModelScope,
         adbClient = adbClient,
+        shizukuBridge = shizukuBridge,
         isInstallingProvider = { _uiState.value.isInstallingSelf },
         onInstallingChanged = { installing -> _uiState.update { it.copy(isInstallingSelf = installing) } },
         onWearInstallStatusChanged = { status -> _uiState.update { it.copy(wearInstallStatus = status) } },
+        onShizukuInstallStatusChanged = { status -> _uiState.update { it.copy(shizukuApkInstallStatus = status) } },
         onLoadingAppsChanged = { loading -> _uiState.update { it.copy(isLoadingApps = loading) } },
         onTargetAppsLoaded = { apps -> _uiState.update { it.copy(targetApps = apps) } },
         logEvent = ::logEvent,
@@ -1462,6 +1464,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun openWatchPlayStore() = remoteInstall.openWatchPlayStore()
     fun openGitHubReleases() = remoteInstall.openGitHubReleases()
     fun installCustomApkUriOnTarget(uri: Uri) = remoteInstall.installCustomApkUriOnTarget(uri)
+    fun installLocalApkUriViaShizuku(uri: Uri) = remoteInstall.installLocalApkUriViaShizuku(uri)
     fun launchSelfOnConnectedTarget() = remoteInstall.launchSelfOnConnectedTarget()
 
     // --- Display Recovery ---

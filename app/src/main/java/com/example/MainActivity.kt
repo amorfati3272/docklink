@@ -418,6 +418,15 @@ private fun DockLinkApp(
         }
     }
 
+    // Zero-permission file picker for local Shizuku .APK install tagged with com.android.vending
+    val shizukuApkPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.installLocalApkUriViaShizuku(uri)
+        }
+    }
+
     // Standard Android MediaProjection consent launcher for the embedded Moonlight Host server
     val moonlightHostProjectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -823,6 +832,7 @@ private fun DockLinkApp(
                                 onEnterPipMode = onEnterPipMode,
                                 onClientBrightnessOverride = onClientBrightnessOverride,
                                 apkPickerLauncher = apkPickerLauncher,
+                                shizukuApkPickerLauncher = shizukuApkPickerLauncher,
                                 notifPermissionLauncher = notifPermissionLauncher,
                                 linkPermissionLauncher = linkPermissionLauncher,
                                 moonlightHostProjectionLauncher = moonlightHostProjectionLauncher,

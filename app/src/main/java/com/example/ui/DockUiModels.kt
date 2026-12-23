@@ -56,6 +56,7 @@ data class DockUiState(
     val probingShortcutIds: Set<Long> = emptySet(),
     val isInstallingSelf: Boolean = false,
     val wearInstallStatus: String? = null,
+    val shizukuApkInstallStatus: String? = null,
     val preConnectDisplaySnapshot: TargetDisplaySnapshot? = null,
     val isResettingDisplay: Boolean = false,
     val activeCustomModeId: String? = null,

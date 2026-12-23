@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Build
 import com.example.DockLinkApplication
 import com.example.core.adb.AdbTcpClient
+import com.example.core.adb.ShizukuBridge
 import com.example.core.model.TargetAppEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,15 +15,17 @@ import java.util.zip.ZipFile
 
 /**
  * Handles remote APK sideloading (self-install and custom APK push), self-launch,
- * and Game Mode target app listing over Wireless ADB.
+ * local Shizuku Play Store-tagged APK installs, and Game Mode target app listing.
  */
 class AdbRemoteInstallDelegate(
     private val app: DockLinkApplication,
     private val scope: CoroutineScope,
     private val adbClient: AdbTcpClient,
+    private val shizukuBridge: ShizukuBridge,
     private val isInstallingProvider: () -> Boolean,
     private val onInstallingChanged: (Boolean) -> Unit,
     private val onWearInstallStatusChanged: (String?) -> Unit = {},
+    private val onShizukuInstallStatusChanged: (String?) -> Unit = {},
     private val onLoadingAppsChanged: (Boolean) -> Unit,
     private val onTargetAppsLoaded: (List<TargetAppEntry>) -> Unit,
     private val logEvent: (category: String, message: String) -> Unit,
@@ -231,6 +234,109 @@ class AdbRemoteInstallDelegate(
         }
     }
 
+    /**
+     * Installs a user-picked .APK on this local device through Shizuku (or Embedded Local ADB),
+     * passing `-i com.android.vending` so Android records Google Play Store as the installer.
+     */
+    fun installLocalApkUriViaShizuku(uri: Uri) {
+        val bridgeStatus = shizukuBridge.refreshStatus()
+        if (!bridgeStatus.isReady) {
+            val msg = "Connect Embedded Local ADB (127.0.0.1) or authorize External Shizuku first."
+            onShizukuInstallStatusChanged(msg)
+            showBanner(msg)
+            return
+        }
+        if (isInstallingProvider()) return
+
+        scope.launch(Dispatchers.IO) {
+            onInstallingChanged(true)
+            val tempApk = File(app.cacheDir, "shizuku_install_${System.currentTimeMillis()}.apk")
+            try {
+                onShizukuInstallStatusChanged("Staging APK for ${bridgeStatus.activeBackendLabel}…")
+                appendShellOutput("Staging selected APK for local Shizuku install (-i com.android.vending)...")
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    tempApk.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("Could not read selected APK file")
+
+                if (tempApk.length() <= 0L) {
+                    throw IllegalStateException("Selected APK file is empty")
+                }
+
+                val parsedPkg = runCatching {
+                    @Suppress("DEPRECATION")
+                    app.packageManager.getPackageArchiveInfo(tempApk.absolutePath, 0)?.packageName
+                }.getOrNull()
+
+                if (containsPairIpProtection(listOf(tempApk))) {
+                    val msg = "Blocked: selected APK includes Google Play Integrity (PairIP), which checks Play Licensing directly and still opens Play Store even with -i com.android.vending. Use a GitHub Release APK instead."
+                    onShizukuInstallStatusChanged(msg)
+                    appendShellOutput("error: $msg")
+                    logEvent("SHIZUKU", msg)
+                    showBanner(msg)
+                    return@launch
+                }
+
+                val hostAbis = Build.SUPPORTED_ABIS.toList()
+                val apkAbis = inspectApkAbis(listOf(tempApk))
+                if (apkAbis.isNotEmpty() && hostAbis.isNotEmpty() && apkAbis.none { it in hostAbis }) {
+                    val msg = "ABI mismatch: APK has [${apkAbis.joinToString(", ")}], this device requires [${hostAbis.joinToString(", ")}]."
+                    onShizukuInstallStatusChanged(msg)
+                    appendShellOutput("error: $msg")
+                    logEvent("SHIZUKU", msg)
+                    showBanner(msg)
+                    return@launch
+                }
+
+                var playTagAccepted = false
+                val pkgLabel = parsedPkg ?: "APK"
+                logEvent("SHIZUKU", "Installing $pkgLabel locally via ${bridgeStatus.activeBackendLabel} (-i com.android.vending)...")
+
+                val result = shizukuBridge.installApksWithPlayStoreTag(
+                    apkFiles = listOf(tempApk),
+                    installerPackage = AdbTcpClient.PLAY_STORE_INSTALLER_PACKAGE
+                ) { progress ->
+                    if (progress.contains(AdbTcpClient.PLAY_STORE_INSTALLER_PACKAGE)) {
+                        playTagAccepted = true
+                    }
+                    onShizukuInstallStatusChanged(progress)
+                    appendShellOutput(progress)
+                }
+
+                result.onSuccess { out ->
+                    val tagSummary = if (playTagAccepted) {
+                        "tagged as Play Store (com.android.vending)"
+                    } else {
+                        "ROM rejected -i flag; installed without Play Store tag"
+                    }
+                    val doneMsg = "Installed $pkgLabel ($tagSummary)."
+                    onShizukuInstallStatusChanged(doneMsg)
+                    appendShellOutput("Shizuku install succeeded ($tagSummary): $out")
+                    logEvent("SHIZUKU", doneMsg)
+                    showBanner(doneMsg)
+                }.onFailure { err ->
+                    val raw = err.message ?: "Shizuku APK install failed"
+                    val hint = if (raw.contains("UPDATE_INCOMPATIBLE", ignoreCase = true)) {
+                        "Signature mismatch: uninstall the existing $pkgLabel first, then retry."
+                    } else {
+                        raw
+                    }
+                    onShizukuInstallStatusChanged(hint)
+                    appendShellOutput("error: $raw")
+                    logEvent("SHIZUKU", "Local APK install failed: $raw")
+                    showBanner(hint)
+                }
+            } catch (e: Exception) {
+                val msg = e.message ?: "Failed to stage APK for Shizuku install"
+                onShizukuInstallStatusChanged(msg)
+                appendShellOutput("error: $msg")
+                showBanner(msg)
+            } finally {
+                runCatching { tempApk.delete() }
+                onInstallingChanged(false)
+            }
+        }
+    }
+
     fun launchSelfOnConnectedTarget() {
         if (!adbClient.isConnected()) {
             showBanner("Connect Wireless ADB to your Watch or TV first")
@@ -276,7 +382,7 @@ class AdbRemoteInstallDelegate(
 
         scope.launch(Dispatchers.IO) {
             onInstallingChanged(true)
-            val preferPlayStore = app.packageName == WearInstallHelper.PLAY_STORE_PACKAGE || isInstalledFromPlayStore()
+            val preferPlayStore = app.packageName == WearInstallHelper.PLAY_STORE_PACKAGE
             var tempApk: File? = null
             try {
                 val statusFetching = "Checking latest amorfati3272/docklink release…"

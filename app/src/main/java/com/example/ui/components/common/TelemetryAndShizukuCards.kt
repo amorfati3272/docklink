@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import com.example.ui.icons.filled.BatteryChargingFull
 import com.example.ui.icons.filled.BatteryStd
+import com.example.ui.icons.filled.FolderOpen
 import com.example.ui.icons.filled.Memory
 import androidx.compose.material.icons.filled.Refresh
 import com.example.ui.icons.filled.Security
@@ -243,6 +245,9 @@ fun ShizukuStatusCard(
     onPairEmbeddedLocalAdb: (pairingPort: Int, pairingCode: String) -> Unit = { _, _ -> },
     onConnectEmbeddedLocalAdb: (connectPort: Int) -> Unit = {},
     onDisconnectEmbeddedLocalAdb: () -> Unit = {},
+    installStatus: String? = null,
+    isInstallingApk: Boolean = false,
+    onPickApkToInstallViaShizuku: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var connectPortText by androidx.compose.runtime.saveable.rememberSaveable {
@@ -419,6 +424,56 @@ fun ShizukuStatusCard(
                 Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Grant External Shizuku Permission", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        androidx.compose.material3.OutlinedButton(
+            onClick = onPickApkToInstallViaShizuku,
+            enabled = status.isReady && !isInstallingApk,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("shizuku_install_apk_play_tag_button")
+        ) {
+            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(
+                    if (isInstallingApk) R.string.action_shizuku_installing_apk
+                    else R.string.action_shizuku_install_apk_play_tag
+                ),
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.shizuku_install_apk_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        AnimatedVisibility(
+            visible = !installStatus.isNullOrBlank(),
+            enter = DockMotion.rowEnter,
+            exit = DockMotion.rowExit
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+            ) {
+                Text(
+                    text = installStatus.orEmpty(),
+                    style = MonoTextStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("shizuku_install_apk_status")
+                )
             }
         }
     }

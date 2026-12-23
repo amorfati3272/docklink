@@ -701,4 +701,7 @@
     <string name="recovery_no_snapshot">No display snapshot saved yet for this device.</string>
     <string name="recovery_cd_refresh">Refresh display recovery status</string>
     <string name="settings_session_safety_title">Session Safety</string>
+    <string name="action_shizuku_install_apk_play_tag">Install .APK (Play Store Tag)</string>
+    <string name="action_shizuku_installing_apk">Installing APK…</string>
+    <string name="shizuku_install_apk_hint">Sideloads a local .APK through Shizuku / Local ADB tagged as Google Play Store (com.android.vending). Play-signed PairIP bundles still require Play Store licensing — use GitHub Release APKs for sideloads.</string>
 </resources>

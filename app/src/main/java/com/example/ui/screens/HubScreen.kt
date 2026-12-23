@@ -278,10 +278,13 @@ fun HubScreen(
     adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
     connectedEndpoint: String? = null,
     shizukuStatus: ShizukuStatus = ShizukuStatus(),
+    shizukuApkInstallStatus: String? = null,
+    isInstallingShizukuApk: Boolean = false,
     isStreamConnected: Boolean = false,
     onRunAdbShellCommand: (String) -> Unit = {},
     onOpenTermux: () -> Unit = {},
     onPickApkForAdb: () -> Unit = {},
+    onPickApkForShizuku: () -> Unit = {},
     onRequestShizukuPermission: () -> Unit = {},
     onRefreshShizukuStatus: () -> Unit = {},
     onPairEmbeddedLocalAdb: (Int, String) -> Unit = { _, _ -> },
@@ -1352,7 +1355,10 @@ fun HubScreen(
                         onRefresh = onRefreshShizukuStatus,
                         onPairEmbeddedLocalAdb = onPairEmbeddedLocalAdb,
                         onConnectEmbeddedLocalAdb = onConnectEmbeddedLocalAdb,
-                        onDisconnectEmbeddedLocalAdb = onDisconnectEmbeddedLocalAdb
+                        onDisconnectEmbeddedLocalAdb = onDisconnectEmbeddedLocalAdb,
+                        installStatus = shizukuApkInstallStatus,
+                        isInstallingApk = isInstallingShizukuApk,
+                        onPickApkToInstallViaShizuku = onPickApkForShizuku
                     )
 
                     // Multi-Step Automation Macros & Routines

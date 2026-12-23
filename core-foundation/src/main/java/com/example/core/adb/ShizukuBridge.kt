@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
+import java.util.concurrent.TimeUnit
 
 data class ShizukuStatus(
     val isInstalled: Boolean = false,
@@ -244,6 +246,173 @@ class ShizukuBridge(
         )
     }
 
+    /**
+     * Installs one or more local APK files onto this device via External Shizuku (if ready) or
+     * Embedded Local ADB (`127.0.0.1`), tagging the install session with `-i com.android.vending`
+     * so Android records Google Play Store as the installer package.
+     */
+    suspend fun installApksWithPlayStoreTag(
+        apkFiles: List<File>,
+        installerPackage: String = AdbTcpClient.PLAY_STORE_INSTALLER_PACKAGE,
+        onProgress: (String) -> Unit = {}
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val validFiles = apkFiles
+            .distinctBy { it.absolutePath }
+            .filter { it.exists() && it.isFile && it.canRead() && it.length() > 0L }
+        if (validFiles.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("No readable APK files found on device"))
+        }
+
+        val st = refreshStatus()
+        if (st.isExternalShizukuReady) {
+            return@withContext installApksViaExternalShizuku(
+                validFiles = validFiles,
+                installerPackage = installerPackage,
+                onProgress = onProgress
+            )
+        }
+
+        if (embeddedAdbClient.isConnected()) {
+            return@withContext embeddedAdbClient.installApks(
+                apkFiles = validFiles,
+                installerPackage = installerPackage,
+                onProgress = onProgress
+            )
+        }
+
+        Result.failure(
+            IllegalStateException(
+                "Local privileged bridge inactive. Connect Embedded Local ADB (127.0.0.1) or authorize Shizuku."
+            )
+        )
+    }
+
+    private suspend fun installApksViaExternalShizuku(
+        validFiles: List<File>,
+        installerPackage: String,
+        onProgress: (String) -> Unit
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val safeInstaller = installerPackage
+            .trim()
+            .takeIf { it.matches(PACKAGE_REGEX) }
+        val totalSize = validFiles.sumOf { it.length() }
+        val createCommands = buildList {
+            if (safeInstaller != null) {
+                add("pm install-create -i $safeInstaller -r -g -S $totalSize")
+                add("pm install-create -i $safeInstaller -r -S $totalSize")
+                add("pm install-create -i $safeInstaller -r")
+            }
+            add("pm install-create -r -g -S $totalSize")
+            add("pm install-create -r -S $totalSize")
+            add("pm install-create -r")
+        }
+
+        var createOut = ""
+        var sessionId: String? = null
+        var usedCommand = ""
+        for (cmd in createCommands) {
+            val res = runExternalShizukuShell(cmd)
+            createOut = res.getOrElse { it.message.orEmpty() }
+            sessionId = Regex("\\[(\\d+)]").find(createOut)?.groupValues?.getOrNull(1)
+            if (sessionId != null) {
+                usedCommand = cmd
+                break
+            }
+        }
+        if (sessionId == null) {
+            return@withContext Result.failure(IllegalStateException("Shizuku pm install-create failed: $createOut"))
+        }
+
+        val installerNote = if (safeInstaller != null && usedCommand.contains("-i $safeInstaller")) {
+            " · installer: $safeInstaller"
+        } else {
+            ""
+        }
+        onProgress("Created Shizuku session #$sessionId (${validFiles.size} APK(s), ${totalSize / 1024} KB$installerNote)")
+
+        try {
+            val usedNames = HashSet<String>()
+            validFiles.forEachIndexed { idx, file ->
+                val size = file.length()
+                val rawName = file.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                var splitName = when {
+                    idx == 0 && rawName.equals("base.apk", ignoreCase = true) -> "base.apk"
+                    rawName.endsWith(".apk", ignoreCase = true) && rawName.length >= 5 -> rawName
+                    idx == 0 -> "base.apk"
+                    else -> "split_$idx.apk"
+                }
+                if (!usedNames.add(splitName)) {
+                    splitName = "split_${idx}_${rawName.take(24)}"
+                    if (!splitName.endsWith(".apk", ignoreCase = true)) splitName += ".apk"
+                    usedNames.add(splitName)
+                }
+                onProgress("Streaming $splitName (${size / 1024} KB) via Shizuku...")
+                val writeRes = runExternalShizukuStreamingWrite(
+                    command = "pm install-write -S $size $sessionId $splitName -",
+                    file = file
+                )
+                val writeOut = writeRes.getOrElse { err ->
+                    runCatching { runExternalShizukuShell("pm install-abandon $sessionId") }
+                    return@withContext Result.failure(err)
+                }
+                if (writeOut.contains("Failure", ignoreCase = true) || writeOut.contains("Error", ignoreCase = true)) {
+                    runCatching { runExternalShizukuShell("pm install-abandon $sessionId") }
+                    return@withContext Result.failure(IllegalStateException(writeOut))
+                }
+            }
+
+            onProgress("Committing Shizuku install session #$sessionId...")
+            val commitOut = runExternalShizukuShell("pm install-commit $sessionId")
+                .getOrElse { return@withContext Result.failure(it) }
+            if (commitOut.contains("Success", ignoreCase = true)) {
+                Result.success(commitOut)
+            } else {
+                Result.failure(IllegalStateException(commitOut.ifBlank { "Shizuku install commit failed" }))
+            }
+        } catch (e: Exception) {
+            runCatching { runExternalShizukuShell("pm install-abandon $sessionId") }
+            Result.failure(e)
+        }
+    }
+
+    private fun runExternalShizukuShell(command: String): Result<String> = runCatching {
+        val process = invokeShizukuNewProcess(command)
+        val out = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
+        val err = BufferedReader(InputStreamReader(process.errorStream)).use { it.readText() }
+        process.waitFor()
+        if (out.isNotBlank()) out.trim() else err.trim()
+    }
+
+    private fun runExternalShizukuStreamingWrite(command: String, file: File): Result<String> = runCatching {
+        val process = invokeShizukuNewProcess(command)
+        file.inputStream().use { input ->
+            process.outputStream.use { output ->
+                val buffer = ByteArray(32 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    output.write(buffer, 0, read)
+                }
+                output.flush()
+            }
+        }
+        val out = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
+        val err = BufferedReader(InputStreamReader(process.errorStream)).use { it.readText() }
+        process.waitFor(120, TimeUnit.SECONDS)
+        if (out.isNotBlank()) out.trim() else err.trim()
+    }
+
+    private fun invokeShizukuNewProcess(command: String): Process {
+        val method = Shizuku::class.java.getDeclaredMethod(
+            "newProcess",
+            Array<String>::class.java,
+            Array<String>::class.java,
+            String::class.java
+        )
+        method.isAccessible = true
+        return method.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
+    }
+
     suspend fun injectTap(x: Int, y: Int): Result<String> =
         runShell("input tap ${x.coerceAtLeast(0)} ${y.coerceAtLeast(0)}")
 
@@ -277,5 +446,6 @@ class ShizukuBridge(
         const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         const val LOOPBACK_HOST = "127.0.0.1"
         private const val REQUEST_CODE = 4207
+        private val PACKAGE_REGEX = Regex("^[A-Za-z0-9._]+$")
     }
 }

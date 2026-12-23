@@ -839,6 +839,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
      */
     suspend fun installApks(
         apkFiles: List<File>,
+        installerPackage: String? = PLAY_STORE_INSTALLER_PACKAGE,
         onProgress: (String) -> Unit = {}
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!isConnected()) return@withContext Result.failure(IllegalStateException("ADB not connected"))
@@ -850,25 +851,42 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
         }
 
         val totalSize = validFiles.sumOf { it.length() }
-        // Try granting permissions with total session size, then plain replace (-r -S), then bare (-r)
-        val createCommands = listOf(
-            "pm install-create -r -g -S $totalSize",
-            "pm install-create -r -S $totalSize",
-            "pm install-create -r"
-        )
+        val safeInstaller = installerPackage
+            ?.trim()
+            ?.takeIf { it.matches(PACKAGE_REGEX) }
+        // Try Play Store installer tag (-i com.android.vending) first, then fall back to standard flags
+        val createCommands = buildList {
+            if (safeInstaller != null) {
+                add("pm install-create -i $safeInstaller -r -g -S $totalSize")
+                add("pm install-create -i $safeInstaller -r -S $totalSize")
+                add("pm install-create -i $safeInstaller -r")
+            }
+            add("pm install-create -r -g -S $totalSize")
+            add("pm install-create -r -S $totalSize")
+            add("pm install-create -r")
+        }
         var createOut = ""
         var sessionId: String? = null
+        var usedCommand = ""
         for (cmd in createCommands) {
             val res = shell(cmd, 12_000L)
             createOut = res.getOrElse { it.message.orEmpty() }
             sessionId = Regex("\\[(\\d+)]").find(createOut)?.groupValues?.getOrNull(1)
-            if (sessionId != null) break
+            if (sessionId != null) {
+                usedCommand = cmd
+                break
+            }
         }
         if (sessionId == null) {
             return@withContext Result.failure(IllegalStateException("pm install-create failed: $createOut"))
         }
 
-        onProgress("Created install session #$sessionId (${validFiles.size} APK file(s), ${totalSize / 1024} KB)")
+        val installerNote = if (safeInstaller != null && usedCommand.contains("-i $safeInstaller")) {
+            " · installer: $safeInstaller"
+        } else {
+            ""
+        }
+        onProgress("Created install session #$sessionId (${validFiles.size} APK file(s), ${totalSize / 1024} KB$installerNote)")
 
         try {
             val usedNames = HashSet<String>()
@@ -1183,6 +1201,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
         private const val ADB_AUTH_SIGNATURE = 2
         private const val ADB_AUTH_RSAPUBLICKEY = 3
 
+        const val PLAY_STORE_INSTALLER_PACKAGE = "com.android.vending"
         private val EMPTY_BYTES = ByteArray(0)
         private val PACKAGE_REGEX = Regex("^[a-zA-Z0-9._]+$")
         private val SAFE_SIZE_REGEX = Regex("^\\d{3,4}x\\d{3,4}$")
