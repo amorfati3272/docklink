@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -503,7 +504,16 @@ private fun DockLinkApp(
     LaunchedEffect(uiState.statusBanner) {
         val msg = uiState.statusBanner
         if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
+            val isLong = msg.contains("blocks", ignoreCase = true) ||
+                msg.contains("opening", ignoreCase = true) ||
+                msg.contains("opened", ignoreCase = true) ||
+                msg.contains("requires", ignoreCase = true) ||
+                msg.contains("grant", ignoreCase = true) ||
+                msg.contains("restrict", ignoreCase = true)
+            snackbarHostState.showSnackbar(
+                message = msg,
+                duration = if (isLong) androidx.compose.material3.SnackbarDuration.Long else androidx.compose.material3.SnackbarDuration.Short
+            )
             viewModel.clearBanner()
         }
     }
@@ -534,7 +544,16 @@ private fun DockLinkApp(
     var pendingControlMode by remember { mutableStateOf<String?>(null) }
     var openDockTerminalNonce by remember { mutableStateOf(0) }
     var pendingDockTerminalCommand by remember { mutableStateOf<String?>(null) }
+    var dockScrollToTopNonce by remember { mutableStateOf(0) }
     val hideChrome = isControlFullScreen || isStreamFullScreen || currentRoute == ROUTE_SETTINGS
+
+    fun handleTabClick(dest: DockDestination) {
+        if (dest == DockDestination.DOCK && currentRoute == DockDestination.DOCK.route) {
+            dockScrollToTopNonce += 1
+        } else {
+            navigateTo(dest.route)
+        }
+    }
     LaunchedEffect(initialWearSurface, shortcutNonce, isWearOs) {
         if (!isWearOs && !initialWearSurface.isNullOrBlank()) {
             when (initialWearSurface.lowercase()) {
@@ -677,7 +696,58 @@ private fun DockLinkApp(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = if (ambientDestination != null) Color.Transparent else MaterialTheme.colorScheme.background,
                 contentWindowInsets = if (isControlFullScreen || isStreamFullScreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                snackbarHost = {
+                    SnackbarHost(hostState = snackbarHostState) { data ->
+                        val message = data.visuals.message
+                        val isWarningOrError = remember(message) {
+                            val lower = message.lowercase()
+                            lower.contains("blocks") ||
+                                lower.contains("requires") ||
+                                lower.contains("grant") ||
+                                lower.contains("failed") ||
+                                lower.contains("error") ||
+                                lower.contains("unable") ||
+                                lower.contains("cannot") ||
+                                lower.contains("can't") ||
+                                lower.contains("could not") ||
+                                lower.contains("revoked") ||
+                                lower.contains("denied") ||
+                                lower.contains("restrict")
+                        }
+                        androidx.compose.material3.Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isWarningOrError) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (isWarningOrError) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = 1.dp,
+                                color = if (isWarningOrError) {
+                                    MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            tonalElevation = 4.dp,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .fillMaxWidth()
+                        ) {
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            )
+                        }
+                    }
+                },
                 bottomBar = {
                     if (!useNavRail && !hideChrome) {
                         NavigationBar(
@@ -688,7 +758,7 @@ private fun DockLinkApp(
                                 val selected = currentRoute == dest.route
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = { navigateTo(dest.route) },
+                                    onClick = { handleTabClick(dest) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -728,7 +798,7 @@ private fun DockLinkApp(
                                 val selected = currentRoute == dest.route
                                 NavigationRailItem(
                                     selected = selected,
-                                    onClick = { navigateTo(dest.route) },
+                                    onClick = { handleTabClick(dest) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -823,6 +893,8 @@ private fun DockLinkApp(
                                     pendingDockTerminalCommand = cmd
                                     openDockTerminalNonce += 1
                                 },
+                                dockScrollToTopNonce = dockScrollToTopNonce,
+                                onConsumeDockScrollToTop = { dockScrollToTopNonce = 0 },
                                 isControlFullScreen = isControlFullScreen,
                                 onControlFullScreenChanged = { isControlFullScreen = it },
                                 isStreamFullScreen = isStreamFullScreen,

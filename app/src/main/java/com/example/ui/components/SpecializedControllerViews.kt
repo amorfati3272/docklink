@@ -96,6 +96,7 @@ fun RacingWheelStage(
     isFullScreen: Boolean,
     hapticsEnabled: Boolean,
     showReadouts: Boolean,
+    threePedalShifter: Boolean = true,
     onSendWheelReport: (
         buttonsMask: Int,
         hat: Int,
@@ -348,20 +349,22 @@ fun RacingWheelStage(
                     .weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                VerticalAnalogPedal(
-                    label = "CLUTCH",
-                    value = clutchNorm,
-                    accent = MaterialTheme.colorScheme.tertiary,
-                    hapticsEnabled = hapticsEnabled,
-                    onValueChanged = { v ->
-                        clutchNorm = v
-                        dispatch(priority = v == 0f)
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .testTag("wheel_pedal_clutch")
-                )
+                if (threePedalShifter) {
+                    VerticalAnalogPedal(
+                        label = "CLUTCH",
+                        value = clutchNorm,
+                        accent = MaterialTheme.colorScheme.tertiary,
+                        hapticsEnabled = hapticsEnabled,
+                        onValueChanged = { v ->
+                            clutchNorm = v
+                            dispatch(priority = v == 0f)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("wheel_pedal_clutch")
+                    )
+                }
                 VerticalAnalogPedal(
                     label = "BRAKE",
                     value = brakeNorm,
@@ -391,30 +394,36 @@ fun RacingWheelStage(
                         .testTag("wheel_pedal_gas")
                 )
             }
-            Row(modifier = Modifier.fillMaxWidth()) {
-                listOf("N", "1", "2", "3", "4", "5", "6", "R").forEachIndexed { i, gear ->
-                    val mask = 127 shl 6
-                    val bit = if (i == 0) 0 else 1 shl (5 + i)
-                    val isSelected = (buttonsMask and mask) == bit
-                    TextButton(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("wheel_gear_${gear.lowercase()}"),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                        onClick = {
-                            buttonsMask = (buttonsMask and mask.inv()) or bit
-                            dispatch(priority = true)
+            if (threePedalShifter) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    listOf("N", "1", "2", "3", "4", "5", "6", "R").forEachIndexed { i, gear ->
+                        val mask = 127 shl 6
+                        val bit = if (i == 0) 0 else 1 shl (5 + i)
+                        val isSelected = (buttonsMask and mask) == bit
+                        TextButton(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("wheel_gear_${gear.lowercase()}"),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                            onClick = {
+                                buttonsMask = (buttonsMask and mask.inv()) or bit
+                                dispatch(priority = true)
+                            }
+                        ) {
+                            Text(if (isSelected) "[$gear]" else gear)
                         }
-                    ) {
-                        Text(if (isSelected) "[$gear]" else gear)
                     }
                 }
             }
             if (showReadouts) {
                 val deg = (steeringNorm * 450f).roundToInt()
                 Text(
-                    text = "STR ${if (deg >= 0) "+" else ""}${deg}°  •  GAS ${(gasNorm * 100).roundToInt()}%  BRK ${(brakeNorm * 100).roundToInt()}%  CLT ${(clutchNorm * 100).roundToInt()}%",
+                    text = if (threePedalShifter) {
+                        "STR ${if (deg >= 0) "+" else ""}${deg}°  •  GAS ${(gasNorm * 100).roundToInt()}%  BRK ${(brakeNorm * 100).roundToInt()}%  CLT ${(clutchNorm * 100).roundToInt()}%"
+                    } else {
+                        "STR ${if (deg >= 0) "+" else ""}${deg}°  •  GAS ${(gasNorm * 100).roundToInt()}%  BRK ${(brakeNorm * 100).roundToInt()}%"
+                    },
                     style = MonoTextStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -598,8 +607,8 @@ private fun VerticalAnalogPedal(
     val haptic = LocalHapticFeedback.current
     val vibIntensity by rememberUpdatedState(LocalControllerVibrationIntensity.current)
     val latestOnValue by rememberUpdatedState(onValueChanged)
-    val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    val borderColor = if (value > 0.03f) accent else MaterialTheme.colorScheme.outlineVariant
+    val trackColor = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+    val borderColor = if (value > 0.03f) accent else surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -692,6 +701,7 @@ fun FlightStickStage(
     isFullScreen: Boolean,
     hapticsEnabled: Boolean,
     showReadouts: Boolean,
+    hotasMode: Boolean = true,
     onSendFlightReport: (
         buttonsMask: Int,
         hat: Int,
@@ -744,20 +754,22 @@ fun FlightStickStage(
             modifier = mod,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Sticky Vertical Throttle Quadrant (stays where dragged)
-            StickyThrottleFader(
-                value = throttleNorm,
-                accent = MaterialTheme.colorScheme.tertiary,
-                hapticsEnabled = hapticsEnabled,
-                onValueChanged = { v ->
-                    throttleNorm = v
-                    dispatch(priority = false)
-                },
-                modifier = Modifier
-                    .width(74.dp)
-                    .fillMaxHeight()
-                    .testTag("flight_throttle_fader")
-            )
+            if (hotasMode) {
+                // Sticky Vertical Throttle Quadrant (stays where dragged)
+                StickyThrottleFader(
+                    value = throttleNorm,
+                    accent = MaterialTheme.colorScheme.tertiary,
+                    hapticsEnabled = hapticsEnabled,
+                    onValueChanged = { v ->
+                        throttleNorm = v
+                        dispatch(priority = false)
+                    },
+                    modifier = Modifier
+                        .width(74.dp)
+                        .fillMaxHeight()
+                        .testTag("flight_throttle_fader")
+                )
+            }
             // Cockpit Switches Grid
             Column(
                 modifier = Modifier
@@ -945,8 +957,8 @@ private fun StickyThrottleFader(
     val haptic = LocalHapticFeedback.current
     val vibIntensity by rememberUpdatedState(LocalControllerVibrationIntensity.current)
     val latestOnValue by rememberUpdatedState(onValueChanged)
-    val trackBg = MaterialTheme.colorScheme.surfaceContainerHigh
-    val outline = MaterialTheme.colorScheme.outlineVariant
+    val trackBg = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+    val outline = surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -1041,8 +1053,8 @@ private fun FlightYokePad(
     modifier: Modifier = Modifier
 ) {
     val latestOnAxes by rememberUpdatedState(onAxesChanged)
-    val bg = MaterialTheme.colorScheme.surfaceContainerHigh
-    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val bg = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+    val gridColor = surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -1103,8 +1115,8 @@ private fun CenterReturnSlider(
     modifier: Modifier = Modifier
 ) {
     val latestOnValue by rememberUpdatedState(onValueChanged)
-    val bg = MaterialTheme.colorScheme.surfaceContainerHigh
-    val outline = MaterialTheme.colorScheme.outlineVariant
+    val bg = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+    val outline = surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -1775,10 +1787,10 @@ fun ButtonBoxStage(
                                     }
                                 },
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (isActive) accent.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = if (isActive) accent.copy(alpha = surfaceActiveFillAlpha(0.28f)) else surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh),
                                 border = BorderStroke(
                                     if (isActive || editMode) 1.5.dp else 1.dp,
-                                    if (isActive) accent else if (editMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+                                    if (isActive) accent else if (editMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -1792,10 +1804,10 @@ fun ButtonBoxStage(
                             // Momentary holdable pushbutton
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (isActive) accent.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = if (isActive) accent.copy(alpha = surfaceActiveFillAlpha(0.28f)) else surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh),
                                 border = BorderStroke(
                                     if (isActive) 1.5.dp else 1.dp,
-                                    if (isActive) accent else MaterialTheme.colorScheme.outlineVariant
+                                    if (isActive) accent else surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -1982,8 +1994,8 @@ private fun HorizontalAnalogAxisBar(
     modifier: Modifier = Modifier
 ) {
     val latestOnValue by rememberUpdatedState(onValueChanged)
-    val bg = MaterialTheme.colorScheme.surfaceContainerHigh
-    val outline = MaterialTheme.colorScheme.outlineVariant
+    val bg = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+    val outline = surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
 
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -2045,8 +2057,8 @@ private fun SpecHoldButton(
     val latestOnPress by rememberUpdatedState(onPressChanged)
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (pressed) accent.copy(alpha = 0.30f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(if (pressed) 1.5.dp else 1.dp, if (pressed) accent else MaterialTheme.colorScheme.outlineVariant),
+        color = if (pressed) accent.copy(alpha = surfaceActiveFillAlpha(0.30f)) else surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh),
+        border = BorderStroke(if (pressed) 1.5.dp else 1.dp, if (pressed) accent else surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)),
         modifier = modifier.pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)

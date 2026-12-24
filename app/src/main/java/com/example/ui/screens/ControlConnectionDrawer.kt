@@ -271,11 +271,6 @@ internal fun ControlConnectionDrawer(
 
                     ControlPane.GAMEPAD -> {
                         GamepadStyle.entries.forEach { style ->
-                            val code = when (style) {
-                                GamepadStyle.XBOX -> "XBOX"
-                                GamepadStyle.DUALSENSE -> "DS"
-                                GamepadStyle.NINTENDO -> "NS"
-                            }
                             FilterChip(
                                 selected = settings.gamepadStyle == style,
                                 onClick = { onSelectGamepadStyle(style) },
@@ -284,7 +279,7 @@ internal fun ControlConnectionDrawer(
                                 },
                                 label = {
                                     Text(
-                                        text = "${style.label} ($code)",
+                                        text = style.label,
                                         style = MonoTextStyle,
                                         maxLines = 1,
                                         softWrap = false

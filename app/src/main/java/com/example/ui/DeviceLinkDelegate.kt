@@ -56,6 +56,7 @@ class DeviceLinkDelegate(
     val transportState: StateFlow<LinkTransportState> = transportRouter.state
 
     private var findDeviceJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var savedRingerBeforeFind: RingerMode? = null
     private var savedNotifVolBeforeFind: Int? = null
     private var savedMediaVolBeforeFind: Int? = null
@@ -121,6 +122,52 @@ class DeviceLinkDelegate(
                     lastRecordedWatchNodeId = null
                 }
             }
+        }
+        scope.launch(Dispatchers.IO) {
+            var lastSeenRevision = transportRouter.agent.localStateRevision.value
+            transportRouter.agent.localStateRevision.collect { rev ->
+                if (rev != lastSeenRevision) {
+                    lastSeenRevision = rev
+                    if (transportRouter.state.value.isControllingLocalDevice) {
+                        delay(180L)
+                        syncLocalStateQuietly()
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun syncLocalStateQuietly() {
+        if (!transportRouter.state.value.isControllingLocalDevice) return
+        controller.fetchQuickTogglesState(_state.value.quickToggles).onSuccess { qt ->
+            _state.update { it.copy(quickToggles = qt) }
+        }
+        controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
+            _state.update {
+                it.copy(
+                    soundMedia = sm.copy(
+                        isFindingDevice = it.soundMedia.isFindingDevice,
+                        sleepTimerEndEpochMs = it.soundMedia.sleepTimerEndEpochMs
+                    )
+                )
+            }
+        }
+        controller.fetchDisplayState(_state.value.display).onSuccess { disp ->
+            _state.update { it.copy(display = disp) }
+        }
+        controller.fetchPowerSystemState(_state.value.powerSystem).onSuccess { pwr ->
+            _state.update { it.copy(powerSystem = pwr) }
+        }
+    }
+
+    fun hasPrivilegedShell(): Boolean =
+        controller.hasPrivilegedShell() || transportRouter.isUsingDirectPeerTransport() && _state.value.soundMedia.perAppVolumeSupported
+
+    fun canModifyLocalSettings(): Boolean = transportRouter.agent.canModifySystemSettings()
+
+    fun openWriteSettingsPermission() {
+        if (!transportRouter.agent.openWriteSettingsPermission()) {
+            showBanner("Open Android Settings → Apps → Special access → Modify system settings")
         }
     }
 
@@ -366,6 +413,34 @@ class DeviceLinkDelegate(
         refreshCategory(LinkCategory.QUICK_TOOLS, force = true)
     }
 
+    fun cycleDevice(savedDevices: List<TargetDeviceEntity>, onConnectAdb: (TargetDeviceEntity) -> Unit) {
+        val tState = transportRouter.state.value
+        val candidates = buildList<Pair<String, () -> Unit>> {
+            add("local" to { selectLocalDevice() })
+            tState.discoveredPeers.distinctBy { it.id }.forEach { peer ->
+                add("peer:${peer.id}" to { connectPeer(peer) })
+            }
+            savedDevices.distinctBy { "${it.host}:${it.adbPort}" }.forEach { dev ->
+                add("adb:${dev.host}:${dev.adbPort}" to { onConnectAdb(dev) })
+            }
+        }
+        if (candidates.size <= 1) {
+            selectLocalDevice()
+            showBanner("No other devices found — staying on This Device")
+            return
+        }
+        val connectedPeer = tState.connectedPeer
+        val activeKey = when {
+            tState.isControllingLocalDevice -> "local"
+            connectedPeer != null -> "peer:${connectedPeer.id}"
+            adbClient.connectedEndpoint.value != null -> "adb:${adbClient.connectedEndpoint.value}"
+            else -> ""
+        }
+        val curIdx = candidates.indexOfFirst { it.first == activeKey }
+        val next = candidates[(curIdx + 1) % candidates.size]
+        next.second.invoke()
+    }
+
     fun disconnectDirectPeer() {
         userManuallyDisconnected = true
         transportRouter.disconnectDirectPeersOnly(includeWear = false)
@@ -505,7 +580,15 @@ class DeviceLinkDelegate(
         }
         scope.launch(Dispatchers.IO) {
             toggleQuickSettingSuspending(key, enabled)
-                .onSuccess { message -> onResultFeedback(message) }
+                .onSuccess { message ->
+                    onResultFeedback(message)
+                    if (message.contains("blocks", ignoreCase = true) ||
+                        message.contains("opened", ignoreCase = true) ||
+                        message.contains("requires", ignoreCase = true)
+                    ) {
+                        showBanner(message)
+                    }
+                }
                 .onFailure { err ->
                     val msg = err.message ?: "Toggle failed"
                     showBanner(msg)
@@ -533,7 +616,7 @@ class DeviceLinkDelegate(
             return
         }
         if (!isAllowed) {
-            showBanner("Clipboard permission is revoked for this device in Saved Devices")
+            showBanner("Clipboard permission is revoked for this device in Devices")
             return
         }
         if (text.isBlank()) {
@@ -561,7 +644,7 @@ class DeviceLinkDelegate(
             return
         }
         if (!isAllowed) {
-            showBanner("Clipboard permission is revoked for this device in Saved Devices")
+            showBanner("Clipboard permission is revoked for this device in Devices")
             return
         }
         scope.launch(Dispatchers.IO) {
@@ -653,6 +736,12 @@ class DeviceLinkDelegate(
         }
         scope.launch(Dispatchers.IO) {
             controller.setVolume(stream, clamped, streamState.max)
+                .onFailure { err ->
+                    showBanner(err.message ?: "Could not update ${stream.label} volume")
+                }
+            controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
+                _state.update { it.copy(soundMedia = sm.copy(isFindingDevice = it.soundMedia.isFindingDevice)) }
+            }
         }
     }
 
@@ -683,6 +772,9 @@ class DeviceLinkDelegate(
             controller.setRingerMode(mode)
                 .onSuccess { logEvent("LINK", "Ringer mode -> ${mode.label}") }
                 .onFailure { showBanner(it.message ?: "Failed to change ringer mode") }
+            controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
+                _state.update { it.copy(soundMedia = sm.copy(isFindingDevice = it.soundMedia.isFindingDevice)) }
+            }
         }
     }
 
@@ -692,6 +784,9 @@ class DeviceLinkDelegate(
             controller.setDndMode(mode)
                 .onSuccess { logEvent("LINK", "Do Not Disturb -> ${mode.label}") }
                 .onFailure { showBanner(it.message ?: "Failed to update Do Not Disturb") }
+            controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
+                _state.update { it.copy(soundMedia = sm.copy(isFindingDevice = it.soundMedia.isFindingDevice)) }
+            }
         }
     }
 
@@ -770,11 +865,86 @@ class DeviceLinkDelegate(
                     logEvent("LINK", "Switched media app -> $packageName")
                     delay(600L)
                     controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
-                        _state.update { it.copy(soundMedia = sm.copy(isFindingDevice = it.soundMedia.isFindingDevice)) }
+                        _state.update {
+                            it.copy(
+                                soundMedia = sm.copy(
+                                    isFindingDevice = it.soundMedia.isFindingDevice,
+                                    sleepTimerEndEpochMs = it.soundMedia.sleepTimerEndEpochMs
+                                )
+                            )
+                        }
                     }
                 }
                 .onFailure { showBanner(it.message ?: "Could not launch media app") }
         }
+    }
+
+    fun togglePinMediaApp(packageName: String, label: String) {
+        scope.launch(Dispatchers.IO) {
+            preferences.togglePinnedMediaApp(packageName, label)
+            showBanner("Updated pinned media apps")
+        }
+    }
+
+    fun startSleepTimer(minutes: Int) {
+        val safeMins = minutes.coerceIn(1, 240)
+        sleepTimerJob?.cancel()
+        val endAt = System.currentTimeMillis() + safeMins * 60_000L
+        _state.update { it.copy(soundMedia = it.soundMedia.copy(sleepTimerEndEpochMs = endAt)) }
+        logEvent("LINK", "Media sleep timer started (${safeMins}m)")
+        showBanner("Sleep timer set for ${safeMins}m")
+        sleepTimerJob = scope.launch(Dispatchers.IO) {
+            delay(safeMins * 60_000L)
+            _state.update { it.copy(soundMedia = it.soundMedia.copy(sleepTimerEndEpochMs = 0L)) }
+            controller.sendMediaAction("pause")
+            logEvent("LINK", "Sleep timer ended — paused media")
+            showBanner("Sleep timer ended — paused media")
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _state.update { it.copy(soundMedia = it.soundMedia.copy(sleepTimerEndEpochMs = 0L)) }
+        logEvent("LINK", "Media sleep timer cancelled")
+        showBanner("Sleep timer cancelled")
+    }
+
+    fun setAppVolume(packageName: String, volumePercent: Int) {
+        val clamped = volumePercent.coerceIn(0, 100)
+        _state.update { cur ->
+            cur.copy(
+                soundMedia = cur.soundMedia.copy(
+                    appVolumes = cur.soundMedia.appVolumes.map { a ->
+                        if (a.packageName == packageName) a.copy(volumePercent = clamped, isMuted = clamped == 0) else a
+                    }
+                )
+            )
+        }
+        scope.launch(Dispatchers.IO) {
+            controller.setAppVolume(packageName, clamped, muted = clamped == 0)
+                .onSuccess { (applied, msg) ->
+                    _state.update { cur ->
+                        cur.copy(
+                            soundMedia = cur.soundMedia.copy(
+                                appVolumes = cur.soundMedia.appVolumes.map { a ->
+                                    if (a.packageName == packageName) a.copy(volumePercent = applied, isMuted = applied == 0) else a
+                                }
+                            )
+                        )
+                    }
+                    if (msg.contains("restrict", ignoreCase = true) || msg.contains("requires", ignoreCase = true)) {
+                        showBanner(msg)
+                    }
+                }
+                .onFailure { err ->
+                    showBanner(err.message ?: "Could not adjust app volume")
+                }
+        }
+    }
+
+    fun toggleAppMute(packageName: String, muted: Boolean) {
+        setAppVolume(packageName, if (muted) 0 else 100)
     }
 
     fun selectAudioOutput(route: AudioOutputRoute) {
@@ -866,11 +1036,19 @@ class DeviceLinkDelegate(
 
     // --- Display Actions ---
 
+    private suspend fun verifyDisplayState() {
+        controller.fetchDisplayState(_state.value.display).onSuccess { updated ->
+            _state.update { it.copy(display = updated) }
+        }
+    }
+
     fun setBrightness(value: Int) {
         val clamped = value.coerceIn(1, 255)
         _state.update { it.copy(display = it.display.copy(brightness = clamped, autoBrightness = false)) }
         scope.launch(Dispatchers.IO) {
             controller.setBrightness(clamped)
+                .onFailure { err -> showBanner(err.message ?: "Could not change brightness") }
+            verifyDisplayState()
         }
     }
 
@@ -878,7 +1056,9 @@ class DeviceLinkDelegate(
         _state.update { it.copy(display = it.display.copy(autoBrightness = enabled)) }
         scope.launch(Dispatchers.IO) {
             controller.setAutoBrightness(enabled)
-            logEvent("LINK", "Auto-brightness -> ${if (enabled) "ON" else "OFF"}")
+                .onSuccess { logEvent("LINK", "Auto-brightness -> ${if (enabled) "ON" else "OFF"}") }
+                .onFailure { err -> showBanner(err.message ?: "Could not toggle auto-brightness") }
+            verifyDisplayState()
         }
     }
 
@@ -886,7 +1066,9 @@ class DeviceLinkDelegate(
         _state.update { it.copy(display = it.display.copy(screenTimeoutMs = timeoutMs)) }
         scope.launch(Dispatchers.IO) {
             controller.setScreenTimeout(timeoutMs)
-            logEvent("LINK", "Screen timeout -> ${timeoutMs / 1000}s")
+                .onSuccess { logEvent("LINK", "Screen timeout -> ${timeoutMs / 1000}s") }
+                .onFailure { err -> showBanner(err.message ?: "Could not change screen timeout") }
+            verifyDisplayState()
         }
     }
 
@@ -894,7 +1076,9 @@ class DeviceLinkDelegate(
         _state.update { it.copy(display = it.display.copy(autoRotation = enabled)) }
         scope.launch(Dispatchers.IO) {
             controller.setAutoRotation(enabled)
-            logEvent("LINK", "Auto-rotation -> ${if (enabled) "ON" else "OFF"}")
+                .onSuccess { logEvent("LINK", "Auto-rotation -> ${if (enabled) "ON" else "OFF"}") }
+                .onFailure { err -> showBanner(err.message ?: "Could not toggle auto-rotation") }
+            verifyDisplayState()
         }
     }
 
@@ -904,7 +1088,9 @@ class DeviceLinkDelegate(
         }
         scope.launch(Dispatchers.IO) {
             controller.setForcedOrientation(orientation)
-            logEvent("LINK", "Forced orientation -> ${orientation.label}")
+                .onSuccess { logEvent("LINK", "Forced orientation -> ${orientation.label}") }
+                .onFailure { err -> showBanner(err.message ?: "Could not change orientation") }
+            verifyDisplayState()
         }
     }
 
@@ -912,7 +1098,9 @@ class DeviceLinkDelegate(
         _state.update { it.copy(display = it.display.copy(darkMode = mode)) }
         scope.launch(Dispatchers.IO) {
             controller.setDarkMode(mode)
-            logEvent("LINK", "Dark mode -> ${mode.label}")
+                .onSuccess { logEvent("LINK", "Dark mode -> ${mode.label}") }
+                .onFailure { err -> showBanner(err.message ?: "Dark mode requires Shizuku or Wireless ADB") }
+            verifyDisplayState()
         }
     }
 
@@ -931,7 +1119,9 @@ class DeviceLinkDelegate(
         _state.update { it.copy(display = it.display.copy(nightLightEnabled = enabled)) }
         scope.launch(Dispatchers.IO) {
             controller.setNightLight(enabled)
-            logEvent("LINK", "Night light -> ${if (enabled) "ON" else "OFF"}")
+                .onSuccess { logEvent("LINK", "Night light -> ${if (enabled) "ON" else "OFF"}") }
+                .onFailure { err -> showBanner(err.message ?: "Night light requires Shizuku or Wireless ADB") }
+            verifyDisplayState()
         }
     }
 
@@ -990,7 +1180,9 @@ class DeviceLinkDelegate(
         _state.update { it.copy(display = it.display.copy(isScreenAwake = wake)) }
         scope.launch(Dispatchers.IO) {
             controller.setScreenAwake(wake)
-            logEvent("LINK", if (wake) "Woke remote display" else "Put remote display to sleep")
+                .onSuccess { logEvent("LINK", if (wake) "Woke remote display" else "Put remote display to sleep") }
+                .onFailure { err -> showBanner(err.message ?: "Wake/Sleep requires Shizuku or Wireless ADB") }
+            verifyDisplayState()
         }
     }
 
@@ -998,7 +1190,9 @@ class DeviceLinkDelegate(
         _state.update { it.copy(display = it.display.copy(keepScreenAwake = enabled)) }
         scope.launch(Dispatchers.IO) {
             controller.setKeepScreenAwake(enabled)
-            logEvent("LINK", "Keep screen awake -> ${if (enabled) "ON" else "OFF"}")
+                .onSuccess { logEvent("LINK", "Keep screen awake -> ${if (enabled) "ON" else "OFF"}") }
+                .onFailure { err -> showBanner(err.message ?: "Keep awake requires Shizuku or Wireless ADB") }
+            verifyDisplayState()
         }
     }
 
@@ -1013,7 +1207,9 @@ class DeviceLinkDelegate(
         }
         scope.launch(Dispatchers.IO) {
             controller.setExtraDim(enabled, intensity)
-            logEvent("LINK", "Extra dim -> ${if (enabled) "ON" else "OFF"}")
+                .onSuccess { logEvent("LINK", "Extra dim -> ${if (enabled) "ON" else "OFF"}") }
+                .onFailure { err -> showBanner(err.message ?: "Extra dim requires Shizuku or Wireless ADB") }
+            verifyDisplayState()
         }
     }
 
@@ -1021,7 +1217,9 @@ class DeviceLinkDelegate(
         _state.update { it.copy(display = it.display.copy(aodEnabled = enabled)) }
         scope.launch(Dispatchers.IO) {
             controller.setAlwaysOnDisplay(enabled)
-            logEvent("LINK", "Always-on display -> ${if (enabled) "ON" else "OFF"}")
+                .onSuccess { logEvent("LINK", "Always-on display -> ${if (enabled) "ON" else "OFF"}") }
+                .onFailure { err -> showBanner(err.message ?: "AOD requires Shizuku or Wireless ADB") }
+            verifyDisplayState()
         }
     }
 
@@ -1033,6 +1231,9 @@ class DeviceLinkDelegate(
             controller.setBatterySaver(enabled)
                 .onSuccess { logEvent("LINK", "Battery saver -> ${if (enabled) "ON" else "OFF"}") }
                 .onFailure { showBanner(it.message ?: "Could not toggle Battery Saver") }
+            controller.fetchPowerSystemState(_state.value.powerSystem).onSuccess { pwr ->
+                _state.update { it.copy(powerSystem = pwr) }
+            }
         }
     }
 
@@ -1184,6 +1385,8 @@ class DeviceLinkDelegate(
     fun release() {
         findDeviceJob?.cancel()
         findDeviceJob = null
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
     }
 }
 

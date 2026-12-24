@@ -37,7 +37,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -353,6 +356,8 @@ internal fun ControlTrackpadPane(
                     .weight(1f)
                     .clip(RoundedCornerShape(22.dp))
                     .pointerInput(Unit) {
+                        var lastTapMs = 0L
+                        var lastTapPos = Offset.Zero
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val downPos = down.position
@@ -393,11 +398,24 @@ internal fun ControlTrackpadPane(
                                 }
 
                                 if (change.changedToUpIgnoreConsumed() || !change.pressed) {
-                                    val elapsed = android.os.SystemClock.uptimeMillis() - downTime
+                                    val now = android.os.SystemClock.uptimeMillis()
+                                    val elapsed = now - downTime
                                     if (!isDragging && maxTravel <= 18f && elapsed <= 320L) {
-                                        // Quick single tap with no slide -> recenter gyro
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        latestOnRecenterAirMouse()
+                                        val isDoubleTap = lastTapMs > 0L &&
+                                            (now - lastTapMs) <= 380L &&
+                                            (downPos - lastTapPos).getDistance() <= 140f
+                                        if (isDoubleTap) {
+                                            lastTapMs = 0L
+                                            lastTapPos = Offset.Zero
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            latestOnRecenterAirMouse()
+                                        } else {
+                                            lastTapMs = now
+                                            lastTapPos = downPos
+                                        }
+                                    } else {
+                                        lastTapMs = 0L
+                                        lastTapPos = Offset.Zero
                                     }
                                     break
                                 }

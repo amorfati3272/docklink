@@ -607,8 +607,22 @@ class GamepadHidDelegate(
         scope.launch(Dispatchers.IO) {
             preferences.applyGamepadGenrePreset(preset)
             syncToActiveDeviceProfile()
-            logEvent("HID", "Applied gamepad preset -> ${preset.label}")
-            showBanner("${preset.label} gamepad preset applied")
+            logEvent("HID", "Applied gamepad profile -> ${preset.label}")
+            showBanner("${preset.label} profile applied")
+        }
+    }
+
+    fun setGamepadGeometryLayout(layout: com.example.data.GamepadGeometryLayout) {
+        scope.launch(Dispatchers.IO) {
+            preferences.setGamepadGeometryLayout(layout)
+            logEvent("HID", "Switched gamepad layout -> ${layout.label}")
+            showBanner("${layout.label} layout active")
+        }
+    }
+
+    fun setGamepadSpecialistSubModes(tapLanes: Int, wheelThreePedal: Boolean, flightHotas: Boolean) {
+        scope.launch(Dispatchers.IO) {
+            preferences.setGamepadSpecialistSubModes(tapLanes, wheelThreePedal, flightHotas)
         }
     }
 

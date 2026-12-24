@@ -1,5 +1,6 @@
 package com.example.core.link.transports
 
+import com.example.core.link.AppAudioState
 import com.example.core.link.AudioOutputRoute
 import com.example.core.link.DarkModeState
 import com.example.core.link.DisplayControlState
@@ -235,6 +236,19 @@ object LinkRpcCodec {
             )
         }
 
+        val appVols = JSONArray()
+        state.appVolumes.forEach { a ->
+            appVols.put(
+                JSONObject()
+                    .put("pkg", a.packageName)
+                    .put("label", a.label)
+                    .put("vol", a.volumePercent)
+                    .put("muted", a.isMuted)
+                    .put("playing", a.isPlaying)
+                    .put("fine", a.supportsFineVolume)
+            )
+        }
+
         return JSONObject()
             .put("volumes", vols)
             .put("ringer", state.ringerMode.value)
@@ -243,6 +257,8 @@ object LinkRpcCodec {
             .put("mediaApps", apps)
             .put("outputs", routes)
             .put("canSwitchOutput", state.audioOutputSwitchingSupported)
+            .put("appVolumes", appVols)
+            .put("perAppVolumeSupported", state.perAppVolumeSupported)
     }
 
     fun decodeSoundMedia(obj: JSONObject, fallback: SoundMediaState): SoundMediaState {
@@ -307,6 +323,28 @@ object LinkRpcCodec {
             }
         }
 
+        val appVolList = buildList {
+            val arr = obj.optJSONArray("appVolumes")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val pkg = item.optString("pkg")
+                    if (pkg.isNotBlank()) {
+                        add(
+                            AppAudioState(
+                                packageName = pkg,
+                                label = item.optString("label", pkg.substringAfterLast('.')),
+                                volumePercent = item.optInt("vol", 100).coerceIn(0, 100),
+                                isMuted = item.optBoolean("muted", false),
+                                isPlaying = item.optBoolean("playing", false),
+                                supportsFineVolume = item.optBoolean("fine", false)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
         return fallback.copy(
             volumes = volMap,
             ringerMode = RingerMode.fromInt(obj.optInt("ringer", fallback.ringerMode.value)),
@@ -314,7 +352,9 @@ object LinkRpcCodec {
             activeMedia = media,
             availableMediaApps = appList.ifEmpty { fallback.availableMediaApps },
             audioOutputs = outputs,
-            audioOutputSwitchingSupported = obj.optBoolean("canSwitchOutput", outputs.isNotEmpty())
+            audioOutputSwitchingSupported = obj.optBoolean("canSwitchOutput", outputs.isNotEmpty()),
+            appVolumes = appVolList,
+            perAppVolumeSupported = obj.optBoolean("perAppVolumeSupported", appVolList.isNotEmpty())
         )
     }
 

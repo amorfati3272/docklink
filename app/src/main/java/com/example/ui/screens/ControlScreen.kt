@@ -227,6 +227,8 @@ fun ControlScreen(
     onSetGamepadShowReadouts: (Boolean) -> Unit = {},
     onSetGamepadControlOffsets: (Map<String, com.example.data.GamepadControlOffset>) -> Unit = {},
     onApplyGamepadGenrePreset: (com.example.data.GamepadGenrePreset) -> Unit = {},
+    onSetGamepadGeometryLayout: (com.example.data.GamepadGeometryLayout) -> Unit = {},
+    onSaveGamepadSpecialistSubModes: (Int, Boolean, Boolean) -> Unit = { _, _, _ -> },
     onSetGamepadLayoutConfig: (GamepadLayoutMode, GamepadTouchpadVisibility, Boolean) -> Unit = { _, _, _ -> },
     onAddGamepadMacro: (label: String, mask: Int, adbKeys: List<Int>, turbo: Boolean) -> Unit = { _, _, _, _ -> },
     onRenameGamepadMacro: (id: String, newLabel: String) -> Unit = { _, _ -> },
@@ -956,6 +958,8 @@ fun ControlScreen(
         onToggleGamepadMacroTurbo = onToggleGamepadMacroTurbo,
         onDeleteGamepadMacro = onDeleteGamepadMacro,
         onApplyGamepadGenrePreset = onApplyGamepadGenrePreset,
+        onSetGamepadGeometryLayout = onSetGamepadGeometryLayout,
+        onSaveGamepadSpecialistSubModes = onSaveGamepadSpecialistSubModes,
         onEnterEditLayoutMode = {
             activePane = ControlPane.GAMEPAD
             editGamepadLayoutMode = true
@@ -1007,7 +1011,12 @@ fun ControlScreen(
                 onEditLayoutModeChange = { editGamepadLayoutMode = it },
                 onControlOffsetsChange = onSetGamepadControlOffsets,
                 hidProfile = if (bluetooth) settings.gamepadHidProfile else HidControllerProfile.WINDOWS_DINPUT,
+                geometryLayout = settings.gamepadGeometryLayout,
+                dualTouchpads = settings.gamepadGeometryLayout.dualTouchpads,
                 buttonBoxCount = settings.gamepadButtonBoxCount,
+                tapDeckLanes = settings.gamepadButtonBoxTapLanes,
+                wheelThreePedal = settings.gamepadWheelThreePedal,
+                flightHotas = settings.gamepadFlightHotas,
                 buttonBoxLabels = settings.gamepadButtonBoxLabels,
                 onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
                 onSendWheelReport = onHidWheelReport,
@@ -1060,6 +1069,18 @@ fun ControlScreen(
                     leftHeld = airMouseLeftHeld,
                     naturalScroll = settings.naturalScroll,
                     amoledBlack = amoledBlack,
+                    landscapeLocked = fullScreenLandscapeLocked,
+                    onToggleRotate = {
+                        val next = !fullScreenLandscapeLocked
+                        fullScreenLandscapeLocked = next
+                        enteredFullScreenByRotation = false
+                        onFullScreenChanged(true, next)
+                    },
+                    onToggleAmoled = {
+                        val next = !amoledBlack
+                        amoledBlack = next
+                        onSetAmoledFullScreen(next)
+                    },
                     onRecenter = {
                         sensorController.recenter()
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1507,8 +1528,8 @@ fun ControlScreen(
                             )
                             pane == ControlPane.GAMEPAD && selected -> when (settings.gamepadStyle) {
                                 GamepadStyle.XBOX -> "Xbox"
-                                GamepadStyle.DUALSENSE -> "DS"
-                                GamepadStyle.NINTENDO -> "NS"
+                                GamepadStyle.DUALSENSE -> "DualSense"
+                                GamepadStyle.NINTENDO -> "Switch"
                             }
                             else -> stringResource(pane.labelRes)
                         }
@@ -1694,7 +1715,12 @@ fun ControlScreen(
                                 onEditLayoutModeChange = { editGamepadLayoutMode = it },
                                 onControlOffsetsChange = onSetGamepadControlOffsets,
                                 hidProfile = if (bluetooth) settings.gamepadHidProfile else HidControllerProfile.WINDOWS_DINPUT,
+                                geometryLayout = settings.gamepadGeometryLayout,
+                                dualTouchpads = settings.gamepadGeometryLayout.dualTouchpads,
                                 buttonBoxCount = settings.gamepadButtonBoxCount,
+                                tapDeckLanes = settings.gamepadButtonBoxTapLanes,
+                                wheelThreePedal = settings.gamepadWheelThreePedal,
+                                flightHotas = settings.gamepadFlightHotas,
                                 buttonBoxLabels = settings.gamepadButtonBoxLabels,
                                 onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
                                 onSendWheelReport = onHidWheelReport,

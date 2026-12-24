@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -19,23 +20,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -43,16 +49,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.link.DeviceLinkState
+import com.example.core.link.PeerDeviceTelemetry
 import com.example.core.link.VolumeStreamType
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.CustomDockMode
+import com.example.core.model.DeviceTelemetry
+import com.example.core.model.PinnedRemoteApp
 import com.example.core.model.RemoteMode
 import com.example.core.model.StreamTelemetry
 import com.example.data.ControlDeckTransportScope
+import com.example.data.DockTileCustomConfig
+import com.example.data.DockTileOrientation
+import com.example.data.DockTileWidgetStyle
 import com.example.data.StreamDeckModeScope
 import com.example.data.TermuxDeckModeScope
 import com.example.ui.DockUiState
+import com.example.ui.icons.filled.Apps
 import com.example.ui.icons.filled.BatteryChargingFull
 import com.example.ui.icons.filled.BatteryStd
 import com.example.ui.icons.filled.BrightnessAuto
@@ -60,25 +73,21 @@ import com.example.ui.icons.filled.BrightnessHigh
 import com.example.ui.icons.filled.Cast
 import com.example.ui.icons.filled.Link
 import com.example.ui.icons.filled.MusicNote
-import com.example.ui.icons.filled.Pause
-import com.example.ui.icons.filled.SkipNext
 import com.example.ui.icons.filled.Terminal
 import com.example.ui.icons.filled.TouchApp
-import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.VolumeOff
 import com.example.ui.icons.filled.VolumeUp
 import com.example.ui.theme.MonoTextStyle
 import kotlin.math.roundToInt
 
 /**
- * Outer Touch Grid tile container: non-clickable on the outer Surface so inner buttons (`Tune`,
- * quick pills, and swipeable sliders) never suffer ripple bleed behind them. Long-pressing anywhere
- * on the tile still enters Touch Grid rearrangement mode.
+ * Outer Touch Grid tile container: supports Compact, Horizontal (2x1), and Vertical (1x2)
+ * layouts cleanly while keeping long-press edit mode accessible without inner ripple bleed.
  */
 @Composable
-private fun TouchGridDeckSurface(
+internal fun TouchGridDeckSurface(
     isLive: Boolean,
-    isExpandedTile: Boolean,
+    orientation: DockTileOrientation,
     accent: Color,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -86,7 +95,15 @@ private fun TouchGridDeckSurface(
 ) {
     val haptic = LocalHapticFeedback.current
     val currentOnLongClick by rememberUpdatedState(onLongClick)
-    val shape = RoundedCornerShape(if (isExpandedTile) 22.dp else 18.dp)
+    val isFullWidth = orientation.isFullWidth
+    val isVertical = orientation == DockTileOrientation.VERTICAL
+    val shape = RoundedCornerShape(
+        when {
+            isFullWidth -> 22.dp
+            isVertical -> 20.dp
+            else -> 18.dp
+        }
+    )
     val containerColor = if (isLive) {
         MaterialTheme.colorScheme.surfaceContainerHigh
     } else {
@@ -103,6 +120,7 @@ private fun TouchGridDeckSurface(
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
+            .then(if (isVertical) Modifier.heightIn(min = 196.dp) else Modifier)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onLongPress = {
@@ -112,152 +130,150 @@ private fun TouchGridDeckSurface(
                 )
             }
     ) {
-        val hPad = if (isExpandedTile) 16.dp else 12.dp
-        val vPad = if (isExpandedTile) 12.dp else 10.dp
+        val hPad = if (isFullWidth) 16.dp else 12.dp
+        val vPad = when (orientation) {
+            DockTileOrientation.HORIZONTAL -> 12.dp
+            DockTileOrientation.VERTICAL -> 14.dp
+            DockTileOrientation.COMPACT -> 10.dp
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = hPad, vertical = vPad),
-            verticalArrangement = Arrangement.spacedBy(if (isExpandedTile) 8.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isFullWidth || isVertical) 8.dp else 6.dp),
             content = content
         )
     }
 }
 
 /**
- * Clickable top body for a Touch Grid tile: wraps both the header-left identity and any summary
- * line cleanly up to the `Tune` button (excluding `Tune`) and down right above the interactive
- * control/swipe rows below it.
+ * Clickable top identity area for a Touch Grid tile (no Tune/Option icon button on the tile).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TouchGridDeckPrimaryArea(
+internal fun TouchGridDeckPrimaryArea(
     title: String,
     icon: ImageVector,
     accent: Color,
     isLive: Boolean,
     statusLabel: String,
-    isExpandedTile: Boolean,
+    orientation: DockTileOrientation,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onOpenDeckOptions: () -> Unit,
     tileTestTag: String,
-    optionsTestTag: String,
+    trailingBadge: (@Composable () -> Unit)? = null,
     summaryContent: (@Composable () -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
+    val screenRipple = LocalDockScreenRipple.current
+    val isWide = orientation.isFullWidth
+    var areaCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var lastPressInWindow by remember { mutableStateOf<Offset?>(null) }
+
+    fun fireScreenRipple() {
+        val origin = lastPressInWindow ?: areaCoords?.takeIf { it.isAttached }?.let {
+            it.localToWindow(Offset(it.size.width / 2f, it.size.height / 2f))
+        } ?: return
+        screenRipple?.trigger(origin, accent)
+    }
+
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { areaCoords = it }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        event.changes.firstOrNull { it.changedToDown() && !it.isConsumed }?.let { down ->
+                            val coords = areaCoords
+                            if (coords != null && coords.isAttached) {
+                                lastPressInWindow = coords.localToWindow(down.position)
+                            }
+                        }
+                    }
+                }
+            }
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = {
+                    fireScreenRipple()
+                    onClick()
+                },
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    fireScreenRipple()
+                    onLongClick()
+                }
+            )
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .testTag(tileTestTag),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .combinedClickable(
-                        onClick = onClick,
-                        onLongClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onLongClick()
-                        }
-                    )
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                    .testTag(tileTestTag),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .size(if (isWide) 34.dp else 28.dp)
+                    .background(
+                        color = if (isLive) accent.copy(alpha = 0.16f)
+                        else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = RoundedCornerShape(10.dp)
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (isExpandedTile) 34.dp else 28.dp)
-                        .background(
-                            color = if (isLive) accent.copy(alpha = 0.16f)
-                            else MaterialTheme.colorScheme.surfaceContainerHighest,
-                            shape = RoundedCornerShape(10.dp)
-                        ),
-                    contentAlignment = Alignment.Center
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isLive) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(if (isWide) 18.dp else 16.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = if (isWide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (isLive) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(if (isExpandedTile) 18.dp else 16.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(
+                                color = if (isLive) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                shape = CircleShape
+                            )
                     )
-                }
-                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = title,
-                        style = if (isExpandedTile) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isLive) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isLive) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .background(
-                                    color = if (isLive) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                                    shape = CircleShape
-                                )
-                        )
-                        Text(
-                            text = statusLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isLive) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isLive) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
-
-            if (isExpandedTile) {
-                IconButton(
-                    onClick = onOpenDeckOptions,
-                    modifier = Modifier.testTag(optionsTestTag)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Tune,
-                        contentDescription = "$title options",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
+            trailingBadge?.invoke()
         }
 
         if (summaryContent != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .combinedClickable(
-                        onClick = onClick,
-                        onLongClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onLongClick()
-                        }
-                    )
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-            ) {
-                summaryContent()
-            }
+            summaryContent()
         }
     }
 }
 
 @Composable
-private fun TouchGridActionPill(
+internal fun TouchGridActionPill(
     label: String,
     selected: Boolean,
     accent: Color,
@@ -305,24 +321,185 @@ private fun TouchGridActionPill(
 }
 
 @Composable
+internal fun CustomWidgetOverlayForTile(
+    style: DockTileWidgetStyle,
+    orientation: DockTileOrientation,
+    tileConfig: DockTileCustomConfig,
+    linkDeviceState: DeviceLinkState,
+    adbTelemetry: DeviceTelemetry,
+    localTelemetry: PeerDeviceTelemetry?,
+    streamTelemetry: StreamTelemetry,
+    adbState: AdbConnectionState,
+    linkTransportState: LinkTransportState,
+    accent: Color,
+    onMediaAction: (String) -> Unit,
+    onToggleMute: () -> Unit,
+    onSetVolume: (Int) -> Unit,
+    onSetBrightness: (Int) -> Unit,
+    onToggleAutoBrightness: () -> Unit,
+    onToggleQuickSettingById: (String) -> Unit,
+    testTagPrefix: String
+) {
+    val media = linkDeviceState.soundMedia.activeMedia
+    val mediaVol = linkDeviceState.soundMedia.volumes[VolumeStreamType.MEDIA]
+    val maxVol = (mediaVol?.max ?: 15).coerceAtLeast(1)
+    val curVol = (mediaVol?.current ?: 0).coerceIn(0, maxVol)
+    val isMuted = curVol <= 0
+    val volFraction = (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+    val volPct = (volFraction * 100f).roundToInt()
+
+    val brightnessRaw = linkDeviceState.display.brightness.coerceIn(1, 255)
+    val isAutoBrightness = linkDeviceState.display.autoBrightness
+    val brightnessFraction = ((brightnessRaw - 1).coerceAtLeast(0) / 254f).coerceIn(0f, 1f)
+    val brightnessPct = ((brightnessRaw / 255f) * 100f).roundToInt().coerceIn(1, 100)
+
+    when (style) {
+        DockTileWidgetStyle.MEDIA_CONTROLS -> {
+            OneUiMediaControlsBar(
+                orientation = orientation,
+                isPlaying = media.isPlaying,
+                trackTitle = media.title,
+                accent = accent,
+                onMediaAction = onMediaAction,
+                testTagPrefix = testTagPrefix
+            )
+            if (orientation != DockTileOrientation.COMPACT) {
+                SwipeableGridSliderPill(
+                    label = if (isMuted) "Muted" else "Vol $volPct%",
+                    fraction = volFraction,
+                    stepCount = maxVol,
+                    active = isMuted,
+                    accent = accent,
+                    icon = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                    onTap = onToggleMute,
+                    onFractionChange = { frac ->
+                        onSetVolume((frac * maxVol).roundToInt().coerceIn(0, maxVol))
+                    },
+                    testTag = "${testTagPrefix}_widget_vol_slider",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        DockTileWidgetStyle.QUICK_TOGGLES -> {
+            OneUiQuickToggleMatrix(
+                toggles = tileConfig.resolvedQuickToggles(),
+                linkDeviceState = linkDeviceState,
+                orientation = orientation,
+                accent = accent,
+                onToggleById = onToggleQuickSettingById,
+                testTagPrefix = testTagPrefix
+            )
+        }
+        DockTileWidgetStyle.HARDWARE_MONITOR -> {
+            OneUiHardwareMonitorPanel(
+                linkDeviceState = linkDeviceState,
+                adbTelemetry = adbTelemetry,
+                localTelemetry = localTelemetry,
+                streamTelemetry = streamTelemetry,
+                adbState = adbState,
+                linkTransportState = linkTransportState,
+                orientation = orientation,
+                accent = accent,
+                testTagPrefix = testTagPrefix
+            )
+        }
+        DockTileWidgetStyle.SLIDERS_MIX -> {
+            if (orientation == DockTileOrientation.HORIZONTAL) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SwipeableGridSliderPill(
+                        label = if (isMuted) "Muted" else "Vol $volPct%",
+                        fraction = volFraction,
+                        stepCount = maxVol,
+                        active = isMuted,
+                        accent = accent,
+                        icon = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                        onTap = onToggleMute,
+                        onFractionChange = { frac ->
+                            onSetVolume((frac * maxVol).roundToInt().coerceIn(0, maxVol))
+                        },
+                        testTag = "${testTagPrefix}_widget_vol_slider",
+                        modifier = Modifier.weight(1f)
+                    )
+                    SwipeableGridSliderPill(
+                        label = if (isAutoBrightness) "Auto $brightnessPct%" else "Bright $brightnessPct%",
+                        fraction = brightnessFraction,
+                        stepCount = 50,
+                        active = isAutoBrightness,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        icon = if (isAutoBrightness) Icons.Filled.BrightnessAuto else Icons.Filled.BrightnessHigh,
+                        onTap = onToggleAutoBrightness,
+                        onFractionChange = { frac ->
+                            onSetBrightness((1 + (frac * 254f).roundToInt()).coerceIn(1, 255))
+                        },
+                        testTag = "${testTagPrefix}_widget_bright_slider",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                SwipeableGridSliderPill(
+                    label = if (isMuted) "Muted" else "Vol $volPct%",
+                    fraction = volFraction,
+                    stepCount = maxVol,
+                    active = isMuted,
+                    accent = accent,
+                    icon = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                    onTap = onToggleMute,
+                    onFractionChange = { frac ->
+                        onSetVolume((frac * maxVol).roundToInt().coerceIn(0, maxVol))
+                    },
+                    testTag = "${testTagPrefix}_widget_vol_slider",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (orientation == DockTileOrientation.VERTICAL) {
+                    SwipeableGridSliderPill(
+                        label = if (isAutoBrightness) "Auto $brightnessPct%" else "Bright $brightnessPct%",
+                        fraction = brightnessFraction,
+                        stepCount = 50,
+                        active = isAutoBrightness,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        icon = if (isAutoBrightness) Icons.Filled.BrightnessAuto else Icons.Filled.BrightnessHigh,
+                        onTap = onToggleAutoBrightness,
+                        onFractionChange = { frac ->
+                            onSetBrightness((1 + (frac * 254f).roundToInt()).coerceIn(1, 255))
+                        },
+                        testTag = "${testTagPrefix}_widget_bright_slider",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+        DockTileWidgetStyle.AUTO,
+        DockTileWidgetStyle.ACTIONS_PAD -> Unit
+    }
+}
+
+@Composable
 fun LinkGridDeckTile(
-    isExpandedTile: Boolean,
+    tileConfig: DockTileCustomConfig,
     linkTransportState: LinkTransportState,
     linkDeviceState: DeviceLinkState,
     adbState: AdbConnectionState,
+    adbTelemetry: DeviceTelemetry,
+    localTelemetry: PeerDeviceTelemetry?,
+    streamTelemetry: StreamTelemetry,
     activeDeviceName: String,
     fallbackBatteryPercent: Int?,
     fallbackIsCharging: Boolean,
     onOpenLink: () -> Unit,
     onLongClick: () -> Unit,
-    onOpenDeckOptions: () -> Unit,
     onMediaAction: (String) -> Unit,
     onToggleMute: () -> Unit,
     onSetVolume: (Int) -> Unit = {},
     onSetBrightness: (Int) -> Unit = {},
     onToggleAutoBrightness: () -> Unit = {},
+    onToggleQuickSettingById: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val orientation = tileConfig.orientation
+    val widgetStyle = tileConfig.widgetStyle
     val accent = MaterialTheme.colorScheme.primary
     val isLive = linkTransportState.isDirectPeerConnected ||
         linkTransportState.isControllingLocalDevice ||
@@ -353,7 +530,7 @@ fun LinkGridDeckTile(
 
     TouchGridDeckSurface(
         isLive = isLive,
-        isExpandedTile = isExpandedTile,
+        orientation = orientation,
         accent = accent,
         onLongClick = onLongClick,
         modifier = modifier
@@ -371,12 +548,22 @@ fun LinkGridDeckTile(
             accent = accent,
             isLive = isLive,
             statusLabel = statusLabel,
-            isExpandedTile = isExpandedTile,
+            orientation = orientation,
             onClick = onOpenLink,
             onLongClick = onLongClick,
-            onOpenDeckOptions = onOpenDeckOptions,
             tileTestTag = "link_deck_banner",
-            optionsTestTag = "link_deck_options_btn"
+            trailingBadge = if (batteryPct != null && (orientation != DockTileOrientation.COMPACT || media.title.isNotBlank())) {
+                {
+                    Text(
+                        text = "$batteryPct%${if (isCharging) "+" else ""}",
+                        style = MonoTextStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            } else null
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -402,107 +589,180 @@ fun LinkGridDeckTile(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (isExpandedTile && batteryPct != null && media.title.isNotBlank()) {
-                    Text(
-                        text = "$batteryPct%${if (isCharging) "+" else ""}",
-                        style = MonoTextStyle,
-                        color = MaterialTheme.colorScheme.secondary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
             }
         }
 
-        if (isExpandedTile) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TouchGridActionPill(
-                    label = if (media.isPlaying) "Pause" else "Play",
-                    selected = media.isPlaying,
-                    accent = accent,
-                    icon = if (media.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    onClick = { onMediaAction("play_pause") },
-                    testTag = "link_deck_play_pause_btn",
-                    modifier = Modifier.weight(1f)
-                )
-                TouchGridActionPill(
-                    label = "Next",
-                    selected = false,
-                    accent = accent,
-                    icon = Icons.Filled.SkipNext,
-                    onClick = { onMediaAction("next") },
-                    testTag = "link_deck_next_btn"
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SwipeableGridSliderPill(
-                    label = if (isMuted) "Muted" else "Vol $volPct%",
-                    fraction = volFraction,
-                    stepCount = maxVol,
-                    active = isMuted,
-                    accent = accent,
-                    icon = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                    onTap = onToggleMute,
-                    onFractionChange = { frac ->
-                        onSetVolume((frac * maxVol).roundToInt().coerceIn(0, maxVol))
-                    },
-                    testTag = "link_deck_volume_slider_pill",
-                    modifier = Modifier.weight(1f)
-                )
-                SwipeableGridSliderPill(
-                    label = if (isAutoBrightness) "Auto $brightnessPct%" else "Bright $brightnessPct%",
-                    fraction = brightnessFraction,
-                    stepCount = 50,
-                    active = isAutoBrightness,
+        if (widgetStyle != DockTileWidgetStyle.AUTO && widgetStyle != DockTileWidgetStyle.ACTIONS_PAD) {
+            CustomWidgetOverlayForTile(
+                style = widgetStyle,
+                orientation = orientation,
+                tileConfig = tileConfig,
+                linkDeviceState = linkDeviceState,
+                adbTelemetry = adbTelemetry,
+                localTelemetry = localTelemetry,
+                streamTelemetry = streamTelemetry,
+                adbState = adbState,
+                linkTransportState = linkTransportState,
+                accent = accent,
+                onMediaAction = onMediaAction,
+                onToggleMute = onToggleMute,
+                onSetVolume = onSetVolume,
+                onSetBrightness = onSetBrightness,
+                onToggleAutoBrightness = onToggleAutoBrightness,
+                onToggleQuickSettingById = onToggleQuickSettingById,
+                testTagPrefix = "link_deck"
+            )
+            if (orientation == DockTileOrientation.HORIZONTAL && widgetStyle == DockTileWidgetStyle.MEDIA_CONTROLS) {
+                OneUiQuickToggleMatrix(
+                    toggles = tileConfig.resolvedQuickToggles().take(4),
+                    linkDeviceState = linkDeviceState,
+                    orientation = orientation,
                     accent = MaterialTheme.colorScheme.secondary,
-                    icon = if (isAutoBrightness) Icons.Filled.BrightnessAuto else Icons.Filled.BrightnessHigh,
-                    onTap = onToggleAutoBrightness,
-                    onFractionChange = { frac ->
-                        onSetBrightness((1 + (frac * 254f).roundToInt()).coerceIn(1, 255))
-                    },
-                    testTag = "link_deck_brightness_slider_pill",
-                    modifier = Modifier.weight(1f)
+                    onToggleById = onToggleQuickSettingById,
+                    testTagPrefix = "link_deck"
                 )
             }
         } else {
-            SwipeableGridSliderPill(
-                label = if (isMuted) "Muted" else "Vol $volPct%",
-                fraction = volFraction,
-                stepCount = maxVol,
-                active = isMuted,
-                accent = accent,
-                icon = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                onTap = onToggleMute,
-                onFractionChange = { frac ->
-                    onSetVolume((frac * maxVol).roundToInt().coerceIn(0, maxVol))
-                },
-                testTag = "link_deck_compact_volume_pill",
-                modifier = Modifier.fillMaxWidth()
-            )
+            // Link Smart Default (One UI style): Prev/Play/Next + Vol/Brightness sliders + Quick Toggles
+            when (orientation) {
+                DockTileOrientation.HORIZONTAL -> {
+                    OneUiMediaControlsBar(
+                        orientation = orientation,
+                        isPlaying = media.isPlaying,
+                        trackTitle = media.title,
+                        accent = accent,
+                        onMediaAction = onMediaAction,
+                        testTagPrefix = "link_deck"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SwipeableGridSliderPill(
+                            label = if (isMuted) "Muted" else "Vol $volPct%",
+                            fraction = volFraction,
+                            stepCount = maxVol,
+                            active = isMuted,
+                            accent = accent,
+                            icon = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                            onTap = onToggleMute,
+                            onFractionChange = { frac ->
+                                onSetVolume((frac * maxVol).roundToInt().coerceIn(0, maxVol))
+                            },
+                            testTag = "link_deck_volume_slider_pill",
+                            modifier = Modifier.weight(1f)
+                        )
+                        SwipeableGridSliderPill(
+                            label = if (isAutoBrightness) "Auto $brightnessPct%" else "Bright $brightnessPct%",
+                            fraction = brightnessFraction,
+                            stepCount = 50,
+                            active = isAutoBrightness,
+                            accent = MaterialTheme.colorScheme.secondary,
+                            icon = if (isAutoBrightness) Icons.Filled.BrightnessAuto else Icons.Filled.BrightnessHigh,
+                            onTap = onToggleAutoBrightness,
+                            onFractionChange = { frac ->
+                                onSetBrightness((1 + (frac * 254f).roundToInt()).coerceIn(1, 255))
+                            },
+                            testTag = "link_deck_brightness_slider_pill",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OneUiQuickToggleMatrix(
+                        toggles = tileConfig.resolvedQuickToggles().take(4),
+                        linkDeviceState = linkDeviceState,
+                        orientation = orientation,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        onToggleById = onToggleQuickSettingById,
+                        testTagPrefix = "link_deck"
+                    )
+                }
+                DockTileOrientation.VERTICAL -> {
+                    OneUiMediaControlsBar(
+                        orientation = orientation,
+                        isPlaying = media.isPlaying,
+                        trackTitle = media.title,
+                        accent = accent,
+                        onMediaAction = onMediaAction,
+                        testTagPrefix = "link_deck"
+                    )
+                    SwipeableGridSliderPill(
+                        label = if (isMuted) "Muted" else "Vol $volPct%",
+                        fraction = volFraction,
+                        stepCount = maxVol,
+                        active = isMuted,
+                        accent = accent,
+                        icon = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                        onTap = onToggleMute,
+                        onFractionChange = { frac ->
+                            onSetVolume((frac * maxVol).roundToInt().coerceIn(0, maxVol))
+                        },
+                        testTag = "link_deck_vertical_volume_pill",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OneUiQuickToggleMatrix(
+                        toggles = tileConfig.resolvedQuickToggles().take(2),
+                        linkDeviceState = linkDeviceState,
+                        orientation = orientation,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        onToggleById = onToggleQuickSettingById,
+                        testTagPrefix = "link_deck"
+                    )
+                }
+                DockTileOrientation.COMPACT -> {
+                    OneUiMediaControlsBar(
+                        orientation = orientation,
+                        isPlaying = media.isPlaying,
+                        trackTitle = media.title,
+                        accent = accent,
+                        onMediaAction = onMediaAction,
+                        testTagPrefix = "link_deck"
+                    )
+                    SwipeableGridSliderPill(
+                        label = if (isMuted) "Muted" else "Vol $volPct%",
+                        fraction = volFraction,
+                        stepCount = maxVol,
+                        active = isMuted,
+                        accent = accent,
+                        icon = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                        onTap = onToggleMute,
+                        onFractionChange = { frac ->
+                            onSetVolume((frac * maxVol).roundToInt().coerceIn(0, maxVol))
+                        },
+                        testTag = "link_deck_compact_volume_pill",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
 fun ControlGridDeckTile(
-    isExpandedTile: Boolean,
+    tileConfig: DockTileCustomConfig,
     activeInputModeId: String,
     controlDeckTransportScope: ControlDeckTransportScope,
     isConnected: Boolean,
+    linkTransportState: LinkTransportState,
+    linkDeviceState: DeviceLinkState,
+    adbState: AdbConnectionState,
+    adbTelemetry: DeviceTelemetry,
+    localTelemetry: PeerDeviceTelemetry?,
+    streamTelemetry: StreamTelemetry,
     onSelectInputMode: (String) -> Unit = {},
     onOpenControl: (String) -> Unit,
     onLongClick: () -> Unit,
-    onOpenDeckOptions: () -> Unit,
+    onMediaAction: (String) -> Unit = {},
+    onToggleMute: () -> Unit = {},
+    onSetVolume: (Int) -> Unit = {},
+    onSetBrightness: (Int) -> Unit = {},
+    onToggleAutoBrightness: () -> Unit = {},
+    onToggleQuickSettingById: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val orientation = tileConfig.orientation
+    val widgetStyle = tileConfig.widgetStyle
     val accent = MaterialTheme.colorScheme.secondary
     val visibleOptions = remember(controlDeckTransportScope) {
         ControlLaunchOption.optionsForScope(controlDeckTransportScope)
@@ -517,7 +777,7 @@ fun ControlGridDeckTile(
 
     TouchGridDeckSurface(
         isLive = isConnected,
-        isExpandedTile = isExpandedTile,
+        orientation = orientation,
         accent = accent,
         onLongClick = onLongClick,
         modifier = modifier
@@ -528,47 +788,105 @@ fun ControlGridDeckTile(
             accent = accent,
             isLive = isConnected,
             statusLabel = activeOption.label,
-            isExpandedTile = isExpandedTile,
+            orientation = orientation,
             onClick = { onOpenControl(activeOption.id) },
             onLongClick = onLongClick,
-            onOpenDeckOptions = onOpenDeckOptions,
-            tileTestTag = "control_deck_banner",
-            optionsTestTag = "control_deck_options_btn"
+            tileTestTag = "control_deck_banner"
         )
 
-        SwipeableGridStepPill(
-            label = activeOption.label,
-            icon = activeOption.icon,
-            accent = accent,
-            active = true,
-            currentIndex = activeIndex,
-            totalSteps = visibleOptions.size,
-            onTap = { onOpenControl(activeOption.id) },
-            onStepDelta = { dir ->
-                val nextIdx = (activeIndex + dir + visibleOptions.size) % visibleOptions.size
-                onSelectInputMode(visibleOptions[nextIdx].id)
-            },
-            testTag = "control_deck_swipe_mode_pill",
-            modifier = Modifier.fillMaxWidth()
-        )
+        if (widgetStyle != DockTileWidgetStyle.AUTO && widgetStyle != DockTileWidgetStyle.ACTIONS_PAD) {
+            CustomWidgetOverlayForTile(
+                style = widgetStyle,
+                orientation = orientation,
+                tileConfig = tileConfig,
+                linkDeviceState = linkDeviceState,
+                adbTelemetry = adbTelemetry,
+                localTelemetry = localTelemetry,
+                streamTelemetry = streamTelemetry,
+                adbState = adbState,
+                linkTransportState = linkTransportState,
+                accent = accent,
+                onMediaAction = onMediaAction,
+                onToggleMute = onToggleMute,
+                onSetVolume = onSetVolume,
+                onSetBrightness = onSetBrightness,
+                onToggleAutoBrightness = onToggleAutoBrightness,
+                onToggleQuickSettingById = onToggleQuickSettingById,
+                testTagPrefix = "control_deck"
+            )
+            SwipeableGridStepPill(
+                label = activeOption.label,
+                icon = activeOption.icon,
+                accent = accent,
+                active = true,
+                currentIndex = activeIndex,
+                totalSteps = visibleOptions.size,
+                onTap = { onOpenControl(activeOption.id) },
+                onStepDelta = { dir ->
+                    val nextIdx = (activeIndex + dir + visibleOptions.size) % visibleOptions.size
+                    onSelectInputMode(visibleOptions[nextIdx].id)
+                },
+                testTag = "control_deck_swipe_mode_pill",
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            SwipeableGridStepPill(
+                label = activeOption.label,
+                icon = activeOption.icon,
+                accent = accent,
+                active = true,
+                currentIndex = activeIndex,
+                totalSteps = visibleOptions.size,
+                onTap = { onOpenControl(activeOption.id) },
+                onStepDelta = { dir ->
+                    val nextIdx = (activeIndex + dir + visibleOptions.size) % visibleOptions.size
+                    onSelectInputMode(visibleOptions[nextIdx].id)
+                },
+                testTag = "control_deck_swipe_mode_pill",
+                modifier = Modifier.fillMaxWidth()
+            )
 
-        if (isExpandedTile) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                visibleOptions.forEach { opt ->
-                    TouchGridActionPill(
-                        label = opt.label,
-                        selected = opt == activeOption,
-                        accent = accent,
-                        icon = opt.icon,
-                        onClick = { onOpenControl(opt.id) },
-                        testTag = "control_deck_quick_${opt.id}"
-                    )
+            when (orientation) {
+                DockTileOrientation.HORIZONTAL -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        visibleOptions.forEach { opt ->
+                            TouchGridActionPill(
+                                label = opt.label,
+                                selected = opt == activeOption,
+                                accent = accent,
+                                icon = opt.icon,
+                                onClick = { onOpenControl(opt.id) },
+                                testTag = "control_deck_quick_${opt.id}"
+                            )
+                        }
+                    }
                 }
+                DockTileOrientation.VERTICAL -> {
+                    visibleOptions.take(4).chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            pair.forEach { opt ->
+                                TouchGridActionPill(
+                                    label = opt.label,
+                                    selected = opt == activeOption,
+                                    accent = accent,
+                                    icon = opt.icon,
+                                    onClick = { onOpenControl(opt.id) },
+                                    testTag = "control_deck_quick_${opt.id}",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+                DockTileOrientation.COMPACT -> Unit
             }
         }
     }
@@ -576,9 +894,13 @@ fun ControlGridDeckTile(
 
 @Composable
 fun StreamGridDeckTile(
-    isExpandedTile: Boolean,
+    tileConfig: DockTileCustomConfig,
     uiState: DockUiState,
     streamTelemetry: StreamTelemetry,
+    linkTransportState: LinkTransportState,
+    linkDeviceState: DeviceLinkState,
+    adbState: AdbConnectionState,
+    localTelemetry: PeerDeviceTelemetry?,
     visibleModes: List<RemoteMode>,
     pinnedCustomModes: List<CustomDockMode>,
     streamDeckModeScope: StreamDeckModeScope,
@@ -586,9 +908,16 @@ fun StreamGridDeckTile(
     onSelectCustomMode: (CustomDockMode) -> Unit,
     onLaunchStream: () -> Unit,
     onLongClick: () -> Unit,
-    onOpenDeckOptions: () -> Unit,
+    onMediaAction: (String) -> Unit = {},
+    onToggleMute: () -> Unit = {},
+    onSetVolume: (Int) -> Unit = {},
+    onSetBrightness: (Int) -> Unit = {},
+    onToggleAutoBrightness: () -> Unit = {},
+    onToggleQuickSettingById: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val orientation = tileConfig.orientation
+    val widgetStyle = tileConfig.widgetStyle
     val accent = MaterialTheme.colorScheme.primary
     val isLive = streamTelemetry.isStreaming
     val displayedMode = remember(uiState.streamConfig.mode, streamDeckModeScope) {
@@ -625,7 +954,7 @@ fun StreamGridDeckTile(
 
     TouchGridDeckSurface(
         isLive = isLive,
-        isExpandedTile = isExpandedTile,
+        orientation = orientation,
         accent = accent,
         onLongClick = onLongClick,
         modifier = modifier
@@ -636,12 +965,10 @@ fun StreamGridDeckTile(
             accent = accent,
             isLive = isLive,
             statusLabel = statusLabel,
-            isExpandedTile = isExpandedTile,
+            orientation = orientation,
             onClick = onLaunchStream,
             onLongClick = onLongClick,
-            onOpenDeckOptions = onOpenDeckOptions,
-            tileTestTag = "hero_open_stream_button",
-            optionsTestTag = "stream_deck_options_btn"
+            tileTestTag = "hero_open_stream_button"
         ) {
             Text(
                 text = resSummary,
@@ -670,31 +997,76 @@ fun StreamGridDeckTile(
             modifier = Modifier.fillMaxWidth()
         )
 
-        if (isExpandedTile) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                pinnedCustomModes.forEach { custom ->
-                    TouchGridActionPill(
-                        label = custom.name,
-                        selected = uiState.activeCustomModeId == custom.id,
-                        accent = accent,
-                        onClick = { onSelectCustomMode(custom) },
-                        testTag = "stream_deck_custom_${custom.id}"
-                    )
+        if (widgetStyle != DockTileWidgetStyle.AUTO && widgetStyle != DockTileWidgetStyle.ACTIONS_PAD) {
+            CustomWidgetOverlayForTile(
+                style = widgetStyle,
+                orientation = orientation,
+                tileConfig = tileConfig,
+                linkDeviceState = linkDeviceState,
+                adbTelemetry = uiState.deviceTelemetry,
+                localTelemetry = localTelemetry,
+                streamTelemetry = streamTelemetry,
+                adbState = adbState,
+                linkTransportState = linkTransportState,
+                accent = accent,
+                onMediaAction = onMediaAction,
+                onToggleMute = onToggleMute,
+                onSetVolume = onSetVolume,
+                onSetBrightness = onSetBrightness,
+                onToggleAutoBrightness = onToggleAutoBrightness,
+                onToggleQuickSettingById = onToggleQuickSettingById,
+                testTagPrefix = "stream_deck"
+            )
+        } else {
+            when (orientation) {
+                DockTileOrientation.HORIZONTAL -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pinnedCustomModes.forEach { custom ->
+                            TouchGridActionPill(
+                                label = custom.name,
+                                selected = uiState.activeCustomModeId == custom.id,
+                                accent = accent,
+                                onClick = { onSelectCustomMode(custom) },
+                                testTag = "stream_deck_custom_${custom.id}"
+                            )
+                        }
+                        visibleModes.take(5).forEach { mode ->
+                            TouchGridActionPill(
+                                label = mode.shortLabel,
+                                selected = uiState.activeCustomModeId == null && displayedMode == mode,
+                                accent = accent,
+                                onClick = { onSelectMode(mode) },
+                                testTag = "stream_deck_mode_${mode.id}"
+                            )
+                        }
+                    }
                 }
-                visibleModes.take(5).forEach { mode ->
-                    TouchGridActionPill(
-                        label = mode.shortLabel,
-                        selected = uiState.activeCustomModeId == null && displayedMode == mode,
-                        accent = accent,
-                        onClick = { onSelectMode(mode) },
-                        testTag = "stream_deck_mode_${mode.id}"
-                    )
+                DockTileOrientation.VERTICAL -> {
+                    visibleModes.take(4).chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            pair.forEach { mode ->
+                                TouchGridActionPill(
+                                    label = mode.shortLabel,
+                                    selected = uiState.activeCustomModeId == null && displayedMode == mode,
+                                    accent = accent,
+                                    icon = iconForRemoteMode(mode),
+                                    onClick = { onSelectMode(mode) },
+                                    testTag = "stream_deck_mode_${mode.id}",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                 }
+                DockTileOrientation.COMPACT -> Unit
             }
         }
     }
@@ -702,11 +1074,16 @@ fun StreamGridDeckTile(
 
 @Composable
 fun TerminalGridDeckTile(
-    isExpandedTile: Boolean,
+    tileConfig: DockTileCustomConfig,
     adbState: AdbConnectionState,
     lastTerminalLine: String?,
     termuxInstalled: Boolean,
     termuxApps: List<EcosystemLauncher.InstalledAppOption>,
+    linkTransportState: LinkTransportState,
+    linkDeviceState: DeviceLinkState,
+    adbTelemetry: DeviceTelemetry,
+    localTelemetry: PeerDeviceTelemetry?,
+    streamTelemetry: StreamTelemetry,
     selectedTerminalModeId: String = "embedded",
     termuxDeckModeScope: TermuxDeckModeScope = TermuxDeckModeScope.ALL,
     onSelectTerminalMode: (String) -> Unit = {},
@@ -714,9 +1091,16 @@ fun TerminalGridDeckTile(
     onRunQuickCommand: (String) -> Unit,
     onOpenTermuxPackage: (String?) -> Unit,
     onLongClick: () -> Unit,
-    onOpenDeckOptions: () -> Unit,
+    onMediaAction: (String) -> Unit = {},
+    onToggleMute: () -> Unit = {},
+    onSetVolume: (Int) -> Unit = {},
+    onSetBrightness: (Int) -> Unit = {},
+    onToggleAutoBrightness: () -> Unit = {},
+    onToggleQuickSettingById: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val orientation = tileConfig.orientation
+    val widgetStyle = tileConfig.widgetStyle
     val accent = MaterialTheme.colorScheme.tertiary
     val isAdbLive = adbState == AdbConnectionState.CONNECTED
     val launchOptions = remember(isAdbLive, termuxInstalled, termuxApps, termuxDeckModeScope) {
@@ -736,7 +1120,7 @@ fun TerminalGridDeckTile(
 
     TouchGridDeckSurface(
         isLive = isAdbLive,
-        isExpandedTile = isExpandedTile,
+        orientation = orientation,
         accent = accent,
         onLongClick = onLongClick,
         modifier = modifier
@@ -747,15 +1131,13 @@ fun TerminalGridDeckTile(
             accent = accent,
             isLive = isAdbLive,
             statusLabel = if (isAdbLive) "ADB LIVE" else "CLI READY",
-            isExpandedTile = isExpandedTile,
+            orientation = orientation,
             onClick = {
                 if (activeOption.isEmbedded) onLaunchEmbeddedTerminal()
                 else onOpenTermuxPackage(activeOption.packageName)
             },
             onLongClick = onLongClick,
-            onOpenDeckOptions = onOpenDeckOptions,
-            tileTestTag = "terminal_deck_banner",
-            optionsTestTag = "terminal_deck_options_btn"
+            tileTestTag = "terminal_deck_banner"
         ) {
             Text(
                 text = lastTerminalLine?.trim()?.takeIf { it.isNotBlank() } ?: "status · devices · shell",
@@ -787,39 +1169,212 @@ fun TerminalGridDeckTile(
             modifier = Modifier.fillMaxWidth()
         )
 
-        if (isExpandedTile) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TouchGridActionPill(
-                    label = "status",
-                    selected = false,
-                    accent = accent,
-                    onClick = { onRunQuickCommand("status") },
-                    testTag = "terminal_deck_quick_status"
-                )
-                TouchGridActionPill(
-                    label = "devices",
-                    selected = false,
-                    accent = accent,
-                    onClick = { onRunQuickCommand("devices") },
-                    testTag = "terminal_deck_quick_devices"
-                )
-                if (termuxInstalled || termuxApps.isNotEmpty()) {
-                    val primaryPkg = termuxApps.firstOrNull()?.packageName ?: EcosystemLauncher.PKG_TERMUX
-                    val label = termuxApps.firstOrNull()?.appName ?: "Termux"
-                    TouchGridActionPill(
-                        label = label,
-                        selected = false,
-                        accent = accent,
-                        onClick = { onOpenTermuxPackage(primaryPkg) },
-                        testTag = "terminal_deck_quick_termux"
-                    )
+        if (widgetStyle != DockTileWidgetStyle.AUTO && widgetStyle != DockTileWidgetStyle.ACTIONS_PAD) {
+            CustomWidgetOverlayForTile(
+                style = widgetStyle,
+                orientation = orientation,
+                tileConfig = tileConfig,
+                linkDeviceState = linkDeviceState,
+                adbTelemetry = adbTelemetry,
+                localTelemetry = localTelemetry,
+                streamTelemetry = streamTelemetry,
+                adbState = adbState,
+                linkTransportState = linkTransportState,
+                accent = accent,
+                onMediaAction = onMediaAction,
+                onToggleMute = onToggleMute,
+                onSetVolume = onSetVolume,
+                onSetBrightness = onSetBrightness,
+                onToggleAutoBrightness = onToggleAutoBrightness,
+                onToggleQuickSettingById = onToggleQuickSettingById,
+                testTagPrefix = "terminal_deck"
+            )
+        } else {
+            when (orientation) {
+                DockTileOrientation.HORIZONTAL -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TouchGridActionPill(
+                            label = "status",
+                            selected = false,
+                            accent = accent,
+                            onClick = { onRunQuickCommand("status") },
+                            testTag = "terminal_deck_quick_status"
+                        )
+                        TouchGridActionPill(
+                            label = "devices",
+                            selected = false,
+                            accent = accent,
+                            onClick = { onRunQuickCommand("devices") },
+                            testTag = "terminal_deck_quick_devices"
+                        )
+                        if (termuxInstalled || termuxApps.isNotEmpty()) {
+                            val primaryPkg = termuxApps.firstOrNull()?.packageName ?: EcosystemLauncher.PKG_TERMUX
+                            val label = termuxApps.firstOrNull()?.appName ?: "Termux"
+                            TouchGridActionPill(
+                                label = label,
+                                selected = false,
+                                accent = accent,
+                                onClick = { onOpenTermuxPackage(primaryPkg) },
+                                testTag = "terminal_deck_quick_termux"
+                            )
+                        }
+                    }
                 }
+                DockTileOrientation.VERTICAL -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TouchGridActionPill(
+                            label = "status",
+                            selected = false,
+                            accent = accent,
+                            onClick = { onRunQuickCommand("status") },
+                            testTag = "terminal_deck_quick_status",
+                            modifier = Modifier.weight(1f)
+                        )
+                        TouchGridActionPill(
+                            label = "devices",
+                            selected = false,
+                            accent = accent,
+                            onClick = { onRunQuickCommand("devices") },
+                            testTag = "terminal_deck_quick_devices",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                DockTileOrientation.COMPACT -> Unit
             }
         }
     }
 }
+
+@Composable
+fun AppsGridDeckTile(
+    tileConfig: DockTileCustomConfig,
+    pinnedApps: List<PinnedRemoteApp>,
+    connectedEndpoint: String?,
+    linkTransportState: LinkTransportState,
+    linkDeviceState: DeviceLinkState,
+    adbState: AdbConnectionState,
+    adbTelemetry: DeviceTelemetry,
+    localTelemetry: PeerDeviceTelemetry?,
+    streamTelemetry: StreamTelemetry,
+    onLaunchApp: (PinnedRemoteApp) -> Unit,
+    onExpandApps: () -> Unit,
+    onLongClick: () -> Unit,
+    onMediaAction: (String) -> Unit = {},
+    onToggleMute: () -> Unit = {},
+    onSetVolume: (Int) -> Unit = {},
+    onSetBrightness: (Int) -> Unit = {},
+    onToggleAutoBrightness: () -> Unit = {},
+    onToggleQuickSettingById: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val orientation = tileConfig.orientation
+    val widgetStyle = tileConfig.widgetStyle
+    val accent = MaterialTheme.colorScheme.secondary
+    val quickApps = remember(pinnedApps) { pinnedApps.take(4) }
+    val hasOnlineApp = remember(quickApps, connectedEndpoint) {
+        quickApps.any { connectedEndpoint == "${it.deviceHost}:${it.adbPort}" }
+    }
+
+    TouchGridDeckSurface(
+        isLive = hasOnlineApp,
+        orientation = orientation,
+        accent = accent,
+        onLongClick = onLongClick,
+        modifier = modifier
+    ) {
+        TouchGridDeckPrimaryArea(
+            title = "Apps",
+            icon = Icons.Filled.Apps,
+            accent = accent,
+            isLive = hasOnlineApp,
+            statusLabel = when {
+                pinnedApps.isEmpty() -> "EMPTY"
+                hasOnlineApp -> "ONLINE"
+                else -> "${pinnedApps.size} PINNED"
+            },
+            orientation = orientation,
+            onClick = onExpandApps,
+            onLongClick = onLongClick,
+            tileTestTag = "apps_deck_banner"
+        ) {
+            Text(
+                text = if (quickApps.isEmpty()) "Open apps menu" else quickApps.joinToString(" · ") { it.label },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (widgetStyle != DockTileWidgetStyle.AUTO && widgetStyle != DockTileWidgetStyle.ACTIONS_PAD) {
+            CustomWidgetOverlayForTile(
+                style = widgetStyle,
+                orientation = orientation,
+                tileConfig = tileConfig,
+                linkDeviceState = linkDeviceState,
+                adbTelemetry = adbTelemetry,
+                localTelemetry = localTelemetry,
+                streamTelemetry = streamTelemetry,
+                adbState = adbState,
+                linkTransportState = linkTransportState,
+                accent = accent,
+                onMediaAction = onMediaAction,
+                onToggleMute = onToggleMute,
+                onSetVolume = onSetVolume,
+                onSetBrightness = onSetBrightness,
+                onToggleAutoBrightness = onToggleAutoBrightness,
+                onToggleQuickSettingById = onToggleQuickSettingById,
+                testTagPrefix = "apps_deck"
+            )
+        } else if (quickApps.isNotEmpty()) {
+            when (orientation) {
+                DockTileOrientation.HORIZONTAL -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        quickApps.forEachIndexed { idx, app ->
+                            TouchGridActionPill(
+                                label = app.label,
+                                selected = connectedEndpoint == "${app.deviceHost}:${app.adbPort}",
+                                accent = accent,
+                                onClick = { onLaunchApp(app) },
+                                testTag = "apps_grid_slot_$idx"
+                            )
+                        }
+                    }
+                }
+                DockTileOrientation.VERTICAL -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        quickApps.forEachIndexed { idx, app ->
+                            TouchGridActionPill(
+                                label = app.label,
+                                selected = connectedEndpoint == "${app.deviceHost}:${app.adbPort}",
+                                accent = accent,
+                                onClick = { onLaunchApp(app) },
+                                testTag = "apps_grid_slot_$idx",
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+                DockTileOrientation.COMPACT -> Unit
+            }
+        }
+    }
+}
+

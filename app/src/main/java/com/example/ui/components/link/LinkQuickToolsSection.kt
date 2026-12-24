@@ -12,25 +12,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,8 +31,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -51,7 +42,6 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.SettingToggleChipFlow
 import com.example.ui.components.TelemetryPill
 import com.example.ui.components.ToggleChipSpec
-import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Bluetooth
 import com.example.ui.icons.filled.BluetoothDisabled
 import com.example.ui.icons.filled.BrightnessAuto
@@ -61,8 +51,8 @@ import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.ContentPaste
 import com.example.ui.icons.filled.FlashlightOff
 import com.example.ui.icons.filled.FlashlightOn
-import com.example.ui.icons.filled.Language
 import com.example.ui.icons.filled.ScreenLockPortrait
+import com.example.ui.icons.filled.Security
 import com.example.ui.icons.filled.SignalCellularAlt
 import com.example.ui.icons.filled.ToggleOn
 import com.example.ui.icons.filled.Wifi
@@ -77,16 +67,19 @@ fun LinkQuickToolsSection(
     quickToggles: QuickTogglesState,
     soundMedia: SoundMediaState,
     display: DisplayControlState,
+    showWriteSettingsHint: Boolean = false,
+    onOpenWriteSettings: () -> Unit = {},
     onToggleQuickSetting: (String, Boolean) -> Unit,
     onMediaAction: (String) -> Unit,
     onSeekMedia: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSelectMediaApp: (String) -> Unit,
+    pinnedMediaApps: List<Pair<String, String>> = emptyList(),
+    onTogglePinMediaApp: (String, String) -> Unit = { _, _ -> },
     onSetBrightness: (Int) -> Unit,
     onSetAutoBrightness: (Boolean) -> Unit,
     onSetKeepScreenAwake: (Boolean) -> Unit,
-    onOpenUrlOnTarget: (String) -> Unit,
     onTakeRemoteScreenshot: () -> Unit,
     onLockRemoteScreen: () -> Unit,
     modifier: Modifier = Modifier
@@ -95,6 +88,65 @@ fun LinkQuickToolsSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (showWriteSettingsHint) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("link_quick_write_settings_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Security,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.link_allow_system_settings_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stringResource(R.string.link_allow_system_settings_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenWriteSettings,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_quick_write_settings_chip")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.link_allow_btn),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+
         LinkQuickTogglesCard(
             state = quickToggles,
             onToggleQuickSetting = onToggleQuickSetting
@@ -103,11 +155,13 @@ fun LinkQuickToolsSection(
         NowPlayingCard(
             media = soundMedia.activeMedia,
             availableMediaApps = soundMedia.availableMediaApps,
+            pinnedMediaApps = pinnedMediaApps,
             onMediaAction = onMediaAction,
             onSeekMedia = onSeekMedia,
             onToggleShuffle = onToggleShuffle,
             onCycleRepeat = onCycleRepeat,
-            onSelectMediaApp = onSelectMediaApp
+            onSelectMediaApp = onSelectMediaApp,
+            onTogglePinMediaApp = onTogglePinMediaApp
         )
 
         LinkQuickBrightnessCard(
@@ -118,7 +172,6 @@ fun LinkQuickToolsSection(
         )
 
         LinkQuickActionsCard(
-            onOpenUrlOnTarget = onOpenUrlOnTarget,
             onTakeRemoteScreenshot = onTakeRemoteScreenshot,
             onLockRemoteScreen = onLockRemoteScreen
         )
@@ -130,26 +183,21 @@ private fun LinkQuickTogglesCard(
     state: QuickTogglesState,
     onToggleQuickSetting: (String, Boolean) -> Unit
 ) {
-    val activeCount = listOf(
-        state.wifiEnabled,
-        state.bluetoothEnabled,
-        state.flashlightEnabled,
-        state.tetherEnabled,
-        state.mobileDataEnabled
-    ).count { it }
+    val summary = buildList {
+        add(if (state.wifiEnabled) state.wifiSsid.ifBlank { "Wi-Fi" } else "Wi-Fi Off")
+        if (state.bluetoothEnabled) add("BT")
+        if (state.flashlightEnabled) add("Torch")
+        if (state.tetherEnabled) add("Hotspot")
+    }.joinToString(" • ")
 
-    MachinedCard {
+    CollapsibleLinkCard(
+        title = "Quick Toggles & Connectivity",
+        icon = Icons.Filled.ToggleOn,
+        testTag = "link_quick_card_toggles",
+        initiallyExpanded = true,
+        collapsedSummary = summary
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeader(
-                title = "Quick Toggles & Connectivity",
-                icon = Icons.Filled.ToggleOn,
-                trailing = {
-                    TelemetryPill(
-                        label = "$activeCount/5 ON",
-                        dotColor = if (activeCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
-                    )
-                }
-            )
 
             // Compact target Wi-Fi network + Local IP readout
             Surface(
@@ -408,84 +456,15 @@ private fun LinkQuickBrightnessCard(
 
 @Composable
 private fun LinkQuickActionsCard(
-    onOpenUrlOnTarget: (String) -> Unit,
     onTakeRemoteScreenshot: () -> Unit,
     onLockRemoteScreen: () -> Unit
 ) {
-    var urlDraft by rememberSaveable { mutableStateOf("") }
-
     MachinedCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionHeader(
                 title = "Quick Actions",
-                icon = Icons.Filled.Language
+                icon = Icons.Filled.CenterFocusStrong
             )
-
-            // Send URL to open immediately in target browser
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Open URL on Target Browser",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = urlDraft,
-                        onValueChange = { urlDraft = it },
-                        placeholder = { Text("https://example.com") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Language,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Uri,
-                            imeAction = ImeAction.Send
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                if (urlDraft.isNotBlank()) {
-                                    onOpenUrlOnTarget(urlDraft)
-                                    urlDraft = ""
-                                }
-                            }
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("link_quick_url_input")
-                    )
-                    Button(
-                        onClick = {
-                            if (urlDraft.isNotBlank()) {
-                                onOpenUrlOnTarget(urlDraft)
-                                urlDraft = ""
-                            }
-                        },
-                        enabled = urlDraft.trim().isNotBlank(),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .heightIn(min = 52.dp)
-                            .testTag("link_quick_open_url_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = "Open URL on target browser",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("Open", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             // Remote Screenshot & Lock Screen quick actions
             Row(
@@ -552,7 +531,7 @@ internal fun LinkClipboardCard(
         icon = Icons.Filled.ContentPaste,
         testTag = "link_card_clipboard",
         initiallyExpanded = true,
-        collapsedSummary = if (clipboardAllowedForTarget) "Push • Pull" else "Revoked in Saved Devices",
+        collapsedSummary = if (clipboardAllowedForTarget) "Push • Pull" else "Revoked in Devices",
         trailing = {
             TelemetryPill(
                 label = if (clipboardAllowedForTarget) "ALLOWED" else "REVOKED",
@@ -575,7 +554,7 @@ internal fun LinkClipboardCard(
                         .testTag("link_clipboard_permission_revoked_banner")
                 ) {
                     Text(
-                        text = "Clipboard copy & paste is revoked for this device. Re-enable it in Saved Devices.",
+                        text = "Clipboard copy & paste is revoked for this device. Re-enable it in Devices.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)

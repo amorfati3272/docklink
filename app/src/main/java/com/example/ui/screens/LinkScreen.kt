@@ -37,11 +37,17 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,10 +74,8 @@ import com.example.core.link.transports.TransportLinkStatus
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.SavedDeviceProfile
-import com.example.core.terminal.DockTerminalContext
 import com.example.data.local.TargetDeviceEntity
 import com.example.ui.components.DockMotion
-import com.example.ui.components.DockTerminalOverlay
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.link.LinkDisplaySection
 import com.example.ui.components.link.LinkPowerSystemSection
@@ -113,6 +117,8 @@ fun LinkScreen(
     onClearTrustedLinkPeers: () -> Unit = {},
     configuredWireGuardIp: String = "",
     onRefreshCategory: (LinkCategory, Boolean) -> Unit,
+    onSyncAll: () -> Unit = { onRefreshCategory(LinkCategory.QUICK_TOOLS, true) },
+    onCycleDevice: () -> Unit = onCycleTransport,
     // Sound & Media
     onSetVolume: (VolumeStreamType, Int) -> Unit,
     onSetRingerMode: (RingerMode) -> Unit,
@@ -122,6 +128,13 @@ fun LinkScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSelectMediaApp: (String) -> Unit,
+    pinnedMediaApps: List<Pair<String, String>> = emptyList(),
+    onTogglePinMediaApp: (String, String) -> Unit = { _, _ -> },
+    onStartSleepTimer: (Int) -> Unit = {},
+    onCancelSleepTimer: () -> Unit = {},
+    isPrivilegedShellActive: Boolean = false,
+    onSetAppVolume: (String, Int) -> Unit = { _, _ -> },
+    onToggleAppMute: (String, Boolean) -> Unit = { _, _ -> },
     onSelectAudioOutput: (AudioOutputRoute) -> Unit,
     onOpenAudioOutputSwitcher: () -> Unit,
     onToggleFindDevice: () -> Unit,
@@ -171,16 +184,37 @@ fun LinkScreen(
     onOpenUrlOnTarget: (String) -> Unit = {},
     onTakeRemoteScreenshot: () -> Unit = {},
     onLockRemoteScreen: () -> Unit = {},
+    canModifyLocalSettings: () -> Boolean = { true },
+    onOpenWriteSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedCategoryId by rememberSaveable { mutableStateOf(LinkCategory.QUICK_TOOLS.id) }
     var connectionExpanded by rememberSaveable { mutableStateOf(false) }
     var showLinkSettings by rememberSaveable { mutableStateOf(false) }
-    var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
+    var resumeTick by remember { mutableIntStateOf(0) }
     val selectedCategory = LinkCategory.entries.firstOrNull { it.id == selectedCategoryId } ?: LinkCategory.QUICK_TOOLS
     val isConnected = transportState.isControllingLocalDevice ||
         transportState.isDirectPeerConnected ||
         adbState == AdbConnectionState.CONNECTED
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val showWriteSettingsHint = remember(
+        transportState.isControllingLocalDevice,
+        resumeTick,
+        adbState
+    ) {
+        transportState.isControllingLocalDevice && !canModifyLocalSettings()
+    }
 
     LaunchedEffect(Unit) {
         if (!isConnected) {
@@ -193,7 +227,8 @@ fun LinkScreen(
         transportState.isControllingLocalDevice,
         transportState.connectedPeer?.id,
         connectedEndpoint,
-        selectedCategory
+        selectedCategory,
+        resumeTick
     ) {
         if (isConnected) {
             onRefreshCategory(selectedCategory, true)
@@ -252,8 +287,10 @@ fun LinkScreen(
                     onDisconnectLink = onDisconnectLink,
                     onSwitchToWatch = onSwitchToWatch,
                     onRefresh = { onRefreshCategory(selectedCategory, true) },
-                    onOpenSettings = onOpenSettings,
-                    onOpenTerminal = { showTerminalOverlay = true }
+                    onSyncAll = onSyncAll,
+                    lastSyncedAtMs = state.lastSyncedAtMs,
+                    onCycleDevice = onCycleDevice,
+                    onOpenSettings = onOpenSettings
                 )
 
                 if (openAdbHosts.isNotEmpty()) {
@@ -346,6 +383,13 @@ fun LinkScreen(
                                     onToggleShuffle = onToggleShuffle,
                                     onCycleRepeat = onCycleRepeat,
                                     onSelectMediaApp = onSelectMediaApp,
+                                    pinnedMediaApps = pinnedMediaApps,
+                                    onTogglePinMediaApp = onTogglePinMediaApp,
+                                    onStartSleepTimer = onStartSleepTimer,
+                                    onCancelSleepTimer = onCancelSleepTimer,
+                                    isPrivilegedShellActive = isPrivilegedShellActive,
+                                    onSetAppVolume = onSetAppVolume,
+                                    onToggleAppMute = onToggleAppMute,
                                     onSelectAudioOutput = onSelectAudioOutput,
                                     onOpenAudioOutputSwitcher = onOpenAudioOutputSwitcher,
                                     onToggleFindDevice = onToggleFindDevice
@@ -353,6 +397,8 @@ fun LinkScreen(
 
                                 LinkCategory.DISPLAY -> LinkDisplaySection(
                                     state = state.display,
+                                    showWriteSettingsHint = showWriteSettingsHint,
+                                    onOpenWriteSettings = onOpenWriteSettings,
                                     onSetBrightness = onSetBrightness,
                                     onSetAutoBrightness = onSetAutoBrightness,
                                     onSetScreenTimeout = onSetScreenTimeout,
@@ -398,23 +444,27 @@ fun LinkScreen(
                                     clipboardAllowedForTarget = clipboardAllowedForTarget,
                                     lastClipboardPreview = state.lastClipboardPreview,
                                     onPushClipboard = onPushClipboard,
-                                    onPullClipboard = onPullClipboard
+                                    onPullClipboard = onPullClipboard,
+                                    onOpenUrlOnTarget = onOpenUrlOnTarget
                                 )
 
                                 LinkCategory.QUICK_TOOLS -> LinkQuickToolsSection(
                                     quickToggles = state.quickToggles,
                                     soundMedia = state.soundMedia,
                                     display = state.display,
+                                    showWriteSettingsHint = showWriteSettingsHint,
+                                    onOpenWriteSettings = onOpenWriteSettings,
                                     onToggleQuickSetting = onToggleQuickSetting,
                                     onMediaAction = onMediaAction,
                                     onSeekMedia = onSeekMedia,
                                     onToggleShuffle = onToggleShuffle,
                                     onCycleRepeat = onCycleRepeat,
                                     onSelectMediaApp = onSelectMediaApp,
+                                    pinnedMediaApps = pinnedMediaApps,
+                                    onTogglePinMediaApp = onTogglePinMediaApp,
                                     onSetBrightness = onSetBrightness,
                                     onSetAutoBrightness = onSetAutoBrightness,
                                     onSetKeepScreenAwake = onSetKeepScreenAwake,
-                                    onOpenUrlOnTarget = onOpenUrlOnTarget,
                                     onTakeRemoteScreenshot = onTakeRemoteScreenshot,
                                     onLockRemoteScreen = onLockRemoteScreen
                                 )
@@ -425,24 +475,6 @@ fun LinkScreen(
 
                 item { Spacer(Modifier.height(16.dp)) }
             }
-        }
-
-        if (showTerminalOverlay) {
-            val linkTargetSubtitle = transportState.connectedPeer?.let { "${it.name} · ${it.transport.shortLabel}" }
-                ?: activeDeviceName
-                ?: connectedEndpoint
-                ?: "Device Link & Diagnostics"
-            DockTerminalOverlay(
-                terminalContext = DockTerminalContext.LINK,
-                adbState = adbState,
-                connectedEndpoint = connectedEndpoint,
-                statusSubtitle = linkTargetSubtitle,
-                terminalLines = adbShellOutput,
-                termuxInstalled = termuxInstalled,
-                onRunCommand = onRunShellCommand,
-                onOpenTermux = onOpenTermux,
-                onClose = { showTerminalOverlay = false }
-            )
         }
     }
 }

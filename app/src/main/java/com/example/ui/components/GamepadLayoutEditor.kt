@@ -279,7 +279,8 @@ fun GamepadSnapGuidesOverlay(
             }
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 6.dp)
@@ -288,7 +289,7 @@ fun GamepadSnapGuidesOverlay(
                 Text(
                     text = "${gamepadControlLabel(activeId)}  $xText, $yText dp$snapTag",
                     style = MonoTextStyle,
-                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

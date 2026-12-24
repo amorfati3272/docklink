@@ -239,7 +239,7 @@ enum class GamepadStyle(
     ),
     NINTENDO(
         id = "nintendo",
-        label = "Nintendo",
+        label = "Switch",
         topLabel = "X",
         leftLabel = "Y",
         rightLabel = "A",
@@ -341,10 +341,11 @@ enum class DockDeckId(val id: String, val label: String) {
     LINK("link", "Link Deck"),
     CONTROL("control", "Control Deck"),
     STREAM("stream", "Stream Deck"),
-    TERMINAL("terminal", "Terminal Deck");
+    TERMINAL("terminal", "Terminal Deck"),
+    APPS("apps", "Apps Deck");
 
     companion object {
-        val DEFAULT_ORDER: List<DockDeckId> = listOf(LINK, CONTROL, STREAM, TERMINAL)
+        val DEFAULT_ORDER: List<DockDeckId> = listOf(LINK, CONTROL, STREAM, TERMINAL, APPS)
 
         fun fromId(id: String?): DockDeckId? =
             entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) }
@@ -450,9 +451,15 @@ data class DockSettings(
     val gamepadButtonBoxLabels: Map<Int, String> = emptyMap(),
     val gamepadShowReadouts: Boolean = true,
     val gamepadControlOffsets: Map<String, GamepadControlOffset> = emptyMap(),
+    val gamepadGeometryLayout: GamepadGeometryLayout = GamepadGeometryLayout.STANDARD,
+    val gamepadActivePreset: GamepadGenrePreset = GamepadGenrePreset.BALANCED,
+    val gamepadButtonBoxTapLanes: Int = 0,
+    val gamepadWheelThreePedal: Boolean = true,
+    val gamepadFlightHotas: Boolean = true,
     val gamepadMacros: List<GamepadComboMacro> = GamepadComboMacro.DEFAULT_MACROS,
     val mediaMacros: List<MediaRemoteMacro> = MediaRemoteMacro.DEFAULT_MACROS,
     val pinnedRemoteApps: List<PinnedRemoteApp> = emptyList(),
+    val pinnedMediaApps: List<Pair<String, String>> = emptyList(),
     val showKeyboardModifiers: Boolean = true,
     val volumeKeyClickMode: VolumeKeyClickMode = VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT,
     val trackpadAccelCurve: TrackpadAccelCurve = TrackpadAccelCurve.BALANCED,
@@ -498,9 +505,13 @@ data class DockSettings(
     val showControlDeck: Boolean = true,
     val showLinkDeck: Boolean = true,
     val showTerminalDeck: Boolean = true,
+    val showAppsDeck: Boolean = true,
     val dockDeckOrder: List<DockDeckId> = DockDeckId.DEFAULT_ORDER,
     val dockDeckLayoutStyle: DockDeckLayoutStyle = DockDeckLayoutStyle.CLASSIC_BANNERS,
     val dockExpandedDeckIds: Set<String> = setOf(DockDeckId.LINK.id, DockDeckId.STREAM.id),
+    val dockTileConfigs: Map<String, DockTileCustomConfig> = emptyMap(),
+    val freeformDockDecks: List<FreeformDockDeck> = emptyList(),
+    val gridProfile: DockLayoutProfileConfig = DockLayoutProfileConfig(),
     val deckHeroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
     val customHeroBannerPath: String = "",
     val shareTelemetryWithPeers: Boolean = true,
@@ -510,4 +521,20 @@ data class DockSettings(
     val cachedPeerTelemetryRaw: String = "",
     val automationRoutines: List<com.example.core.automation.AutomationRoutine> =
         com.example.core.automation.AutomationRoutineCodec.BUILT_IN_ROUTINES
-)
+) {
+    val bannerProfile: DockLayoutProfileConfig
+        get() = DockLayoutProfileConfig(
+            showLinkDeck = showLinkDeck,
+            showControlDeck = showControlDeck,
+            showStreamDeck = showStreamDeck,
+            showTerminalDeck = showTerminalDeck,
+            showAppsDeck = showAppsDeck,
+            deckOrder = dockDeckOrder,
+            freeformDecks = freeformDockDecks
+        )
+
+    fun profileFor(style: DockDeckLayoutStyle): DockLayoutProfileConfig = when (style) {
+        DockDeckLayoutStyle.CLASSIC_BANNERS -> bannerProfile
+        DockDeckLayoutStyle.COMPACT_GRID -> gridProfile
+    }
+}

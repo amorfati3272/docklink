@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -64,6 +65,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
@@ -75,17 +77,26 @@ import com.example.core.power.BatteryPowerMode
 import com.example.core.power.PowerBudgetState
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Add
 import com.example.data.ControlDeckTransportScope
 import com.example.data.DeckHeroBannerStyle
 import com.example.data.DockDeckId
 import com.example.data.DockDeckLayoutStyle
 import com.example.data.DockSettings
+import com.example.data.DockTileCustomConfig
+import com.example.data.DockTileOrientation
+import com.example.data.FreeformDockDeck
 import com.example.data.StreamDeckModeScope
 import com.example.data.TermuxDeckModeScope
 import com.example.data.TrackpadAccelCurve
 import com.example.data.VolumeKeyClickMode
 import com.example.data.local.SessionLogEntity
 import com.example.ui.DockUiState
+import com.example.ui.components.DockTileCustomizerDialog
+import com.example.ui.components.DockWidgetStoreDialog
+import com.example.ui.components.FreeformDeckEditorDialog
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.OpenSourceLicensesDialog
 import com.example.ui.components.SectionHeader
@@ -97,6 +108,7 @@ import com.example.ui.components.settings.DeckHeroBannerPickerSection
 import com.example.ui.components.settings.SettingsPowerManagementCard
 import com.example.ui.components.settings.SettingsPrivacySecurityCard
 import com.example.ui.icons.filled.AspectRatio
+import com.example.ui.icons.filled.AutoAwesome
 import com.example.ui.icons.filled.DeleteSweep
 import com.example.ui.icons.filled.DisplaySettings
 import com.example.ui.icons.filled.ExpandLess
@@ -109,6 +121,7 @@ import com.example.ui.icons.filled.MonitorHeart
 import com.example.ui.icons.filled.Palette
 import com.example.ui.icons.filled.RestartAlt
 import com.example.ui.icons.filled.Router
+import com.example.ui.icons.filled.SwapVert
 import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.ViewCarousel
@@ -156,13 +169,20 @@ fun SettingsScreen(
     onSetStreamDeckModeScope: (StreamDeckModeScope) -> Unit = {},
     onSetControlDeckTransportScope: (ControlDeckTransportScope) -> Unit = {},
     onSetTermuxDeckModeScope: (TermuxDeckModeScope) -> Unit = {},
-    onSetShowStreamDeck: (Boolean) -> Unit = {},
-    onSetShowControlDeck: (Boolean) -> Unit = {},
-    onSetShowLinkDeck: (Boolean) -> Unit = {},
-    onSetShowTerminalDeck: (Boolean) -> Unit = {},
-    onMoveDeckOrder: (DockDeckId, Int) -> Unit = { _, _ -> },
+    onSetShowStreamDeck: (DockDeckLayoutStyle, Boolean) -> Unit = { _, _ -> },
+    onSetShowControlDeck: (DockDeckLayoutStyle, Boolean) -> Unit = { _, _ -> },
+    onSetShowLinkDeck: (DockDeckLayoutStyle, Boolean) -> Unit = { _, _ -> },
+    onSetShowTerminalDeck: (DockDeckLayoutStyle, Boolean) -> Unit = { _, _ -> },
+    onSetShowAppsDeck: (DockDeckLayoutStyle, Boolean) -> Unit = { _, _ -> },
+    onMoveDeckOrder: (DockDeckLayoutStyle, DockDeckId, Int) -> Unit = { _, _, _ -> },
     onSetDeckLayoutStyle: (DockDeckLayoutStyle) -> Unit = {},
     onToggleDeckExpanded: (DockDeckId) -> Unit = {},
+    onUpdateTileConfig: (DockDeckId, DockTileCustomConfig) -> Unit = { _, _ -> },
+    onCycleTileOrientation: (DockDeckId) -> Unit = {},
+    onUpsertFreeformDeck: (DockDeckLayoutStyle, FreeformDockDeck) -> Unit = { _, _ -> },
+    onDeleteFreeformDeck: (DockDeckLayoutStyle, String) -> Unit = { _, _ -> },
+    onMoveFreeformDeck: (DockDeckLayoutStyle, String, Int) -> Unit = { _, _, _ -> },
+    onSetFreeformDeckVisible: (DockDeckLayoutStyle, String, Boolean) -> Unit = { _, _, _ -> },
     onSetDeckHeroBannerStyle: (DeckHeroBannerStyle) -> Unit = {},
     onPickCustomHeroBanner: (Uri) -> Unit = {},
     onClearCustomHeroBanner: () -> Unit = {},
@@ -182,9 +202,79 @@ fun SettingsScreen(
     var scrcpyPortDraft by remember(settings.defaultScrcpyPort) { mutableStateOf(settings.defaultScrcpyPort.toString()) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showLicensesDialog by remember { mutableStateOf(false) }
+    var customizingDeck by remember { mutableStateOf<DockDeckId?>(null) }
+    var editingProfileStyleName by rememberSaveable { mutableStateOf(settings.dockDeckLayoutStyle.name) }
+    val editingProfileStyle = remember(editingProfileStyleName) {
+        DockDeckLayoutStyle.entries.firstOrNull { it.name == editingProfileStyleName } ?: settings.dockDeckLayoutStyle
+    }
+    val editingProfile = remember(settings, editingProfileStyle) {
+        settings.profileFor(editingProfileStyle)
+    }
+    var editingFreeform by remember { mutableStateOf<FreeformDockDeck?>(null) }
+    var showFreeformDialog by remember { mutableStateOf(false) }
+    var showStoreDialog by remember { mutableStateOf(false) }
     var decodersExpanded by remember { mutableStateOf(false) }
     var logsExpanded by remember { mutableStateOf(false) }
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
+
+    customizingDeck?.let { deckId ->
+        val cfg = settings.dockTileConfigs[deckId.id] ?: DockTileCustomConfig(
+            orientation = if (deckId.id in settings.dockExpandedDeckIds) {
+                DockTileOrientation.HORIZONTAL
+            } else {
+                DockTileOrientation.COMPACT
+            }
+        )
+        DockTileCustomizerDialog(
+            deckTitle = deckId.label,
+            initialConfig = cfg,
+            onDismiss = { customizingDeck = null },
+            onSave = { updated -> onUpdateTileConfig(deckId, updated) }
+        )
+    }
+
+    if (showFreeformDialog) {
+        FreeformDeckEditorDialog(
+            initialDeck = editingFreeform,
+            onDismiss = {
+                showFreeformDialog = false
+                editingFreeform = null
+            },
+            onSave = { saved -> onUpsertFreeformDeck(editingProfileStyle, saved) },
+            onDelete = editingFreeform?.let { existing ->
+                { id -> onDeleteFreeformDeck(editingProfileStyle, id) }
+            }
+        )
+    }
+
+    if (showStoreDialog) {
+        val profileHiddenBuiltIns = DockDeckId.normalizeOrder(editingProfile.deckOrder).filterNot {
+            editingProfile.isDeckVisible(it)
+        }
+        val profileHiddenFreeforms = editingProfile.freeformDecks.filterNot { it.isVisible }
+        DockWidgetStoreDialog(
+            profileLabel = editingProfileStyle.label,
+            layoutStyle = editingProfileStyle,
+            hiddenDecks = profileHiddenBuiltIns,
+            hiddenFreeformDecks = profileHiddenFreeforms,
+            onAddBuiltInDeck = { deckId ->
+                when (deckId) {
+                    DockDeckId.LINK -> onSetShowLinkDeck(editingProfileStyle, true)
+                    DockDeckId.CONTROL -> onSetShowControlDeck(editingProfileStyle, true)
+                    DockDeckId.STREAM -> onSetShowStreamDeck(editingProfileStyle, true)
+                    DockDeckId.TERMINAL -> onSetShowTerminalDeck(editingProfileStyle, true)
+                    DockDeckId.APPS -> onSetShowAppsDeck(editingProfileStyle, true)
+                }
+            },
+            onRestoreFreeformDeck = { id -> onSetFreeformDeckVisible(editingProfileStyle, id, true) },
+            onAddTemplateDeck = { deck -> onUpsertFreeformDeck(editingProfileStyle, deck) },
+            onOpenCustomBuilder = {
+                editingFreeform = null
+                showFreeformDialog = true
+            },
+            onDismiss = { showStoreDialog = false }
+        )
+    }
 
     // Zero-permission Android Photo Picker for custom Deck Hero Banner
     val heroBannerPicker = rememberLauncherForActivityResult(
@@ -430,7 +520,10 @@ fun SettingsScreen(
                             DockDeckLayoutStyle.entries.forEach { style ->
                                 FilterChip(
                                     selected = settings.dockDeckLayoutStyle == style,
-                                    onClick = { onSetDeckLayoutStyle(style) },
+                                    onClick = {
+                                        editingProfileStyleName = style.name
+                                        onSetDeckLayoutStyle(style)
+                                    },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = if (style == DockDeckLayoutStyle.CLASSIC_BANNERS) {
@@ -471,7 +564,40 @@ fun SettingsScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Spacer(Modifier.height(10.dp))
 
-                        // Visible Dock Decks & Order
+                        // Separate Profile Selector (Classic Banners vs Touch Grid)
+                        Text(
+                            text = "Customize Profile Decks (${editingProfileStyle.label})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Classic Banners and Touch Grid each store separate visibility, ordering, and widgets.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DockDeckLayoutStyle.entries.forEach { style ->
+                                FilterChip(
+                                    selected = editingProfileStyle == style,
+                                    onClick = { editingProfileStyleName = style.name },
+                                    label = { Text("${style.label} Profile", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_profile_scope_${style.id}")
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        // Visible Dock Decks & Order for selected profile
                         Text(
                             text = "Visible Dock Decks & Order",
                             style = MaterialTheme.typography.labelLarge,
@@ -479,33 +605,35 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = if (settings.dockDeckLayoutStyle == DockDeckLayoutStyle.COMPACT_GRID) {
-                                "Long-press a tile on Dock to remove, reorder, or resize — or adjust below."
+                            text = if (editingProfileStyle == DockDeckLayoutStyle.COMPACT_GRID) {
+                                "Long-press a grid tile on Dock or adjust your Touch Grid profile below."
                             } else {
-                                "Classic Banners open directly on tap. Configure visibility and order below."
+                                "Long-press a banner on Dock or adjust your Classic Banners profile below."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(6.dp))
-                        val orderedDecks = remember(settings.dockDeckOrder) {
-                            DockDeckId.normalizeOrder(settings.dockDeckOrder)
+                        val orderedDecks = remember(editingProfile.deckOrder) {
+                            DockDeckId.normalizeOrder(editingProfile.deckOrder)
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             orderedDecks.forEachIndexed { idx, deckId ->
-                                val isShown = when (deckId) {
-                                    DockDeckId.LINK -> settings.showLinkDeck
-                                    DockDeckId.CONTROL -> settings.showControlDeck
-                                    DockDeckId.STREAM -> settings.showStreamDeck
-                                    DockDeckId.TERMINAL -> settings.showTerminalDeck
-                                }
+                                val isShown = editingProfile.isDeckVisible(deckId)
                                 val onToggle: (Boolean) -> Unit = when (deckId) {
-                                    DockDeckId.LINK -> onSetShowLinkDeck
-                                    DockDeckId.CONTROL -> onSetShowControlDeck
-                                    DockDeckId.STREAM -> onSetShowStreamDeck
-                                    DockDeckId.TERMINAL -> onSetShowTerminalDeck
+                                    DockDeckId.LINK -> { v -> onSetShowLinkDeck(editingProfileStyle, v) }
+                                    DockDeckId.CONTROL -> { v -> onSetShowControlDeck(editingProfileStyle, v) }
+                                    DockDeckId.STREAM -> { v -> onSetShowStreamDeck(editingProfileStyle, v) }
+                                    DockDeckId.TERMINAL -> { v -> onSetShowTerminalDeck(editingProfileStyle, v) }
+                                    DockDeckId.APPS -> { v -> onSetShowAppsDeck(editingProfileStyle, v) }
                                 }
-                                val isExpandedTile = deckId.id in settings.dockExpandedDeckIds
+                                val tileConfig = settings.dockTileConfigs[deckId.id] ?: DockTileCustomConfig(
+                                    orientation = if (deckId.id in settings.dockExpandedDeckIds) {
+                                        DockTileOrientation.HORIZONTAL
+                                    } else {
+                                        DockTileOrientation.COMPACT
+                                    }
+                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -518,20 +646,20 @@ fun SettingsScreen(
                                         testTag = "settings_show_${deckId.id}_deck_chip"
                                     )
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (settings.dockDeckLayoutStyle == DockDeckLayoutStyle.COMPACT_GRID) {
+                                        if (editingProfileStyle == DockDeckLayoutStyle.COMPACT_GRID) {
                                             IconButton(
-                                                onClick = { onToggleDeckExpanded(deckId) },
+                                                onClick = { onCycleTileOrientation(deckId) },
                                                 enabled = isShown,
                                                 modifier = Modifier.testTag("settings_expand_deck_${deckId.id}")
                                             ) {
                                                 Icon(
-                                                    imageVector = if (isExpandedTile) Icons.Filled.AspectRatio else Icons.Filled.Fullscreen,
-                                                    contentDescription = if (isExpandedTile) {
-                                                        "Shrink ${deckId.label} to compact tile"
-                                                    } else {
-                                                        "Expand ${deckId.label} to full width"
+                                                    imageVector = when (tileConfig.orientation) {
+                                                        DockTileOrientation.COMPACT -> Icons.Filled.GridView
+                                                        DockTileOrientation.HORIZONTAL -> Icons.Filled.ViewCarousel
+                                                        DockTileOrientation.VERTICAL -> Icons.Filled.SwapVert
                                                     },
-                                                    tint = if (isExpandedTile) {
+                                                    contentDescription = "Cycle ${deckId.label} layout (${tileConfig.orientation.label})",
+                                                    tint = if (tileConfig.orientation != DockTileOrientation.COMPACT) {
                                                         MaterialTheme.colorScheme.secondary
                                                     } else {
                                                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -539,9 +667,20 @@ fun SettingsScreen(
                                                     modifier = Modifier.size(19.dp)
                                                 )
                                             }
+                                            IconButton(
+                                                onClick = { customizingDeck = deckId },
+                                                enabled = isShown,
+                                                modifier = Modifier.testTag("settings_customize_tile_${deckId.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Edit,
+                                                    contentDescription = "Customize ${deckId.label} One UI widget",
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
                                         IconButton(
-                                            onClick = { onMoveDeckOrder(deckId, -1) },
+                                            onClick = { onMoveDeckOrder(editingProfileStyle, deckId, -1) },
                                             enabled = idx > 0,
                                             modifier = Modifier.testTag("settings_move_deck_up_${deckId.id}")
                                         ) {
@@ -552,7 +691,7 @@ fun SettingsScreen(
                                             )
                                         }
                                         IconButton(
-                                            onClick = { onMoveDeckOrder(deckId, 1) },
+                                            onClick = { onMoveDeckOrder(editingProfileStyle, deckId, 1) },
                                             enabled = idx < orderedDecks.lastIndex,
                                             modifier = Modifier.testTag("settings_move_deck_down_${deckId.id}")
                                         ) {
@@ -561,6 +700,119 @@ fun SettingsScreen(
                                                 contentDescription = "Move ${deckId.label} down",
                                                 modifier = Modifier.size(20.dp)
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Widgets & Freeform (${editingProfile.freeformDecks.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Open Widget Store or create custom banners & One UI grid tiles for ${editingProfileStyle.label}.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilledTonalButton(
+                                    onClick = { showStoreDialog = true },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_open_widget_store_btn")
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Store", maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        editingFreeform = null
+                                        showFreeformDialog = true
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_add_freeform_deck_btn")
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("New", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+
+                        if (editingProfile.freeformDecks.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                editingProfile.freeformDecks.forEachIndexed { idx, ffDeck ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = ffDeck.title + if (!ffDeck.isVisible) " (Hidden)" else "",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${ffDeck.feature.label} · ${ffDeck.orientation.label}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (!ffDeck.isVisible) {
+                                                TextButton(
+                                                    onClick = { onSetFreeformDeckVisible(editingProfileStyle, ffDeck.id, true) },
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Text("Show")
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = { onMoveFreeformDeck(editingProfileStyle, ffDeck.id, -1) },
+                                                enabled = idx > 0
+                                            ) {
+                                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move ${ffDeck.title} up", modifier = Modifier.size(20.dp))
+                                            }
+                                            IconButton(
+                                                onClick = { onMoveFreeformDeck(editingProfileStyle, ffDeck.id, 1) },
+                                                enabled = idx < editingProfile.freeformDecks.lastIndex
+                                            ) {
+                                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move ${ffDeck.title} down", modifier = Modifier.size(20.dp))
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    editingFreeform = ffDeck
+                                                    showFreeformDialog = true
+                                                }
+                                            ) {
+                                                Icon(Icons.Filled.Edit, contentDescription = "Edit ${ffDeck.title}", modifier = Modifier.size(18.dp))
+                                            }
+                                            IconButton(
+                                                onClick = { onDeleteFreeformDeck(editingProfileStyle, ffDeck.id) }
+                                            ) {
+                                                Icon(Icons.Filled.Delete, contentDescription = "Delete ${ffDeck.title}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                            }
                                         }
                                     }
                                 }

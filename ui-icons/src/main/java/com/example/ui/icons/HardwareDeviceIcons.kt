@@ -1187,6 +1187,60 @@ val Icons.Filled.ScreenRotation: ImageVector
         }.also { _Hardware_ScreenRotation = it }
     }
 
+private var _Hardware_OrientationSwitch: ImageVector? = null
+val Icons.Filled.OrientationSwitch: ImageVector
+    get() {
+        _Hardware_OrientationSwitch?.let { return it }
+        return buildAppIcon("Filled.OrientationSwitch") {
+            iconPath {
+                // Portrait phone outline on left-bottom
+                moveTo(5.0f, 7.0f)
+                horizontalLineTo(12.0f)
+                curveTo(13.1f, 7.0f, 14.0f, 7.9f, 14.0f, 9.0f)
+                verticalLineTo(20.0f)
+                curveTo(14.0f, 21.1f, 13.1f, 22.0f, 12.0f, 22.0f)
+                horizontalLineTo(5.0f)
+                curveTo(3.9f, 22.0f, 3.0f, 21.1f, 3.0f, 20.0f)
+                verticalLineTo(9.0f)
+                curveTo(3.0f, 7.9f, 3.9f, 7.0f, 5.0f, 7.0f)
+                close()
+                moveTo(5.0f, 9.0f)
+                verticalLineTo(18.5f)
+                horizontalLineTo(12.0f)
+                verticalLineTo(9.0f)
+                horizontalLineTo(5.0f)
+                close()
+                // Landscape target rectangle outline on right
+                moveTo(16.0f, 12.0f)
+                horizontalLineTo(20.0f)
+                curveTo(21.1f, 12.0f, 22.0f, 12.9f, 22.0f, 14.0f)
+                verticalLineTo(20.0f)
+                curveTo(22.0f, 21.1f, 21.1f, 22.0f, 20.0f, 22.0f)
+                horizontalLineTo(16.0f)
+                verticalLineTo(20.0f)
+                horizontalLineTo(20.0f)
+                verticalLineTo(14.0f)
+                horizontalLineTo(16.0f)
+                verticalLineTo(12.0f)
+                close()
+                // Curved 90-degree rotation arrow above
+                moveTo(14.2f, 2.0f)
+                lineTo(13.0f, 3.2f)
+                lineTo(15.2f, 5.4f)
+                horizontalLineTo(11.0f)
+                curveTo(9.34f, 5.4f, 8.0f, 6.74f, 8.0f, 8.4f)
+                horizontalLineTo(10.0f)
+                curveTo(10.0f, 7.85f, 10.45f, 7.4f, 11.0f, 7.4f)
+                horizontalLineTo(15.2f)
+                lineTo(13.0f, 9.6f)
+                lineTo(14.2f, 10.8f)
+                lineTo(18.6f, 6.4f)
+                lineTo(14.2f, 2.0f)
+                close()
+            }
+        }.also { _Hardware_OrientationSwitch = it }
+    }
+
 private var _Hardware_Sensors: ImageVector? = null
 val Icons.Filled.Sensors: ImageVector
     get() {

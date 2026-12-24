@@ -26,6 +26,8 @@ class DeviceLinkController(
     private fun hasShellBackend(): Boolean =
         adbClient.isConnected() || (localShizukuBridge?.refreshStatus()?.isReady == true)
 
+    fun hasPrivilegedShell(): Boolean = hasShellBackend()
+
     private suspend fun runShell(cmd: String, timeoutMs: Long = 5_000L): Result<String> {
         if (adbClient.isConnected()) {
             return adbClient.shell(cmd, timeoutMs)
@@ -78,6 +80,12 @@ class DeviceLinkController(
 
         val (mediaInfo, sessionApps) = parseMediaSessions(sections["MEDIA"].orEmpty(), previous.activeMedia)
         val (routes, canSwitch) = parseAudioOutputs(sections["AUDIO"].orEmpty())
+        val appVols = parseAppAudioStates(
+            mediaDump = sections["MEDIA"].orEmpty(),
+            audioDump = sections["AUDIO"].orEmpty(),
+            activePkg = mediaInfo.packageName,
+            isPlaying = mediaInfo.isPlaying
+        )
 
         return Result.success(
             previous.copy(
@@ -87,9 +95,96 @@ class DeviceLinkController(
                 activeMedia = mediaInfo,
                 availableMediaApps = sessionApps.ifEmpty { previous.availableMediaApps },
                 audioOutputs = routes,
-                audioOutputSwitchingSupported = canSwitch
+                audioOutputSwitchingSupported = canSwitch,
+                appVolumes = appVols,
+                perAppVolumeSupported = true
             )
         )
+    }
+
+    private suspend fun parseAppAudioStates(
+        mediaDump: String,
+        audioDump: String,
+        activePkg: String,
+        isPlaying: Boolean
+    ): List<AppAudioState> {
+        val pkgs = linkedSetOf<String>()
+        if (activePkg.isNotBlank() && PACKAGE_REGEX.matches(activePkg)) pkgs.add(activePkg)
+        Regex("package=([a-zA-Z0-9._]+)").findAll(mediaDump).forEach { m ->
+            val p = m.groupValues[1]
+            if (PACKAGE_REGEX.matches(p) && p != "android") pkgs.add(p)
+        }
+        Regex("package:([a-zA-Z0-9._]+)").findAll(audioDump).forEach { m ->
+            val p = m.groupValues[1]
+            if (PACKAGE_REGEX.matches(p) && p != "android" && p != "com.android.systemui") pkgs.add(p)
+        }
+        val targets = pkgs.take(8)
+        if (targets.isEmpty()) return emptyList()
+        val cmd = targets.joinToString("; ") { pkg ->
+            "echo \"$pkg=$(appops get $pkg PLAY_AUDIO 2>/dev/null | tr '\\n' ' ')\""
+        }
+        val raw = runShell(cmd, 4_000L).getOrNull().orEmpty()
+        val map = raw.lineSequence().associate { line ->
+            line.substringBefore('=') to line.substringAfter('=', "")
+        }
+        return targets.map { pkg ->
+            val opVal = map[pkg].orEmpty().lowercase()
+            val muted = opVal.contains("ignore") || opVal.contains("deny")
+            AppAudioState(
+                packageName = pkg,
+                label = pkg.substringAfterLast('.').replaceFirstChar { it.uppercaseChar() },
+                volumePercent = if (muted) 0 else 100,
+                isMuted = muted,
+                isPlaying = isPlaying && pkg == activePkg,
+                supportsFineVolume = false
+            )
+        }
+    }
+
+    suspend fun setAppVolume(packageName: String, volumePercent: Int, muted: Boolean): Result<Pair<Int, String>> {
+        if (!PACKAGE_REGEX.matches(packageName)) {
+            return Result.failure(IllegalArgumentException("Invalid package name"))
+        }
+        val safeVol = volumePercent.coerceIn(0, 100)
+        directRouterOrNull()?.let { router ->
+            return router.sendRpc(
+                "set_app_volume",
+                JSONObject()
+                    .put("pkg", packageName)
+                    .put("vol", safeVol)
+                    .put("muted", muted)
+            ).map { resp ->
+                val applied = resp.data.optInt("appliedVol", if (muted || safeVol == 0) 0 else 100)
+                val msg = resp.data.optString("output", "Updated")
+                applied to msg
+            }
+        }
+        if (!hasShellBackend()) {
+            return Result.failure(IllegalStateException("Per-app audio control requires Shizuku or Wireless ADB"))
+        }
+        if (!muted && safeVol in 1..99) {
+            val fineRes = runShell("cmd audio set-app-volume $packageName $safeVol 2>&1", 3_500L)
+            val fineOut = fineRes.getOrNull().orEmpty()
+            val fineWorked = fineRes.isSuccess &&
+                !fineOut.contains("unknown", ignoreCase = true) &&
+                !fineOut.contains("error", ignoreCase = true) &&
+                !fineOut.contains("exception", ignoreCase = true) &&
+                !fineOut.contains("no shell", ignoreCase = true) &&
+                !fineOut.contains("invalid", ignoreCase = true)
+            if (fineWorked && runShell("appops set $packageName PLAY_AUDIO allow", 2_500L).isSuccess) {
+                return Result.success(safeVol to "${packageName.substringAfterLast('.')} volume → $safeVol%")
+            }
+        }
+        val shouldMute = muted || safeVol == 0
+        val mode = if (shouldMute) "ignore" else "allow"
+        return runShell("appops set $packageName PLAY_AUDIO $mode", 3_500L).map {
+            val applied = if (shouldMute) 0 else 100
+            if (!muted && safeVol in 1..99) {
+                applied to "Android restricts fine per-app gain on this device — kept ${if (shouldMute) "muted" else "100%"}"
+            } else {
+                applied to "${packageName.substringAfterLast('.')} ${if (shouldMute) "muted" else "unmuted"}"
+            }
+        }
     }
 
     suspend fun setVolume(stream: VolumeStreamType, value: Int, max: Int): Result<String> {

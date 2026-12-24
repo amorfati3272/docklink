@@ -33,9 +33,11 @@ import com.example.ui.icons.filled.Timer
 import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -89,6 +91,8 @@ private val DENSITY_PRESETS = listOf(280, 320, 400, 480, 560)
 @Composable
 fun LinkDisplaySection(
     state: DisplayControlState,
+    showWriteSettingsHint: Boolean = false,
+    onOpenWriteSettings: () -> Unit = {},
     onSetBrightness: (Int) -> Unit,
     onSetAutoBrightness: (Boolean) -> Unit,
     onSetScreenTimeout: (Long) -> Unit,
@@ -160,6 +164,21 @@ fun LinkDisplaySection(
                 }
             }
         ) {
+            if (showWriteSettingsHint) {
+                AssistChip(
+                    onClick = onOpenWriteSettings,
+                    label = {
+                        Text(
+                            text = "Allow Modify System Settings",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    modifier = Modifier.testTag("link_display_write_settings_chip")
+                )
+                Spacer(Modifier.height(4.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -269,34 +288,75 @@ fun LinkDisplaySection(
             }
 
             Spacer(Modifier.height(10.dp))
-            Text(
-                text = stringResource(R.string.link_forced_orientation),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.link_forced_orientation),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = if (state.autoRotation) "Auto" else state.forcedOrientation.shortLabel,
+                    style = MonoTextStyle,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             Spacer(Modifier.height(4.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                SettingToggleChip(
-                    label = stringResource(R.string.link_auto_rotation),
+                FilterChip(
                     selected = state.autoRotation,
-                    onToggle = onSetAutoRotation,
-                    icon = if (state.autoRotation) Icons.Filled.ScreenRotation else Icons.Filled.ScreenLockRotation,
-                    testTag = "link_auto_rotation_switch"
+                    onClick = { onSetAutoRotation(!state.autoRotation) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (state.autoRotation) Icons.Filled.ScreenRotation else Icons.Filled.ScreenLockRotation,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("Auto", maxLines = 1, softWrap = false) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    modifier = Modifier.testTag("link_auto_rotation_switch")
                 )
-                ForcedOrientation.entries.forEach { orient ->
-                    val selected = !state.autoRotation && state.forcedOrientation == orient
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSetForcedOrientation(orient) },
-                        label = { Text(orient.shortLabel, maxLines = 1, softWrap = false) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("link_orient_${orient.rotationValue}")
-                    )
-                }
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        val nextRot = (state.forcedOrientation.rotationValue + 3) % 4
+                        onSetForcedOrientation(ForcedOrientation.fromInt(nextRot))
+                    },
+                    label = { Text("-90°", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_orient_minus_90")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        val nextRot = (state.forcedOrientation.rotationValue + 1) % 4
+                        onSetForcedOrientation(ForcedOrientation.fromInt(nextRot))
+                    },
+                    label = { Text("+90°", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_orient_plus_90")
+                )
+                FilterChip(
+                    selected = !state.autoRotation && state.forcedOrientation == ForcedOrientation.REVERSE_PORTRAIT,
+                    onClick = { onSetForcedOrientation(ForcedOrientation.REVERSE_PORTRAIT) },
+                    label = { Text("Flip", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_orient_flip")
+                )
+                FilterChip(
+                    selected = !state.autoRotation && state.forcedOrientation == ForcedOrientation.PORTRAIT,
+                    onClick = { onSetForcedOrientation(ForcedOrientation.PORTRAIT) },
+                    label = { Text("Reset", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_orient_reset")
+                )
             }
         }
 
@@ -329,9 +389,7 @@ fun LinkDisplaySection(
                         selected = state.darkMode == mode,
                         onClick = { onSetDarkMode(mode) },
                         label = { Text(mode.label, maxLines = 1, softWrap = false) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("link_dark_mode_${mode.cmdArg}")
+                        modifier = Modifier.testTag("link_dark_mode_${mode.cmdArg}")
                     )
                 }
             }

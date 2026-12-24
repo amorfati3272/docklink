@@ -153,6 +153,9 @@ internal fun SharedSpecialistControllerStage(
     gyroSensitivity: Float,
     buttonBoxCount: Int,
     buttonBoxLabels: Map<Int, String>,
+    tapDeckLanes: Int = 0,
+    wheelThreePedal: Boolean = true,
+    flightHotas: Boolean = true,
     onRenameButtonBoxLabel: (Int, String) -> Unit,
     onSendWheelReport: (Int, Int, Int, Int, Int, Int, Boolean) -> Unit,
     onSendFlightReport: (Int, Int, Int, Int, Int, Int, Boolean) -> Unit,
@@ -166,6 +169,7 @@ internal fun SharedSpecialistControllerStage(
             isFullScreen = isFullScreen,
             hapticsEnabled = hapticsEnabled,
             showReadouts = showReadouts,
+            threePedalShifter = wheelThreePedal,
             onSendWheelReport = onSendWheelReport,
             onReset = onResetSpecialized,
             modifier = modifier.fillMaxSize()
@@ -174,6 +178,7 @@ internal fun SharedSpecialistControllerStage(
             isFullScreen = isFullScreen,
             hapticsEnabled = hapticsEnabled,
             showReadouts = showReadouts,
+            hotasMode = flightHotas,
             onSendFlightReport = onSendFlightReport,
             onReset = onResetSpecialized,
             modifier = modifier.fillMaxSize()
@@ -186,15 +191,28 @@ internal fun SharedSpecialistControllerStage(
             onReset = onResetSpecialized,
             modifier = modifier.fillMaxSize()
         )
-        HidControllerProfile.BUTTON_BOX -> ButtonBoxStage(
-            totalButtons = buttonBoxCount,
-            customLabels = buttonBoxLabels,
-            hapticsEnabled = hapticsEnabled,
-            onRenameButton = onRenameButtonBoxLabel,
-            onSendButtonBoxReport = onSendButtonBoxReport,
-            onReset = onResetSpecialized,
-            modifier = modifier.fillMaxSize()
-        )
+        HidControllerProfile.BUTTON_BOX -> {
+            if (tapDeckLanes == 4 || tapDeckLanes == 6) {
+                TapDeckStage(
+                    lanes = tapDeckLanes,
+                    customLabels = buttonBoxLabels,
+                    hapticsEnabled = hapticsEnabled,
+                    onSendButtonBoxReport = onSendButtonBoxReport,
+                    onReset = onResetSpecialized,
+                    modifier = modifier.fillMaxSize()
+                )
+            } else {
+                ButtonBoxStage(
+                    totalButtons = buttonBoxCount,
+                    customLabels = buttonBoxLabels,
+                    hapticsEnabled = hapticsEnabled,
+                    onRenameButton = onRenameButtonBoxLabel,
+                    onSendButtonBoxReport = onSendButtonBoxReport,
+                    onReset = onResetSpecialized,
+                    modifier = modifier.fillMaxSize()
+                )
+            }
+        }
         else -> Unit
     }
 }

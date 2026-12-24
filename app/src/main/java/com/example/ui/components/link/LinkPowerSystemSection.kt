@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Apps
 import com.example.ui.icons.filled.BatteryChargingFull
 import com.example.ui.icons.filled.BatterySaver
@@ -22,6 +25,7 @@ import com.example.ui.icons.filled.BatteryStd
 import com.example.ui.icons.filled.CleaningServices
 import com.example.ui.icons.filled.DeleteOutline
 import com.example.ui.icons.filled.DeveloperBoard
+import com.example.ui.icons.filled.Language
 import com.example.ui.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayArrow
 import com.example.ui.icons.filled.PowerSettingsNew
@@ -54,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +66,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -105,6 +112,7 @@ fun LinkPowerSystemSection(
     lastClipboardPreview: String = "",
     onPushClipboard: () -> Unit = {},
     onPullClipboard: () -> Unit = {},
+    onOpenUrlOnTarget: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showRebootDialog by remember { mutableStateOf(false) }
@@ -315,6 +323,9 @@ fun LinkPowerSystemSection(
             onPullClipboard = onPullClipboard
         )
 
+        // 1c. Open URL on Target Browser (moved from Quick)
+        LinkOpenUrlCard(onOpenUrlOnTarget = onOpenUrlOnTarget)
+
         // 2. Storage, RAM, Thermals & Uptime
         val storageFraction = if (state.storageTotalBytes > 0L) {
             (state.storageUsedBytes.toFloat() / state.storageTotalBytes.toFloat()).coerceIn(0f, 1f)
@@ -471,6 +482,77 @@ fun LinkPowerSystemSection(
             onLaunchSelfOnTarget = onLaunchSelfOnTarget,
             onPickCustomApkForTarget = onPickCustomApkForTarget
         )
+    }
+}
+
+@Composable
+private fun LinkOpenUrlCard(
+    onOpenUrlOnTarget: (String) -> Unit
+) {
+    var urlDraft by rememberSaveable { mutableStateOf("") }
+
+    CollapsibleLinkCard(
+        title = "Open URL on Target Browser",
+        icon = Icons.Filled.Language,
+        testTag = "link_card_open_url",
+        initiallyExpanded = false,
+        collapsedSummary = "Launch web link"
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = urlDraft,
+                onValueChange = { urlDraft = it },
+                placeholder = { Text("https://example.com") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Language,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Send
+                ),
+                keyboardActions = KeyboardActions(
+                    onSend = {
+                        if (urlDraft.isNotBlank()) {
+                            onOpenUrlOnTarget(urlDraft)
+                            urlDraft = ""
+                        }
+                    }
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("link_quick_url_input")
+            )
+            Button(
+                onClick = {
+                    if (urlDraft.isNotBlank()) {
+                        onOpenUrlOnTarget(urlDraft)
+                        urlDraft = ""
+                    }
+                },
+                enabled = urlDraft.trim().isNotBlank(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .heightIn(min = 52.dp)
+                    .testTag("link_quick_open_url_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = "Open URL on target browser",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("Open", maxLines = 1, softWrap = false)
+            }
+        }
     }
 }
 

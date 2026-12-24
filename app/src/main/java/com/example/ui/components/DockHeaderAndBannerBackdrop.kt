@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,13 +44,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -177,14 +186,17 @@ fun DockAmbientHeader(
     pinnedDeviceKey: String = "",
     onPinDevice: (String) -> Unit = {},
     localTelemetry: PeerDeviceTelemetry? = null,
+    onOpenThisDeviceLink: (() -> Unit)? = null,
     isRefreshingFleetTelemetry: Boolean = false,
     onRefreshFleetTelemetry: () -> Unit = {},
     isEditingDecks: Boolean = false,
+    editTitle: String = "Edit Grid",
     onDoneEditingDecks: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val onlineCount = remember(headerDevices) {
-        headerDevices.count { it.isOnline || it.isActiveConnected }
+    // Show only live / connected remote devices in the header drawer (plus This Device below)
+    val connectedHeaderDevices = remember(headerDevices) {
+        headerDevices.filter { it.isActiveConnected || it.isOnline }
     }
     var expanded by rememberSaveable { mutableStateOf(false) }
 
@@ -195,15 +207,15 @@ fun DockAmbientHeader(
     }
 
     val isLocalPinned = pinnedDeviceKey == LOCAL_HEADER_DEVICE_KEY
-    val spotlightDevice = remember(headerDevices, pinnedDeviceKey) {
+    val spotlightDevice = remember(connectedHeaderDevices, pinnedDeviceKey) {
         if (pinnedDeviceKey == LOCAL_HEADER_DEVICE_KEY) {
             null
         } else {
-            headerDevices.firstOrNull { pinnedDeviceKey.isNotBlank() && it.key == pinnedDeviceKey }
-                ?: headerDevices.firstOrNull { it.role == DeviceRole.WATCH && (it.isOnline || it.isActiveConnected) }
-                ?: headerDevices.firstOrNull { it.role == DeviceRole.WATCH }
-                ?: headerDevices.firstOrNull { it.isActiveConnected }
-                ?: headerDevices.firstOrNull { it.isOnline }
+            connectedHeaderDevices.firstOrNull { pinnedDeviceKey.isNotBlank() && it.key == pinnedDeviceKey }
+                ?: connectedHeaderDevices.firstOrNull { it.role == DeviceRole.WATCH && it.isActiveConnected }
+                ?: connectedHeaderDevices.firstOrNull { it.role == DeviceRole.WATCH }
+                ?: connectedHeaderDevices.firstOrNull { it.isActiveConnected }
+                ?: connectedHeaderDevices.firstOrNull()
         }
     }
 
@@ -216,8 +228,7 @@ fun DockAmbientHeader(
         spotlightDevice,
         subtitle,
         localTelemetry,
-        headerDevices.size,
-        onlineCount
+        connectedHeaderDevices.size
     ) {
         buildList {
             if (spotlightDevice != null) {
@@ -233,8 +244,8 @@ fun DockAmbientHeader(
             } else {
                 add(subtitle)
             }
-            if (headerDevices.size > 1) {
-                add("$onlineCount/${headerDevices.size} live")
+            if (connectedHeaderDevices.size > 1) {
+                add("${connectedHeaderDevices.size} live")
             }
         }.joinToString(" · ")
     }
@@ -245,10 +256,8 @@ fun DockAmbientHeader(
             .animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp, bottom = if (isEditingDecks) 6.dp else 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(if (expanded) 10.dp else 0.dp)
         ) {
             val headerDeviceName = spotlightDevice?.displayName?.ifBlank { "Connected Device" }
                 ?: if (localTelemetry != null) "This Device" else subtitle
@@ -265,49 +274,198 @@ fun DockAmbientHeader(
                 localTelemetry != null -> localTelemetry.networkLabel().takeIf { it.isNotBlank() }
                 else -> null
             }
+            val glowPrimary = colorScheme.primary
+            val glowSecondary = colorScheme.secondary
+            val headerAccentLineColor = when {
+                expanded || isConnected || connectedHeaderDevices.isNotEmpty() ->
+                    colorScheme.primary.copy(alpha = 0.28f)
+                else -> colorScheme.outlineVariant.copy(alpha = 0.35f)
+            }
 
-            // Single unified header row: Left column (DockLink + device name & Battery/Wi-Fi chips) | Right (Refresh / Settings / Done)
-            Row(
+            // Full-width interactive top bar over the seamless full-tab ambient background;
+            // Settings / Refresh / Done child controls consume their own clicks independently.
+            val screenRipple = LocalDockScreenRipple.current
+            val headerInteraction = remember { MutableInteractionSource() }
+            var headerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+            var headerLastPressInWindow by remember { mutableStateOf<Offset?>(null) }
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 8.dp, end = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .onGloballyPositioned { headerCoords = it }
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                event.changes.firstOrNull { it.changedToDown() && !it.isConsumed }?.let { down ->
+                                    val coords = headerCoords
+                                    if (coords != null && coords.isAttached) {
+                                        headerLastPressInWindow = coords.localToWindow(down.position)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .then(
+                        if (screenRipple != null) {
+                            Modifier.clickable(
+                                enabled = !isEditingDecks,
+                                interactionSource = headerInteraction,
+                                indication = null
+                            ) {
+                                val origin = headerLastPressInWindow ?: headerCoords?.takeIf { it.isAttached }?.let {
+                                    it.localToWindow(Offset(it.size.width / 2f, it.size.height / 2f))
+                                }
+                                if (origin != null) {
+                                    screenRipple.trigger(origin, glowPrimary)
+                                }
+                                expanded = !expanded
+                            }
+                        } else {
+                            Modifier.clickable(enabled = !isEditingDecks) { expanded = !expanded }
+                        }
+                    )
+                    .testTag("dock_header_expand_toggle")
             ) {
                 Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(enabled = !isEditingDecks) { expanded = !expanded }
-                        .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
-                        .testTag("dock_header_expand_toggle"),
-                    verticalArrangement = Arrangement.Center
+                        .fillMaxWidth()
+                        .padding(
+                            start = 16.dp,
+                            end = 12.dp,
+                            top = 10.dp,
+                            bottom = if (isEditingDecks) 8.dp else 10.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    // Row 1: DockLink title aligned cleanly at exact vertical center/height of Settings button
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (isEditingDecks) "Edit Grid" else stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = onHeaderColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (!isEditingDecks) {
-                            Icon(
-                                imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                contentDescription = if (expanded) "Collapse device telemetry" else "Expand device telemetry",
-                                tint = onHeaderMuted,
-                                modifier = Modifier.size(19.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (isEditingDecks) editTitle else stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = onHeaderColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            if (!isEditingDecks) {
+                                Icon(
+                                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = if (expanded) "Collapse device telemetry" else "Expand device telemetry",
+                                    tint = onHeaderMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.width(8.dp))
+
+                        ExcludeFromParentRipple {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (expanded && !isEditingDecks) {
+                                    IconButton(
+                                        onClick = onRefreshFleetTelemetry,
+                                        enabled = !isRefreshingFleetTelemetry,
+                                        modifier = Modifier.testTag("dock_header_refresh_devices")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Refresh,
+                                            contentDescription = "Refresh device telemetry",
+                                            tint = if (isRefreshingFleetTelemetry) onHeaderMuted.copy(alpha = 0.6f) else onHeaderColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+
+                                if (isEditingDecks) {
+                                    Surface(
+                                        onClick = onDoneEditingDecks,
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = colorScheme.primary,
+                                        modifier = Modifier
+                                            .widthIn(min = 84.dp)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("dock_deck_edit_done_btn")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .padding(horizontal = 14.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = "Done editing grid",
+                                                tint = colorScheme.onPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Done",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colorScheme.onPrimary,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Surface(
+                                        onClick = onOpenSettings,
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = colorScheme.surfaceContainer,
+                                        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .widthIn(min = 48.dp)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("open_settings_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .padding(horizontal = 12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Settings,
+                                                contentDescription = stringResource(R.string.nav_settings),
+                                                tint = colorScheme.onSurface,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.nav_settings),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colorScheme.onSurface,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
+                    // Row 2: Live device telemetry strip cleanly tucked under the header row
                     if (!isEditingDecks) {
-                        Spacer(Modifier.size(2.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -317,11 +475,7 @@ fun DockAmbientHeader(
                                 Icon(
                                     imageVector = spotlightDevice.role.iconVector(),
                                     contentDescription = spotlightDevice.role.label,
-                                    tint = if (spotlightDevice.isOnline || spotlightDevice.isActiveConnected) {
-                                        colorScheme.secondary
-                                    } else {
-                                        colorScheme.primary
-                                    },
+                                    tint = colorScheme.secondary,
                                     modifier = Modifier.size(12.dp)
                                 )
                             } else {
@@ -329,7 +483,7 @@ fun DockAmbientHeader(
                                     modifier = Modifier
                                         .size(6.dp)
                                         .background(
-                                            color = if (isConnected) colorScheme.secondary else colorScheme.primary,
+                                            color = if (isConnected || localTelemetry != null) colorScheme.secondary else colorScheme.primary,
                                             shape = CircleShape
                                         )
                                 )
@@ -357,106 +511,23 @@ fun DockAmbientHeader(
                                         label = compactNetworkLabel(headerRawNetwork)
                                     )
                                 }
+                                if (connectedHeaderDevices.size > 1) {
+                                    CompactHeaderChip(
+                                        icon = Icons.Filled.Devices,
+                                        label = "${connectedHeaderDevices.size} live",
+                                        tint = colorScheme.secondary
+                                    )
+                                }
                             }
                         }
                     }
                 }
-
-                Spacer(Modifier.width(4.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (expanded && !isEditingDecks) {
-                        IconButton(
-                            onClick = onRefreshFleetTelemetry,
-                            enabled = !isRefreshingFleetTelemetry,
-                            modifier = Modifier.testTag("dock_header_refresh_devices")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Refresh device telemetry",
-                                tint = if (isRefreshingFleetTelemetry) onHeaderMuted.copy(alpha = 0.6f) else onHeaderColor,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    if (isEditingDecks) {
-                        Surface(
-                            onClick = onDoneEditingDecks,
-                            shape = RoundedCornerShape(14.dp),
-                            color = colorScheme.primary,
-                            modifier = Modifier
-                                .widthIn(min = 84.dp)
-                                .heightIn(min = 48.dp)
-                                .testTag("dock_deck_edit_done_btn")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .padding(horizontal = 14.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Done editing grid",
-                                    tint = colorScheme.onPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Done",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.onPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(
-                            onClick = onOpenSettings,
-                            shape = RoundedCornerShape(14.dp),
-                            color = colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .widthIn(min = 48.dp)
-                                .heightIn(min = 48.dp)
-                                .testTag("open_settings_button")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .padding(horizontal = 12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Settings,
-                                    contentDescription = stringResource(R.string.nav_settings),
-                                    tint = colorScheme.onSurface,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.nav_settings),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                if (expanded) {
+                    HorizontalDivider(thickness = 1.dp, color = headerAccentLineColor)
                 }
             }
 
-            // Expanded borderless telemetry drawer (all merged devices across connection types + This Device)
+            // Expanded borderless telemetry drawer (connected devices only + This Device)
             AnimatedVisibility(
                 visible = expanded,
                 enter = DockMotion.panelEnter,
@@ -468,7 +539,7 @@ fun DockAmbientHeader(
                         .padding(horizontal = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    headerDevices.forEach { dev ->
+                    connectedHeaderDevices.forEach { dev ->
                         val isPinned = pinnedDeviceKey.isNotBlank() && dev.key == pinnedDeviceKey
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -476,8 +547,13 @@ fun DockAmbientHeader(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .let { base ->
-                                    if (dev.onConnect != null && !dev.isActiveConnected) {
-                                        base.clickable { dev.onConnect.invoke() }
+                                    if (dev.onConnect != null) {
+                                        base
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable {
+                                                expanded = false
+                                                dev.onConnect.invoke()
+                                            }
                                     } else base
                                 }
                                 .testTag("dock_header_device_${dev.key}")
@@ -501,7 +577,7 @@ fun DockAmbientHeader(
                                         Icon(
                                             imageVector = dev.role.iconVector(),
                                             contentDescription = dev.role.label,
-                                            tint = if (dev.isOnline || dev.isActiveConnected) colorScheme.secondary else colorScheme.primary,
+                                            tint = colorScheme.secondary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
@@ -517,10 +593,7 @@ fun DockAmbientHeader(
                                             modifier = Modifier
                                                 .size(7.dp)
                                                 .background(
-                                                    color = when {
-                                                        dev.isActiveConnected || dev.isOnline -> colorScheme.secondary
-                                                        else -> colorScheme.outline.copy(alpha = 0.65f)
-                                                    },
+                                                    color = colorScheme.secondary,
                                                     shape = CircleShape
                                                 )
                                         )
@@ -609,13 +682,23 @@ fun DockAmbientHeader(
                         }
                     }
 
-                    // Local Device Snapshot Block
+                    // Local Device Snapshot Block (tapping opens Link controlling This Device)
                     if (localTelemetry != null) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = pillBg,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .let { base ->
+                                    if (onOpenThisDeviceLink != null) {
+                                        base
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable {
+                                                expanded = false
+                                                onOpenThisDeviceLink()
+                                            }
+                                    } else base
+                                }
                                 .testTag("dock_header_this_device_card")
                         ) {
                             Column(
@@ -808,4 +891,57 @@ internal fun DeckBannerBackdrop(
             modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
         )
     }
+}
+
+/**
+ * Full-bleed Dock tab ambient canvas so the top radial glow & theme tint flow
+ * continuously across the entire Dock tab without stopping at a header seam.
+ */
+@Composable
+internal fun DockTabAmbientBackground(
+    isConnected: Boolean,
+    heroBannerStyle: DeckHeroBannerStyle,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val topAlpha = if (heroBannerStyle == DeckHeroBannerStyle.MINIMAL) 0.04f else 0.13f
+    val secondaryAlpha = if (isConnected) 0.08f else 0.045f
+    Box(
+        modifier = modifier
+            .background(scheme.background)
+            .drawBehind {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            scheme.primary.copy(alpha = topAlpha * 0.55f),
+                            scheme.primary.copy(alpha = topAlpha * 0.22f),
+                            scheme.surfaceContainerLow.copy(alpha = 0.28f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            scheme.primary.copy(alpha = topAlpha),
+                            scheme.secondary.copy(alpha = secondaryAlpha * 0.5f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.18f, size.height * 0.09f),
+                        radius = size.width * 0.95f
+                    )
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            scheme.secondary.copy(alpha = secondaryAlpha),
+                            scheme.tertiary.copy(alpha = secondaryAlpha * 0.35f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.86f, size.height * 0.62f),
+                        radius = size.width * 1.05f
+                    )
+                )
+            }
+    )
 }

@@ -551,9 +551,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             deviceLink.selectTransport(
                 com.example.core.link.transports.LinkTransportType.fromId(savedSettings.lastLinkTransportId)
             )
-            if (savedSettings.autoConnectLinkPeer) {
-                deviceLink.scanPeers(savedDevicesList)
-            }
+            // Wait for explicit user push-to-search or pull-to-refresh before scanning
         }
 
         // Observe unexpected ADB drops and retry with exponential backoff
@@ -1871,6 +1869,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         gamepadHid.setGamepadControlOffsets(offsets)
     fun applyGamepadGenrePreset(preset: com.example.data.GamepadGenrePreset) =
         gamepadHid.applyGamepadGenrePreset(preset)
+    fun setGamepadGeometryLayout(layout: com.example.data.GamepadGeometryLayout) =
+        gamepadHid.setGamepadGeometryLayout(layout)
+    fun setGamepadSpecialistSubModes(tapLanes: Int, wheelThreePedal: Boolean, flightHotas: Boolean) =
+        gamepadHid.setGamepadSpecialistSubModes(tapLanes, wheelThreePedal, flightHotas)
     fun setGamepadLayoutConfig(
         layoutMode: GamepadLayoutMode,
         touchpadVisibility: GamepadTouchpadVisibility,
@@ -2175,36 +2177,96 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) { preferences.setSelectedTerminalModeId(modeId) }
     }
 
-    fun setShowStreamDeck(visible: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) { preferences.setShowStreamDeck(visible) }
+    private fun updateProfileForStyle(
+        forStyle: com.example.data.DockDeckLayoutStyle,
+        transform: (com.example.data.DockLayoutProfileConfig) -> com.example.data.DockLayoutProfileConfig
+    ) {
+        val cur = settings.value
+        val updated = transform(cur.profileFor(forStyle))
+        viewModelScope.launch(Dispatchers.IO) {
+            when (forStyle) {
+                com.example.data.DockDeckLayoutStyle.CLASSIC_BANNERS -> {
+                    preferences.setShowLinkDeck(updated.showLinkDeck)
+                    preferences.setShowControlDeck(updated.showControlDeck)
+                    preferences.setShowStreamDeck(updated.showStreamDeck)
+                    preferences.setShowTerminalDeck(updated.showTerminalDeck)
+                    preferences.setShowAppsDeck(updated.showAppsDeck)
+                    preferences.setDockDeckOrder(updated.deckOrder)
+                    preferences.setFreeformDockDecks(updated.freeformDecks)
+                }
+                com.example.data.DockDeckLayoutStyle.COMPACT_GRID -> {
+                    preferences.setGridLayoutProfile(updated)
+                }
+            }
+        }
     }
 
-    fun setShowControlDeck(visible: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) { preferences.setShowControlDeck(visible) }
+    fun setShowDeck(
+        deckId: com.example.data.DockDeckId,
+        visible: Boolean,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        updateProfileForStyle(forStyle) { it.withDeckVisible(deckId, visible) }
     }
 
-    fun setShowLinkDeck(visible: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) { preferences.setShowLinkDeck(visible) }
+    fun setShowStreamDeck(
+        visible: Boolean,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        setShowDeck(com.example.data.DockDeckId.STREAM, visible, forStyle)
     }
 
-    fun setShowTerminalDeck(visible: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) { preferences.setShowTerminalDeck(visible) }
+    fun setShowControlDeck(
+        visible: Boolean,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        setShowDeck(com.example.data.DockDeckId.CONTROL, visible, forStyle)
     }
 
-    fun setDockDeckOrder(order: List<com.example.data.DockDeckId>) {
-        viewModelScope.launch(Dispatchers.IO) { preferences.setDockDeckOrder(order) }
+    fun setShowLinkDeck(
+        visible: Boolean,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        setShowDeck(com.example.data.DockDeckId.LINK, visible, forStyle)
     }
 
-    fun moveDockDeck(deckId: com.example.data.DockDeckId, delta: Int) {
+    fun setShowTerminalDeck(
+        visible: Boolean,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        setShowDeck(com.example.data.DockDeckId.TERMINAL, visible, forStyle)
+    }
+
+    fun setShowAppsDeck(
+        visible: Boolean,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        setShowDeck(com.example.data.DockDeckId.APPS, visible, forStyle)
+    }
+
+    fun setDockDeckOrder(
+        order: List<com.example.data.DockDeckId>,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        val normalized = com.example.data.DockDeckId.normalizeOrder(order)
+        updateProfileForStyle(forStyle) { it.copy(deckOrder = normalized) }
+    }
+
+    fun moveDockDeck(
+        deckId: com.example.data.DockDeckId,
+        delta: Int,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
         if (delta == 0) return
-        val current = com.example.data.DockDeckId.normalizeOrder(settings.value.dockDeckOrder).toMutableList()
+        val profile = settings.value.profileFor(forStyle)
+        val current = com.example.data.DockDeckId.normalizeOrder(profile.deckOrder).toMutableList()
         val idx = current.indexOf(deckId)
         if (idx < 0) return
         val target = (idx + delta).coerceIn(0, current.lastIndex)
         if (target == idx) return
         val moved = current.removeAt(idx)
         current.add(target, moved)
-        viewModelScope.launch(Dispatchers.IO) { preferences.setDockDeckOrder(current) }
+        updateProfileForStyle(forStyle) { it.copy(deckOrder = current) }
     }
 
     fun setDockDeckLayoutStyle(style: com.example.data.DockDeckLayoutStyle) {
@@ -2213,8 +2275,196 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleDockDeckExpanded(deckId: com.example.data.DockDeckId) {
         val current = settings.value.dockExpandedDeckIds
-        val updated = if (deckId.id in current) current - deckId.id else current + deckId.id
-        viewModelScope.launch(Dispatchers.IO) { preferences.setDockExpandedDeckIds(updated) }
+        val updatedExpanded = if (deckId.id in current) current - deckId.id else current + deckId.id
+        val currentConfig = resolvedTileConfig(deckId)
+        val nextOrientation = if (deckId.id in updatedExpanded) {
+            com.example.data.DockTileOrientation.HORIZONTAL
+        } else {
+            com.example.data.DockTileOrientation.COMPACT
+        }
+        val updatedMap = settings.value.dockTileConfigs.toMutableMap().apply {
+            this[deckId.id] = currentConfig.copy(orientation = nextOrientation)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setDockExpandedDeckIds(updatedExpanded)
+            preferences.setDockTileConfigs(updatedMap)
+        }
+    }
+
+    private fun resolvedTileConfig(deckId: com.example.data.DockDeckId): com.example.data.DockTileCustomConfig {
+        val stored = settings.value.dockTileConfigs[deckId.id]
+        if (stored != null) return stored
+        val fallbackOrientation = if (deckId.id in settings.value.dockExpandedDeckIds) {
+            com.example.data.DockTileOrientation.HORIZONTAL
+        } else {
+            com.example.data.DockTileOrientation.COMPACT
+        }
+        return com.example.data.DockTileCustomConfig(orientation = fallbackOrientation)
+    }
+
+    fun updateDockTileConfig(
+        deckId: com.example.data.DockDeckId,
+        config: com.example.data.DockTileCustomConfig
+    ) {
+        val updatedMap = settings.value.dockTileConfigs.toMutableMap().apply {
+            this[deckId.id] = config
+        }
+        val currentExpanded = settings.value.dockExpandedDeckIds
+        val updatedExpanded = if (config.orientation.isFullWidth) {
+            currentExpanded + deckId.id
+        } else {
+            currentExpanded - deckId.id
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setDockTileConfigs(updatedMap)
+            preferences.setDockExpandedDeckIds(updatedExpanded)
+        }
+    }
+
+    fun cycleDockTileOrientation(deckId: com.example.data.DockDeckId) {
+        val current = resolvedTileConfig(deckId)
+        updateDockTileConfig(deckId, current.copy(orientation = current.orientation.next()))
+    }
+
+    fun upsertFreeformDockDeck(
+        deck: com.example.data.FreeformDockDeck,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        updateProfileForStyle(forStyle) { profile ->
+            val current = profile.freeformDecks.toMutableList()
+            val idx = current.indexOfFirst { it.id == deck.id }
+            if (idx >= 0) {
+                current[idx] = deck
+            } else {
+                current.add(deck)
+            }
+            profile.copy(freeformDecks = current)
+        }
+    }
+
+    fun deleteFreeformDockDeck(
+        deckId: String,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        updateProfileForStyle(forStyle) { profile ->
+            profile.copy(freeformDecks = profile.freeformDecks.filterNot { it.id == deckId })
+        }
+    }
+
+    fun moveFreeformDockDeck(
+        deckId: String,
+        delta: Int,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        if (delta == 0) return
+        updateProfileForStyle(forStyle) { profile ->
+            val current = profile.freeformDecks.toMutableList()
+            val idx = current.indexOfFirst { it.id == deckId }
+            if (idx < 0) return@updateProfileForStyle profile
+            val target = (idx + delta).coerceIn(0, current.lastIndex)
+            if (target == idx) return@updateProfileForStyle profile
+            val moved = current.removeAt(idx)
+            current.add(target, moved)
+            profile.copy(freeformDecks = current)
+        }
+    }
+
+    fun setFreeformDockDeckVisible(
+        deckId: String,
+        visible: Boolean,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        updateProfileForStyle(forStyle) { profile ->
+            profile.copy(
+                freeformDecks = profile.freeformDecks.map {
+                    if (it.id == deckId) it.copy(isVisible = visible) else it
+                }
+            )
+        }
+    }
+
+    fun cycleFreeformDeckOrientation(
+        deckId: String,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        updateProfileForStyle(forStyle) { profile ->
+            profile.copy(
+                freeformDecks = profile.freeformDecks.map {
+                    if (it.id == deckId) it.copy(orientation = it.orientation.next()) else it
+                }
+            )
+        }
+    }
+
+    fun cycleFreeformDeckOption(
+        deckId: String,
+        forStyle: com.example.data.DockDeckLayoutStyle = settings.value.dockDeckLayoutStyle
+    ) {
+        updateProfileForStyle(forStyle) { profile ->
+            profile.copy(
+                freeformDecks = profile.freeformDecks.map { deck ->
+                    if (deck.id != deckId) deck else {
+                        val opts = deck.resolvedOptions()
+                        if (opts.size <= 1) deck else {
+                            val curIdx = opts.indexOfFirst { it.key == deck.actionKey }.coerceAtLeast(0)
+                            val next = opts[(curIdx + 1) % opts.size]
+                            deck.copy(actionKey = next.key)
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    fun toggleLinkQuickSettingById(toggleId: String) {
+        val cur = deviceLinkState.value
+        when (com.example.data.LinkQuickToggleOption.fromId(toggleId)) {
+            com.example.data.LinkQuickToggleOption.MUTE -> {
+                val mediaVol = cur.soundMedia.volumes[com.example.core.link.VolumeStreamType.MEDIA]
+                val current = mediaVol?.current ?: 0
+                val max = (mediaVol?.max ?: 15).coerceAtLeast(1)
+                val target = if (current > 0) 0 else (max / 2).coerceAtLeast(1)
+                deviceLink.setVolume(com.example.core.link.VolumeStreamType.MEDIA, target)
+            }
+            com.example.data.LinkQuickToggleOption.AUTO_BRIGHTNESS -> {
+                deviceLink.setAutoBrightness(!cur.display.autoBrightness)
+            }
+            com.example.data.LinkQuickToggleOption.DARK_MODE -> {
+                val next = if (cur.display.darkMode == com.example.core.link.DarkModeState.YES) {
+                    com.example.core.link.DarkModeState.NO
+                } else {
+                    com.example.core.link.DarkModeState.YES
+                }
+                deviceLink.setDarkMode(next)
+            }
+            com.example.data.LinkQuickToggleOption.NIGHT_LIGHT -> {
+                deviceLink.setNightLight(!cur.display.nightLightEnabled)
+            }
+            com.example.data.LinkQuickToggleOption.BATTERY_SAVER -> {
+                deviceLink.setBatterySaver(!cur.powerSystem.batterySaverEnabled)
+            }
+            com.example.data.LinkQuickToggleOption.AUTO_ROTATE -> {
+                deviceLink.setAutoRotation(!cur.display.autoRotation)
+            }
+            com.example.data.LinkQuickToggleOption.DND -> {
+                val next = if (cur.soundMedia.dndMode == com.example.core.link.DndMode.OFF) {
+                    com.example.core.link.DndMode.PRIORITY
+                } else {
+                    com.example.core.link.DndMode.OFF
+                }
+                deviceLink.setDndMode(next)
+            }
+            com.example.data.LinkQuickToggleOption.WIFI -> {
+                deviceLink.toggleQuickSetting("wifi", !cur.quickToggles.wifiEnabled)
+            }
+            com.example.data.LinkQuickToggleOption.BLUETOOTH -> {
+                deviceLink.toggleQuickSetting("bt", !cur.quickToggles.bluetoothEnabled)
+            }
+            com.example.data.LinkQuickToggleOption.FIND_DEVICE -> {
+                deviceLink.toggleFindDeviceRinging()
+            }
+            null -> Unit
+        }
     }
 
     fun setDeckHeroBannerStyle(style: com.example.data.DeckHeroBannerStyle) {

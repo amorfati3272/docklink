@@ -102,6 +102,15 @@ data class AudioOutputRoute(
     val isActive: Boolean
 )
 
+data class AppAudioState(
+    val packageName: String,
+    val label: String,
+    val volumePercent: Int = 100,
+    val isMuted: Boolean = false,
+    val isPlaying: Boolean = false,
+    val supportsFineVolume: Boolean = false
+)
+
 data class SoundMediaState(
     val volumes: Map<VolumeStreamType, VolumeStreamState> = VolumeStreamType.entries.associateWith {
         VolumeStreamState(type = it, current = 0, min = 0, max = if (it == VolumeStreamType.MEDIA) 15 else 7)
@@ -112,7 +121,10 @@ data class SoundMediaState(
     val availableMediaApps: List<Pair<String, String>> = emptyList(), // packageName to label
     val audioOutputs: List<AudioOutputRoute> = emptyList(),
     val audioOutputSwitchingSupported: Boolean = false,
-    val isFindingDevice: Boolean = false
+    val isFindingDevice: Boolean = false,
+    val appVolumes: List<AppAudioState> = emptyList(),
+    val perAppVolumeSupported: Boolean = false,
+    val sleepTimerEndEpochMs: Long = 0L
 )
 
 data class DisplayControlState(

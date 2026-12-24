@@ -285,6 +285,8 @@ internal fun DockLinkNavHost(
     pendingDockTerminalCommand: String?,
     onConsumePendingDockTerminalCommand: () -> Unit,
     onOpenTerminalInDock: (String) -> Unit,
+    dockScrollToTopNonce: Int = 0,
+    onConsumeDockScrollToTop: () -> Unit = {},
     isControlFullScreen: Boolean,
     onControlFullScreenChanged: (Boolean) -> Unit,
     isStreamFullScreen: Boolean,
@@ -410,6 +412,10 @@ internal fun DockLinkNavHost(
             .filter { "${it.deviceHost}:${it.adbPort}" == activeDeviceKey }
             .map { it.packageName }
             .toSet()
+    }
+
+    val activeDockProfile = remember(settings) {
+        settings.profileFor(settings.dockDeckLayoutStyle)
     }
 
     NavHost(
@@ -555,18 +561,32 @@ internal fun DockLinkNavHost(
                     }
                 },
                 onOpenLink = { onNavigateTo(DockDestination.LINK.route) },
-                showStreamDeck = settings.showStreamDeck,
-                showControlDeck = settings.showControlDeck,
-                showLinkDeck = settings.showLinkDeck,
-                showTerminalDeck = settings.showTerminalDeck,
+                scrollToTopNonce = dockScrollToTopNonce,
+                onConsumeScrollToTop = onConsumeDockScrollToTop,
+                showStreamDeck = activeDockProfile.showStreamDeck,
+                showControlDeck = activeDockProfile.showControlDeck,
+                showLinkDeck = activeDockProfile.showLinkDeck,
+                showTerminalDeck = activeDockProfile.showTerminalDeck,
+                showAppsDeck = activeDockProfile.showAppsDeck,
                 onSetShowStreamDeck = viewModel::setShowStreamDeck,
                 onSetShowControlDeck = viewModel::setShowControlDeck,
                 onSetShowLinkDeck = viewModel::setShowLinkDeck,
                 onSetShowTerminalDeck = viewModel::setShowTerminalDeck,
-                deckOrder = settings.dockDeckOrder,
+                onSetShowAppsDeck = viewModel::setShowAppsDeck,
+                deckOrder = activeDockProfile.deckOrder,
                 onMoveDeckOrder = viewModel::moveDockDeck,
                 deckLayoutStyle = settings.dockDeckLayoutStyle,
                 expandedDeckIds = settings.dockExpandedDeckIds,
+                dockTileConfigs = settings.dockTileConfigs,
+                onUpdateTileConfig = viewModel::updateDockTileConfig,
+                onCycleTileOrientation = viewModel::cycleDockTileOrientation,
+                freeformDecks = activeDockProfile.freeformDecks,
+                onUpsertFreeformDeck = viewModel::upsertFreeformDockDeck,
+                onDeleteFreeformDeck = viewModel::deleteFreeformDockDeck,
+                onMoveFreeformDeck = viewModel::moveFreeformDockDeck,
+                onSetFreeformDeckVisible = viewModel::setFreeformDockDeckVisible,
+                onCycleFreeformDeckOrientation = viewModel::cycleFreeformDeckOrientation,
+                onCycleFreeformDeckOption = viewModel::cycleFreeformDeckOption,
                 onToggleDeckExpanded = viewModel::toggleDockDeckExpanded,
                 onLinkMediaAction = viewModel.deviceLink::sendMediaAction,
                 onLinkToggleMute = {
@@ -583,6 +603,9 @@ internal fun DockLinkNavHost(
                 onLinkToggleAutoBrightness = {
                     viewModel.deviceLink.setAutoBrightness(!deviceLinkState.display.autoBrightness)
                 },
+                onLinkToggleQuickSettingById = viewModel::toggleLinkQuickSettingById,
+                onLinkRemoteScreenshot = viewModel.deviceLink::takeRemoteScreenshot,
+                onLinkLockScreen = viewModel.deviceLink::lockRemoteScreen,
                 heroBannerStyle = settings.deckHeroBannerStyle,
                 customHeroBannerPath = settings.customHeroBannerPath,
                 pinnedHeaderDeviceKey = settings.pinnedHeaderDeviceKey,
@@ -674,6 +697,10 @@ internal fun DockLinkNavHost(
                 onClearTrustedLinkPeers = viewModel::clearTrustedLinkPeers,
                 configuredWireGuardIp = settings.wireguardConfig.peerIp.ifBlank { settings.selfHostedAltIps.wireguardIp },
                 onRefreshCategory = viewModel.deviceLink::refreshCategory,
+                onSyncAll = viewModel.deviceLink::refreshAll,
+                onCycleDevice = {
+                    viewModel.deviceLink.cycleDevice(savedDevices, viewModel::connectAdb)
+                },
                 onSetVolume = viewModel.deviceLink::setVolume,
                 onSetRingerMode = viewModel.deviceLink::setRingerMode,
                 onSetDndMode = viewModel.deviceLink::setDndMode,
@@ -682,6 +709,19 @@ internal fun DockLinkNavHost(
                 onToggleShuffle = viewModel.deviceLink::toggleShuffle,
                 onCycleRepeat = viewModel.deviceLink::cycleRepeat,
                 onSelectMediaApp = viewModel.deviceLink::selectMediaApp,
+                pinnedMediaApps = settings.pinnedMediaApps,
+                onTogglePinMediaApp = viewModel.deviceLink::togglePinMediaApp,
+                onStartSleepTimer = viewModel.deviceLink::startSleepTimer,
+                onCancelSleepTimer = viewModel.deviceLink::cancelSleepTimer,
+                isPrivilegedShellActive = remember(
+                    shizukuStatus.isReady,
+                    adbState,
+                    deviceLinkState.soundMedia.perAppVolumeSupported
+                ) {
+                    viewModel.deviceLink.hasPrivilegedShell()
+                },
+                onSetAppVolume = viewModel.deviceLink::setAppVolume,
+                onToggleAppMute = viewModel.deviceLink::toggleAppMute,
                 onSelectAudioOutput = viewModel.deviceLink::selectAudioOutput,
                 onOpenAudioOutputSwitcher = viewModel.deviceLink::openAudioOutputSwitcher,
                 onToggleFindDevice = viewModel.deviceLink::toggleFindDeviceRinging,
@@ -738,7 +778,9 @@ internal fun DockLinkNavHost(
                 onPullClipboard = viewModel::pullLinkClipboard,
                 onOpenUrlOnTarget = viewModel.deviceLink::openUrlOnTarget,
                 onTakeRemoteScreenshot = viewModel.deviceLink::takeRemoteScreenshot,
-                onLockRemoteScreen = viewModel.deviceLink::lockRemoteScreen
+                onLockRemoteScreen = viewModel.deviceLink::lockRemoteScreen,
+                canModifyLocalSettings = viewModel.deviceLink::canModifyLocalSettings,
+                onOpenWriteSettings = viewModel.deviceLink::openWriteSettingsPermission
             )
         }
 
@@ -780,13 +822,20 @@ internal fun DockLinkNavHost(
                 onSetStreamDeckModeScope = viewModel::setStreamDeckModeScope,
                 onSetControlDeckTransportScope = viewModel::setControlDeckTransportScope,
                 onSetTermuxDeckModeScope = viewModel::setTermuxDeckModeScope,
-                onSetShowStreamDeck = viewModel::setShowStreamDeck,
-                onSetShowControlDeck = viewModel::setShowControlDeck,
-                onSetShowLinkDeck = viewModel::setShowLinkDeck,
-                onSetShowTerminalDeck = viewModel::setShowTerminalDeck,
-                onMoveDeckOrder = viewModel::moveDockDeck,
+                onSetShowStreamDeck = { style, visible -> viewModel.setShowStreamDeck(visible, style) },
+                onSetShowControlDeck = { style, visible -> viewModel.setShowControlDeck(visible, style) },
+                onSetShowLinkDeck = { style, visible -> viewModel.setShowLinkDeck(visible, style) },
+                onSetShowTerminalDeck = { style, visible -> viewModel.setShowTerminalDeck(visible, style) },
+                onSetShowAppsDeck = { style, visible -> viewModel.setShowAppsDeck(visible, style) },
+                onMoveDeckOrder = { style, deckId, delta -> viewModel.moveDockDeck(deckId, delta, style) },
                 onSetDeckLayoutStyle = viewModel::setDockDeckLayoutStyle,
                 onToggleDeckExpanded = viewModel::toggleDockDeckExpanded,
+                onUpdateTileConfig = viewModel::updateDockTileConfig,
+                onCycleTileOrientation = viewModel::cycleDockTileOrientation,
+                onUpsertFreeformDeck = { style, deck -> viewModel.upsertFreeformDockDeck(deck, style) },
+                onDeleteFreeformDeck = { style, id -> viewModel.deleteFreeformDockDeck(id, style) },
+                onMoveFreeformDeck = { style, id, delta -> viewModel.moveFreeformDockDeck(id, delta, style) },
+                onSetFreeformDeckVisible = { style, id, visible -> viewModel.setFreeformDockDeckVisible(id, visible, style) },
                 onSetDeckHeroBannerStyle = viewModel::setDeckHeroBannerStyle,
                 onPickCustomHeroBanner = viewModel::setCustomHeroBannerFromUri,
                 onClearCustomHeroBanner = viewModel::clearCustomHeroBanner,
@@ -874,6 +923,8 @@ internal fun DockLinkNavHost(
                 onSetGamepadShowReadouts = viewModel::setGamepadShowReadouts,
                 onSetGamepadControlOffsets = viewModel::setGamepadControlOffsets,
                 onApplyGamepadGenrePreset = viewModel::applyGamepadGenrePreset,
+                onSetGamepadGeometryLayout = viewModel::setGamepadGeometryLayout,
+                onSaveGamepadSpecialistSubModes = viewModel::setGamepadSpecialistSubModes,
                 onSetGamepadLayoutConfig = viewModel::setGamepadLayoutConfig,
                 onAddGamepadMacro = viewModel::addGamepadMacro,
                 onRenameGamepadMacro = viewModel::renameGamepadMacro,
@@ -984,7 +1035,11 @@ internal fun DockLinkNavHost(
                 gamepadStickClickL3R3Enabled = settings.gamepadStickClickL3R3Enabled,
                 gamepadDsuServerEnabled = settings.gamepadDsuServerEnabled,
                 gamepadHidProfile = settings.gamepadHidProfile,
+                gamepadGeometryLayout = settings.gamepadGeometryLayout,
                 gamepadButtonBoxCount = settings.gamepadButtonBoxCount,
+                gamepadButtonBoxTapLanes = settings.gamepadButtonBoxTapLanes,
+                gamepadWheelThreePedal = settings.gamepadWheelThreePedal,
+                gamepadFlightHotas = settings.gamepadFlightHotas,
                 gamepadButtonBoxLabels = settings.gamepadButtonBoxLabels,
                 dsuServerStatus = dsuServerStatus,
                 onUpdateDsuGamepadState = viewModel::updateDsuGamepadState,
@@ -1011,6 +1066,8 @@ internal fun DockLinkNavHost(
                 onSetGamepadShowReadouts = viewModel::setGamepadShowReadouts,
                 onSetGamepadControlOffsets = viewModel::setGamepadControlOffsets,
                 onApplyGamepadGenrePreset = viewModel::applyGamepadGenrePreset,
+                onSetGamepadGeometryLayout = viewModel::setGamepadGeometryLayout,
+                onSaveGamepadSpecialistSubModes = viewModel::setGamepadSpecialistSubModes,
                 onAddGamepadMacro = viewModel::addGamepadMacro,
                 onRenameGamepadMacro = viewModel::renameGamepadMacro,
                 onToggleGamepadMacroTurbo = viewModel::toggleGamepadMacroTurbo,

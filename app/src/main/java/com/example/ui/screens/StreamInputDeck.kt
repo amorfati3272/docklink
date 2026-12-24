@@ -173,7 +173,11 @@ internal fun StreamActiveInputDeck(
     onSetGamepadEditLayoutMode: (Boolean) -> Unit = {},
     onUpdateGamepadControlOffsets: (Map<String, GamepadControlOffset>) -> Unit = {},
     gamepadHidProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT,
+    gamepadGeometryLayout: com.example.data.GamepadGeometryLayout = com.example.data.GamepadGeometryLayout.STANDARD,
     gamepadButtonBoxCount: Int = 32,
+    gamepadButtonBoxTapLanes: Int = 0,
+    gamepadWheelThreePedal: Boolean = true,
+    gamepadFlightHotas: Boolean = true,
     gamepadButtonBoxLabels: Map<Int, String> = emptyMap(),
     onRenameButtonBoxLabel: (Int, String) -> Unit = { _, _ -> },
     onCycleGamepadStyle: () -> Unit = {},
@@ -334,7 +338,12 @@ internal fun StreamActiveInputDeck(
                     onEditLayoutModeChange = onSetGamepadEditLayoutMode,
                     onControlOffsetsChange = onUpdateGamepadControlOffsets,
                     hidProfile = gamepadHidProfile,
+                    geometryLayout = gamepadGeometryLayout,
+                    dualTouchpads = gamepadGeometryLayout.dualTouchpads,
                     buttonBoxCount = gamepadButtonBoxCount,
+                    tapDeckLanes = gamepadButtonBoxTapLanes,
+                    wheelThreePedal = gamepadWheelThreePedal,
+                    flightHotas = gamepadFlightHotas,
                     buttonBoxLabels = gamepadButtonBoxLabels,
                     onRenameButtonBoxLabel = onRenameButtonBoxLabel,
                     onCycleStyle = onCycleGamepadStyle,
@@ -345,6 +354,7 @@ internal fun StreamActiveInputDeck(
                     macros = gamepadMacros,
                     onOpenCustomize = onOpenGamepadCustomize,
                     onEnterFullScreenLandscape = onEnterFullScreen,
+                    isStreamMidPanel = true,
                     modifier = Modifier.fillMaxSize()
                 )
             }

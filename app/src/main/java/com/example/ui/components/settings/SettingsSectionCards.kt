@@ -468,7 +468,7 @@ internal fun SettingsPrivacySecurityCard(
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = "Per-device telemetry & clipboard permissions can also be toggled individually inside Saved Devices.",
+            text = "Per-device telemetry & clipboard permissions can also be toggled individually inside Devices.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

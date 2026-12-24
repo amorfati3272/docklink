@@ -46,6 +46,7 @@ import com.example.ui.icons.filled.NotificationsOff
 import com.example.ui.icons.filled.Pause
 import com.example.ui.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
+import com.example.ui.icons.filled.PushPin
 import com.example.ui.icons.filled.Repeat
 import com.example.ui.icons.filled.RepeatOne
 import com.example.ui.icons.filled.RingVolume
@@ -55,8 +56,10 @@ import com.example.ui.icons.filled.SkipPrevious
 import com.example.ui.icons.filled.Speaker
 import com.example.ui.icons.filled.SpeakerGroup
 import com.example.ui.icons.filled.Stop
+import com.example.ui.icons.filled.Timer
 import com.example.ui.icons.filled.Usb
 import com.example.ui.icons.filled.Vibration
+import com.example.ui.icons.filled.VolumeOff
 import com.example.ui.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,6 +97,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.link.AppAudioState
 import com.example.core.link.AudioOutputRoute
 import com.example.core.link.DndMode
 import com.example.core.link.MediaSessionInfo
@@ -145,6 +149,13 @@ fun LinkSoundMediaSection(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSelectMediaApp: (String) -> Unit,
+    pinnedMediaApps: List<Pair<String, String>> = emptyList(),
+    onTogglePinMediaApp: (String, String) -> Unit = { _, _ -> },
+    onStartSleepTimer: (Int) -> Unit = {},
+    onCancelSleepTimer: () -> Unit = {},
+    isPrivilegedShellActive: Boolean = false,
+    onSetAppVolume: (String, Int) -> Unit = { _, _ -> },
+    onToggleAppMute: (String, Boolean) -> Unit = { _, _ -> },
     onSelectAudioOutput: (AudioOutputRoute) -> Unit,
     onOpenAudioOutputSwitcher: () -> Unit,
     onToggleFindDevice: () -> Unit,
@@ -158,11 +169,20 @@ fun LinkSoundMediaSection(
         NowPlayingCard(
             media = state.activeMedia,
             availableMediaApps = state.availableMediaApps,
+            pinnedMediaApps = pinnedMediaApps,
             onMediaAction = onMediaAction,
             onSeekMedia = onSeekMedia,
             onToggleShuffle = onToggleShuffle,
             onCycleRepeat = onCycleRepeat,
-            onSelectMediaApp = onSelectMediaApp
+            onSelectMediaApp = onSelectMediaApp,
+            onTogglePinMediaApp = onTogglePinMediaApp
+        )
+
+        // 1b. Media Sleep Timer
+        MediaSleepTimerCard(
+            endEpochMs = state.sleepTimerEndEpochMs,
+            onStartTimer = onStartSleepTimer,
+            onCancelTimer = onCancelSleepTimer
         )
 
         // 2. Five-Channel Volume Mixer
@@ -196,6 +216,14 @@ fun LinkSoundMediaSection(
                 }
             }
         }
+
+        // 2b. Per-App Volume (active when Shizuku or ADB shell is available)
+        PerAppVolumeCard(
+            appVolumes = state.appVolumes,
+            isShellActive = isPrivilegedShellActive || state.perAppVolumeSupported,
+            onSetAppVolume = onSetAppVolume,
+            onToggleAppMute = onToggleAppMute
+        )
 
         // 3. Ringer Modes & Do Not Disturb
         CollapsibleLinkCard(
@@ -335,11 +363,13 @@ fun LinkSoundMediaSection(
 internal fun NowPlayingCard(
     media: MediaSessionInfo,
     availableMediaApps: List<Pair<String, String>>,
+    pinnedMediaApps: List<Pair<String, String>> = emptyList(),
     onMediaAction: (String) -> Unit,
     onSeekMedia: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
-    onSelectMediaApp: (String) -> Unit
+    onSelectMediaApp: (String) -> Unit,
+    onTogglePinMediaApp: (String, String) -> Unit = { _, _ -> }
 ) {
     val artworkBitmap = rememberRemoteArtworkBitmap(media.artworkUri)
     var livePositionMs by remember(media.positionMs, media.capturedAtElapsedMs, media.isPlaying) {
@@ -575,37 +605,269 @@ internal fun NowPlayingCard(
             }
         }
 
-        // Media Application Selector
-        if (availableMediaApps.isNotEmpty()) {
+        // Pinned Favorite Media Apps + Available Media App Selector
+        val pinnedPkgSet = remember(pinnedMediaApps) { pinnedMediaApps.map { it.first }.toSet() }
+        val mergedMediaApps = remember(pinnedMediaApps, availableMediaApps) {
+            val out = linkedMapOf<String, String>()
+            pinnedMediaApps.forEach { (pkg, label) -> out[pkg] = label }
+            availableMediaApps.forEach { (pkg, label) -> out.putIfAbsent(pkg, label) }
+            out.entries.map { it.key to it.value }
+        }
+        var editingPins by remember { mutableStateOf(false) }
+
+        if (mergedMediaApps.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.Apps,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = stringResource(R.string.link_media_app_select),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Apps,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.link_media_app_select),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                FilterChip(
+                    selected = editingPins,
+                    onClick = { editingPins = !editingPins },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.PushPin,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (editingPins) stringResource(R.string.link_pin_media_apps_done)
+                            else stringResource(R.string.link_pin_media_apps),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_media_pin_mode_chip")
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(2.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                availableMediaApps.forEach { (pkg, label) ->
+                mergedMediaApps.forEach { (pkg, label) ->
+                    val isPinned = pkg in pinnedPkgSet
                     FilterChip(
-                        selected = pkg == media.packageName,
-                        onClick = { onSelectMediaApp(pkg) },
+                        selected = if (editingPins) isPinned else pkg == media.packageName,
+                        onClick = {
+                            if (editingPins) {
+                                onTogglePinMediaApp(pkg, label)
+                            } else {
+                                onSelectMediaApp(pkg)
+                            }
+                        },
+                        leadingIcon = if (isPinned) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.PushPin,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        } else null,
                         label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.testTag("link_media_app_$pkg")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_media_app_$pkg")
                     )
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MediaSleepTimerCard(
+    endEpochMs: Long,
+    onStartTimer: (Int) -> Unit,
+    onCancelTimer: () -> Unit
+) {
+    var remainingSec by remember(endEpochMs) {
+        mutableLongStateOf(((endEpochMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L))
+    }
+    LaunchedEffect(endEpochMs) {
+        if (endEpochMs <= 0L) {
+            remainingSec = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            val left = ((endEpochMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+            remainingSec = left
+            if (left <= 0L) break
+            delay(1_000L)
+        }
+    }
+    val active = endEpochMs > 0L && remainingSec > 0L
+    val countdownText = formatPlaybackTime(remainingSec * 1000L)
+    val presets = listOf(15, 30, 45, 60, 90)
+
+    CollapsibleLinkCard(
+        title = stringResource(R.string.link_sleep_timer_title),
+        icon = Icons.Filled.Timer,
+        testTag = "link_card_sleep_timer",
+        initiallyExpanded = true,
+        collapsedSummary = if (active) "$countdownText left" else stringResource(R.string.link_sleep_timer_idle),
+        trailing = if (active) {
+            {
+                Text(
+                    text = countdownText,
+                    style = MonoTextStyle,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        } else null
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            presets.forEach { mins ->
+                FilterChip(
+                    selected = false,
+                    onClick = { onStartTimer(mins) },
+                    label = { Text("${mins}m", maxLines = 1, softWrap = false) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_sleep_timer_${mins}m")
+                )
+            }
+            if (active) {
+                FilterChip(
+                    selected = true,
+                    onClick = onCancelTimer,
+                    label = {
+                        Text(
+                            text = stringResource(R.string.link_sleep_timer_cancel),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_sleep_timer_cancel")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PerAppVolumeCard(
+    appVolumes: List<AppAudioState>,
+    isShellActive: Boolean,
+    onSetAppVolume: (String, Int) -> Unit,
+    onToggleAppMute: (String, Boolean) -> Unit
+) {
+    CollapsibleLinkCard(
+        title = stringResource(R.string.link_app_volumes_title),
+        icon = Icons.Filled.VolumeUp,
+        testTag = "link_card_app_volumes",
+        initiallyExpanded = isShellActive,
+        collapsedSummary = when {
+            !isShellActive -> "Needs Shizuku/ADB"
+            appVolumes.isEmpty() -> "No active apps"
+            else -> "${appVolumes.size} app${if (appVolumes.size == 1) "" else "s"}"
+        }
+    ) {
+        if (!isShellActive) {
+            Text(
+                text = stringResource(R.string.link_app_volumes_shell_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else if (appVolumes.isEmpty()) {
+            Text(
+                text = stringResource(R.string.link_app_volumes_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                appVolumes.forEach { app ->
+                    var localVol by remember(app.packageName, app.volumePercent, app.isMuted) {
+                        mutableFloatStateOf(if (app.isMuted) 0f else app.volumePercent.toFloat())
+                    }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(
+                                onClick = { onToggleAppMute(app.packageName, !app.isMuted) },
+                                modifier = Modifier.testTag("link_app_mute_${app.packageName}")
+                            ) {
+                                Icon(
+                                    imageVector = if (app.isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                    contentDescription = stringResource(R.string.cd_link_mute_app, app.label),
+                                    tint = if (app.isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = app.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (app.isPlaying) {
+                                    Text(
+                                        text = "Playing",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${localVol.roundToInt()}%",
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Slider(
+                            value = localVol.coerceIn(0f, 100f),
+                            onValueChange = { localVol = it },
+                            onValueChangeFinished = { onSetAppVolume(app.packageName, localVol.roundToInt()) },
+                            valueRange = 0f..100f,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("link_app_vol_${app.packageName}")
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.link_app_volumes_gain_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

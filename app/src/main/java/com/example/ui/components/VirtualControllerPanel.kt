@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,6 +60,7 @@ import com.example.core.hid.HidControllerProfile
 import com.example.core.model.GamepadComboMacro
 import com.example.data.GamepadControlIds
 import com.example.data.GamepadControlOffset
+import com.example.data.GamepadGeometryLayout
 import com.example.data.GamepadGyroTarget
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
@@ -93,7 +95,12 @@ fun VirtualControllerPanel(
     onEditLayoutModeChange: (Boolean) -> Unit = {},
     onControlOffsetsChange: (Map<String, GamepadControlOffset>) -> Unit = {},
     hidProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT,
+    geometryLayout: GamepadGeometryLayout = GamepadGeometryLayout.STANDARD,
+    dualTouchpads: Boolean = false,
     buttonBoxCount: Int = 32,
+    tapDeckLanes: Int = 0,
+    wheelThreePedal: Boolean = true,
+    flightHotas: Boolean = true,
     buttonBoxLabels: Map<Int, String> = emptyMap(),
     onRenameButtonBoxLabel: (Int, String) -> Unit = { _, _ -> },
     onSendWheelReport: (Int, Int, Int, Int, Int, Int, Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
@@ -112,6 +119,7 @@ fun VirtualControllerPanel(
     onOpenCustomize: () -> Unit = {},
     onEnterFullScreenLandscape: (() -> Unit)? = null,
     showToolbar: Boolean = true,
+    isStreamMidPanel: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val runtime = rememberSharedGamepadRuntime(
@@ -148,15 +156,23 @@ fun VirtualControllerPanel(
     var styleDrawerExpanded by remember { mutableStateOf(false) }
     val updateControlOffset = runtime.updateControlOffset
 
+    val activeSurface = resolveControllerSurface(
+        isFullScreen = false,
+        isPortrait = true,
+        isStreamMidPanel = isStreamMidPanel
+    )
+    val surfaceSpec = activeSurface.spec()
+
     CompositionLocalProvider(
-        LocalControllerVibrationIntensity provides vibrationIntensity.coerceIn(0.2f, 1.0f)
+        LocalControllerVibrationIntensity provides vibrationIntensity.coerceIn(0.2f, 1.0f),
+        LocalControllerSurface provides activeSurface
     ) {
         Column(
             modifier = modifier
                 .fillMaxSize()
                 .alpha(safeOpacity)
-                .testTag("virtual_controller_pinned_panel"),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .testTag(if (isStreamMidPanel) "virtual_controller_stream_mid_panel" else "virtual_controller_pinned_panel"),
+            verticalArrangement = Arrangement.spacedBy(if (isStreamMidPanel) 4.dp else 8.dp)
         ) {
             // 1. Pinned Top Toolbar (swaps to Edit Layout bar while repositioning)
             if (editLayoutMode && !isSpecialistStage) {
@@ -203,7 +219,7 @@ fun VirtualControllerPanel(
                                 )
                                 Text(
                                     text = if (hidProfile == HidControllerProfile.BUTTON_BOX) {
-                                        "${hidProfile.title} ($buttonBoxCount)"
+                                        if (tapDeckLanes in listOf(4, 6)) "Tap Deck ($tapDeckLanes)" else "${hidProfile.title} ($buttonBoxCount)"
                                     } else {
                                         hidProfile.title
                                     },
@@ -379,11 +395,6 @@ fun VirtualControllerPanel(
                         ) {
                             GamepadStyle.entries.forEach { style ->
                                 val selected = style == gamepadStyle
-                                val optionCode = when (style) {
-                                    GamepadStyle.XBOX -> "XBOX"
-                                    GamepadStyle.DUALSENSE -> "DS"
-                                    GamepadStyle.NINTENDO -> "NS"
-                                }
                                 Surface(
                                     onClick = {
                                         if (onSelectStyle != null) {
@@ -421,7 +432,7 @@ fun VirtualControllerPanel(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "$optionCode · ${style.bottomLabel}${style.rightLabel}${style.leftLabel}${style.topLabel}",
+                                            text = "${style.bottomLabel}${style.rightLabel}${style.leftLabel}${style.topLabel} · ${style.l2Label}/${style.r2Label}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -433,6 +444,53 @@ fun VirtualControllerPanel(
                             }
                         }
                     }
+                }
+            }
+
+            // 1b. Pinned Top System Bar (matches Media's Prev | Play-Pause | Next bar above the stage card)
+            if (!isSpecialistStage && !editLayoutMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HoldablePadButton(
+                        label = gamepadStyle.selectLabel,
+                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_SELECT) != 0,
+                        accent = MaterialTheme.colorScheme.primary,
+                        cornerRadiusDp = 24,
+                        hapticsEnabled = hapticsEnabled,
+                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, p) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("gamepad_btn_select")
+                    )
+                    HoldablePadButton(
+                        label = "HOME",
+                        icon = Icons.Filled.Home,
+                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_HOME) != 0,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        cornerRadiusDp = 24,
+                        hapticsEnabled = hapticsEnabled,
+                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_HOME, 3, p) },
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .height(48.dp)
+                            .testTag("gamepad_btn_home")
+                    )
+                    HoldablePadButton(
+                        label = gamepadStyle.startLabel,
+                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_START) != 0,
+                        accent = MaterialTheme.colorScheme.primary,
+                        cornerRadiusDp = 24,
+                        hapticsEnabled = hapticsEnabled,
+                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_START, 108, p) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("gamepad_btn_start")
+                    )
                 }
             }
 
@@ -483,7 +541,7 @@ fun VirtualControllerPanel(
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .padding(horizontal = surfaceSpec.stagePaddingH, vertical = surfaceSpec.stagePaddingV)
                     ) {
                         if (isSpecialistStage) {
                             SharedSpecialistControllerStage(
@@ -493,6 +551,9 @@ fun VirtualControllerPanel(
                                 showReadouts = showReadouts,
                                 gyroSensitivity = gyroSensitivity,
                                 buttonBoxCount = buttonBoxCount,
+                                tapDeckLanes = tapDeckLanes,
+                                wheelThreePedal = wheelThreePedal,
+                                flightHotas = flightHotas,
                                 buttonBoxLabels = buttonBoxLabels,
                                 onRenameButtonBoxLabel = onRenameButtonBoxLabel,
                                 onSendWheelReport = onSendWheelReport,
@@ -500,6 +561,24 @@ fun VirtualControllerPanel(
                                 onSendMotionReport = onSendMotionReport,
                                 onSendButtonBoxReport = onSendButtonBoxReport,
                                 onResetSpecialized = onResetSpecialized
+                            )
+                        } else if (isStandaloneCustomGeometry(geometryLayout)) {
+                            SharedCustomGeometryStage(
+                                geometryLayout = geometryLayout,
+                                gamepadState = gamepadState,
+                                gamepadStyle = gamepadStyle,
+                                palette = palette,
+                                safeScale = safeScale,
+                                hapticsEnabled = hapticsEnabled,
+                                abxyHoldLockEnabled = abxyHoldLockEnabled,
+                                freeSticksEnabled = freeSticksEnabled,
+                                stickClickL3R3Enabled = stickClickL3R3Enabled,
+                                effectiveAnalogTriggers = effectiveAnalogTriggers,
+                                onPulseStickClick = pulseStickClick,
+                                controlOffsets = controlOffsets,
+                                editLayoutMode = editLayoutMode,
+                                onOffsetChange = updateControlOffset,
+                                onDragGuideChange = { dragGuideState = it }
                             )
                         } else {
                                 val stageMaxWidth = maxWidth
@@ -554,7 +633,9 @@ fun VirtualControllerPanel(
                                 }
 
                                 Column(
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = if (geometryLayout == GamepadGeometryLayout.SPLIT_TABLET) 2.dp else 0.dp),
                                     verticalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Row(
@@ -590,25 +671,67 @@ fun VirtualControllerPanel(
                                     val safeMaxY = (stageMaxHeight.value * 0.22f).coerceIn(24f, 96f)
 
                                     if (showTouchpad) {
-                                        DualSenseTouchpadSurface(
-                                            hapticsEnabled = hapticsEnabled,
-                                            onMove = onTouchpadMove,
-                                            onClick = onTouchpadClick,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp)
-                                                .height(if (compactHeight) 44.dp else 56.dp)
-                                                .editableControlSlot(
-                                                    controlId = GamepadControlIds.TOUCHPAD,
-                                                    editMode = editLayoutMode,
-                                                    offset = controlOffsets[GamepadControlIds.TOUCHPAD] ?: GamepadControlOffset(),
-                                                    maxOffsetXDp = safeMaxX * 0.6f,
-                                                    maxOffsetYDp = safeMaxY,
-                                                    onOffsetChange = updateControlOffset,
-                                                    onDragGuideChange = { dragGuideState = it }
+                                        val maxPadH = if (compactHeight) 68.dp else 90.dp
+                                        if (dualTouchpads) {
+                                            val pairMaxW = (stageMaxWidth - 28.dp).coerceAtLeast(120.dp)
+                                            val eachW = ((pairMaxW - 10.dp) / 2f).coerceAtMost(maxPadH * 1.15f)
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterHorizontally)
+                                                    .editableControlSlot(
+                                                        controlId = GamepadControlIds.TOUCHPAD,
+                                                        editMode = editLayoutMode,
+                                                        offset = controlOffsets[GamepadControlIds.TOUCHPAD] ?: GamepadControlOffset(),
+                                                        maxOffsetXDp = safeMaxX * 0.6f,
+                                                        maxOffsetYDp = safeMaxY,
+                                                        onOffsetChange = updateControlOffset,
+                                                        onDragGuideChange = { dragGuideState = it }
+                                                    )
+                                                    .testTag("steam_deck_dual_touchpads")
+                                            ) {
+                                                DualSenseTouchpadSurface(
+                                                    hapticsEnabled = hapticsEnabled,
+                                                    onMove = onTouchpadMove,
+                                                    onClick = onTouchpadClick,
+                                                    modifier = Modifier
+                                                        .width(eachW)
+                                                        .height(maxPadH.coerceAtMost(eachW * 0.95f))
+                                                        .testTag("dualsense_touchpad")
                                                 )
-                                                .testTag("dualsense_touchpad")
-                                        )
+                                                DualSenseTouchpadSurface(
+                                                    hapticsEnabled = hapticsEnabled,
+                                                    onMove = onTouchpadMove,
+                                                    onClick = onTouchpadClick,
+                                                    modifier = Modifier
+                                                        .width(eachW)
+                                                        .height(maxPadH.coerceAtMost(eachW * 0.95f))
+                                                        .testTag("steam_deck_touchpad_right")
+                                                )
+                                            }
+                                        } else {
+                                            val padW = minOf(stageMaxWidth - 24.dp, maxPadH * 2.05f).coerceAtLeast(110.dp)
+                                            DualSenseTouchpadSurface(
+                                                hapticsEnabled = hapticsEnabled,
+                                                onMove = onTouchpadMove,
+                                                onClick = onTouchpadClick,
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterHorizontally)
+                                                    .width(padW)
+                                                    .aspectRatio(2.05f)
+                                                    .editableControlSlot(
+                                                        controlId = GamepadControlIds.TOUCHPAD,
+                                                        editMode = editLayoutMode,
+                                                        offset = controlOffsets[GamepadControlIds.TOUCHPAD] ?: GamepadControlOffset(),
+                                                        maxOffsetXDp = safeMaxX * 0.6f,
+                                                        maxOffsetYDp = safeMaxY,
+                                                        onOffsetChange = updateControlOffset,
+                                                        onDragGuideChange = { dragGuideState = it }
+                                                    )
+                                                    .testTag("dualsense_touchpad")
+                                            )
+                                        }
                                     }
 
                                     if (useAsymmetricLayout) {
@@ -1024,52 +1147,6 @@ fun VirtualControllerPanel(
                 }
             }
 
-            // 3. Pinned Bottom System Pill Row
-            if (!isSpecialistStage) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HoldablePadButton(
-                        label = gamepadStyle.selectLabel,
-                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_SELECT) != 0,
-                        accent = MaterialTheme.colorScheme.primary,
-                        cornerRadiusDp = 26,
-                        hapticsEnabled = hapticsEnabled,
-                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, p) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag("gamepad_btn_select")
-                    )
-                    HoldablePadButton(
-                        label = "HOME",
-                        icon = Icons.Filled.Home,
-                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_HOME) != 0,
-                        accent = MaterialTheme.colorScheme.secondary,
-                        cornerRadiusDp = 26,
-                        hapticsEnabled = hapticsEnabled,
-                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_HOME, 3, p) },
-                        modifier = Modifier
-                            .width(64.dp)
-                            .height(52.dp)
-                            .testTag("gamepad_btn_home")
-                    )
-                    HoldablePadButton(
-                        label = gamepadStyle.startLabel,
-                        pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_START) != 0,
-                        accent = MaterialTheme.colorScheme.primary,
-                        cornerRadiusDp = 26,
-                        hapticsEnabled = hapticsEnabled,
-                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_START, 108, p) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag("gamepad_btn_start")
-                    )
-                }
-            }
         }
     }
 }

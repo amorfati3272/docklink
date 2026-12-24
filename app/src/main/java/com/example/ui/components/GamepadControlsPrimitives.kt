@@ -47,11 +47,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -163,6 +168,15 @@ internal fun DpadCluster(
         hat == BluetoothHidController.GAMEPAD_HAT_DOWN_LEFT ||
         hat == BluetoothHidController.GAMEPAD_HAT_UP_LEFT
 
+    val crossFill = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+    val crossStroke = surfaceIdleBorder(MaterialTheme.colorScheme.outline.copy(alpha = 0.72f))
+    val pivotBg = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHighest)
+    val pivotStroke = surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
+    val diagColor = MaterialTheme.colorScheme.tertiary
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val activeArrowInk = if (accent.luminance() > 0.55f) MaterialTheme.colorScheme.onSurface else Color.White
+    val inactiveArrowInk = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDarkSurface) 0.75f else 0.8f)
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -223,97 +237,171 @@ internal fun DpadCluster(
                 }
             }
     ) {
-        Surface(
-            shape = CircleShape,
-            color = if (isDiagonal) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surfaceContainerHighest,
-            border = BorderStroke(
-                width = if (isDiagonal) 1.5.dp else 1.dp,
-                color = if (isDiagonal) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outlineVariant
-            ),
-            modifier = Modifier.size(buttonSize * 0.62f)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = "•",
-                    style = MonoTextStyle,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDiagonal) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val d = size.minDimension
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+
+            // Continuous unified cross (+) silhouette (no circle behind it)
+            val armHalf = d * 0.175f
+            val reach = d * 0.475f
+            val corner = (armCornerDp.coerceIn(6, 18) / 100f) * armHalf * 2.1f
+            val c = corner.coerceAtMost(armHalf * 0.72f)
+            val crossPath = Path().apply {
+                // Start top-left of top arm, trace clockwise
+                moveTo(cx - armHalf + c, cy - reach)
+                lineTo(cx + armHalf - c, cy - reach)
+                quadraticTo(cx + armHalf, cy - reach, cx + armHalf, cy - reach + c)
+                lineTo(cx + armHalf, cy - armHalf)
+                lineTo(cx + reach - c, cy - armHalf)
+                quadraticTo(cx + reach, cy - armHalf, cx + reach, cy - armHalf + c)
+                lineTo(cx + reach, cy + armHalf - c)
+                quadraticTo(cx + reach, cy + armHalf, cx + reach - c, cy + armHalf)
+                lineTo(cx + armHalf, cy + armHalf)
+                lineTo(cx + armHalf, cy + reach - c)
+                quadraticTo(cx + armHalf, cy + reach, cx + armHalf - c, cy + reach)
+                lineTo(cx - armHalf + c, cy + reach)
+                quadraticTo(cx - armHalf, cy + reach, cx - armHalf, cy + reach - c)
+                lineTo(cx - armHalf, cy + armHalf)
+                lineTo(cx - reach + c, cy + armHalf)
+                quadraticTo(cx - reach, cy + armHalf, cx - reach, cy + armHalf - c)
+                lineTo(cx - reach, cy - armHalf + c)
+                quadraticTo(cx - reach, cy - armHalf, cx - reach + c, cy - armHalf)
+                lineTo(cx - armHalf, cy - armHalf)
+                lineTo(cx - armHalf, cy - reach + c)
+                quadraticTo(cx - armHalf, cy - reach, cx - armHalf + c, cy - reach)
+                close()
+            }
+
+            drawPath(path = crossPath, color = crossFill)
+            drawPath(
+                path = crossPath,
+                color = when {
+                    isDiagonal -> diagColor
+                    hat != BluetoothHidController.GAMEPAD_HAT_CENTER -> accent.copy(alpha = 0.85f)
+                    else -> crossStroke
+                },
+                style = Stroke(
+                    width = if (hat != BluetoothHidController.GAMEPAD_HAT_CENTER) 1.8.dp.toPx() else 1.2.dp.toPx(),
+                    join = StrokeJoin.Round
+                )
+            )
+
+            // Active arm highlight fills inside the cross
+            val innerInset = 2.dp.toPx()
+            val armCorner = CornerRadius((c * 0.72f).coerceAtLeast(3.dp.toPx()))
+            if (upActive) {
+                drawRoundRect(
+                    color = accent.copy(alpha = 0.55f),
+                    topLeft = Offset(cx - armHalf + innerInset, cy - reach + innerInset),
+                    size = Size((armHalf - innerInset) * 2f, reach - armHalf * 0.35f),
+                    cornerRadius = armCorner
                 )
             }
+            if (downActive) {
+                drawRoundRect(
+                    color = accent.copy(alpha = 0.55f),
+                    topLeft = Offset(cx - armHalf + innerInset, cy + armHalf * 0.35f - innerInset),
+                    size = Size((armHalf - innerInset) * 2f, reach - armHalf * 0.35f),
+                    cornerRadius = armCorner
+                )
+            }
+            if (leftActive) {
+                drawRoundRect(
+                    color = accent.copy(alpha = 0.55f),
+                    topLeft = Offset(cx - reach + innerInset, cy - armHalf + innerInset),
+                    size = Size(reach - armHalf * 0.35f, (armHalf - innerInset) * 2f),
+                    cornerRadius = armCorner
+                )
+            }
+            if (rightActive) {
+                drawRoundRect(
+                    color = accent.copy(alpha = 0.55f),
+                    topLeft = Offset(cx + armHalf * 0.35f - innerInset, cy - armHalf + innerInset),
+                    size = Size(reach - armHalf * 0.35f, (armHalf - innerInset) * 2f),
+                    cornerRadius = armCorner
+                )
+            }
+
+            // Center concave pivot dimple
+            val pivotR = armHalf * 0.58f
+            drawCircle(color = pivotBg, radius = pivotR, center = Offset(cx, cy))
+            drawCircle(
+                color = when {
+                    isDiagonal -> diagColor
+                    hat != BluetoothHidController.GAMEPAD_HAT_CENTER -> accent.copy(alpha = 0.55f)
+                    else -> pivotStroke.copy(alpha = 0.55f)
+                },
+                radius = pivotR,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.dp.toPx())
+            )
+            drawCircle(
+                color = when {
+                    isDiagonal -> diagColor
+                    hat != BluetoothHidController.GAMEPAD_HAT_CENTER -> accent
+                    else -> inactiveArrowInk.copy(alpha = 0.38f)
+                },
+                radius = 2.4.dp.toPx(),
+                center = Offset(cx, cy)
+            )
         }
 
-        DpadArmVisual(
-            icon = Icons.Filled.KeyboardArrowUp,
-            contentDescription = "D-Pad Up",
-            active = upActive,
-            accent = accent,
-            cornerDp = armCornerDp,
+        val arrowSize = (buttonSize * 0.42f).coerceIn(18.dp, 24.dp)
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .size(buttonSize)
                 .testTag("gamepad_dpad_up")
-        )
-        DpadArmVisual(
-            icon = Icons.Filled.KeyboardArrowDown,
-            contentDescription = "D-Pad Down",
-            active = downActive,
-            accent = accent,
-            cornerDp = armCornerDp,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowUp,
+                contentDescription = "D-Pad Up",
+                tint = if (upActive) activeArrowInk else inactiveArrowInk,
+                modifier = Modifier.size(arrowSize)
+            )
+        }
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .size(buttonSize)
                 .testTag("gamepad_dpad_down")
-        )
-        DpadArmVisual(
-            icon = Icons.Filled.KeyboardArrowLeft,
-            contentDescription = "D-Pad Left",
-            active = leftActive,
-            accent = accent,
-            cornerDp = armCornerDp,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = "D-Pad Down",
+                tint = if (downActive) activeArrowInk else inactiveArrowInk,
+                modifier = Modifier.size(arrowSize)
+            )
+        }
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .size(buttonSize)
                 .testTag("gamepad_dpad_left")
-        )
-        DpadArmVisual(
-            icon = Icons.Filled.KeyboardArrowRight,
-            contentDescription = "D-Pad Right",
-            active = rightActive,
-            accent = accent,
-            cornerDp = armCornerDp,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowLeft,
+                contentDescription = "D-Pad Left",
+                tint = if (leftActive) activeArrowInk else inactiveArrowInk,
+                modifier = Modifier.size(arrowSize)
+            )
+        }
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .size(buttonSize)
                 .testTag("gamepad_dpad_right")
-        )
-    }
-}
-
-@Composable
-private fun DpadArmVisual(
-    icon: ImageVector,
-    contentDescription: String,
-    active: Boolean,
-    accent: Color = MaterialTheme.colorScheme.primary,
-    cornerDp: Int = 14,
-    modifier: Modifier = Modifier
-) {
-    val activeTint = if (accent.luminance() > 0.55f) MaterialTheme.colorScheme.onSurface else Color.White
-    Surface(
-        shape = RoundedCornerShape(cornerDp.dp),
-        color = if (active) accent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            width = if (active) 2.dp else 1.dp,
-            color = if (active) accent else MaterialTheme.colorScheme.outline
-        ),
-        modifier = modifier
-    ) {
-        Box(contentAlignment = Alignment.Center) {
+        ) {
             Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (active) activeTint else accent,
-                modifier = Modifier.size(22.dp)
+                imageVector = Icons.Filled.KeyboardArrowRight,
+                contentDescription = "D-Pad Right",
+                tint = if (rightActive) activeArrowInk else inactiveArrowInk,
+                modifier = Modifier.size(arrowSize)
             )
         }
     }
@@ -355,20 +443,36 @@ internal fun AbxyCluster(
     val bLatched = (latchedMask and BluetoothHidController.GAMEPAD_BTN_B) != 0
     val aLatched = (latchedMask and BluetoothHidController.GAMEPAD_BTN_A) != 0
 
+    fun faceComboLabel(slot: String): String = if (gamepadStyle == GamepadStyle.DUALSENSE) {
+        when (slot) {
+            "top" -> "Triangle"
+            "left" -> "Square"
+            "right" -> "Circle"
+            else -> "Cross"
+        }
+    } else {
+        when (slot) {
+            "top" -> gamepadStyle.topLabel
+            "left" -> gamepadStyle.leftLabel
+            "right" -> gamepadStyle.rightLabel
+            else -> gamepadStyle.bottomLabel
+        }
+    }
+
     val activeLabels = buildList {
-        if (yActive) add(gamepadStyle.topLabel)
-        if (xActive) add(gamepadStyle.leftLabel)
-        if (bActive) add(gamepadStyle.rightLabel)
-        if (aActive) add(gamepadStyle.bottomLabel)
+        if (aActive) add(faceComboLabel("bottom"))
+        if (yActive) add(faceComboLabel("top"))
+        if (xActive) add(faceComboLabel("left"))
+        if (bActive) add(faceComboLabel("right"))
     }
     val latchedLabels = buildList {
-        if (yLatched) add(gamepadStyle.topLabel)
-        if (xLatched) add(gamepadStyle.leftLabel)
-        if (bLatched) add(gamepadStyle.rightLabel)
-        if (aLatched) add(gamepadStyle.bottomLabel)
+        if (aLatched) add(faceComboLabel("bottom"))
+        if (yLatched) add(faceComboLabel("top"))
+        if (xLatched) add(faceComboLabel("left"))
+        if (bLatched) add(faceComboLabel("right"))
     }
     val isMultiPress = activeLabels.size >= 2
-    val hasLatched = latchedLabels.isNotEmpty()
+    val hasLatched = holdLockEnabled && latchedLabels.isNotEmpty()
     val outlineVariant = MaterialTheme.colorScheme.outlineVariant
 
     Box(
@@ -393,8 +497,9 @@ internal fun AbxyCluster(
                     val diamondCenter = Offset(width / 2f, height / 2f)
 
                     val bridgeHitRadius = btnSizePx * 0.92f
-                    val fallbackSnapRadius = btnSizePx * 1.12f
-                    val centerDeadRadius = btnSizePx * 0.12f
+                    val edgeChordThreshold = btnSizePx * 0.48f
+                    val fallbackSnapRadius = btnSizePx * 1.15f
+                    val centerDeadRadius = btnSizePx * 0.10f
 
                     val targets = listOf(
                         BluetoothHidController.GAMEPAD_BTN_Y to centerY,
@@ -402,6 +507,23 @@ internal fun AbxyCluster(
                         BluetoothHidController.GAMEPAD_BTN_B to centerB,
                         BluetoothHidController.GAMEPAD_BTN_A to centerA
                     )
+                    val adjacentEdges = listOf(
+                        Triple(BluetoothHidController.GAMEPAD_BTN_Y, BluetoothHidController.GAMEPAD_BTN_B, centerY to centerB),
+                        Triple(BluetoothHidController.GAMEPAD_BTN_B, BluetoothHidController.GAMEPAD_BTN_A, centerB to centerA),
+                        Triple(BluetoothHidController.GAMEPAD_BTN_A, BluetoothHidController.GAMEPAD_BTN_X, centerA to centerX),
+                        Triple(BluetoothHidController.GAMEPAD_BTN_X, BluetoothHidController.GAMEPAD_BTN_Y, centerX to centerY)
+                    )
+
+                    fun pointToSegmentDist(p: Offset, a: Offset, b: Offset): Pair<Float, Float> {
+                        val abx = b.x - a.x
+                        val aby = b.y - a.y
+                        val lenSq = abx * abx + aby * aby
+                        if (lenSq <= 1e-4f) return hypot(p.x - a.x, p.y - a.y) to 0f
+                        val t = (((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq).coerceIn(0f, 1f)
+                        val projX = a.x + abx * t
+                        val projY = a.y + aby * t
+                        return hypot(p.x - projX, p.y - projY) to t
+                    }
 
                     fun maskForPosition(pos: Offset): Int {
                         var hitMask = 0
@@ -415,6 +537,13 @@ internal fun AbxyCluster(
                             if (d < nearestDist) {
                                 nearestDist = d
                                 nearestBit = bit
+                            }
+                        }
+                        // Pressing between any two adjacent face buttons reliably chords both
+                        for ((bitA, bitB, endpoints) in adjacentEdges) {
+                            val (segDist, t) = pointToSegmentDist(pos, endpoints.first, endpoints.second)
+                            if (segDist <= edgeChordThreshold && t in 0.18f..0.82f) {
+                                hitMask = hitMask or bitA or bitB
                             }
                         }
                         if (hitMask == 0 && nearestDist <= fallbackSnapRadius) {
@@ -435,8 +564,6 @@ internal fun AbxyCluster(
                             touchMask = touchMask or maskForPosition(pos)
                         }
                         if (latestHoldLock) {
-                            // Keep every face button touched during this press locked while any finger stays down;
-                            // release them all cleanly the instant all fingers lift.
                             heldLockMask = heldLockMask or touchMask
                             latchedMask = heldLockMask and touchMask.inv()
                         } else {
@@ -479,18 +606,37 @@ internal fun AbxyCluster(
             val ptX = Offset(btnR, size.height / 2f)
             val ptB = Offset(size.width - btnR, size.height / 2f)
 
-            val pairs = listOf(
+            val edges = listOf(
                 Triple(ptY, ptB, yActive && bActive),
                 Triple(ptB, ptA, bActive && aActive),
                 Triple(ptA, ptX, aActive && xActive),
                 Triple(ptX, ptY, xActive && yActive)
             )
-            for ((start, end, bothActive) in pairs) {
+            for ((start, end, bothActive) in edges) {
                 drawLine(
                     color = if (bothActive) comboLineColor else outlineVariant.copy(alpha = 0.4f),
                     start = start,
                     end = end,
                     strokeWidth = if (bothActive) 4.dp.toPx() else 1.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            // Opposite-pair glowing lines (e.g. Cross+Triangle or Square+Circle)
+            if (yActive && aActive) {
+                drawLine(
+                    color = comboLineColor,
+                    start = ptY,
+                    end = ptA,
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            if (xActive && bActive) {
+                drawLine(
+                    color = comboLineColor,
+                    start = ptX,
+                    end = ptB,
+                    strokeWidth = 4.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             }
@@ -502,22 +648,22 @@ internal fun AbxyCluster(
                 color = MaterialTheme.colorScheme.tertiary,
                 contentColor = MaterialTheme.colorScheme.onTertiary,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = 2.dp,
+                shadowElevation = 3.dp,
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = (-30).dp)
+                    .align(Alignment.Center)
+                    .zIndex(2f)
                     .testTag("gamepad_abxy_combo_badge")
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                 ) {
                     if (hasLatched) {
                         Icon(
                             imageVector = Icons.Filled.Lock,
                             contentDescription = null,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(11.dp)
                         )
                     }
                     val badgeText = when {
@@ -526,7 +672,7 @@ internal fun AbxyCluster(
                     }
                     Text(
                         text = badgeText,
-                        style = MonoTextStyle,
+                        style = MonoTextStyle.copy(fontSize = 10.sp),
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false
@@ -535,27 +681,32 @@ internal fun AbxyCluster(
             }
         }
 
+        val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
         val topAccent = when (gamepadStyle) {
-            GamepadStyle.DUALSENSE -> MaterialTheme.colorScheme.secondary
+            GamepadStyle.DUALSENSE -> if (isDark) Color(0xFF46D3A5) else Color(0xFF0E9F74)
             GamepadStyle.NINTENDO -> MaterialTheme.colorScheme.primary
             GamepadStyle.XBOX -> MaterialTheme.colorScheme.tertiary
         }
         val leftAccent = when (gamepadStyle) {
-            GamepadStyle.DUALSENSE -> Color(0xFFC94A6D)
+            GamepadStyle.DUALSENSE -> if (isDark) Color(0xFFEC7BB3) else Color(0xFFC44586)
             GamepadStyle.NINTENDO -> MaterialTheme.colorScheme.tertiary
             GamepadStyle.XBOX -> MaterialTheme.colorScheme.primary
         }
-        val rightAccent = MaterialTheme.colorScheme.error
+        val rightAccent = when (gamepadStyle) {
+            GamepadStyle.DUALSENSE -> if (isDark) Color(0xFFFF6B6B) else Color(0xFFD63B48)
+            else -> MaterialTheme.colorScheme.error
+        }
         val bottomAccent = when (gamepadStyle) {
-            GamepadStyle.DUALSENSE -> Color(0xFF3B6FD4)
+            GamepadStyle.DUALSENSE -> if (isDark) Color(0xFF6FA0FF) else Color(0xFF2D65D8)
             GamepadStyle.NINTENDO -> MaterialTheme.colorScheme.secondary
             GamepadStyle.XBOX -> MaterialTheme.colorScheme.secondary
         }
 
         AbxyFaceVisual(
             label = gamepadStyle.topLabel,
+            psSymbol = if (gamepadStyle == GamepadStyle.DUALSENSE) PsFaceSymbol.TRIANGLE else null,
             active = yActive,
-            latched = yLatched,
+            latched = holdLockEnabled && yLatched,
             accent = topAccent,
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -564,8 +715,9 @@ internal fun AbxyCluster(
         )
         AbxyFaceVisual(
             label = gamepadStyle.leftLabel,
+            psSymbol = if (gamepadStyle == GamepadStyle.DUALSENSE) PsFaceSymbol.SQUARE else null,
             active = xActive,
-            latched = xLatched,
+            latched = holdLockEnabled && xLatched,
             accent = leftAccent,
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -574,8 +726,9 @@ internal fun AbxyCluster(
         )
         AbxyFaceVisual(
             label = gamepadStyle.rightLabel,
+            psSymbol = if (gamepadStyle == GamepadStyle.DUALSENSE) PsFaceSymbol.CIRCLE else null,
             active = bActive,
-            latched = bLatched,
+            latched = holdLockEnabled && bLatched,
             accent = rightAccent,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -584,8 +737,9 @@ internal fun AbxyCluster(
         )
         AbxyFaceVisual(
             label = gamepadStyle.bottomLabel,
+            psSymbol = if (gamepadStyle == GamepadStyle.DUALSENSE) PsFaceSymbol.CROSS else null,
             active = aActive,
-            latched = aLatched,
+            latched = holdLockEnabled && aLatched,
             accent = bottomAccent,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -595,39 +749,105 @@ internal fun AbxyCluster(
     }
 }
 
+private enum class PsFaceSymbol {
+    TRIANGLE,
+    SQUARE,
+    CIRCLE,
+    CROSS
+}
+
 @Composable
 private fun AbxyFaceVisual(
     label: String,
+    psSymbol: PsFaceSymbol? = null,
     active: Boolean,
     latched: Boolean = false,
     accent: Color,
     modifier: Modifier = Modifier
 ) {
     val activeLabelColor = if (accent.luminance() > 0.55f) MaterialTheme.colorScheme.onSurface else Color.White
+    val symbolColor = if (active) activeLabelColor else accent
+    val abxyFillAlpha = surfaceActiveFillAlpha(0.52f)
     Surface(
         shape = CircleShape,
-        color = if (active) accent.copy(alpha = 0.48f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (active) accent.copy(alpha = abxyFillAlpha) else surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh),
         border = BorderStroke(
             width = when {
                 latched -> 3.dp
                 active -> 2.dp
-                else -> 1.dp
+                else -> 1.2.dp
             },
             color = when {
                 latched -> MaterialTheme.colorScheme.tertiary
                 active -> accent
-                else -> MaterialTheme.colorScheme.outline
+                else -> surfaceIdleBorder(MaterialTheme.colorScheme.outline.copy(alpha = 0.8f))
             }
         ),
         modifier = modifier
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = if (active) activeLabelColor else accent
-            )
+            if (psSymbol != null) {
+                Canvas(modifier = Modifier.size(20.dp)) {
+                    val strokeW = 2.4.dp.toPx()
+                    val stroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val r = size.minDimension * 0.38f
+                    when (psSymbol) {
+                        PsFaceSymbol.TRIANGLE -> {
+                            val p = Path().apply {
+                                moveTo(cx, cy - r * 0.96f)
+                                lineTo(cx + r * 1.04f, cy + r * 0.84f)
+                                lineTo(cx - r * 1.04f, cy + r * 0.84f)
+                                close()
+                            }
+                            drawPath(p, color = symbolColor, style = stroke)
+                        }
+                        PsFaceSymbol.SQUARE -> {
+                            val side = r * 1.72f
+                            drawRoundRect(
+                                color = symbolColor,
+                                topLeft = Offset(cx - side / 2f, cy - side / 2f),
+                                size = Size(side, side),
+                                cornerRadius = CornerRadius(1.5.dp.toPx()),
+                                style = stroke
+                            )
+                        }
+                        PsFaceSymbol.CIRCLE -> {
+                            drawCircle(
+                                color = symbolColor,
+                                radius = r * 0.94f,
+                                center = Offset(cx, cy),
+                                style = stroke
+                            )
+                        }
+                        PsFaceSymbol.CROSS -> {
+                            val k = r * 0.88f
+                            drawLine(
+                                color = symbolColor,
+                                start = Offset(cx - k, cy - k),
+                                end = Offset(cx + k, cy + k),
+                                strokeWidth = strokeW,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = symbolColor,
+                                start = Offset(cx + k, cy - k),
+                                end = Offset(cx - k, cy + k),
+                                strokeWidth = strokeW,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = symbolColor
+                )
+            }
             if (latched) {
                 Icon(
                     imageVector = Icons.Filled.Lock,
@@ -664,7 +884,7 @@ internal fun HoldablePadButton(
     val latestCallback by rememberUpdatedState(onPressChanged)
     val latestTurbo by rememberUpdatedState(turbo)
     val shape = if (isCircle) CircleShape else RoundedCornerShape(cornerRadiusDp.dp)
-    val activeFillAlpha = if (isTrigger) 0.48f else 0.28f
+    val activeFillAlpha = surfaceActiveFillAlpha(if (isTrigger) 0.48f else 0.28f)
     val borderWidth = when {
         pressed && isTrigger -> 2.5.dp
         pressed -> 2.dp
@@ -673,10 +893,10 @@ internal fun HoldablePadButton(
 
     Surface(
         shape = shape,
-        color = if (pressed) accent.copy(alpha = activeFillAlpha) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (pressed) accent.copy(alpha = activeFillAlpha) else surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh),
         border = BorderStroke(
             width = borderWidth,
-            color = if (pressed) accent else MaterialTheme.colorScheme.outline
+            color = if (pressed) accent else surfaceIdleBorder(MaterialTheme.colorScheme.outline)
         ),
         modifier = modifier.pointerInput(label, turbo) {
             awaitEachGesture {
@@ -781,8 +1001,8 @@ internal fun AnalogTriggerSlider(
     val haptic = LocalHapticFeedback.current
     val vibIntensity by rememberUpdatedState(LocalControllerVibrationIntensity.current)
     val latestCallback by rememberUpdatedState(onValueChanged)
-    val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    val outlineColor = if (active) accent else MaterialTheme.colorScheme.outline
+    val baseColor = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+    val outlineColor = if (active) accent else surfaceIdleBorder(MaterialTheme.colorScheme.outline)
     val pct = (clamped * 100f).roundToInt()
 
     Surface(
@@ -902,8 +1122,8 @@ internal fun AnalogStickPad(
     val latestStickClickDoubleTap by rememberUpdatedState(onStickClickDoubleTap)
     val latestStickClickLocked by rememberUpdatedState(stickClickLocked)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
-    val ringBase = MaterialTheme.colorScheme.surfaceContainerHigh
-    val outlineColor = MaterialTheme.colorScheme.outline
+    val ringBase = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+    val outlineColor = surfaceIdleBorder(MaterialTheme.colorScheme.outline)
     val lockedRingColor = MaterialTheme.colorScheme.tertiary
 
     val boxW = if (freeStick) freeZoneWidth.coerceAtLeast(size) else size
@@ -1242,9 +1462,9 @@ internal fun DualSenseTouchpadSurface(
         bottomEnd = 20.dp
     )
     val padBg = if (pressed) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+        surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
     } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
+        surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerLow)
     }
     val lightBarColor = if (pressed) {
         MaterialTheme.colorScheme.primary
@@ -1255,7 +1475,7 @@ internal fun DualSenseTouchpadSurface(
     val borderColor = if (pressed) {
         MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.outlineVariant
+        surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
     }
 
     Surface(

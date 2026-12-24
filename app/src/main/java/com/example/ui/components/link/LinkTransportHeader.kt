@@ -29,13 +29,13 @@ import com.example.ui.icons.filled.LinkOff
 import com.example.ui.icons.filled.PhoneAndroid
 import com.example.ui.icons.filled.Public
 import com.example.ui.icons.filled.Radar
-import androidx.compose.material.icons.filled.Refresh
+import com.example.ui.icons.filled.Devices
 import com.example.ui.icons.filled.Security
 import com.example.ui.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.SwapHoriz
-import com.example.ui.icons.filled.Terminal
+import com.example.ui.icons.filled.Sync
 import com.example.ui.icons.filled.Watch
 import com.example.ui.icons.filled.Wifi
 import androidx.compose.material3.CircularProgressIndicator
@@ -117,6 +117,9 @@ fun LinkTransportHeaderCard(
     onDisconnectLink: () -> Unit,
     onSwitchToWatch: () -> Unit = {},
     onRefresh: () -> Unit,
+    onSyncAll: () -> Unit = onRefresh,
+    lastSyncedAtMs: Long = 0L,
+    onCycleDevice: () -> Unit = onCycleTransport,
     onOpenTerminal: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
@@ -252,11 +255,11 @@ fun LinkTransportHeaderCard(
                 }
             }
 
-            // Context-aware 48dp Sync / Scan action pill (replaces Terminal button in top bar)
+            // Context-aware 48dp Sync All / Scan action pill
             Surface(
                 onClick = {
                     when {
-                        isConnected -> onRefresh()
+                        isConnected -> onSyncAll()
                         isScanning -> onStopScan()
                         else -> onScanPeers()
                     }
@@ -282,12 +285,12 @@ fun LinkTransportHeaderCard(
                     } else {
                         Icon(
                             imageVector = when {
-                                isConnected -> Icons.Filled.Refresh
+                                isConnected -> Icons.Filled.Sync
                                 isScanning -> Icons.Filled.Stop
                                 else -> Icons.Filled.Radar
                             },
                             contentDescription = when {
-                                isConnected -> stringResource(R.string.action_refresh)
+                                isConnected -> stringResource(R.string.link_sync_all)
                                 isScanning -> stringResource(R.string.link_stop_scan)
                                 else -> stringResource(R.string.link_scan_peers)
                             },
@@ -298,13 +301,13 @@ fun LinkTransportHeaderCard(
                 }
             }
 
-            // Standard-size Transport Toggle Tile (matches Control tab's transport cycle tile)
+            // Standard-size Recycle Devices Tile (cycles through This Device, peers & saved devices)
             com.example.ui.components.StandardTransportCycleTile(
-                label = transportState.selectedTransport.badgeTag,
-                icon = transportState.selectedTransport.iconVector(),
-                contentDescription = stringResource(R.string.cd_link_cycle_transport),
-                onClick = onCycleTransport,
-                testTag = "link_transport_cycle_btn"
+                label = stringResource(R.string.link_cycle_devices_short),
+                icon = Icons.Filled.Devices,
+                contentDescription = stringResource(R.string.cd_link_recycle_devices),
+                onClick = onCycleDevice,
+                testTag = "link_recycle_devices_btn"
             )
         }
 
@@ -393,19 +396,30 @@ fun LinkTransportHeaderCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (isConnected) {
+                        val syncChipLabel = if (lastSyncedAtMs > 0L) {
+                            val secAgo = ((System.currentTimeMillis() - lastSyncedAtMs) / 1000L).coerceAtLeast(0L)
+                            val age = when {
+                                secAgo < 60L -> "${secAgo}s"
+                                secAgo < 3600L -> "${secAgo / 60L}m"
+                                else -> "${secAgo / 3600L}h"
+                            }
+                            "${stringResource(R.string.link_sync_all)} · $age"
+                        } else {
+                            stringResource(R.string.link_sync_all)
+                        }
                         FilterChip(
                             selected = false,
-                            onClick = onRefresh,
+                            onClick = onSyncAll,
                             leadingIcon = {
                                 if (isRefreshing) {
                                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                                 } else {
-                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(15.dp))
                                 }
                             },
                             label = {
                                 Text(
-                                    text = stringResource(R.string.action_refresh),
+                                    text = syncChipLabel,
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false
@@ -413,30 +427,32 @@ fun LinkTransportHeaderCard(
                             },
                             modifier = Modifier.testTag("link_refresh_all_btn")
                         )
-                        FilterChip(
-                            selected = true,
-                            onClick = {
-                                onDisconnectLink()
-                                onDrawerExpandedChange(false)
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(15.dp))
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.action_disconnect),
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onErrorContainer
-                            ),
-                            modifier = Modifier.testTag("link_disconnect_btn")
-                        )
+                        if (!transportState.isControllingLocalDevice) {
+                            FilterChip(
+                                selected = true,
+                                onClick = {
+                                    onDisconnectLink()
+                                    onDrawerExpandedChange(false)
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(15.dp))
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.action_disconnect),
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onErrorContainer
+                                ),
+                                modifier = Modifier.testTag("link_disconnect_btn")
+                            )
+                        }
                     } else if (isScanning) {
                         FilterChip(
                             selected = true,
@@ -533,26 +549,6 @@ fun LinkTransportHeaderCard(
                             )
                         },
                         modifier = Modifier.testTag("open_wear_preview_button")
-                    )
-
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            onDrawerExpandedChange(false)
-                            onOpenTerminal()
-                        },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(15.dp))
-                        },
-                        label = {
-                            Text(
-                                text = "Terminal",
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("link_header_terminal_btn")
                     )
                 }
 

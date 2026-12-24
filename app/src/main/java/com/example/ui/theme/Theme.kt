@@ -111,7 +111,10 @@ private fun buildDarkColorScheme(accent: AccentPalette, amoledBlack: Boolean): C
     surfaceContainer = if (amoledBlack) Color(0xFF111215) else ObsidianSurfaceContainer,
     surfaceContainerHigh = if (amoledBlack) Color(0xFF191B20) else ObsidianSurfaceHigh,
     outline = if (amoledBlack) Color(0xFF2E3038) else ObsidianOutline,
-    outlineVariant = if (amoledBlack) Color(0xFF202228) else ObsidianOutlineVariant
+    outlineVariant = if (amoledBlack) Color(0xFF202228) else ObsidianOutlineVariant,
+    inverseSurface = if (amoledBlack) Color(0xFF191B20) else ObsidianSurfaceHigh,
+    inverseOnSurface = TextPrimaryDark,
+    inversePrimary = accent.darkPrimary
 )
 
 private fun buildLightColorScheme(accent: AccentPalette): ColorScheme = lightColorScheme(
@@ -142,7 +145,10 @@ private fun buildLightColorScheme(accent: AccentPalette): ColorScheme = lightCol
     surfaceContainer = LightSurface,
     surfaceContainerHigh = LightSurfaceContainer,
     outline = Color(0xFFDDD5C3),
-    outlineVariant = Color(0xFFEDE7D8)
+    outlineVariant = Color(0xFFEDE7D8),
+    inverseSurface = LightSurfaceContainer,
+    inverseOnSurface = LightTextPrimary,
+    inversePrimary = accent.lightPrimary
 )
 
 private val DockShapes = Shapes(

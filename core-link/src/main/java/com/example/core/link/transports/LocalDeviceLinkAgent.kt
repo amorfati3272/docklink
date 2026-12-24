@@ -5,12 +5,20 @@ import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.NotificationManager
 import android.app.UiModeManager
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
@@ -40,6 +48,7 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import com.example.core.adb.ShizukuBridge
+import com.example.core.link.AppAudioState
 import com.example.core.link.AudioOutputRoute
 import com.example.core.link.DarkModeState
 import com.example.core.link.DisplayControlState
@@ -72,7 +81,11 @@ import kotlin.math.roundToInt
 class LocalDeviceLinkAgent(
     context: Context,
     val securityPolicy: LinkSecurityPolicy = LinkSecurityPolicy(context),
-    injectedShizukuBridge: ShizukuBridge? = null
+    injectedShizukuBridge: ShizukuBridge? = null,
+    private val localShellChecker: () -> Boolean = { false },
+    private val localShellExecutor: suspend (String) -> Result<String> = {
+        Result.failure(IllegalStateException("Local ADB not connected"))
+    }
 ) {
 
     private val appContext = context.applicationContext
@@ -103,9 +116,65 @@ class LocalDeviceLinkAgent(
     @Volatile
     private var torchCallbackRegistered: Boolean = false
 
+    private val _localStateRevision = MutableStateFlow(0L)
+    val localStateRevision: StateFlow<Long> = _localStateRevision.asStateFlow()
+
+    @Volatile
+    private var observersRegistered: Boolean = false
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val settingsObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            bumpLocalStateRevision()
+        }
+    }
+
+    private val systemStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            bumpLocalStateRevision()
+        }
+    }
+
+    private fun bumpLocalStateRevision() {
+        _localStateRevision.value = _localStateRevision.value + 1L
+    }
+
+    private fun hasPrivilegedShell(): Boolean =
+        shizukuBridge.status.value.isReady || localShellChecker()
+
+    private suspend fun runPrivilegedShell(cmd: String): Result<String> {
+        if (shizukuBridge.status.value.isReady) {
+            return shizukuBridge.runShell(cmd)
+        }
+        if (localShellChecker()) {
+            return localShellExecutor(cmd)
+        }
+        return Result.failure(IllegalStateException("Requires Shizuku or Wireless ADB permission on this device"))
+    }
+
+    fun canModifySystemSettings(): Boolean =
+        runCatching { Settings.System.canWrite(appContext) }.getOrDefault(false) || hasPrivilegedShell()
+
+    fun openWriteSettingsPermission(): Boolean {
+        return runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                Uri.parse("package:${appContext.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appContext.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
     private val torchCallback = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-            torchEnabled = enabled
+            if (torchEnabled != enabled) {
+                torchEnabled = enabled
+                bumpLocalStateRevision()
+            } else {
+                torchEnabled = enabled
+            }
         }
     }
 
@@ -113,8 +182,57 @@ class LocalDeviceLinkAgent(
         if (torchCallbackRegistered) return
         val cm = cameraManager ?: return
         runCatching {
-            cm.registerTorchCallback(torchCallback, null)
+            cm.registerTorchCallback(torchCallback, mainHandler)
             torchCallbackRegistered = true
+        }
+    }
+
+    fun ensureStateObserversRegistered() {
+        ensureTorchCallback()
+        if (observersRegistered) return
+        observersRegistered = true
+        val cr = appContext.contentResolver
+        val watchedUris = listOf(
+            Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS),
+            Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE),
+            Settings.System.getUriFor(Settings.System.SCREEN_OFF_TIMEOUT),
+            Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION),
+            Settings.System.getUriFor(Settings.System.USER_ROTATION),
+            Settings.Global.getUriFor("wifi_on"),
+            Settings.Global.getUriFor("bluetooth_on"),
+            Settings.Global.getUriFor("mobile_data"),
+            Settings.Global.getUriFor("mode_ringer"),
+            Settings.Global.getUriFor("zen_mode"),
+            Settings.Global.getUriFor(Settings.Global.STAY_ON_WHILE_PLUGGED_IN),
+            Settings.Global.getUriFor("low_power"),
+            Settings.Secure.getUriFor("night_display_activated"),
+            Settings.Secure.getUriFor("reduce_bright_colors_activated"),
+            Settings.Secure.getUriFor("reduce_bright_colors_level"),
+            Settings.Secure.getUriFor("doze_always_on")
+        )
+        watchedUris.forEach { uri ->
+            if (uri != null) {
+                runCatching { cr.registerContentObserver(uri, false, settingsObserver) }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction("android.media.VOLUME_CHANGED_ACTION")
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+            addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_CONFIGURATION_CHANGED)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                systemStateReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
         }
     }
 
@@ -130,8 +248,19 @@ class LocalDeviceLinkAgent(
     @Volatile
     private var findPlayer: MediaPlayer? = null
 
+    private val pendingSettingsRunnables = mutableListOf<Runnable>()
+
     fun release() {
         stopFindDeviceRing()
+        synchronized(pendingSettingsRunnables) {
+            pendingSettingsRunnables.forEach { mainHandler.removeCallbacks(it) }
+            pendingSettingsRunnables.clear()
+        }
+        if (observersRegistered) {
+            runCatching { appContext.contentResolver.unregisterContentObserver(settingsObserver) }
+            runCatching { appContext.unregisterReceiver(systemStateReceiver) }
+            observersRegistered = false
+        }
         if (torchCallbackRegistered) {
             runCatching { cameraManager?.unregisterTorchCallback(torchCallback) }
             torchCallbackRegistered = false
@@ -213,6 +342,16 @@ class LocalDeviceLinkAgent(
                 "stop_find_device" -> {
                     stopFindDeviceRing()
                     JSONObject().put("status", "stopped")
+                }
+                "set_app_volume" -> {
+                    val pkg = validatedPackage(args.optString("pkg"))
+                    val volPct = args.optInt("vol", 100).coerceIn(0, 100)
+                    val muted = args.optBoolean("muted", volPct == 0)
+                    val (appliedVol, msg) = applyPerAppVolume(pkg, volPct, muted)
+                    JSONObject()
+                        .put("status", "ok")
+                        .put("appliedVol", appliedVol)
+                        .put("output", msg)
                 }
 
                 "fetch_display" -> LinkRpcCodec.encodeDisplay(readDisplayState())
@@ -373,7 +512,7 @@ class LocalDeviceLinkAgent(
 
                 "get_clipboard" -> {
                     if (!isClipboardAllowed()) {
-                        throw SecurityException("Clipboard permission is disabled for this device in Saved Devices")
+                        throw SecurityException("Clipboard permission is disabled for this device in Devices")
                     }
                     val text = readLocalClipboardText()
                     JSONObject().put("text", text)
@@ -381,7 +520,7 @@ class LocalDeviceLinkAgent(
 
                 "set_clipboard" -> {
                     if (!isClipboardAllowed()) {
-                        throw SecurityException("Clipboard permission is disabled for this device in Saved Devices")
+                        throw SecurityException("Clipboard permission is disabled for this device in Devices")
                     }
                     val text = args.optString("text", "")
                     writeLocalClipboardText(text)
@@ -503,8 +642,9 @@ class LocalDeviceLinkAgent(
         val isPlaying = am?.isMusicActive == true
         val mediaApps = findMediaLauncherApps()
 
-        val shizukuMediaDump = if (shizukuBridge.status.value.isReady) {
-            shizukuBridge.runShell("dumpsys media_session 2>/dev/null | head -n 90").getOrNull().orEmpty()
+        val privileged = hasPrivilegedShell()
+        val shizukuMediaDump = if (privileged) {
+            runPrivilegedShell("dumpsys media_session 2>/dev/null | head -n 90").getOrNull().orEmpty()
         } else ""
 
         val parsedPkg = Regex("package=([a-zA-Z0-9._]+)").find(shizukuMediaDump)?.groupValues?.getOrNull(1).orEmpty()
@@ -523,6 +663,12 @@ class LocalDeviceLinkAgent(
             capturedAtElapsedMs = SystemClock.elapsedRealtime()
         )
 
+        val appVolumes = if (privileged) {
+            readLocalAppVolumes(shizukuMediaDump, parsedPkg, mediaInfo.isPlaying)
+        } else {
+            emptyList()
+        }
+
         val outputs = buildAudioOutputRoutes()
         return SoundMediaState(
             volumes = volumes,
@@ -531,8 +677,93 @@ class LocalDeviceLinkAgent(
             activeMedia = mediaInfo,
             availableMediaApps = mediaApps,
             audioOutputs = outputs,
-            audioOutputSwitchingSupported = outputs.size > 1 || shizukuBridge.status.value.isReady
+            audioOutputSwitchingSupported = outputs.size > 1 || privileged,
+            appVolumes = appVolumes,
+            perAppVolumeSupported = privileged
         )
+    }
+
+    private suspend fun readLocalAppVolumes(
+        mediaDump: String,
+        activePkg: String,
+        isMediaPlaying: Boolean
+    ): List<AppAudioState> {
+        val pm = appContext.packageManager
+        val discoveredPkgs = linkedSetOf<String>()
+        if (activePkg.isNotBlank() && PACKAGE_REGEX.matches(activePkg)) {
+            discoveredPkgs.add(activePkg)
+        }
+        Regex("package=([a-zA-Z0-9._]+)").findAll(mediaDump).forEach { m ->
+            val p = m.groupValues[1]
+            if (PACKAGE_REGEX.matches(p) && p != "android") discoveredPkgs.add(p)
+        }
+        val audioPlaybackDump = runPrivilegedShell(
+            "dumpsys audio 2>/dev/null | grep -E 'package:|AudioPlaybackConfiguration' | head -n 40"
+        ).getOrNull().orEmpty()
+        Regex("package:([a-zA-Z0-9._]+)").findAll(audioPlaybackDump).forEach { m ->
+            val p = m.groupValues[1]
+            if (PACKAGE_REGEX.matches(p) && p != "android" && p != "com.android.systemui") discoveredPkgs.add(p)
+        }
+        if (discoveredPkgs.isEmpty()) {
+            findMediaLauncherApps().take(4).forEach { discoveredPkgs.add(it.first) }
+        }
+        val targets = discoveredPkgs.take(8)
+        if (targets.isEmpty()) return emptyList()
+        val appOpsOut = runPrivilegedShell(
+            targets.joinToString("; ") { pkg ->
+                "echo \"$pkg=$(appops get $pkg PLAY_AUDIO 2>/dev/null | tr '\\n' ' ')\""
+            }
+        ).getOrNull().orEmpty()
+        val opLines = appOpsOut.lineSequence().associate { line ->
+            line.substringBefore('=') to line.substringAfter('=', "")
+        }
+        return targets.map { pkg ->
+            val label = runCatching {
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            }.getOrDefault(pkg.substringAfterLast('.'))
+            val opVal = opLines[pkg].orEmpty().lowercase()
+            val muted = opVal.contains("ignore") || opVal.contains("deny")
+            AppAudioState(
+                packageName = pkg,
+                label = label.ifBlank { pkg.substringAfterLast('.') },
+                volumePercent = if (muted) 0 else 100,
+                isMuted = muted,
+                isPlaying = isMediaPlaying && pkg == activePkg,
+                supportsFineVolume = false
+            )
+        }
+    }
+
+    private suspend fun applyPerAppVolume(pkg: String, volumePercent: Int, muted: Boolean): Pair<Int, String> {
+        val safeVol = volumePercent.coerceIn(0, 100)
+        if (!hasPrivilegedShell()) {
+            error("Per-app audio control requires Shizuku or Wireless ADB")
+        }
+        val fineRes = if (!muted && safeVol in 1..99) {
+            runPrivilegedShell("cmd audio set-app-volume $pkg $safeVol 2>&1")
+        } else null
+        val fineOut = fineRes?.getOrNull().orEmpty()
+        val fineWorked = fineRes?.isSuccess == true &&
+            !fineOut.contains("unknown", ignoreCase = true) &&
+            !fineOut.contains("error", ignoreCase = true) &&
+            !fineOut.contains("exception", ignoreCase = true) &&
+            !fineOut.contains("no shell", ignoreCase = true) &&
+            !fineOut.contains("invalid", ignoreCase = true)
+
+        if (fineWorked) {
+            runPrivilegedShell("appops set $pkg PLAY_AUDIO allow")
+            return safeVol to "$pkg volume → $safeVol%"
+        }
+
+        val shouldMute = muted || safeVol == 0
+        val mode = if (shouldMute) "ignore" else "allow"
+        runPrivilegedShell("appops set $pkg PLAY_AUDIO $mode").getOrThrow()
+        val applied = if (shouldMute) 0 else 100
+        return if (!muted && safeVol in 1..99) {
+            applied to "Android restricts fine per-app gain on this device — kept ${if (shouldMute) "muted" else "100% (unmuted)"}"
+        } else {
+            applied to "${pkg.substringAfterLast('.')} ${if (shouldMute) "muted" else "unmuted"}"
+        }
     }
 
     private fun buildAudioOutputRoutes(): List<AudioOutputRoute> {
@@ -595,8 +826,10 @@ class LocalDeviceLinkAgent(
             }.getOrDefault(false)
             if (ok) return
         }
-        if (shizukuBridge.status.value.isReady) {
-            shizukuBridge.runShell("cmd media_session volume --stream $streamId --set $value")
+        if (hasPrivilegedShell()) {
+            runPrivilegedShell("cmd media_session volume --stream $streamId --set $value").getOrThrow()
+        } else {
+            error("Unable to change volume stream on this device")
         }
     }
 
@@ -611,7 +844,7 @@ class LocalDeviceLinkAgent(
             val ok = runCatching { am.ringerMode = target; true }.getOrDefault(false)
             if (ok) return
         }
-        if (shizukuBridge.status.value.isReady) {
+        if (hasPrivilegedShell()) {
             execPrivileged("cmd audio set-ringer-mode ${mode.cmdArg} 2>/dev/null || settings put global mode_ringer ${mode.value}")
         } else {
             runCatching { am?.ringerMode = target }
@@ -814,8 +1047,8 @@ class LocalDeviceLinkAgent(
         var aodEnabled = false
         var stayOn = false
 
-        if (shizukuBridge.status.value.isReady) {
-            val out = shizukuBridge.runShell(
+        if (hasPrivilegedShell()) {
+            val out = runPrivilegedShell(
                 "echo N=$(settings get secure night_display_activated 2>/dev/null); " +
                     "echo D=$(settings get secure reduce_bright_colors_activated 2>/dev/null); " +
                     "echo DL=$(settings get secure reduce_bright_colors_level 2>/dev/null); " +
@@ -857,25 +1090,15 @@ class LocalDeviceLinkAgent(
             val wrote = runCatching { Settings.System.putString(appContext.contentResolver, key, value) }.getOrDefault(false)
             if (wrote) return
         }
-        execPrivileged("settings put system $key $value")
+        if (hasPrivilegedShell()) {
+            execPrivileged("settings put system $key $value")
+            return
+        }
+        error("Grant 'Modify system settings' (or enable Shizuku/ADB) to adjust brightness, timeout, and rotation")
     }
 
     private suspend fun applyDarkMode(modeArg: String) {
-        if (shizukuBridge.status.value.isReady) {
-            execPrivileged("cmd uimode night $modeArg")
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            runCatching {
-                uiModeManager?.setApplicationNightMode(
-                    when (modeArg) {
-                        "yes" -> UiModeManager.MODE_NIGHT_YES
-                        "no" -> UiModeManager.MODE_NIGHT_NO
-                        else -> UiModeManager.MODE_NIGHT_AUTO
-                    }
-                )
-            }
-        }
+        execPrivileged("cmd uimode night $modeArg")
     }
 
     // --- Power & System Implementation ---
@@ -980,12 +1203,45 @@ class LocalDeviceLinkAgent(
 
     private fun findMediaLauncherApps(): List<Pair<String, String>> {
         val pm = appContext.packageManager
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)
-        val music = pm.queryIntentActivities(intent, 0).map {
-            it.activityInfo.packageName to it.loadLabel(pm).toString()
+        val out = linkedMapOf<String, String>()
+        val musicIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)
+        pm.queryIntentActivities(musicIntent, 0).forEach {
+            val pkg = it.activityInfo.packageName
+            out[pkg] = it.loadLabel(pm).toString().ifBlank { pkg.substringAfterLast('.') }
         }
-        if (music.isNotEmpty()) return music.distinctBy { it.first }
-        return emptyList()
+        val knownMediaPkgs = setOf(
+            "com.spotify.music",
+            "com.google.android.apps.youtube.music",
+            "com.google.android.youtube",
+            "com.apple.android.music",
+            "org.videolan.vlc",
+            "com.soundcloud.android",
+            "com.aspiro.tidal",
+            "deezer.android.app",
+            "au.com.shiftyjelly.pocketcasts",
+            "com.amazon.mp3",
+            "com.sec.android.app.music",
+            "com.pandora.android",
+            "com.plexapp.android",
+            "tv.twitch.android.app",
+            "com.netflix.mediaclient",
+            "com.maxmpz.audioplayer",
+            "com.bandcamp.android"
+        )
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        pm.queryIntentActivities(launcherIntent, 0).forEach { info ->
+            val pkg = info.activityInfo?.packageName ?: return@forEach
+            if (pkg in knownMediaPkgs ||
+                pkg.contains("music", ignoreCase = true) ||
+                pkg.contains("spotify", ignoreCase = true) ||
+                pkg.contains("podcast", ignoreCase = true) ||
+                pkg.contains("player", ignoreCase = true) ||
+                pkg.contains("radio", ignoreCase = true)
+            ) {
+                out.putIfAbsent(pkg, info.loadLabel(pm).toString().ifBlank { pkg.substringAfterLast('.') })
+            }
+        }
+        return out.entries.map { it.key to it.value }.sortedBy { it.second.lowercase() }
     }
 
     private suspend fun readRunningServices(): List<RunningServiceInfo> {
@@ -1059,8 +1315,8 @@ class LocalDeviceLinkAgent(
         val mobileData = runCatching {
             val tm = telephonyManager
             when {
-                shizukuBridge.status.value.isReady -> {
-                    val v = shizukuBridge.runShell("settings get global mobile_data 2>/dev/null").getOrNull()?.trim()
+                hasPrivilegedShell() -> {
+                    val v = runPrivilegedShell("settings get global mobile_data 2>/dev/null").getOrNull()?.trim()
                     v == "1"
                 }
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -1199,19 +1455,19 @@ class LocalDeviceLinkAgent(
     }
 
     private suspend fun triggerLocalScreenshot(): String {
-        if (shizukuBridge.status.value.isReady) {
+        if (hasPrivilegedShell()) {
             val fileName = "DockLink_${System.currentTimeMillis()}.png"
             val path = "/sdcard/Pictures/$fileName"
             val cmd = "mkdir -p /sdcard/Pictures && screencap -p $path && am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$path >/dev/null 2>&1 || input keyevent 120"
-            shizukuBridge.runShell(cmd).getOrThrow()
+            runPrivilegedShell(cmd).getOrThrow()
             return "Saved $fileName"
         }
         error("Screenshot requires Shizuku or Wireless ADB on target device")
     }
 
     private suspend fun triggerLocalLockScreen() {
-        if (shizukuBridge.status.value.isReady) {
-            shizukuBridge.runShell("input keyevent 223 || input keyevent 26").getOrThrow()
+        if (hasPrivilegedShell()) {
+            runPrivilegedShell("input keyevent 223 || input keyevent 26").getOrThrow()
             return
         }
         error("Screen lock requires Shizuku or Wireless ADB on target device")
@@ -1221,8 +1477,8 @@ class LocalDeviceLinkAgent(
     private suspend fun applyQuickToggle(key: String, enabled: Boolean): String {
         return when (key) {
             "wifi" -> {
-                if (shizukuBridge.status.value.isReady) {
-                    shizukuBridge.runShell("svc wifi ${if (enabled) "enable" else "disable"}").getOrThrow()
+                if (hasPrivilegedShell()) {
+                    runPrivilegedShell("svc wifi ${if (enabled) "enable" else "disable"}").getOrThrow()
                     if (enabled) "Wi-Fi ON" else "Wi-Fi OFF"
                 } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && wifiManager != null) {
                     wifiManager.isWifiEnabled = enabled
@@ -1232,14 +1488,14 @@ class LocalDeviceLinkAgent(
                         Intent(Settings.Panel.ACTION_WIFI)
                     } else {
                         Intent(Settings.ACTION_WIFI_SETTINGS)
-                    }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { appContext.startActivity(intent) }
-                    "Opened Wi-Fi panel on phone"
+                    }
+                    openSettingsIntentDelayed(intent)
+                    "Android blocks direct Wi-Fi toggle — opening panel (use Shizuku/ADB for direct toggle)"
                 }
             }
             "bt" -> {
-                if (shizukuBridge.status.value.isReady) {
-                    shizukuBridge.runShell("svc bluetooth ${if (enabled) "enable" else "disable"}").getOrThrow()
+                if (hasPrivilegedShell()) {
+                    runPrivilegedShell("svc bluetooth ${if (enabled) "enable" else "disable"}").getOrThrow()
                     if (enabled) "Bluetooth ON" else "Bluetooth OFF"
                 } else {
                     val adapter = bluetoothManager?.adapter
@@ -1251,18 +1507,18 @@ class LocalDeviceLinkAgent(
                         if (ok) {
                             if (enabled) "Bluetooth ON" else "Bluetooth OFF"
                         } else {
-                            openSettingsIntent(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                            "Opened Bluetooth settings"
+                            openSettingsIntentDelayed(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                            "Could not toggle Bluetooth — opening Settings"
                         }
                     } else {
-                        openSettingsIntent(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                        "Opened Bluetooth settings"
+                        openSettingsIntentDelayed(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                        "Android 13+ blocks direct Bluetooth toggle — opening Settings (use Shizuku/ADB)"
                     }
                 }
             }
             "mobile_data" -> {
-                if (shizukuBridge.status.value.isReady) {
-                    shizukuBridge.runShell("svc data ${if (enabled) "enable" else "disable"}").getOrThrow()
+                if (hasPrivilegedShell()) {
+                    runPrivilegedShell("svc data ${if (enabled) "enable" else "disable"}").getOrThrow()
                     if (enabled) "Mobile Data ON" else "Mobile Data OFF"
                 } else {
                     val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1270,8 +1526,8 @@ class LocalDeviceLinkAgent(
                     } else {
                         Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
                     }
-                    openSettingsIntent(intent)
-                    "Opened Data panel on phone"
+                    openSettingsIntentDelayed(intent)
+                    "Android blocks direct Mobile Data toggle — opening panel (use Shizuku/ADB)"
                 }
             }
             "flashlight" -> {
@@ -1283,26 +1539,27 @@ class LocalDeviceLinkAgent(
                 } ?: error("No camera flash found")
                 cm.setTorchMode(camId, enabled)
                 torchEnabled = enabled
+                bumpLocalStateRevision()
                 if (enabled) "Flashlight ON" else "Flashlight OFF"
             }
             "tether" -> {
-                if (shizukuBridge.status.value.isReady) {
+                if (hasPrivilegedShell()) {
                     val pass = securityPolicy.getOrCreateHotspotPassphrase()
                     val cmd = if (enabled) {
                         "cmd wifi start-softap DockLink wpa2 $pass 2>/dev/null || settings put global tether_dun_required 0"
                     } else {
                         "cmd wifi stop-softap 2>/dev/null || true"
                     }
-                    val res = shizukuBridge.runShell(cmd)
+                    val res = runPrivilegedShell(cmd)
                     if (res.isSuccess && (cmd.contains("softap"))) {
                         if (enabled) "Hotspot ON" else "Hotspot OFF"
                     } else {
-                        openTetherSettings()
-                        "Opened Tether settings"
+                        openTetherSettingsDelayed()
+                        "Could not toggle Hotspot — opening Tether settings"
                     }
                 } else {
-                    openTetherSettings()
-                    "Opened Tether settings"
+                    openTetherSettingsDelayed()
+                    "Android blocks direct Hotspot toggle — opening Settings (use Shizuku/ADB)"
                 }
             }
             else -> error("Unsupported quick toggle: $key")
@@ -1312,6 +1569,36 @@ class LocalDeviceLinkAgent(
     private fun openSettingsIntent(intent: Intent) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { appContext.startActivity(intent) }
+    }
+
+    private fun openSettingsIntentDelayed(intent: Intent, delayMs: Long = SETTINGS_FALLBACK_DELAY_MS) {
+        val runnable = object : Runnable {
+            override fun run() {
+                synchronized(pendingSettingsRunnables) {
+                    pendingSettingsRunnables.remove(this)
+                }
+                openSettingsIntent(intent)
+            }
+        }
+        synchronized(pendingSettingsRunnables) {
+            pendingSettingsRunnables.add(runnable)
+        }
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun openTetherSettingsDelayed() {
+        val runnable = object : Runnable {
+            override fun run() {
+                synchronized(pendingSettingsRunnables) {
+                    pendingSettingsRunnables.remove(this)
+                }
+                openTetherSettings()
+            }
+        }
+        synchronized(pendingSettingsRunnables) {
+            pendingSettingsRunnables.add(runnable)
+        }
+        mainHandler.postDelayed(runnable, SETTINGS_FALLBACK_DELAY_MS)
     }
 
     private fun openTetherSettings() {
@@ -1329,10 +1616,7 @@ class LocalDeviceLinkAgent(
     }
 
     private suspend fun execPrivileged(cmd: String): String {
-        if (shizukuBridge.status.value.isReady) {
-            return shizukuBridge.runShell(cmd).getOrThrow()
-        }
-        error("Requires Shizuku or Wireless ADB permission on peer device")
+        return runPrivilegedShell(cmd).getOrThrow()
     }
 
     private fun validatedPackage(pkg: String): String {
@@ -1350,5 +1634,6 @@ class LocalDeviceLinkAgent(
     companion object {
         private val PACKAGE_REGEX = Regex("^[a-zA-Z0-9._]+$")
         private val SAFE_SIZE_REGEX = Regex("^\\d{3,4}x\\d{3,4}$")
+        private const val SETTINGS_FALLBACK_DELAY_MS = 1_650L
     }
 }

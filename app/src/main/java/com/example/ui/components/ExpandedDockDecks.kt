@@ -62,6 +62,7 @@ import com.example.core.link.transports.LinkTransportType
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.CustomDockMode
 import com.example.core.model.DeviceRole
+import com.example.core.model.PinnedRemoteApp
 import com.example.core.model.RemoteMode
 import com.example.core.model.SavedDeviceProfile
 import com.example.core.model.StreamConfig
@@ -88,7 +89,8 @@ enum class ExpandedDockDeck {
     CONTROL,
     LINK,
     TERMINAL,
-    TERMINAL_CONSOLE
+    TERMINAL_CONSOLE,
+    APPS
 }
 
 data class LinkDeckDeviceCandidate(
@@ -343,6 +345,7 @@ fun ExpandedDockDeckOverlay(
     onHideControlDeck: (() -> Unit)? = null,
     onHideLinkDeck: (() -> Unit)? = null,
     onHideTerminalDeck: (() -> Unit)? = null,
+    onHideAppsDeck: (() -> Unit)? = null,
     onMoveStreamDeckEarlier: (() -> Unit)? = null,
     onMoveStreamDeckLater: (() -> Unit)? = null,
     onMoveControlDeckEarlier: (() -> Unit)? = null,
@@ -351,6 +354,11 @@ fun ExpandedDockDeckOverlay(
     onMoveLinkDeckLater: (() -> Unit)? = null,
     onMoveTerminalDeckEarlier: (() -> Unit)? = null,
     onMoveTerminalDeckLater: (() -> Unit)? = null,
+    pinnedRemoteApps: List<PinnedRemoteApp> = emptyList(),
+    onLaunchPinnedApp: (PinnedRemoteApp) -> Unit = {},
+    onStreamPinnedApp: (PinnedRemoteApp) -> Unit = {},
+    onRenamePinnedApp: (PinnedRemoteApp, String) -> Unit = { _, _ -> },
+    onUnpinRemoteApp: (PinnedRemoteApp) -> Unit = {},
     onOpenSettings: () -> Unit,
     onClose: () -> Unit,
     heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
@@ -386,6 +394,7 @@ fun ExpandedDockDeckOverlay(
             ExpandedDockDeck.LINK -> R.drawable.img_deck_link_bg
             ExpandedDockDeck.TERMINAL,
             ExpandedDockDeck.TERMINAL_CONSOLE -> R.drawable.img_deck_terminal_bg
+            ExpandedDockDeck.APPS -> R.drawable.img_dock_hero_banner_1797562393701
             ExpandedDockDeck.NONE -> null
         }
         val backdropRes = when (heroBannerStyle) {
@@ -400,7 +409,8 @@ fun ExpandedDockDeckOverlay(
         }
         val bgColor = MaterialTheme.colorScheme.background
         val accentTint = when (deck) {
-            ExpandedDockDeck.CONTROL -> MaterialTheme.colorScheme.secondaryContainer
+            ExpandedDockDeck.CONTROL,
+            ExpandedDockDeck.APPS -> MaterialTheme.colorScheme.secondaryContainer
             ExpandedDockDeck.TERMINAL,
             ExpandedDockDeck.TERMINAL_CONSOLE -> MaterialTheme.colorScheme.tertiaryContainer
             else -> MaterialTheme.colorScheme.primaryContainer
@@ -581,6 +591,22 @@ fun ExpandedDockDeckOverlay(
                 onOpenTermux = onOpenTermux,
                 onPickApkForTarget = onPickApkForTarget,
                 onHideDeck = onHideTerminalDeck?.let { hide ->
+                    {
+                        onClose()
+                        hide()
+                    }
+                },
+                onClose = onClose
+            )
+
+            ExpandedDockDeck.APPS -> ExpandedAppsDeckView(
+                pinnedApps = pinnedRemoteApps,
+                connectedEndpoint = connectedEndpoint,
+                onLaunchApp = onLaunchPinnedApp,
+                onStreamApp = onStreamPinnedApp,
+                onRenameApp = onRenamePinnedApp,
+                onUnpinApp = onUnpinRemoteApp,
+                onHideDeck = onHideAppsDeck?.let { hide ->
                     {
                         onClose()
                         hide()
@@ -1015,5 +1041,65 @@ private fun ModeTileGrid(
         }
     }
 }
+
+@Composable
+private fun ExpandedAppsDeckView(
+    pinnedApps: List<PinnedRemoteApp>,
+    connectedEndpoint: String?,
+    onLaunchApp: (PinnedRemoteApp) -> Unit,
+    onStreamApp: (PinnedRemoteApp) -> Unit,
+    onRenameApp: (PinnedRemoteApp, String) -> Unit,
+    onUnpinApp: (PinnedRemoteApp) -> Unit,
+    onHideDeck: (() -> Unit)? = null,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("expanded_apps_deck_overlay")
+    ) {
+        ExpandedDeckHeader(
+            eyebrow = "APPS DECK",
+            title = "Pinned Apps",
+            accent = MaterialTheme.colorScheme.secondary,
+            trailing = {
+                if (onHideDeck != null) {
+                    TextButtonOrHideButton(onHideDeck = onHideDeck)
+                }
+            },
+            onClose = onClose
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                PinnedRemoteAppsCard(
+                    pinnedApps = pinnedApps,
+                    connectedEndpoint = connectedEndpoint,
+                    onLaunchApp = onLaunchApp,
+                    onStreamApp = onStreamApp,
+                    onRenameApp = onRenameApp,
+                    onUnpinApp = onUnpinApp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextButtonOrHideButton(onHideDeck: () -> Unit) {
+    OutlinedButton(
+        onClick = onHideDeck,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("expanded_apps_hide_btn")
+    ) {
+        Text("Hide")
+    }
+}
+
 
 

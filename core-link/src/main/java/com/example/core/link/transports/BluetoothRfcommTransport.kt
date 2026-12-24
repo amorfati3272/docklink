@@ -4,10 +4,14 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
@@ -48,12 +52,17 @@ class BluetoothRfcommTransport(
     private val _peers = MutableStateFlow<List<DiscoveredLinkPeer>>(emptyList())
     val peers: StateFlow<List<DiscoveredLinkPeer>> = _peers.asStateFlow()
 
+    private val _isScanning = MutableStateFlow(false)
+    val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+
     private val _connectedAddress = MutableStateFlow<String?>(null)
     val connectedAddress: StateFlow<String?> = _connectedAddress.asStateFlow()
 
     private val _connectedName = MutableStateFlow<String?>(null)
     val connectedName: StateFlow<String?> = _connectedName.asStateFlow()
 
+    private val scannedPeersByAddress = ConcurrentHashMap<String, DiscoveredLinkPeer>()
+    private var discoveryReceiver: BroadcastReceiver? = null
     private var serverJob: Job? = null
     private var serverSocket: BluetoothServerSocket? = null
 
@@ -74,7 +83,25 @@ class BluetoothRfcommTransport(
         }
     }
 
+    fun hasScanPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.BLUETOOTH_SCAN) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     fun isBluetoothEnabled(): Boolean = adapter?.isEnabled == true
+
+    private fun describeDeviceKind(major: Int?, fallback: String): String = when (major) {
+        BluetoothClass.Device.Major.PHONE -> "Phone"
+        BluetoothClass.Device.Major.COMPUTER -> "PC/Tablet"
+        BluetoothClass.Device.Major.WEARABLE -> "Wearable"
+        BluetoothClass.Device.Major.AUDIO_VIDEO -> "Audio/TV"
+        else -> fallback
+    }
 
     @SuppressLint("MissingPermission")
     fun refreshPairedPeers(): List<DiscoveredLinkPeer> {
@@ -83,27 +110,95 @@ class BluetoothRfcommTransport(
             _peers.value = emptyList()
             return emptyList()
         }
-        val list = runCatching {
+        val paired = runCatching {
             bt.bondedDevices.orEmpty().map { dev ->
-                val major = dev.bluetoothClass?.majorDeviceClass
-                val kind = when (major) {
-                    BluetoothClass.Device.Major.PHONE -> "Phone"
-                    BluetoothClass.Device.Major.COMPUTER -> "PC/Tablet"
-                    BluetoothClass.Device.Major.WEARABLE -> "Wearable"
-                    else -> "Paired BT"
-                }
+                val kind = describeDeviceKind(dev.bluetoothClass?.majorDeviceClass, "Paired BT")
                 DiscoveredLinkPeer(
                     id = "rfcomm:${dev.address}",
                     name = dev.name?.ifBlank { dev.address } ?: dev.address,
                     transport = LinkTransportType.BT_RFCOMM,
                     address = dev.address,
-                    detail = "$kind • ${dev.address} (Offline)",
+                    detail = "$kind • ${dev.address} (Paired)",
                     isPlayServicesFree = true
                 )
-            }.sortedBy { it.name.lowercase() }
+            }
         }.getOrDefault(emptyList())
-        _peers.value = list
-        return list
+        val merged = (paired + scannedPeersByAddress.values)
+            .distinctBy { it.address.uppercase() }
+            .sortedBy { it.name.lowercase() }
+        _peers.value = merged
+        return merged
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startBluetoothDiscovery() {
+        refreshPairedPeers()
+        val bt = adapter ?: return
+        if (!bt.isEnabled || !hasConnectPermission() || !hasScanPermission()) return
+        stopBluetoothDiscovery()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    BluetoothDevice.ACTION_FOUND -> {
+                        @Suppress("DEPRECATION")
+                        val dev = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                        } else {
+                            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                        } ?: return
+                        val addr = dev.address ?: return
+                        val rawName = if (hasConnectPermission()) {
+                            runCatching { dev.name }.getOrNull()
+                        } else {
+                            null
+                        }
+                        val kind = if (hasConnectPermission()) {
+                            describeDeviceKind(runCatching { dev.bluetoothClass?.majorDeviceClass }.getOrNull(), "Nearby BT")
+                        } else {
+                            "Nearby BT"
+                        }
+                        val peer = DiscoveredLinkPeer(
+                            id = "rfcomm:$addr",
+                            name = rawName?.takeIf { it.isNotBlank() } ?: addr,
+                            transport = LinkTransportType.BT_RFCOMM,
+                            address = addr,
+                            detail = "$kind · $addr (Nearby BT)",
+                            isPlayServicesFree = true
+                        )
+                        scannedPeersByAddress[addr.uppercase()] = peer
+                        refreshPairedPeers()
+                    }
+                    BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                        _isScanning.value = false
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+            discoveryReceiver = receiver
+            runCatching { if (bt.isDiscovering) bt.cancelDiscovery() }
+            if (bt.startDiscovery()) {
+                _isScanning.value = true
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopBluetoothDiscovery() {
+        discoveryReceiver?.let { receiver ->
+            runCatching { appContext.unregisterReceiver(receiver) }
+        }
+        discoveryReceiver = null
+        val bt = adapter
+        if (bt != null && hasScanPermission()) {
+            runCatching { if (bt.isDiscovering) bt.cancelDiscovery() }
+        }
+        _isScanning.value = false
     }
 
     @SuppressLint("MissingPermission")
@@ -227,5 +322,11 @@ class BluetoothRfcommTransport(
         pendingResponses.keys.toList().forEach { k ->
             pendingResponses.remove(k)?.complete(LinkRpcResponse(id = k, ok = false, error = reason))
         }
+    }
+
+    fun release() {
+        stopBluetoothDiscovery()
+        stopServer()
+        disconnect()
     }
 }

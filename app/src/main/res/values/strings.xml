@@ -10,7 +10,7 @@
 
     <string name="hero_subtitle">Low-Latency ADB &amp; scrcpy Control Deck</string>
     <string name="section_remote_modes">Remote Control Modes</string>
-    <string name="section_wireless_devices">Devices</string>
+    <string name="section_wireless_devices">Connection</string>
     <string name="section_hardware_pipeline">Pipeline</string>
     <string name="section_adb_console">ADB Shell Console</string>
     <string name="section_web_hub_server">Local Web Hub Server</string>
@@ -106,7 +106,7 @@
     <string name="gamepad_customize_title">Customize Gamepad &amp; Macros</string>
     <string name="gamepad_layout_style_title">Button Layout Style</string>
     <string name="gamepad_gyro_title">Gyro Aim (Right Stick)</string>
-    <string name="gamepad_gyro_desc">Motion aiming works on Xbox, DualSense &amp; Nintendo</string>
+    <string name="gamepad_gyro_desc">Motion aiming works on Xbox, DualSense &amp; Switch</string>
     <string name="gamepad_gyro_sensitivity_label">Gyro Sensitivity: %1$sx</string>
     <string name="gamepad_analog_triggers_title">Analog Triggers (%1$s / %2$s)</string>
     <string name="gamepad_analog_triggers_desc">Slide right-to-left on %1$s, left-to-right on %2$s</string>
@@ -118,6 +118,10 @@
     <string name="gamepad_abxy_lock_title">ABXY Hold Lock (Touch Assist)</string>
     <string name="gamepad_abxy_lock_desc">Keep pressed face buttons locked while your finger stays down; lift to release</string>
     <string name="gamepad_genre_presets_title">Genre Presets</string>
+    <string name="gamepad_unified_layouts_title">Layouts &amp; Profiles</string>
+    <string name="gamepad_layouts_section_title">Layouts</string>
+    <string name="gamepad_profiles_section_title">Profiles</string>
+    <string name="gamepad_host_mapping_title">Bluetooth Host Mapping</string>
     <string name="gamepad_edit_layout_btn">Drag to Reposition Layout</string>
     <string name="gamepad_edit_layout_active">Drag controls • Snap guides ON</string>
     <string name="gamepad_edit_layout_done">Done</string>
@@ -157,14 +161,14 @@
     <string name="trackpad_subtitle_adb">Tap or drag to inject normalized touch on target</string>
     <string name="trackpad_amoled_title">AMOLED BLACK TRACKPAD</string>
     <string name="trackpad_amoled_holding">HOLDING</string>
-    <string name="trackpad_fs_hint">Triple-tap anywhere for AMOLED &amp; X</string>
+    <string name="trackpad_fs_hint">Top-right corner for controls • Triple-tap anywhere</string>
     <string name="airmouse_title_default">AIR MOUSE</string>
     <string name="airmouse_title_holding">HOLDING LEFT CLICK</string>
     <string name="airmouse_subtitle">Tilt to move cursor • Swipe up/down to scroll • Hold Left Click to drag</string>
     <string name="airmouse_vol_up_left_down_right">Vol+ = Left (Hold) • Vol− = Right</string>
     <string name="airmouse_vol_up_right_down_left">Vol+ = Right • Vol− = Left (Hold)</string>
     <string name="airmouse_vol_off">Volume button clicks Off in Settings</string>
-    <string name="airmouse_fs_hint">%1$s • Swipe scroll • Triple-tap X</string>
+    <string name="airmouse_fs_hint">%1$s • Double-tap recenter • Top-right controls</string>
     <string name="custom_panel_title_tune">Display &amp; Pipeline Tuning</string>
     <string name="custom_res_section">Resolution (px)</string>
     <string name="custom_ratio_section">Aspect Ratio (W : H)</string>
@@ -286,7 +290,7 @@
     <string name="control_recentered_badge">Gyro Recentered</string>
     <string name="control_dragging_badge">Drag Hold Active</string>
     <string name="control_toggle_transport_cd">Switch between Bluetooth HID and Wireless ADB</string>
-    <string name="airmouse_tap_recenter_hint">Slide up/down to scroll • Tap to recenter</string>
+    <string name="airmouse_tap_recenter_hint">Slide up/down to scroll • Double-tap to recenter</string>
     <string name="gamepad_hid_profiles_title">HID Controller Profile</string>
     <string name="gamepad_hid_profiles_hint">Switching hardware profiles updates the Bluetooth HID descriptor (reconnect or re-pair host once if axes are cached).</string>
     <string name="gamepad_button_box_count_title">Button Box Size</string>
@@ -381,7 +385,7 @@
     <string name="link_play_services_free">No Play Services Needed</string>
 
     <!-- Unified Devices (ADB, Bluetooth HID, & Link Peers) -->
-    <string name="section_device_profiles">Saved Devices</string>
+    <string name="section_device_profiles">Devices</string>
     <string name="profiles_empty_hint">Connect any device over Wireless ADB, Bluetooth HID, or Link to remember its identity, role, stream setup, and controller profile automatically.</string>
     <string name="profiles_save_current">Save Here</string>
     <string name="profiles_apply">Apply</string>
@@ -506,6 +510,22 @@
     <string name="cd_expand_section">Expand %1$s</string>
     <string name="cd_collapse_section">Collapse %1$s</string>
     <string name="action_refresh">Refresh</string>
+    <string name="link_sync_all">Sync All</string>
+    <string name="link_cycle_devices_short">Cycle</string>
+    <string name="cd_link_recycle_devices">Cycle to next device</string>
+    <string name="link_allow_system_settings_title">Allow system changes</string>
+    <string name="link_allow_system_settings_desc">Needed for brightness, timeout, and rotation without ADB or Shizuku.</string>
+    <string name="link_allow_btn">Allow</string>
+    <string name="link_sleep_timer_title">Sleep Timer</string>
+    <string name="link_sleep_timer_cancel">Cancel</string>
+    <string name="link_sleep_timer_idle">Pause media automatically</string>
+    <string name="link_app_volumes_title">Per-App Volume</string>
+    <string name="link_app_volumes_shell_hint">Activate Shizuku or Wireless ADB to view and mute active audio apps.</string>
+    <string name="link_app_volumes_empty">No active audio apps detected right now.</string>
+    <string name="link_app_volumes_gain_note">Fine volume levels depend on your Android ROM; mute/unmute works on all devices.</string>
+    <string name="link_pin_media_apps">Pin</string>
+    <string name="link_pin_media_apps_done">Done</string>
+    <string name="cd_link_mute_app">Mute or unmute %1$s</string>
     <string name="custom_fps_auto">Auto</string>
     <string name="remove_mode_dialog_title">Remove %1$s?</string>
     <string name="remove_mode_dialog_body_with_profile">Hide this mode only for %1$s, or remove it from all device profiles?</string>

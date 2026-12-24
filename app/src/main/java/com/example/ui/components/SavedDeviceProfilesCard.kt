@@ -147,6 +147,7 @@ fun SavedDeviceProfilesCard(
     onResetToDeviceDefaults: () -> Unit = {},
     onRefreshRecoveryStatus: () -> Unit = {},
     onClearSnapshotForKey: (String) -> Unit = {},
+    showDiscoveredPeers: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
@@ -154,8 +155,6 @@ fun SavedDeviceProfilesCard(
     var infoProfile by remember { mutableStateOf<SavedDeviceProfile?>(null) }
     var showMergeDialog by remember { mutableStateOf(false) }
     var dismissedMergePairs by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var directIpVisible by rememberSaveable { mutableStateOf(false) }
-    var directIpDraft by rememberSaveable { mutableStateOf("") }
 
     val suggestedMerges = remember(profiles, activeProfileIds, dismissedMergePairs) {
         detectSuggestedDeviceMerges(profiles, activeProfileIds)
@@ -522,20 +521,24 @@ fun SavedDeviceProfilesCard(
                 .thenByDescending { it.updatedAtMs }
         )
     }
-    val unsavedDiscoveredPeers = remember(allLinkPeers, profiles, unsavedTelemetryPeers) {
-        allLinkPeers.filter { peer ->
-            val matchedSaved = DeviceProfileMatcher.findForLinkPeer(
-                profiles = profiles,
-                peerName = peer.name,
-                address = peer.address,
-                transportId = peer.transport.id
-            ) != null
-            val cleanAddr = peer.address.substringBefore(":").trim()
-            val matchedTele = unsavedTelemetryPeers.any { tele ->
-                (cleanAddr.isNotBlank() && tele.ipAddress.equals(cleanAddr, ignoreCase = true)) ||
-                    tele.deviceName.equals(peer.name, ignoreCase = true)
+    val unsavedDiscoveredPeers = remember(allLinkPeers, profiles, unsavedTelemetryPeers, showDiscoveredPeers) {
+        if (!showDiscoveredPeers) {
+            emptyList()
+        } else {
+            allLinkPeers.filter { peer ->
+                val matchedSaved = DeviceProfileMatcher.findForLinkPeer(
+                    profiles = profiles,
+                    peerName = peer.name,
+                    address = peer.address,
+                    transportId = peer.transport.id
+                ) != null
+                val cleanAddr = peer.address.substringBefore(":").trim()
+                val matchedTele = unsavedTelemetryPeers.any { tele ->
+                    (cleanAddr.isNotBlank() && tele.ipAddress.equals(cleanAddr, ignoreCase = true)) ||
+                        tele.deviceName.equals(peer.name, ignoreCase = true)
+                }
+                !matchedSaved && !matchedTele
             }
-            !matchedSaved && !matchedTele
         }
     }
     val totalDeviceCount = profiles.size + unsavedTelemetryPeers.size + unsavedDiscoveredPeers.size
@@ -745,54 +748,17 @@ fun SavedDeviceProfilesCard(
                     .padding(top = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (onRefreshFleetTelemetry != null ||
-                    onSetShareTelemetryEnabled != null ||
-                    onSetBackgroundTelemetryEnabled != null ||
-                    onSearchAllDevices != null ||
-                    onScanLinkPeers != null ||
-                    onToggleMdnsScan != null ||
-                    onConnectDirectIp != null
-                ) {
-                    val isScanningLink = linkTransportState.isScanning ||
-                        linkTransportState.status == TransportLinkStatus.DISCOVERING
+                if (onRefreshFleetTelemetry != null || profiles.size >= 2) {
                     DevicesFleetControlsRow(
                         isRefreshing = isRefreshingFleetTelemetry,
-                        isScanningLink = isScanningLink,
-                        isMdnsScanning = isMdnsScanning,
-                        directIpVisible = directIpVisible,
                         canMergeProfiles = profiles.size >= 2,
+                        showTelemetryToggles = false,
                         shareTelemetryEnabled = shareTelemetryEnabled,
                         backgroundTelemetryEnabled = backgroundTelemetryEnabled,
                         onRefreshAll = onRefreshFleetTelemetry ?: {},
-                        onSearchAllDevices = onSearchAllDevices,
-                        onStopSearchAllDevices = onStopSearchAllDevices,
-                        onScanLinkPeers = onScanLinkPeers,
-                        onStopLinkScan = onStopLinkScan,
-                        onToggleMdnsScan = onToggleMdnsScan,
-                        onOpenPairAdb = onOpenPairAdb,
-                        onOpenAddIp = onOpenAddIp,
-                        onToggleDirectIp = onConnectDirectIp?.let { { directIpVisible = !directIpVisible } },
                         onOpenMergeDialog = { showMergeDialog = true },
                         onSetShareEnabled = onSetShareTelemetryEnabled ?: {},
                         onSetBackgroundEnabled = onSetBackgroundTelemetryEnabled ?: {}
-                    )
-                }
-
-                if (onConnectDirectIp != null) {
-                    PipelineInlineFieldEditor(
-                        visible = directIpVisible,
-                        value = directIpDraft,
-                        onValueChange = { directIpDraft = it.trim() },
-                        label = "Direct Link IP (LAN, Tailscale 100.x, or WireGuard)",
-                        placeholder = "100.x.y.z / 192.168.1.x / 10.x.x.x",
-                        onDone = {
-                            if (directIpDraft.isNotBlank()) {
-                                onConnectDirectIp(directIpDraft, "")
-                                directIpVisible = false
-                            }
-                        },
-                        testTag = "devices_direct_ip_input",
-                        doneButtonTestTag = "devices_direct_ip_connect_btn"
                     )
                 }
 

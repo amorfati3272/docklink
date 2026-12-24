@@ -42,6 +42,7 @@ import com.example.core.model.RemoteMode
 import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.data.DockSettings
 import com.example.data.GamepadGenrePreset
+import com.example.data.GamepadGeometryLayout
 import com.example.data.GamepadGyroTarget
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
@@ -92,6 +93,8 @@ internal fun ControlScreenDialogs(
     onToggleGamepadMacroTurbo: (String) -> Unit,
     onDeleteGamepadMacro: (String) -> Unit,
     onApplyGamepadGenrePreset: (GamepadGenrePreset) -> Unit,
+    onSetGamepadGeometryLayout: (GamepadGeometryLayout) -> Unit = {},
+    onSaveGamepadSpecialistSubModes: (Int, Boolean, Boolean) -> Unit = { _, _, _ -> },
     onEnterEditLayoutMode: () -> Unit,
     onResetGamepadCustomization: () -> Unit,
     showMediaMacrosDialog: Boolean,
@@ -165,6 +168,11 @@ internal fun ControlScreenDialogs(
             initialDsuServerEnabled = settings.gamepadDsuServerEnabled,
             initialHidProfile = settings.gamepadHidProfile,
             initialButtonBoxCount = settings.gamepadButtonBoxCount,
+            initialGeometryLayout = settings.gamepadGeometryLayout,
+            initialActivePreset = settings.gamepadActivePreset,
+            initialTapDeckLanes = settings.gamepadButtonBoxTapLanes,
+            initialWheelThreePedal = settings.gamepadWheelThreePedal,
+            initialFlightHotas = settings.gamepadFlightHotas,
             dsuServerStatus = dsuServerStatus,
             initialShowReadouts = settings.gamepadShowReadouts,
             activeDeviceProfileName = activeControllerProfileName,
@@ -197,6 +205,8 @@ internal fun ControlScreenDialogs(
             onToggleMacroTurbo = onToggleGamepadMacroTurbo,
             onDeleteMacro = onDeleteGamepadMacro,
             onApplyGenrePreset = onApplyGamepadGenrePreset,
+            onSelectGeometryLayout = onSetGamepadGeometryLayout,
+            onSaveSpecialistSubModes = onSaveGamepadSpecialistSubModes,
             onEnterEditLayoutMode = onEnterEditLayoutMode,
             onResetAll = onResetGamepadCustomization,
             onDismiss = onDismissGamepadCustomize

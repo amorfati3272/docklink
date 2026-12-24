@@ -111,6 +111,7 @@ class DockPreferences(private val context: Context) {
             gamepadReportIntervalMs = com.example.core.hid.BluetoothHidController.sanitizeReportIntervalMs(
                 prefs[KEY_GAMEPAD_REPORT_INTERVAL_MS] ?: 8
             ),
+            pinnedMediaApps = decodePinnedMediaApps(prefs[KEY_PINNED_MEDIA_APPS] ?: ""),
             gamepadFreeSticksEnabled = prefs[KEY_GAMEPAD_FREE_STICKS] ?: false,
             gamepadAbxyHoldLockEnabled = prefs[KEY_GAMEPAD_ABXY_HOLD_LOCK] ?: false,
             gamepadStickClickL3R3Enabled = prefs[KEY_GAMEPAD_STICK_CLICK_L3R3] ?: false,
@@ -122,6 +123,11 @@ class DockPreferences(private val context: Context) {
             gamepadButtonBoxLabels = decodeButtonBoxLabels(prefs[KEY_GAMEPAD_BUTTON_BOX_LABELS] ?: ""),
             gamepadShowReadouts = prefs[KEY_GAMEPAD_SHOW_READOUTS] ?: true,
             gamepadControlOffsets = GamepadControlOffsetCodec.decode(prefs[KEY_GAMEPAD_CONTROL_OFFSETS] ?: ""),
+            gamepadGeometryLayout = GamepadGeometryLayout.fromId(prefs[KEY_GAMEPAD_GEOMETRY_LAYOUT]),
+            gamepadActivePreset = GamepadGenrePreset.fromId(prefs[KEY_GAMEPAD_ACTIVE_PRESET]),
+            gamepadButtonBoxTapLanes = (prefs[KEY_GAMEPAD_BUTTON_BOX_TAP_LANES] ?: 0).let { if (it == 4 || it == 6) it else 0 },
+            gamepadWheelThreePedal = prefs[KEY_GAMEPAD_WHEEL_THREE_PEDAL] ?: true,
+            gamepadFlightHotas = prefs[KEY_GAMEPAD_FLIGHT_HOTAS] ?: true,
             gamepadMacros = GamepadComboMacro.deserializeList(prefs[KEY_GAMEPAD_MACROS]),
             mediaMacros = MediaRemoteMacro.deserializeList(prefs[KEY_MEDIA_MACROS]),
             pinnedRemoteApps = PinnedRemoteApp.deserializeList(prefs[KEY_PINNED_REMOTE_APPS] ?: ""),
@@ -182,6 +188,7 @@ class DockPreferences(private val context: Context) {
             showControlDeck = prefs[KEY_SHOW_CONTROL_DECK] ?: true,
             showLinkDeck = prefs[KEY_SHOW_LINK_DECK] ?: true,
             showTerminalDeck = prefs[KEY_SHOW_TERMINAL_DECK] ?: true,
+            showAppsDeck = prefs[KEY_SHOW_APPS_DECK] ?: true,
             dockDeckOrder = DockDeckId.deserializeOrder(prefs[KEY_DOCK_DECK_ORDER]),
             dockDeckLayoutStyle = DockDeckLayoutStyle.fromId(prefs[KEY_DOCK_DECK_LAYOUT_STYLE]),
             dockExpandedDeckIds = when (val raw = prefs[KEY_DOCK_EXPANDED_DECK_IDS]) {
@@ -189,6 +196,9 @@ class DockPreferences(private val context: Context) {
                 "__none__" -> emptySet()
                 else -> raw.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet()
             },
+            dockTileConfigs = DockTileCustomConfig.decodeMap(prefs[KEY_DOCK_TILE_CONFIGS]),
+            freeformDockDecks = FreeformDockDeck.decodeList(prefs[KEY_FREEFORM_DOCK_DECKS]),
+            gridProfile = DockLayoutProfileConfig.decode(prefs[KEY_GRID_LAYOUT_PROFILE_V1]),
             deckHeroBannerStyle = DeckHeroBannerStyle.fromId(prefs[KEY_DECK_HERO_BANNER_STYLE]),
             customHeroBannerPath = prefs[KEY_CUSTOM_HERO_BANNER_PATH] ?: "",
             shareTelemetryWithPeers = prefs[KEY_SHARE_TELEMETRY_WITH_PEERS] ?: true,
@@ -412,6 +422,46 @@ class DockPreferences(private val context: Context) {
 
     suspend fun setPinnedHeaderDeviceKey(deviceKey: String) {
         context.dockDataStore.edit { it[KEY_PINNED_HEADER_DEVICE_KEY] = deviceKey.trim() }
+    }
+
+    suspend fun togglePinnedMediaApp(packageName: String, label: String) {
+        val cleanPkg = packageName.trim()
+        if (cleanPkg.isBlank()) return
+        val cleanLabel = label.trim().ifBlank { cleanPkg.substringAfterLast('.') }
+        context.dockDataStore.edit { prefs ->
+            val current = decodePinnedMediaApps(prefs[KEY_PINNED_MEDIA_APPS] ?: "").toMutableList()
+            val idx = current.indexOfFirst { it.first == cleanPkg }
+            if (idx >= 0) {
+                current.removeAt(idx)
+            } else {
+                current.add(0, cleanPkg to cleanLabel)
+            }
+            prefs[KEY_PINNED_MEDIA_APPS] = encodePinnedMediaApps(current)
+        }
+    }
+
+    private fun encodePinnedMediaApps(list: List<Pair<String, String>>): String {
+        val arr = org.json.JSONArray()
+        list.forEach { (pkg, lbl) ->
+            arr.put(org.json.JSONObject().put("pkg", pkg).put("label", lbl))
+        }
+        return arr.toString()
+    }
+
+    private fun decodePinnedMediaApps(raw: String): List<Pair<String, String>> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val pkg = obj.optString("pkg").trim()
+                    if (pkg.isNotBlank()) {
+                        add(pkg to obj.optString("label", pkg.substringAfterLast('.')).ifBlank { pkg.substringAfterLast('.') })
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun upsertSavedDeviceProfile(profile: SavedDeviceProfile) {
@@ -795,6 +845,32 @@ class DockPreferences(private val context: Context) {
             it[KEY_GAMEPAD_GYRO_TARGET] = preset.gyroTarget.id
             it[KEY_GAMEPAD_SHOW_READOUTS] = preset.showReadouts
             it[KEY_GAMEPAD_CONTROL_OFFSETS] = GamepadControlOffsetCodec.encode(preset.offsets)
+            it[KEY_GAMEPAD_ACTIVE_PRESET] = preset.id
+            preset.preferredLayoutMode?.let { mode ->
+                it[KEY_GAMEPAD_LAYOUT_MODE] = mode.id
+            }
+            preset.preferredTouchpadVisibility?.let { vis ->
+                it[KEY_GAMEPAD_TOUCHPAD_VIS] = vis.id
+            }
+        }
+    }
+
+    suspend fun setGamepadGeometryLayout(layout: GamepadGeometryLayout) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_GEOMETRY_LAYOUT] = layout.id
+            if (layout == GamepadGeometryLayout.STEAM_DECK) {
+                it[KEY_GAMEPAD_LAYOUT_MODE] = GamepadLayoutMode.ASYMMETRIC.id
+                it[KEY_GAMEPAD_TOUCHPAD_VIS] = GamepadTouchpadVisibility.ALWAYS.id
+                it[KEY_GAMEPAD_ANALOG_TRIGGERS] = true
+            }
+        }
+    }
+
+    suspend fun setGamepadSpecialistSubModes(tapLanes: Int, wheelThreePedal: Boolean, flightHotas: Boolean) {
+        context.dockDataStore.edit {
+            it[KEY_GAMEPAD_BUTTON_BOX_TAP_LANES] = if (tapLanes == 4 || tapLanes == 6) tapLanes else 0
+            it[KEY_GAMEPAD_WHEEL_THREE_PEDAL] = wheelThreePedal
+            it[KEY_GAMEPAD_FLIGHT_HOTAS] = flightHotas
         }
     }
 
@@ -847,6 +923,11 @@ class DockPreferences(private val context: Context) {
             it[KEY_GAMEPAD_BUTTON_BOX_LABELS] = ""
             it[KEY_GAMEPAD_SHOW_READOUTS] = true
             it[KEY_GAMEPAD_CONTROL_OFFSETS] = ""
+            it[KEY_GAMEPAD_GEOMETRY_LAYOUT] = GamepadGeometryLayout.STANDARD.id
+            it[KEY_GAMEPAD_ACTIVE_PRESET] = GamepadGenrePreset.BALANCED.id
+            it[KEY_GAMEPAD_BUTTON_BOX_TAP_LANES] = 0
+            it[KEY_GAMEPAD_WHEEL_THREE_PEDAL] = true
+            it[KEY_GAMEPAD_FLIGHT_HOTAS] = true
             it[KEY_GAMEPAD_MACROS] = GamepadComboMacro.serializeList(GamepadComboMacro.DEFAULT_MACROS)
         }
     }
@@ -923,6 +1004,9 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_DOCK_DECK_ORDER] = DockDeckId.serializeOrder(DockDeckId.DEFAULT_ORDER)
             prefs[KEY_DOCK_DECK_LAYOUT_STYLE] = DockDeckLayoutStyle.CLASSIC_BANNERS.id
             prefs[KEY_DOCK_EXPANDED_DECK_IDS] = "${DockDeckId.LINK.id},${DockDeckId.STREAM.id}"
+            prefs[KEY_DOCK_TILE_CONFIGS] = ""
+            prefs[KEY_FREEFORM_DOCK_DECKS] = ""
+            prefs[KEY_GRID_LAYOUT_PROFILE_V1] = ""
             prefs[KEY_DECK_HERO_BANNER_STYLE] = DeckHeroBannerStyle.STUDIO_DEFAULT.id
             prefs[KEY_CUSTOM_HERO_BANNER_PATH] = ""
             prefs[KEY_BACKGROUND_TELEMETRY_INTERVAL_MIN] = 5
@@ -1065,6 +1149,10 @@ class DockPreferences(private val context: Context) {
         context.dockDataStore.edit { it[KEY_SHOW_TERMINAL_DECK] = visible }
     }
 
+    suspend fun setShowAppsDeck(visible: Boolean) {
+        context.dockDataStore.edit { it[KEY_SHOW_APPS_DECK] = visible }
+    }
+
     suspend fun setDockDeckOrder(order: List<DockDeckId>) {
         context.dockDataStore.edit { it[KEY_DOCK_DECK_ORDER] = DockDeckId.serializeOrder(order) }
     }
@@ -1077,6 +1165,24 @@ class DockPreferences(private val context: Context) {
         val clean = ids.map { it.trim() }.filter { it.isNotBlank() }.sorted()
         context.dockDataStore.edit {
             it[KEY_DOCK_EXPANDED_DECK_IDS] = if (clean.isEmpty()) "__none__" else clean.joinToString(",")
+        }
+    }
+
+    suspend fun setDockTileConfigs(configs: Map<String, DockTileCustomConfig>) {
+        context.dockDataStore.edit {
+            it[KEY_DOCK_TILE_CONFIGS] = DockTileCustomConfig.encodeMap(configs)
+        }
+    }
+
+    suspend fun setFreeformDockDecks(decks: List<FreeformDockDeck>) {
+        context.dockDataStore.edit {
+            it[KEY_FREEFORM_DOCK_DECKS] = FreeformDockDeck.encodeList(decks)
+        }
+    }
+
+    suspend fun setGridLayoutProfile(profile: DockLayoutProfileConfig) {
+        context.dockDataStore.edit {
+            it[KEY_GRID_LAYOUT_PROFILE_V1] = DockLayoutProfileConfig.encode(profile)
         }
     }
 
@@ -1188,6 +1294,11 @@ class DockPreferences(private val context: Context) {
         private val KEY_GAMEPAD_BUTTON_BOX_LABELS = stringPreferencesKey("gamepad_button_box_labels")
         private val KEY_GAMEPAD_SHOW_READOUTS = booleanPreferencesKey("gamepad_show_readouts")
         private val KEY_GAMEPAD_CONTROL_OFFSETS = stringPreferencesKey("gamepad_control_offsets")
+        private val KEY_GAMEPAD_GEOMETRY_LAYOUT = stringPreferencesKey("gamepad_geometry_layout")
+        private val KEY_GAMEPAD_ACTIVE_PRESET = stringPreferencesKey("gamepad_active_preset")
+        private val KEY_GAMEPAD_BUTTON_BOX_TAP_LANES = intPreferencesKey("gamepad_button_box_tap_lanes")
+        private val KEY_GAMEPAD_WHEEL_THREE_PEDAL = booleanPreferencesKey("gamepad_wheel_three_pedal")
+        private val KEY_GAMEPAD_FLIGHT_HOTAS = booleanPreferencesKey("gamepad_flight_hotas")
         private val KEY_GAMEPAD_MACROS = stringPreferencesKey("gamepad_macros")
         private val KEY_MEDIA_MACROS = stringPreferencesKey("media_macros")
         private val KEY_PINNED_REMOTE_APPS = stringPreferencesKey("pinned_remote_apps")
@@ -1235,9 +1346,13 @@ class DockPreferences(private val context: Context) {
         private val KEY_SHOW_CONTROL_DECK = booleanPreferencesKey("show_control_deck")
         private val KEY_SHOW_LINK_DECK = booleanPreferencesKey("show_link_deck")
         private val KEY_SHOW_TERMINAL_DECK = booleanPreferencesKey("show_terminal_deck")
+        private val KEY_SHOW_APPS_DECK = booleanPreferencesKey("show_apps_deck")
         private val KEY_DOCK_DECK_ORDER = stringPreferencesKey("dock_deck_order")
         private val KEY_DOCK_DECK_LAYOUT_STYLE = stringPreferencesKey("dock_deck_layout_style")
         private val KEY_DOCK_EXPANDED_DECK_IDS = stringPreferencesKey("dock_expanded_deck_ids")
+        private val KEY_DOCK_TILE_CONFIGS = stringPreferencesKey("dock_tile_configs_v1")
+        private val KEY_FREEFORM_DOCK_DECKS = stringPreferencesKey("freeform_dock_decks_v1")
+        private val KEY_GRID_LAYOUT_PROFILE_V1 = stringPreferencesKey("grid_layout_profile_v1")
         private val KEY_DECK_HERO_BANNER_STYLE = stringPreferencesKey("deck_hero_banner_style")
         private val KEY_CUSTOM_HERO_BANNER_PATH = stringPreferencesKey("custom_hero_banner_path")
         private val KEY_SHARE_TELEMETRY_WITH_PEERS = booleanPreferencesKey("share_telemetry_with_peers")
@@ -1246,5 +1361,6 @@ class DockPreferences(private val context: Context) {
         private val KEY_REVOKED_TELEMETRY_PEERS = stringPreferencesKey("revoked_telemetry_peers")
         private val KEY_CACHED_PEER_TELEMETRY = stringPreferencesKey("cached_peer_telemetry")
         private val KEY_AUTOMATION_ROUTINES = stringPreferencesKey("automation_routines_v1")
+        private val KEY_PINNED_MEDIA_APPS = stringPreferencesKey("pinned_media_apps_v1")
     }
 }

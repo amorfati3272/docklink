@@ -13,9 +13,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -69,7 +71,7 @@ import com.example.ui.icons.filled.LinkOff
 import com.example.ui.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import com.example.ui.icons.filled.ScreenRotation
+import com.example.ui.icons.filled.OrientationSwitch
 import com.example.ui.icons.filled.SkipNext
 import com.example.ui.icons.filled.SkipPrevious
 import com.example.ui.icons.filled.SportsEsports
@@ -393,6 +395,119 @@ internal fun HoldableLeftClickButton(
     }
 }
 
+private enum class MouseFsHudState {
+    EXPANDED,
+    DIM_EXIT,
+    HIDDEN
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.MouseFsCornerControls(
+    hudState: MouseFsHudState,
+    amoledBlack: Boolean,
+    landscapeLocked: Boolean,
+    exitTestTag: String,
+    onExpand: () -> Unit,
+    onToggleRotate: () -> Unit,
+    onToggleAmoled: () -> Unit,
+    onExitFullScreen: () -> Unit
+) {
+    val showExpanded = !amoledBlack || hudState == MouseFsHudState.EXPANDED
+    val showDimExit = amoledBlack && hudState == MouseFsHudState.DIM_EXIT
+    val showHotspot = amoledBlack && hudState != MouseFsHudState.EXPANDED
+
+    // Invisible top-right corner tap hotspot to bring back Rotate, AMOLED, and Exit buttons
+    if (showHotspot) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(width = 104.dp, height = 88.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onExpand
+                )
+                .testTag("fullscreen_hud_hotspot")
+        )
+    }
+
+    AnimatedVisibility(
+        visible = showDimExit,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(16.dp)
+    ) {
+        IconButton(
+            onClick = onExitFullScreen,
+            modifier = Modifier.testTag(exitTestTag)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "Exit Full Screen",
+                tint = Color(0xFF474747)
+            )
+        }
+    }
+
+    AnimatedVisibility(
+        visible = showExpanded,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(16.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = if (amoledBlack) Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+            border = BorderStroke(
+                1.dp,
+                if (amoledBlack) Color(0xFF2E2E2E) else MaterialTheme.colorScheme.outlineVariant
+            )
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(
+                    onClick = onToggleRotate,
+                    modifier = Modifier.testTag("fullscreen_rotate_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.OrientationSwitch,
+                        contentDescription = "Rotate full screen",
+                        tint = if (landscapeLocked) MaterialTheme.colorScheme.primary
+                        else if (amoledBlack) Color.White
+                        else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onToggleAmoled,
+                    modifier = Modifier.testTag("fullscreen_amoled_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DarkMode,
+                        contentDescription = "Toggle AMOLED Black mode",
+                        tint = if (amoledBlack) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onExitFullScreen,
+                    modifier = Modifier.testTag(exitTestTag)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Exit Full Screen",
+                        tint = if (amoledBlack) Color(0xFFB5B5B5) else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun FullScreenMousePad(
     isBluetoothHid: Boolean,
@@ -412,15 +527,34 @@ internal fun FullScreenMousePad(
     onAdbTap: (Float, Float) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit
 ) {
-    var showCornerControls by remember { mutableStateOf(true) }
+    var hudState by remember { mutableStateOf(MouseFsHudState.EXPANDED) }
+    var hudNonce by remember { mutableIntStateOf(0) }
     var showInitialHint by remember { mutableStateOf(true) }
     var longPressHeld by remember { mutableStateOf(false) }
 
-    LaunchedEffect(showCornerControls, amoledBlack) {
-        if (showCornerControls) {
+    LaunchedEffect(amoledBlack) {
+        hudState = MouseFsHudState.EXPANDED
+        hudNonce += 1
+    }
+
+    LaunchedEffect(hudState, hudNonce, amoledBlack) {
+        if (!amoledBlack) {
+            hudState = MouseFsHudState.EXPANDED
             delay(3400L)
-            showCornerControls = false
             showInitialHint = false
+        } else {
+            when (hudState) {
+                MouseFsHudState.EXPANDED -> {
+                    delay(4000L)
+                    showInitialHint = false
+                    hudState = MouseFsHudState.DIM_EXIT
+                }
+                MouseFsHudState.DIM_EXIT -> {
+                    delay(10000L)
+                    hudState = MouseFsHudState.HIDDEN
+                }
+                MouseFsHudState.HIDDEN -> Unit
+            }
         }
     }
 
@@ -441,7 +575,16 @@ internal fun FullScreenMousePad(
             modifier = Modifier.fillMaxSize(),
             onTripleTap = {
                 showInitialHint = false
-                showCornerControls = !showCornerControls
+                if (amoledBlack) {
+                    hudState = if (hudState == MouseFsHudState.EXPANDED) {
+                        MouseFsHudState.DIM_EXIT
+                    } else {
+                        MouseFsHudState.EXPANDED
+                    }
+                    hudNonce += 1
+                } else {
+                    hudState = MouseFsHudState.EXPANDED
+                }
             },
             onHidMove = onHidMove,
             onHidClick = onHidClick,
@@ -469,61 +612,26 @@ internal fun FullScreenMousePad(
             )
         }
 
-        AnimatedVisibility(
-            visible = showCornerControls,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(16.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = if (amoledBlack) Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                border = BorderStroke(
-                    1.dp,
-                    if (amoledBlack) Color(0xFF2E2E2E) else MaterialTheme.colorScheme.outlineVariant
-                )
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    IconButton(
-                        onClick = onToggleRotate,
-                        modifier = Modifier.testTag("fullscreen_rotate_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ScreenRotation,
-                            contentDescription = "Rotate full screen",
-                            tint = if (landscapeLocked) MaterialTheme.colorScheme.primary
-                            else if (amoledBlack) Color.White
-                            else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(
-                        onClick = onToggleAmoled,
-                        modifier = Modifier.testTag("fullscreen_amoled_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DarkMode,
-                            contentDescription = "Toggle AMOLED Black mode",
-                            tint = if (amoledBlack) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(
-                        onClick = onExitFullScreen,
-                        modifier = Modifier.testTag("fullscreen_exit_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Exit Full Screen",
-                            tint = if (amoledBlack) Color(0xFFB5B5B5) else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-        }
+        MouseFsCornerControls(
+            hudState = hudState,
+            amoledBlack = amoledBlack,
+            landscapeLocked = landscapeLocked,
+            exitTestTag = "fullscreen_exit_btn",
+            onExpand = {
+                showInitialHint = false
+                hudState = MouseFsHudState.EXPANDED
+                hudNonce += 1
+            },
+            onToggleRotate = {
+                hudNonce += 1
+                onToggleRotate()
+            },
+            onToggleAmoled = {
+                hudNonce += 1
+                onToggleAmoled()
+            },
+            onExitFullScreen = onExitFullScreen
+        )
     }
 }
 
@@ -534,6 +642,9 @@ internal fun FullScreenAirMousePad(
     leftHeld: Boolean,
     naturalScroll: Boolean = false,
     amoledBlack: Boolean = false,
+    landscapeLocked: Boolean = false,
+    onToggleRotate: () -> Unit = {},
+    onToggleAmoled: () -> Unit = {},
     onRecenter: () -> Unit = {},
     onHidMove: (dx: Int, dy: Int, wheel: Int) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit,
@@ -550,14 +661,17 @@ internal fun FullScreenAirMousePad(
 
     val latestIsHid by rememberUpdatedState(isBluetoothHid)
     val latestNaturalScroll by rememberUpdatedState(naturalScroll)
+    val latestAmoled by rememberUpdatedState(amoledBlack)
     val latestOnRecenter by rememberUpdatedState(onRecenter)
     val latestOnHidMove by rememberUpdatedState(onHidMove)
     val latestOnAdbSwipe by rememberUpdatedState(onAdbSwipe)
 
-    var showExitControl by remember { mutableStateOf(false) }
+    var hudState by remember { mutableStateOf(MouseFsHudState.EXPANDED) }
+    var hudNonce by remember { mutableIntStateOf(0) }
     var showInitialHint by remember { mutableStateOf(true) }
     var tapStreak by remember { mutableIntStateOf(0) }
     var lastTapMs by remember { mutableStateOf(0L) }
+    var lastTapPos by remember { mutableStateOf(Offset.Zero) }
     var recenteredNonce by remember { mutableIntStateOf(0) }
     var showRecentered by remember { mutableStateOf(false) }
 
@@ -569,15 +683,29 @@ internal fun FullScreenAirMousePad(
         }
     }
 
-    LaunchedEffect(Unit) {
-        delay(2800L)
-        showInitialHint = false
+    LaunchedEffect(amoledBlack) {
+        hudState = MouseFsHudState.EXPANDED
+        hudNonce += 1
     }
 
-    LaunchedEffect(showExitControl) {
-        if (showExitControl) {
+    LaunchedEffect(hudState, hudNonce, amoledBlack) {
+        if (!amoledBlack) {
+            hudState = MouseFsHudState.EXPANDED
             delay(3400L)
-            showExitControl = false
+            showInitialHint = false
+        } else {
+            when (hudState) {
+                MouseFsHudState.EXPANDED -> {
+                    delay(4000L)
+                    showInitialHint = false
+                    hudState = MouseFsHudState.DIM_EXIT
+                }
+                MouseFsHudState.DIM_EXIT -> {
+                    delay(10000L)
+                    hudState = MouseFsHudState.HIDDEN
+                }
+                MouseFsHudState.HIDDEN -> Unit
+            }
         }
     }
 
@@ -631,22 +759,37 @@ internal fun FullScreenAirMousePad(
                         if (change.changedToUpIgnoreConsumed() || !change.pressed) {
                             val now = android.os.SystemClock.uptimeMillis()
                             if (!isDragging && maxTravel <= 18f && (now - downTime) <= 320L) {
-                                if (now - lastTapMs <= 450L) {
+                                val withinTime = lastTapMs > 0L && (now - lastTapMs) <= 420L
+                                val withinDist = (downPos - lastTapPos).getDistance() <= 160f
+                                if (withinTime && withinDist) {
                                     tapStreak += 1
                                 } else {
                                     tapStreak = 1
                                 }
                                 lastTapMs = now
+                                lastTapPos = downPos
                                 if (tapStreak >= 3) {
                                     tapStreak = 0
                                     lastTapMs = 0L
+                                    lastTapPos = Offset.Zero
                                     showInitialHint = false
-                                    showExitControl = !showExitControl
-                                } else if (tapStreak == 1) {
+                                    if (latestAmoled) {
+                                        hudState = if (hudState == MouseFsHudState.EXPANDED) {
+                                            MouseFsHudState.DIM_EXIT
+                                        } else {
+                                            MouseFsHudState.EXPANDED
+                                        }
+                                        hudNonce += 1
+                                    } else {
+                                        hudState = MouseFsHudState.EXPANDED
+                                    }
+                                } else if (tapStreak == 2) {
                                     latestOnRecenter()
                                     recenteredNonce += 1
                                 }
                             } else if (isDragging && !latestIsHid && kotlin.math.abs(totalDy) > 36f) {
+                                tapStreak = 0
+                                lastTapMs = 0L
                                 val dirDy = if (latestNaturalScroll) -totalDy else totalDy
                                 val endY = (0.5f + (dirDy / size.height.coerceAtLeast(1)).coerceIn(-0.35f, 0.35f))
                                 latestOnAdbSwipe(0.5f, 0.5f, 0.5f, endY)
@@ -727,34 +870,26 @@ internal fun FullScreenAirMousePad(
             )
         }
 
-        AnimatedVisibility(
-            visible = showExitControl,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(16.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = if (amoledBlack) Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
-                border = BorderStroke(
-                    1.dp,
-                    if (amoledBlack) Color(0xFF2E2E2E) else MaterialTheme.colorScheme.outlineVariant
-                )
-            ) {
-                IconButton(
-                    onClick = onExitFullScreen,
-                    modifier = Modifier.testTag("air_mouse_fs_exit_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Exit Full Screen",
-                        tint = if (amoledBlack) Color(0xFFB5B5B5) else MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
+        MouseFsCornerControls(
+            hudState = hudState,
+            amoledBlack = amoledBlack,
+            landscapeLocked = landscapeLocked,
+            exitTestTag = "air_mouse_fs_exit_btn",
+            onExpand = {
+                showInitialHint = false
+                hudState = MouseFsHudState.EXPANDED
+                hudNonce += 1
+            },
+            onToggleRotate = {
+                hudNonce += 1
+                onToggleRotate()
+            },
+            onToggleAmoled = {
+                hudNonce += 1
+                onToggleAmoled()
+            },
+            onExitFullScreen = onExitFullScreen
+        )
     }
 }
 
@@ -936,7 +1071,7 @@ internal fun FullScreenKeyboardStage(
                     modifier = Modifier.testTag("fullscreen_rotate_btn")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.ScreenRotation,
+                        imageVector = Icons.Filled.OrientationSwitch,
                         contentDescription = "Rotate full screen",
                         tint = if (landscapeLocked) MaterialTheme.colorScheme.primary
                         else if (amoledBlack) androidx.compose.ui.graphics.Color.White
@@ -1025,7 +1160,7 @@ internal fun FullScreenMediaStage(
                     modifier = Modifier.testTag("fullscreen_rotate_btn")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.ScreenRotation,
+                        imageVector = Icons.Filled.OrientationSwitch,
                         contentDescription = "Rotate full screen",
                         tint = if (landscapeLocked) MaterialTheme.colorScheme.primary
                         else if (amoledBlack) androidx.compose.ui.graphics.Color.White

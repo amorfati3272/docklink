@@ -26,16 +26,23 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import com.example.ui.icons.filled.Bluetooth
 import com.example.ui.icons.filled.Cast
 import androidx.compose.material.icons.filled.Delete
 import com.example.ui.icons.filled.DesktopWindows
 import com.example.ui.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.Edit
+import com.example.ui.icons.filled.ExpandLess
+import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.Link
 import com.example.ui.icons.filled.LinkOff
 import com.example.ui.icons.filled.Mic
@@ -43,6 +50,7 @@ import com.example.ui.icons.filled.Pin
 import androidx.compose.material.icons.filled.PlayArrow
 import com.example.ui.icons.filled.Radar
 import com.example.ui.icons.filled.RestartAlt
+import com.example.ui.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.Stop
@@ -63,6 +71,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +83,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.example.ui.components.SmoothPullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +102,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -99,6 +111,7 @@ import com.example.core.link.DeviceLinkState
 import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.link.transports.LinkTransportType
+import com.example.core.link.transports.TransportLinkStatus
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.CustomDockMode
 import com.example.core.model.DeviceProfileMatcher
@@ -113,27 +126,41 @@ import com.example.data.ControlDeckTransportScope
 import com.example.data.DeckHeroBannerStyle
 import com.example.data.DockDeckId
 import com.example.data.DockDeckLayoutStyle
+import com.example.data.DockTileCustomConfig
+import com.example.data.DockTileOrientation
+import com.example.data.FreeformDeckFeature
+import com.example.data.FreeformDockDeck
+import com.example.data.LinkQuickToggleOption
 import com.example.data.StreamDeckModeScope
 import com.example.data.TermuxDeckModeScope
 import com.example.data.local.TargetDeviceEntity
 import com.example.ui.DockUiState
-import com.example.ui.components.AddDeviceDialog
+import com.example.ui.components.AppsDeckBanner
+import com.example.ui.components.AppsGridDeckTile
 import com.example.ui.components.ControlDeckBanner
 import com.example.ui.components.ControlGridDeckTile
 import com.example.ui.components.CustomModeEditorDialog
+import com.example.ui.components.DockAddWidgetTileCard
 import com.example.ui.components.DockAmbientHeader
 import com.example.ui.components.DockGridEditRestoreStrip
 import com.example.ui.components.DockHeroBanner
+import com.example.ui.components.DockScreenRippleOverlay
+import com.example.ui.components.DockScreenRippleState
+import com.example.ui.components.DockTabAmbientBackground
+import com.example.ui.components.LocalDockScreenRipple
+import com.example.ui.components.DockTileCustomizerDialog
+import com.example.ui.components.DockWidgetStoreDialog
 import com.example.ui.components.EditableDockDeckWrapper
 import com.example.ui.components.ExpandedDockDeck
 import com.example.ui.components.ExpandedDockDeckOverlay
+import com.example.ui.components.FreeformDeckBanner
+import com.example.ui.components.FreeformDeckEditorDialog
+import com.example.ui.components.FreeformGridDeckTile
 import com.example.ui.components.LinkDeckBanner
 import com.example.ui.components.LinkDeckDeviceCandidate
 import com.example.ui.components.LinkGridDeckTile
 import com.example.ui.components.LiveTargetTelemetryCard
 import com.example.ui.components.MachinedCard
-import com.example.ui.components.PairWirelessAdbDialog
-import com.example.ui.components.PinnedRemoteAppsCard
 import com.example.ui.components.SavedDeviceProfilesCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StreamGridDeckTile
@@ -142,9 +169,12 @@ import com.example.ui.components.TerminalDeckBanner
 import com.example.ui.components.TerminalGridDeckTile
 import com.example.ui.components.buildLinkDeckDeviceCandidates
 import com.example.ui.components.compactConnectionError
+import com.example.ui.components.link.DiscoveredLinkPeerRow
 import com.example.ui.components.tvFocusHighlight
+import com.example.ui.icons.filled.AutoAwesome
 import com.example.ui.icons.filled.FolderOpen
 import com.example.ui.theme.MonoTextStyle
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -237,20 +267,35 @@ fun DockScreen(
     showControlDeck: Boolean = true,
     showLinkDeck: Boolean = true,
     showTerminalDeck: Boolean = true,
+    showAppsDeck: Boolean = true,
     onSetShowStreamDeck: (Boolean) -> Unit = {},
     onSetShowControlDeck: (Boolean) -> Unit = {},
     onSetShowLinkDeck: (Boolean) -> Unit = {},
     onSetShowTerminalDeck: (Boolean) -> Unit = {},
+    onSetShowAppsDeck: (Boolean) -> Unit = {},
     deckOrder: List<DockDeckId> = DockDeckId.DEFAULT_ORDER,
     onMoveDeckOrder: (DockDeckId, Int) -> Unit = { _, _ -> },
     deckLayoutStyle: DockDeckLayoutStyle = DockDeckLayoutStyle.CLASSIC_BANNERS,
     expandedDeckIds: Set<String> = setOf(DockDeckId.LINK.id, DockDeckId.STREAM.id),
+    dockTileConfigs: Map<String, DockTileCustomConfig> = emptyMap(),
+    onUpdateTileConfig: (DockDeckId, DockTileCustomConfig) -> Unit = { _, _ -> },
+    onCycleTileOrientation: (DockDeckId) -> Unit = {},
+    freeformDecks: List<FreeformDockDeck> = emptyList(),
+    onUpsertFreeformDeck: (FreeformDockDeck) -> Unit = {},
+    onDeleteFreeformDeck: (String) -> Unit = {},
+    onMoveFreeformDeck: (String, Int) -> Unit = { _, _ -> },
+    onSetFreeformDeckVisible: (String, Boolean) -> Unit = { _, _ -> },
+    onCycleFreeformDeckOrientation: (String) -> Unit = {},
+    onCycleFreeformDeckOption: (String) -> Unit = {},
     onToggleDeckExpanded: (DockDeckId) -> Unit = {},
     onLinkMediaAction: (String) -> Unit = {},
     onLinkToggleMute: () -> Unit = {},
     onLinkSetVolume: (Int) -> Unit = {},
     onLinkSetBrightness: (Int) -> Unit = {},
     onLinkToggleAutoBrightness: () -> Unit = {},
+    onLinkToggleQuickSettingById: (String) -> Unit = {},
+    onLinkRemoteScreenshot: () -> Unit = {},
+    onLinkLockScreen: () -> Unit = {},
     heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
     customHeroBannerPath: String = "",
     pinnedHeaderDeviceKey: String = "",
@@ -275,16 +320,27 @@ fun DockScreen(
     onResetToDeviceDefaults: () -> Unit = {},
     onRefreshRecoveryStatus: () -> Unit = {},
     onClearSnapshotForKey: (String) -> Unit = {},
+    scrollToTopNonce: Int = 0,
+    onConsumeScrollToTop: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var showAddDialog by remember { mutableStateOf(false) }
-    var showPairDialog by remember { mutableStateOf(false) }
-    var pairPrefillHost by remember { mutableStateOf("") }
-    var pairPrefillPort by remember { mutableStateOf("") }
+    var devicesPanelExpanded by rememberSaveable { mutableStateOf(false) }
+    var devicesPanelMode by rememberSaveable { mutableStateOf("add_ip") }
+    var inlineAddName by rememberSaveable { mutableStateOf("") }
+    var inlineAddHost by rememberSaveable { mutableStateOf("") }
+    var inlineAddAdbPort by rememberSaveable { mutableStateOf("5555") }
+    var inlineAddScrcpyPort by rememberSaveable { mutableStateOf("27183") }
+    var inlinePairHost by rememberSaveable { mutableStateOf("") }
+    var inlinePairPort by rememberSaveable { mutableStateOf("") }
+    var inlinePairCode by rememberSaveable { mutableStateOf("") }
     var pendingMdnsSave by remember { mutableStateOf<DiscoveredAdbService?>(null) }
     var renamingDevice by remember { mutableStateOf<TargetDeviceEntity?>(null) }
     var editingDeckCustomMode by remember { mutableStateOf<CustomDockMode?>(null) }
     var showDeckCustomModeDialog by remember { mutableStateOf(false) }
+    var customizingBuiltInDeck by remember { mutableStateOf<DockDeckId?>(null) }
+    var editingFreeformDeck by remember { mutableStateOf<FreeformDockDeck?>(null) }
+    var showFreeformEditorDialog by remember { mutableStateOf(false) }
+    var showWidgetStoreDialog by remember { mutableStateOf(false) }
     var expandedDeckName by rememberSaveable { mutableStateOf(ExpandedDockDeck.NONE.name) }
     val expandedDeck = remember(expandedDeckName) {
         ExpandedDockDeck.entries.firstOrNull { it.name == expandedDeckName } ?: ExpandedDockDeck.NONE
@@ -300,45 +356,38 @@ fun DockScreen(
             isEditingDecks = false
         }
     }
-    BackHandler(enabled = isEditingDecks && expandedDeck == ExpandedDockDeck.NONE) {
+    BackHandler(enabled = isEditingDecks && deckLayoutStyle == DockDeckLayoutStyle.COMPACT_GRID && expandedDeck == ExpandedDockDeck.NONE) {
         isEditingDecks = false
     }
-    val normalizedDeckOrder = remember(deckOrder) { DockDeckId.normalizeOrder(deckOrder) }
-    val visibleDecks = remember(normalizedDeckOrder, showLinkDeck, showControlDeck, showStreamDeck, showTerminalDeck) {
-        normalizedDeckOrder.filter { deckId ->
-            when (deckId) {
-                DockDeckId.LINK -> showLinkDeck
-                DockDeckId.CONTROL -> showControlDeck
-                DockDeckId.STREAM -> showStreamDeck
-                DockDeckId.TERMINAL -> showTerminalDeck
+    val lazyListState = rememberLazyListState()
+    var devicesPanelScrollNonce by remember { mutableStateOf(0) }
+    LaunchedEffect(scrollToTopNonce) {
+        if (scrollToTopNonce > 0) {
+            lazyListState.animateScrollToItem(index = 0, scrollOffset = 0)
+            onConsumeScrollToTop()
+        }
+    }
+    LaunchedEffect(devicesPanelScrollNonce) {
+        if (devicesPanelScrollNonce == 0 || !devicesPanelExpanded) return@LaunchedEffect
+        delay(16L)
+        val initialInfo = lazyListState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.key == "dock_devices_section" } ?: return@LaunchedEffect
+        val viewportHeight = lazyListState.layoutInfo.viewportEndOffset - lazyListState.layoutInfo.viewportStartOffset
+        if (initialInfo.offset > 0) {
+            lazyListState.animateScrollToItem(index = initialInfo.index, scrollOffset = 0)
+        }
+        delay(260L)
+        val settledInfo = lazyListState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.key == "dock_devices_section" } ?: return@LaunchedEffect
+        val viewportEnd = lazyListState.layoutInfo.viewportEndOffset
+        val overflowBottom = (settledInfo.offset + settledInfo.size) - viewportEnd
+        if (overflowBottom > 0) {
+            if (settledInfo.size <= viewportHeight) {
+                lazyListState.animateScrollToItem(index = settledInfo.index, scrollOffset = 0)
+            } else {
+                // Card exceeds viewport height; nudge just enough to show the bottom action buttons
+                lazyListState.animateScrollBy(overflowBottom.toFloat())
             }
-        }
-    }
-    val hiddenDecks = remember(normalizedDeckOrder, showLinkDeck, showControlDeck, showStreamDeck, showTerminalDeck) {
-        normalizedDeckOrder.filterNot { deckId ->
-            when (deckId) {
-                DockDeckId.LINK -> showLinkDeck
-                DockDeckId.CONTROL -> showControlDeck
-                DockDeckId.STREAM -> showStreamDeck
-                DockDeckId.TERMINAL -> showTerminalDeck
-            }
-        }
-    }
-    fun setDeckVisible(deckId: DockDeckId, visible: Boolean) {
-        when (deckId) {
-            DockDeckId.LINK -> onSetShowLinkDeck(visible)
-            DockDeckId.CONTROL -> onSetShowControlDeck(visible)
-            DockDeckId.STREAM -> onSetShowStreamDeck(visible)
-            DockDeckId.TERMINAL -> onSetShowTerminalDeck(visible)
-        }
-    }
-    fun openDeckConfig(deckId: DockDeckId) {
-        isEditingDecks = false
-        expandedDeckName = when (deckId) {
-            DockDeckId.LINK -> ExpandedDockDeck.LINK.name
-            DockDeckId.CONTROL -> ExpandedDockDeck.CONTROL.name
-            DockDeckId.STREAM -> ExpandedDockDeck.STREAM.name
-            DockDeckId.TERMINAL -> ExpandedDockDeck.TERMINAL.name
         }
     }
     val linkDevices = remember(linkTransportState, adbState, connectedEndpoint, savedDeviceProfiles, savedDevices) {
@@ -350,6 +399,90 @@ fun DockScreen(
             savedDevices = savedDevices
         )
     }
+    val hasOtherDeviceConnected = remember(linkDevices, linkTransportState.connectedPeer, adbState, connectedEndpoint) {
+        val nonWatchCandidateConnected = linkDevices.any { candidate ->
+            candidate.isConnected &&
+                candidate.role != DeviceRole.WATCH &&
+                candidate.discoveredPeer?.transport != LinkTransportType.WEAR_DATA_LAYER
+        }
+        val nonWatchPeerConnected = linkTransportState.connectedPeer?.let { cp ->
+            cp.transport != LinkTransportType.WEAR_DATA_LAYER &&
+                DeviceRole.infer(name = cp.name, isWear = false) != DeviceRole.WATCH
+        } == true
+        val nonWatchAdbConnected = if (adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank()) {
+            val host = connectedEndpoint.substringBefore(':').trim().lowercase()
+            val isLocalHost = host == "127.0.0.1" || host == "localhost" || host == "::1"
+            if (isLocalHost) {
+                false
+            } else {
+                val matched = linkDevices.firstOrNull { candidate ->
+                    candidate.profile?.adbHost?.equals(host, ignoreCase = true) == true ||
+                        candidate.profile?.tailscaleHost?.equals(host, ignoreCase = true) == true ||
+                        candidate.adbTarget?.host?.equals(host, ignoreCase = true) == true
+                }
+                matched == null || (
+                    matched.role != DeviceRole.WATCH &&
+                        matched.discoveredPeer?.transport != LinkTransportType.WEAR_DATA_LAYER
+                    )
+            }
+        } else {
+            false
+        }
+        nonWatchCandidateConnected || nonWatchPeerConnected || nonWatchAdbConnected
+    }
+    val isLinkAutoHiddenForBanner = deckLayoutStyle == DockDeckLayoutStyle.CLASSIC_BANNERS && !hasOtherDeviceConnected
+    val isAppsAutoHidden = pinnedRemoteApps.isEmpty()
+    val normalizedDeckOrder = remember(deckOrder) { DockDeckId.normalizeOrder(deckOrder) }
+    val visibleDecks = remember(
+        normalizedDeckOrder,
+        showLinkDeck,
+        showControlDeck,
+        showStreamDeck,
+        showTerminalDeck,
+        showAppsDeck,
+        isLinkAutoHiddenForBanner,
+        isAppsAutoHidden
+    ) {
+        normalizedDeckOrder.filter { deckId ->
+            when (deckId) {
+                DockDeckId.LINK -> showLinkDeck && !isLinkAutoHiddenForBanner
+                DockDeckId.CONTROL -> showControlDeck
+                DockDeckId.STREAM -> showStreamDeck
+                DockDeckId.TERMINAL -> showTerminalDeck
+                DockDeckId.APPS -> showAppsDeck && !isAppsAutoHidden
+            }
+        }
+    }
+    val hiddenDecks = remember(normalizedDeckOrder, showLinkDeck, showControlDeck, showStreamDeck, showTerminalDeck, showAppsDeck) {
+        normalizedDeckOrder.filterNot { deckId ->
+            when (deckId) {
+                DockDeckId.LINK -> showLinkDeck
+                DockDeckId.CONTROL -> showControlDeck
+                DockDeckId.STREAM -> showStreamDeck
+                DockDeckId.TERMINAL -> showTerminalDeck
+                DockDeckId.APPS -> showAppsDeck
+            }
+        }
+    }
+    fun setDeckVisible(deckId: DockDeckId, visible: Boolean) {
+        when (deckId) {
+            DockDeckId.LINK -> onSetShowLinkDeck(visible)
+            DockDeckId.CONTROL -> onSetShowControlDeck(visible)
+            DockDeckId.STREAM -> onSetShowStreamDeck(visible)
+            DockDeckId.TERMINAL -> onSetShowTerminalDeck(visible)
+            DockDeckId.APPS -> onSetShowAppsDeck(visible)
+        }
+    }
+    fun openDeckConfig(deckId: DockDeckId) {
+        isEditingDecks = false
+        expandedDeckName = when (deckId) {
+            DockDeckId.LINK -> ExpandedDockDeck.LINK.name
+            DockDeckId.CONTROL -> ExpandedDockDeck.CONTROL.name
+            DockDeckId.STREAM -> ExpandedDockDeck.STREAM.name
+            DockDeckId.TERMINAL -> ExpandedDockDeck.TERMINAL.name
+            DockDeckId.APPS -> ExpandedDockDeck.APPS.name
+        }
+    }
     val activeLinkDevice = remember(linkDevices, selectedLinkDeviceId) {
         linkDevices.firstOrNull { it.id == selectedLinkDeviceId }
             ?: linkDevices.firstOrNull { it.isConnected }
@@ -359,15 +492,95 @@ fun DockScreen(
         selectedLinkDeviceId = candidate.id
         when {
             candidate.discoveredPeer != null -> onConnectLinkPeer(candidate.discoveredPeer)
-            candidate.profile != null -> {
-                onApplyDeviceProfile(candidate.profile)
-                if (candidate.profile.adbHost.isNotBlank()) {
-                    onConnectDeviceProfile(candidate.profile)
-                }
+            candidate.profile != null && candidate.profile.adbHost.isNotBlank() -> {
+                onConnectDeviceProfile(candidate.profile)
             }
             candidate.adbTarget != null -> onConnectDevice(candidate.adbTarget)
         }
     }
+    fun openHeaderDeviceLink(candidate: LinkDeckDeviceCandidate) {
+        selectedLinkDeviceId = candidate.id
+        val matchingPeer = candidate.discoveredPeer
+            ?: linkTransportState.discoveredPeers.firstOrNull { peer ->
+                val peerIp = peer.address.substringBefore(':')
+                (candidate.profile?.adbHost?.isNotBlank() == true && peerIp.equals(candidate.profile.adbHost, ignoreCase = true)) ||
+                    (candidate.profile?.tailscaleHost?.isNotBlank() == true && peerIp.equals(candidate.profile.tailscaleHost, ignoreCase = true)) ||
+                    (candidate.adbTarget != null && peerIp.equals(candidate.adbTarget.host, ignoreCase = true)) ||
+                    peer.name.equals(candidate.name, ignoreCase = true)
+            }
+        when {
+            matchingPeer != null -> {
+                if (linkTransportState.connectedPeer?.id != matchingPeer.id || linkTransportState.isControllingLocalDevice) {
+                    onConnectLinkPeer(matchingPeer)
+                }
+            }
+            candidate.profile != null && candidate.profile.adbHost.isNotBlank() -> {
+                if (adbState != AdbConnectionState.CONNECTED ||
+                    !connectedEndpoint?.substringBefore(':').equals(candidate.profile.adbHost, ignoreCase = true)
+                ) {
+                    onConnectDeviceProfile(candidate.profile)
+                }
+            }
+            candidate.adbTarget != null -> {
+                if (adbState != AdbConnectionState.CONNECTED ||
+                    !connectedEndpoint?.substringBefore(':').equals(candidate.adbTarget.host, ignoreCase = true)
+                ) {
+                    onConnectDevice(candidate.adbTarget)
+                }
+            }
+        }
+        onOpenLink()
+    }
+
+    fun resolveTileConfig(deckId: DockDeckId): DockTileCustomConfig {
+        dockTileConfigs[deckId.id]?.let { return it }
+        val fallbackOrientation = if (deckId.id in expandedDeckIds) {
+            DockTileOrientation.HORIZONTAL
+        } else {
+            DockTileOrientation.COMPACT
+        }
+        return DockTileCustomConfig(orientation = fallbackOrientation)
+    }
+
+    fun executeFreeformAction(deck: FreeformDockDeck) {
+        when (deck.feature) {
+            FreeformDeckFeature.MEDIA_DECK -> when (deck.actionKey) {
+                "mute" -> onLinkToggleMute()
+                "previous", "next", "play_pause" -> onLinkMediaAction(deck.actionKey)
+                else -> onLinkMediaAction("play_pause")
+            }
+            FreeformDeckFeature.QUICK_TOGGLE -> {
+                onLinkToggleQuickSettingById(deck.actionKey)
+            }
+            FreeformDeckFeature.HARDWARE_MONITOR -> {
+                if (deck.actionKey == "open_link") onOpenLink()
+                else onRefreshFleetTelemetry()
+            }
+            FreeformDeckFeature.CONTROL_SHORTCUT -> {
+                onOpenControlMode(deck.actionKey.ifBlank { "mouse" })
+            }
+            FreeformDeckFeature.STREAM_SHORTCUT -> {
+                onSelectMode(RemoteMode.fromId(deck.actionKey))
+                onOpenAndStartStream()
+            }
+            FreeformDeckFeature.TERMINAL_ACTION -> {
+                activeTerminalContextName = DockTerminalContext.DOCK.name
+                expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
+                if (deck.actionKey != "open_console" && deck.actionKey.isNotBlank()) {
+                    onRunTerminalCommandForContext(DockTerminalContext.DOCK, deck.actionKey)
+                }
+            }
+            FreeformDeckFeature.LINK_JUMP -> when (deck.actionKey) {
+                "ring" -> onLinkToggleQuickSettingById(LinkQuickToggleOption.FIND_DEVICE.id)
+                "screenshot" -> onLinkRemoteScreenshot()
+                "lock" -> onLinkLockScreen()
+                else -> onOpenLink()
+            }
+        }
+    }
+
+    val visibleFreeformDecks = remember(freeformDecks) { freeformDecks.filter { it.isVisible } }
+    val hiddenFreeformDecks = remember(freeformDecks) { freeformDecks.filterNot { it.isVisible } }
 
     LaunchedEffect(openTerminalNonce) {
         if (openTerminalNonce > 0) {
@@ -388,30 +601,47 @@ fun DockScreen(
         )
     }
 
-    if (showAddDialog) {
-        AddDeviceDialog(
-            onDismiss = { showAddDialog = false },
-            onConfirm = { name, host, adbPort, scrcpyPort ->
-                onAddDevice(name, host, adbPort, scrcpyPort)
-                showAddDialog = false
+    customizingBuiltInDeck?.let { deckId ->
+        DockTileCustomizerDialog(
+            deckTitle = deckId.label,
+            initialConfig = resolveTileConfig(deckId),
+            onDismiss = { customizingBuiltInDeck = null },
+            onSave = { updated -> onUpdateTileConfig(deckId, updated) },
+            onOpenDeckSheet = { openDeckConfig(deckId) }
+        )
+    }
+
+    if (showFreeformEditorDialog) {
+        FreeformDeckEditorDialog(
+            initialDeck = editingFreeformDeck,
+            onDismiss = {
+                showFreeformEditorDialog = false
+                editingFreeformDeck = null
+            },
+            onSave = { saved -> onUpsertFreeformDeck(saved) },
+            onDelete = editingFreeformDeck?.let { existing ->
+                { onDeleteFreeformDeck(existing.id) }
             }
         )
     }
 
-    if (showPairDialog) {
-        PairWirelessAdbDialog(
-            initialHost = pairPrefillHost,
-            initialPort = pairPrefillPort,
-            isPairing = uiState.isPairing,
-            statusMessage = uiState.pairingStatusMessage,
-            pairingSucceeded = uiState.pairingSucceeded,
-            onDismiss = {
-                showPairDialog = false
-                onClearPairingFeedback()
+    if (showWidgetStoreDialog) {
+        DockWidgetStoreDialog(
+            profileLabel = deckLayoutStyle.label,
+            layoutStyle = deckLayoutStyle,
+            hiddenDecks = hiddenDecks,
+            hiddenFreeformDecks = hiddenFreeformDecks,
+            onAddBuiltInDeck = { setDeckVisible(it, true) },
+            onRestoreFreeformDeck = { onSetFreeformDeckVisible(it, true) },
+            onAddTemplateDeck = { onUpsertFreeformDeck(it) },
+            onOpenCustomBuilder = {
+                editingFreeformDeck = null
+                showFreeformEditorDialog = true
             },
-            onPair = onPairDevice
+            onDismiss = { showWidgetStoreDialog = false }
         )
     }
+
 
     pendingMdnsSave?.let { svc ->
         FriendlyDeviceNameDialog(
@@ -446,7 +676,16 @@ fun DockScreen(
         )
     }
 
+    val isAnyDockConnected = linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
+    val screenRippleState = remember { DockScreenRippleState() }
+
+    CompositionLocalProvider(LocalDockScreenRipple provides screenRippleState) {
     Box(modifier = modifier.fillMaxSize()) {
+        DockTabAmbientBackground(
+            isConnected = isAnyDockConnected,
+            heroBannerStyle = heroBannerStyle,
+            modifier = Modifier.matchParentSize()
+        )
     SmoothPullToRefreshBox(
         isRefreshing = uiState.isRefreshingPeerTelemetry,
         enabled = expandedDeck == ExpandedDockDeck.NONE && !isEditingDecks,
@@ -459,7 +698,10 @@ fun DockScreen(
             .testTag("dock_devices_pull_refresh")
     ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        state = lazyListState,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("dock_lazy_column"),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -472,19 +714,15 @@ fun DockScreen(
                 uiState.deviceTelemetry,
                 linkDeviceState,
                 linkTransportState.connectedPeer,
+                linkTransportState.discoveredPeers,
                 adbState,
                 connectedEndpoint
             ) {
                 val matchedTeleKeys = mutableSetOf<String>()
                 val representedHosts = mutableSetOf<String>()
                 val representedNames = mutableSetOf<String>()
-                val items = linkDevices.map { candidate ->
+                val items = linkDevices.mapNotNull { candidate ->
                     val prof = candidate.profile
-                    representedNames += candidate.name.trim().lowercase()
-                    prof?.adbHost?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
-                    prof?.tailscaleHost?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
-                    candidate.adbTarget?.host?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
-                    candidate.discoveredPeer?.address?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().substringBefore(':').lowercase() }
                     val matchingTeleEntries = uiState.peerTelemetryMap.entries.filter { (k, t) ->
                         (prof != null && k == prof.profileId) ||
                             (prof != null && prof.adbHost.isNotBlank() && t.ipAddress.equals(prof.adbHost, ignoreCase = true)) ||
@@ -492,11 +730,6 @@ fun DockScreen(
                             (candidate.adbTarget != null && t.ipAddress.equals(candidate.adbTarget.host, ignoreCase = true)) ||
                             (candidate.discoveredPeer != null && t.ipAddress.equals(candidate.discoveredPeer.address.substringBefore(':'), ignoreCase = true)) ||
                             t.deviceName.equals(candidate.name, ignoreCase = true)
-                    }
-                    matchingTeleEntries.forEach { (k, t) ->
-                        matchedTeleKeys += k
-                        t.ipAddress.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
-                        t.deviceName.takeIf { it.isNotBlank() }?.let { representedNames += it.trim().lowercase() }
                     }
                     val tele = matchingTeleEntries
                         .map { it.value }
@@ -508,6 +741,20 @@ fun DockScreen(
                         ((prof?.adbHost?.isNotBlank() == true && connectedEndpoint.substringBefore(':') == prof.adbHost) ||
                             (candidate.adbTarget != null && connectedEndpoint.substringBefore(':') == candidate.adbTarget.host))
                     val isLiveActive = isPeerLiveActive || isAdbLiveActive
+                    val isConnectedOrOnline = isLiveActive || (tele?.isOnline == true)
+                    if (!isConnectedOrOnline) {
+                        return@mapNotNull null
+                    }
+                    representedNames += candidate.name.trim().lowercase()
+                    prof?.adbHost?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
+                    prof?.tailscaleHost?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
+                    candidate.adbTarget?.host?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
+                    candidate.discoveredPeer?.address?.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().substringBefore(':').lowercase() }
+                    matchingTeleEntries.forEach { (k, t) ->
+                        matchedTeleKeys += k
+                        t.ipAddress.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
+                        t.deviceName.takeIf { it.isNotBlank() }?.let { representedNames += it.trim().lowercase() }
+                    }
                     val batPct = when {
                         isPeerLiveActive && linkDeviceState.powerSystem.batteryPercent in 0..100 -> linkDeviceState.powerSystem.batteryPercent
                         isAdbLiveActive && uiState.deviceTelemetry.batteryLevel in 0..100 -> uiState.deviceTelemetry.batteryLevel
@@ -575,7 +822,7 @@ fun DockScreen(
                         displayName = candidate.name,
                         role = candidate.role,
                         subtitle = sub,
-                        isOnline = isLiveActive || (tele?.isOnline == true),
+                        isOnline = isConnectedOrOnline,
                         isActiveConnected = isLiveActive,
                         batteryPercent = batPct,
                         isCharging = charging,
@@ -586,15 +833,16 @@ fun DockScreen(
                         ramUsedPercent = tele?.ramUsedPercent,
                         freeStorageGb = tele?.freeStorageGb,
                         updatedAtMs = maxOf(tele?.updatedAtMs ?: 0L, prof?.lastTelemetryAtMs ?: 0L),
-                        error = tele?.error?.takeIf { !isLiveActive && it.isNotBlank() },
-                        onConnect = { activateLinkDevice(candidate) }
+                        error = null,
+                        onConnect = { openHeaderDeviceLink(candidate) }
                     )
                 }
                 val seenExtraHosts = representedHosts.toMutableSet()
                 val seenExtraNames = representedNames.toMutableSet()
                 val extraPeers = uiState.peerTelemetryMap.entries
                     .filterNot { it.key in matchedTeleKeys }
-                    .sortedWith(compareByDescending<Map.Entry<String, com.example.core.link.PeerDeviceTelemetry>> { it.value.isOnline }.thenByDescending { it.value.updatedAtMs })
+                    .filter { it.value.isOnline }
+                    .sortedByDescending { it.value.updatedAtMs }
                     .mapNotNull { (k, tele) ->
                         val normIp = tele.ipAddress.trim().lowercase()
                         val normName = tele.deviceName.trim().lowercase()
@@ -605,6 +853,11 @@ fun DockScreen(
                         }
                         if (normIp.isNotBlank()) seenExtraHosts += normIp
                         if (normName.isNotBlank()) seenExtraNames += normName
+                        val matchingDiscoveredPeer = linkTransportState.discoveredPeers.firstOrNull { peer ->
+                            val peerIp = peer.address.substringBefore(':')
+                            (normIp.isNotBlank() && peerIp.equals(normIp, ignoreCase = true)) ||
+                                (normName.isNotBlank() && peer.name.equals(tele.deviceName, ignoreCase = true))
+                        }
                         DockHeaderDeviceItem(
                             key = "tele:$k",
                             displayName = tele.deviceName.ifBlank { tele.ipAddress },
@@ -613,8 +866,9 @@ fun DockScreen(
                                 "Link",
                                 tele.ipAddress.takeIf { it.isNotBlank() }
                             ).joinToString(" · "),
-                            isOnline = tele.isOnline,
-                            isActiveConnected = false,
+                            isOnline = true,
+                            isActiveConnected = matchingDiscoveredPeer != null &&
+                                linkTransportState.connectedPeer?.id == matchingDiscoveredPeer.id,
                             batteryPercent = tele.batteryPercent.takeIf { it in 0..100 },
                             isCharging = tele.isCharging,
                             androidVersion = tele.androidVersion.takeIf { it.isNotBlank() },
@@ -623,7 +877,17 @@ fun DockScreen(
                             ramUsedPercent = tele.ramUsedPercent,
                             freeStorageGb = tele.freeStorageGb,
                             updatedAtMs = tele.updatedAtMs,
-                            error = tele.error?.takeIf { it.isNotBlank() }
+                            error = null,
+                            onConnect = {
+                                if (matchingDiscoveredPeer != null &&
+                                    linkTransportState.connectedPeer?.id != matchingDiscoveredPeer.id
+                                ) {
+                                    onConnectLinkPeer(matchingDiscoveredPeer)
+                                } else if (tele.ipAddress.isNotBlank() && linkTransportState.connectedPeer == null) {
+                                    onConnectDirectIp(tele.ipAddress, tele.deviceName)
+                                }
+                                onOpenLink()
+                            }
                         )
                     }
                 (items + extraPeers).sortedWith(
@@ -645,21 +909,33 @@ fun DockScreen(
                 pinnedDeviceKey = pinnedHeaderDeviceKey,
                 onPinDevice = onPinHeaderDevice,
                 localTelemetry = uiState.localDeviceTelemetry,
+                onOpenThisDeviceLink = {
+                    onSelectLocalDevice()
+                    onOpenLink()
+                },
                 isRefreshingFleetTelemetry = uiState.isRefreshingPeerTelemetry,
                 onRefreshFleetTelemetry = onRefreshFleetTelemetry,
                 isEditingDecks = isEditingDecks && deckLayoutStyle == DockDeckLayoutStyle.COMPACT_GRID,
+                editTitle = "Edit Grid",
                 onDoneEditingDecks = { isEditingDecks = false },
                 onOpenSettings = onOpenSettings
             )
         }
 
-        // 0b. Compact "+ Add" chip strip while editing Touch Grid (Done lives in the collapsed top header)
-        if (isEditingDecks && deckLayoutStyle == DockDeckLayoutStyle.COMPACT_GRID && hiddenDecks.isNotEmpty()) {
+        // 0b. Compact "+ Widget Store" & restore strip while editing Touch Grid (never shown in Classic Banners or after Done)
+        if (isEditingDecks && deckLayoutStyle == DockDeckLayoutStyle.COMPACT_GRID) {
             item(key = "dock_deck_edit_toolbar") {
                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                     DockGridEditRestoreStrip(
                         hiddenDecks = hiddenDecks,
-                        onRestoreDeck = { setDeckVisible(it, true) }
+                        hiddenFreeformDecks = hiddenFreeformDecks,
+                        onRestoreDeck = { setDeckVisible(it, true) },
+                        onRestoreFreeformDeck = { id -> onSetFreeformDeckVisible(id, true) },
+                        onOpenWidgetStore = { showWidgetStoreDialog = true },
+                        onAddFreeformDeck = {
+                            editingFreeformDeck = null
+                            showFreeformEditorDialog = true
+                        }
                     )
                 }
             }
@@ -707,7 +983,8 @@ fun DockScreen(
                                     }
                                 },
                                 onOpenLink = onOpenLink,
-                                onExpandDeck = { openDeckConfig(DockDeckId.LINK) }
+                                onExpandDeck = { openDeckConfig(DockDeckId.LINK) },
+                                onLongClick = null
                             )
 
                             DockDeckId.CONTROL -> ControlDeckBanner(
@@ -717,7 +994,8 @@ fun DockScreen(
                                 onOpenControl = onOpenControlMode,
                                 heroBannerStyle = heroBannerStyle,
                                 customHeroBannerPath = customHeroBannerPath,
-                                onExpandDeck = { openDeckConfig(DockDeckId.CONTROL) }
+                                onExpandDeck = { openDeckConfig(DockDeckId.CONTROL) },
+                                onLongClick = null
                             )
 
                             DockDeckId.STREAM -> DockHeroBanner(
@@ -748,7 +1026,8 @@ fun DockScreen(
                                     onOpenAndStartStream()
                                 },
                                 onOpenSettings = onOpenSettings,
-                                onExpandDeck = { openDeckConfig(DockDeckId.STREAM) }
+                                onExpandDeck = { openDeckConfig(DockDeckId.STREAM) },
+                                onLongClick = null
                             )
 
                             DockDeckId.TERMINAL -> TerminalDeckBanner(
@@ -768,25 +1047,71 @@ fun DockScreen(
                                 onOpenTermux = onOpenTermux,
                                 onOpenTermuxPackage = onOpenTermuxPackage,
                                 heroBannerStyle = heroBannerStyle,
-                                customHeroBannerPath = customHeroBannerPath
+                                customHeroBannerPath = customHeroBannerPath,
+                                onLongClick = null
+                            )
+
+                            DockDeckId.APPS -> AppsDeckBanner(
+                                pinnedApps = pinnedRemoteApps,
+                                connectedEndpoint = connectedEndpoint,
+                                heroBannerStyle = heroBannerStyle,
+                                customHeroBannerPath = customHeroBannerPath,
+                                onLaunchApp = onLaunchPinnedApp,
+                                onExpandDeck = { openDeckConfig(DockDeckId.APPS) },
+                                onLongClick = null
                             )
                         }
                     }
                 }
             }
+
+            visibleFreeformDecks.forEach { ffDeck ->
+                item(key = "dock_freeform_banner_${ffDeck.id}") {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        FreeformDeckBanner(
+                            deck = ffDeck,
+                            linkDeviceState = linkDeviceState,
+                            adbTelemetry = uiState.deviceTelemetry,
+                            localTelemetry = uiState.localDeviceTelemetry,
+                            streamTelemetry = streamTelemetry,
+                            adbState = adbState,
+                            heroBannerStyle = heroBannerStyle,
+                            customHeroBannerPath = customHeroBannerPath,
+                            onExecuteAction = { executeFreeformAction(ffDeck) },
+                            onCycleOption = { onCycleFreeformDeckOption(ffDeck.id) },
+                            onEditDeck = {
+                                editingFreeformDeck = ffDeck
+                                showFreeformEditorDialog = true
+                            },
+                            onLongClick = null
+                        )
+                    }
+                }
+            }
         } else {
-            // Touch Grid layout: expanded decks span full width; consecutive compact decks pair 2-up
-            val gridRows = buildList<List<Pair<Int, DockDeckId>>> {
-                val compactBuffer = mutableListOf<Pair<Int, DockDeckId>>()
+            // Touch Grid layout: Horizontal spans full width; Compact & Vertical tiles pair cleanly 2-up
+            val gridEntries = buildList<DockGridEntry> {
                 visibleDecks.forEachIndexed { idx, deckId ->
-                    if (deckId.id in expandedDeckIds) {
+                    add(DockGridEntry.BuiltIn(idx, deckId, resolveTileConfig(deckId)))
+                }
+                visibleFreeformDecks.forEachIndexed { idx, deck ->
+                    add(DockGridEntry.Freeform(idx, deck))
+                }
+                if (isEditingDecks) {
+                    add(DockGridEntry.AddWidget)
+                }
+            }
+            val gridRows = buildList<List<DockGridEntry>> {
+                val compactBuffer = mutableListOf<DockGridEntry>()
+                gridEntries.forEach { entry ->
+                    if (entry.orientation.isFullWidth) {
                         if (compactBuffer.isNotEmpty()) {
                             add(compactBuffer.toList())
                             compactBuffer.clear()
                         }
-                        add(listOf(idx to deckId))
+                        add(listOf(entry))
                     } else {
-                        compactBuffer.add(idx to deckId)
+                        compactBuffer.add(entry)
                         if (compactBuffer.size == 2) {
                             add(compactBuffer.toList())
                             compactBuffer.clear()
@@ -799,117 +1124,234 @@ fun DockScreen(
             }
 
             gridRows.forEach { rowEntries ->
-                val rowKey = "dock_grid_row_" + rowEntries.joinToString("_") { it.second.id }
+                val rowKey = "dock_grid_row_" + rowEntries.joinToString("_") { it.entryKey }
                 item(key = rowKey) {
                     val isPairedRow = rowEntries.size == 2
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
+                            .animateContentSize(animationSpec = DockMotion.sizeSpring)
                             .then(if (isPairedRow && !isEditingDecks) Modifier.height(IntrinsicSize.Max) else Modifier),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        rowEntries.forEach { (idx, deckId) ->
-                            val isExpandedTile = deckId.id in expandedDeckIds
+                        rowEntries.forEach { entry ->
                             val tileWeightMod = if (isPairedRow) {
                                 Modifier.weight(1f).then(if (!isEditingDecks) Modifier.fillMaxHeight() else Modifier)
                             } else {
                                 Modifier.fillMaxWidth()
                             }
-                            EditableDockDeckWrapper(
-                                deckId = deckId,
-                                isEditing = isEditingDecks,
-                                jiggleSeed = idx,
-                                canMoveEarlier = idx > 0,
-                                canMoveLater = idx < visibleDecks.lastIndex,
-                                supportsResize = true,
-                                isExpandedTile = isExpandedTile,
-                                onRemove = { setDeckVisible(deckId, false) },
-                                onMoveEarlier = { onMoveDeckOrder(deckId, -1) },
-                                onMoveLater = { onMoveDeckOrder(deckId, 1) },
-                                onToggleExpand = { onToggleDeckExpanded(deckId) },
-                                onConfigure = { openDeckConfig(deckId) },
-                                modifier = tileWeightMod
-                            ) {
-                                val tileFillMod = if (isPairedRow && !isEditingDecks) Modifier.fillMaxHeight() else Modifier
-                                when (deckId) {
-                                    DockDeckId.LINK -> LinkGridDeckTile(
-                                        isExpandedTile = isExpandedTile,
-                                        linkTransportState = linkTransportState,
-                                        linkDeviceState = linkDeviceState,
-                                        adbState = adbState,
-                                        activeDeviceName = activeLinkDevice?.name.orEmpty(),
-                                        fallbackBatteryPercent = uiState.deviceTelemetry.batteryLevel.takeIf { it in 0..100 },
-                                        fallbackIsCharging = uiState.deviceTelemetry.isCharging,
-                                        onOpenLink = { if (!isEditingDecks) onOpenLink() },
-                                        onLongClick = { isEditingDecks = true },
-                                        onOpenDeckOptions = { openDeckConfig(DockDeckId.LINK) },
-                                        onMediaAction = { act -> if (!isEditingDecks) onLinkMediaAction(act) },
-                                        onToggleMute = { if (!isEditingDecks) onLinkToggleMute() },
-                                        onSetVolume = { v -> if (!isEditingDecks) onLinkSetVolume(v) },
-                                        onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
-                                        onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
-                                        modifier = tileFillMod
-                                    )
+                            val tileFillMod = if (isPairedRow && !isEditingDecks) Modifier.fillMaxHeight() else Modifier
+                            when (entry) {
+                                is DockGridEntry.BuiltIn -> {
+                                    val deckId = entry.deckId
+                                    val tileConfig = entry.config
+                                    EditableDockDeckWrapper(
+                                        deckKey = deckId.id,
+                                        label = deckId.label,
+                                        isEditing = isEditingDecks,
+                                        canMoveEarlier = entry.index > 0,
+                                        canMoveLater = entry.index < visibleDecks.lastIndex,
+                                        orientation = tileConfig.orientation,
+                                        onRemove = { setDeckVisible(deckId, false) },
+                                        onMoveEarlier = { onMoveDeckOrder(deckId, -1) },
+                                        onMoveLater = { onMoveDeckOrder(deckId, 1) },
+                                        onCycleOrientation = { onCycleTileOrientation(deckId) },
+                                        onConfigure = { customizingBuiltInDeck = deckId },
+                                        modifier = tileWeightMod
+                                    ) {
+                                        when (deckId) {
+                                            DockDeckId.LINK -> LinkGridDeckTile(
+                                                tileConfig = tileConfig,
+                                                linkTransportState = linkTransportState,
+                                                linkDeviceState = linkDeviceState,
+                                                adbState = adbState,
+                                                adbTelemetry = uiState.deviceTelemetry,
+                                                localTelemetry = uiState.localDeviceTelemetry,
+                                                streamTelemetry = streamTelemetry,
+                                                activeDeviceName = activeLinkDevice?.name.orEmpty(),
+                                                fallbackBatteryPercent = uiState.deviceTelemetry.batteryLevel.takeIf { it in 0..100 },
+                                                fallbackIsCharging = uiState.deviceTelemetry.isCharging,
+                                                onOpenLink = { if (!isEditingDecks) onOpenLink() },
+                                                onLongClick = { isEditingDecks = true },
+                                                onMediaAction = { act -> if (!isEditingDecks) onLinkMediaAction(act) },
+                                                onToggleMute = { if (!isEditingDecks) onLinkToggleMute() },
+                                                onSetVolume = { v -> if (!isEditingDecks) onLinkSetVolume(v) },
+                                                onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
+                                                onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
+                                                onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
+                                                modifier = tileFillMod
+                                            )
 
-                                    DockDeckId.CONTROL -> ControlGridDeckTile(
-                                        isExpandedTile = isExpandedTile,
-                                        activeInputModeId = activeControlInputMode,
-                                        controlDeckTransportScope = controlDeckTransportScope,
-                                        isConnected = adbState == AdbConnectionState.CONNECTED || linkTransportState.isDirectPeerConnected,
-                                        onSelectInputMode = { mode -> if (!isEditingDecks) onSelectControlInputMode(mode) },
-                                        onOpenControl = { mode -> if (!isEditingDecks) onOpenControlMode(mode) },
-                                        onLongClick = { isEditingDecks = true },
-                                        onOpenDeckOptions = { openDeckConfig(DockDeckId.CONTROL) },
-                                        modifier = tileFillMod
-                                    )
+                                            DockDeckId.CONTROL -> ControlGridDeckTile(
+                                                tileConfig = tileConfig,
+                                                activeInputModeId = activeControlInputMode,
+                                                controlDeckTransportScope = controlDeckTransportScope,
+                                                isConnected = adbState == AdbConnectionState.CONNECTED || linkTransportState.isDirectPeerConnected,
+                                                linkTransportState = linkTransportState,
+                                                linkDeviceState = linkDeviceState,
+                                                adbState = adbState,
+                                                adbTelemetry = uiState.deviceTelemetry,
+                                                localTelemetry = uiState.localDeviceTelemetry,
+                                                streamTelemetry = streamTelemetry,
+                                                onSelectInputMode = { mode -> if (!isEditingDecks) onSelectControlInputMode(mode) },
+                                                onOpenControl = { mode -> if (!isEditingDecks) onOpenControlMode(mode) },
+                                                onLongClick = { isEditingDecks = true },
+                                                onMediaAction = { act -> if (!isEditingDecks) onLinkMediaAction(act) },
+                                                onToggleMute = { if (!isEditingDecks) onLinkToggleMute() },
+                                                onSetVolume = { v -> if (!isEditingDecks) onLinkSetVolume(v) },
+                                                onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
+                                                onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
+                                                onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
+                                                modifier = tileFillMod
+                                            )
 
-                                    DockDeckId.STREAM -> StreamGridDeckTile(
-                                        isExpandedTile = isExpandedTile,
-                                        uiState = uiState,
-                                        streamTelemetry = streamTelemetry,
-                                        visibleModes = visibleStreamModes,
-                                        pinnedCustomModes = pinnedDeckModes,
-                                        streamDeckModeScope = streamDeckModeScope,
-                                        onSelectMode = { m -> if (!isEditingDecks) onSelectMode(m) },
-                                        onSelectCustomMode = { cm -> if (!isEditingDecks) onApplyCustomDockMode(cm) },
-                                        onLaunchStream = {
-                                            if (isEditingDecks) return@StreamGridDeckTile
-                                            if (uiState.activeCustomModeId == null && uiState.streamConfig.mode !in visibleStreamModes) {
-                                                onSelectMode(visibleStreamModes.first())
-                                            }
-                                            onOpenAndStartStream()
-                                        },
-                                        onLongClick = { isEditingDecks = true },
-                                        onOpenDeckOptions = { openDeckConfig(DockDeckId.STREAM) },
-                                        modifier = tileFillMod
-                                    )
+                                            DockDeckId.STREAM -> StreamGridDeckTile(
+                                                tileConfig = tileConfig,
+                                                uiState = uiState,
+                                                streamTelemetry = streamTelemetry,
+                                                linkTransportState = linkTransportState,
+                                                linkDeviceState = linkDeviceState,
+                                                adbState = adbState,
+                                                localTelemetry = uiState.localDeviceTelemetry,
+                                                visibleModes = visibleStreamModes,
+                                                pinnedCustomModes = pinnedDeckModes,
+                                                streamDeckModeScope = streamDeckModeScope,
+                                                onSelectMode = { m -> if (!isEditingDecks) onSelectMode(m) },
+                                                onSelectCustomMode = { cm -> if (!isEditingDecks) onApplyCustomDockMode(cm) },
+                                                onLaunchStream = {
+                                                    if (isEditingDecks) return@StreamGridDeckTile
+                                                    if (uiState.activeCustomModeId == null && uiState.streamConfig.mode !in visibleStreamModes) {
+                                                        onSelectMode(visibleStreamModes.first())
+                                                    }
+                                                    onOpenAndStartStream()
+                                                },
+                                                onLongClick = { isEditingDecks = true },
+                                                onMediaAction = { act -> if (!isEditingDecks) onLinkMediaAction(act) },
+                                                onToggleMute = { if (!isEditingDecks) onLinkToggleMute() },
+                                                onSetVolume = { v -> if (!isEditingDecks) onLinkSetVolume(v) },
+                                                onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
+                                                onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
+                                                onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
+                                                modifier = tileFillMod
+                                            )
 
-                                    DockDeckId.TERMINAL -> TerminalGridDeckTile(
-                                        isExpandedTile = isExpandedTile,
-                                        adbState = adbState,
-                                        lastTerminalLine = uiState.adbShellOutput.lastOrNull(),
-                                        termuxInstalled = uiState.installedStatus.termuxInstalled,
-                                        termuxApps = uiState.installedStatus.termuxApps,
-                                        selectedTerminalModeId = selectedTerminalModeId,
-                                        termuxDeckModeScope = termuxDeckModeScope,
-                                        onSelectTerminalMode = { id -> if (!isEditingDecks) onSelectTerminalMode(id) },
-                                        onLaunchEmbeddedTerminal = {
-                                            if (isEditingDecks) return@TerminalGridDeckTile
-                                            activeTerminalContextName = DockTerminalContext.DOCK.name
-                                            expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
+                                            DockDeckId.TERMINAL -> TerminalGridDeckTile(
+                                                tileConfig = tileConfig,
+                                                adbState = adbState,
+                                                lastTerminalLine = uiState.adbShellOutput.lastOrNull(),
+                                                termuxInstalled = uiState.installedStatus.termuxInstalled,
+                                                termuxApps = uiState.installedStatus.termuxApps,
+                                                linkTransportState = linkTransportState,
+                                                linkDeviceState = linkDeviceState,
+                                                adbTelemetry = uiState.deviceTelemetry,
+                                                localTelemetry = uiState.localDeviceTelemetry,
+                                                streamTelemetry = streamTelemetry,
+                                                selectedTerminalModeId = selectedTerminalModeId,
+                                                termuxDeckModeScope = termuxDeckModeScope,
+                                                onSelectTerminalMode = { id -> if (!isEditingDecks) onSelectTerminalMode(id) },
+                                                onLaunchEmbeddedTerminal = {
+                                                    if (isEditingDecks) return@TerminalGridDeckTile
+                                                    activeTerminalContextName = DockTerminalContext.DOCK.name
+                                                    expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
+                                                },
+                                                onRunQuickCommand = { cmd ->
+                                                    if (isEditingDecks) return@TerminalGridDeckTile
+                                                    activeTerminalContextName = DockTerminalContext.DOCK.name
+                                                    expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
+                                                    onRunTerminalCommandForContext(DockTerminalContext.DOCK, cmd)
+                                                },
+                                                onOpenTermuxPackage = { pkg -> if (!isEditingDecks) onOpenTermuxPackage(pkg) },
+                                                onLongClick = { isEditingDecks = true },
+                                                onMediaAction = { act -> if (!isEditingDecks) onLinkMediaAction(act) },
+                                                onToggleMute = { if (!isEditingDecks) onLinkToggleMute() },
+                                                onSetVolume = { v -> if (!isEditingDecks) onLinkSetVolume(v) },
+                                                onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
+                                                onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
+                                                onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
+                                                modifier = tileFillMod
+                                            )
+
+                                            DockDeckId.APPS -> AppsGridDeckTile(
+                                                tileConfig = tileConfig,
+                                                pinnedApps = pinnedRemoteApps,
+                                                connectedEndpoint = connectedEndpoint,
+                                                linkTransportState = linkTransportState,
+                                                linkDeviceState = linkDeviceState,
+                                                adbState = adbState,
+                                                adbTelemetry = uiState.deviceTelemetry,
+                                                localTelemetry = uiState.localDeviceTelemetry,
+                                                streamTelemetry = streamTelemetry,
+                                                onLaunchApp = { app -> if (!isEditingDecks) onLaunchPinnedApp(app) },
+                                                onExpandApps = { if (!isEditingDecks) openDeckConfig(DockDeckId.APPS) },
+                                                onLongClick = { isEditingDecks = true },
+                                                onMediaAction = { act -> if (!isEditingDecks) onLinkMediaAction(act) },
+                                                onToggleMute = { if (!isEditingDecks) onLinkToggleMute() },
+                                                onSetVolume = { v -> if (!isEditingDecks) onLinkSetVolume(v) },
+                                                onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
+                                                onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
+                                                onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
+                                                modifier = tileFillMod
+                                            )
+                                        }
+                                    }
+                                }
+
+                                is DockGridEntry.Freeform -> {
+                                    val ffDeck = entry.deck
+                                    EditableDockDeckWrapper(
+                                        deckKey = "freeform_${ffDeck.id}",
+                                        label = ffDeck.title,
+                                        isEditing = isEditingDecks,
+                                        canMoveEarlier = entry.index > 0,
+                                        canMoveLater = entry.index < visibleFreeformDecks.lastIndex,
+                                        orientation = ffDeck.orientation,
+                                        onRemove = { onSetFreeformDeckVisible(ffDeck.id, false) },
+                                        onMoveEarlier = { onMoveFreeformDeck(ffDeck.id, -1) },
+                                        onMoveLater = { onMoveFreeformDeck(ffDeck.id, 1) },
+                                        onCycleOrientation = { onCycleFreeformDeckOrientation(ffDeck.id) },
+                                        onConfigure = {
+                                            editingFreeformDeck = ffDeck
+                                            showFreeformEditorDialog = true
                                         },
-                                        onRunQuickCommand = { cmd ->
-                                            if (isEditingDecks) return@TerminalGridDeckTile
-                                            activeTerminalContextName = DockTerminalContext.DOCK.name
-                                            expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
-                                            onRunTerminalCommandForContext(DockTerminalContext.DOCK, cmd)
-                                        },
-                                        onOpenTermuxPackage = { pkg -> if (!isEditingDecks) onOpenTermuxPackage(pkg) },
-                                        onLongClick = { isEditingDecks = true },
-                                        onOpenDeckOptions = { openDeckConfig(DockDeckId.TERMINAL) },
-                                        modifier = tileFillMod
+                                        modifier = tileWeightMod
+                                    ) {
+                                        FreeformGridDeckTile(
+                                            deck = ffDeck,
+                                            linkTransportState = linkTransportState,
+                                            linkDeviceState = linkDeviceState,
+                                            adbState = adbState,
+                                            adbTelemetry = uiState.deviceTelemetry,
+                                            localTelemetry = uiState.localDeviceTelemetry,
+                                            streamTelemetry = streamTelemetry,
+                                            onExecuteAction = { if (!isEditingDecks) executeFreeformAction(ffDeck) },
+                                            onCycleOption = { if (!isEditingDecks) onCycleFreeformDeckOption(ffDeck.id) },
+                                            onLongClick = { isEditingDecks = true },
+                                            onMediaAction = { act -> if (!isEditingDecks) onLinkMediaAction(act) },
+                                            onToggleMute = { if (!isEditingDecks) onLinkToggleMute() },
+                                            onSetVolume = { v -> if (!isEditingDecks) onLinkSetVolume(v) },
+                                            onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
+                                            onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
+                                            onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
+                                            onSelectQuickOptionKey = { key ->
+                                                if (!isEditingDecks) {
+                                                    val updated = ffDeck.copy(actionKey = key)
+                                                    onUpsertFreeformDeck(updated)
+                                                    executeFreeformAction(updated)
+                                                }
+                                            },
+                                            modifier = tileFillMod
+                                        )
+                                    }
+                                }
+
+                                DockGridEntry.AddWidget -> {
+                                    DockAddWidgetTileCard(
+                                        compactTile = isPairedRow,
+                                        onClick = { showWidgetStoreDialog = true },
+                                        testTagName = "dock_grid_add_widget_tile",
+                                        modifier = tileWeightMod
                                     )
                                 }
                             }
@@ -919,56 +1361,23 @@ fun DockScreen(
             }
         }
 
-        // 1e. Compact 1-tap restore strip when any Dock deck has been removed (hidden while Edit Toolbar is visible)
-        if (!isEditingDecks && hiddenDecks.isNotEmpty()) {
-            item(key = "hidden_decks_restore_bar") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    hiddenDecks.forEach { deckId ->
-                        AssistChip(
-                            onClick = { setDeckVisible(deckId, true) },
-                            leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text(deckId.label, maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("restore_${deckId.id}_deck_chip")
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Pinned Favorite Remote Apps (one-tap Launch or Stream across devices)
-        item {
-            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-            PinnedRemoteAppsCard(
-                pinnedApps = pinnedRemoteApps,
-                connectedEndpoint = connectedEndpoint,
-                onLaunchApp = onLaunchPinnedApp,
-                onStreamApp = onStreamPinnedApp,
-                onRenameApp = onRenamePinnedApp,
-                onUnpinApp = onUnpinRemoteApp
-            )
-            }
-        }
-
-        // 3. Wireless Debugging Pairing & ADB Target Manager
-        item {
+        // 2. Wireless Debugging, Multi-Transport Scanning & Inline Pair / Add IP Deck
+        item(key = "dock_devices_section") {
+            val isSearchingAny = isMdnsScanning ||
+                linkTransportState.isScanning ||
+                linkTransportState.status == TransportLinkStatus.DISCOVERING
             MachinedCard(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
                     .animateContentSize(animationSpec = DockMotion.sizeSpring)
             ) {
-                val (adbLabel, adbDot) = when (adbState) {
-                    AdbConnectionState.CONNECTED -> "ADB ONLINE" to MaterialTheme.colorScheme.secondary
-                    AdbConnectionState.CONNECTING -> "TLS / HANDSHAKE" to MaterialTheme.colorScheme.tertiary
-                    AdbConnectionState.AWAITING_AUTHORIZATION -> "APPROVE" to MaterialTheme.colorScheme.tertiary
-                    AdbConnectionState.ERROR -> "ERROR" to MaterialTheme.colorScheme.error
-                    AdbConnectionState.DISCONNECTED -> "OFFLINE" to MaterialTheme.colorScheme.outline
+                val (adbLabel, adbDot) = when {
+                    adbState == AdbConnectionState.CONNECTED -> "ADB ONLINE" to MaterialTheme.colorScheme.secondary
+                    adbState == AdbConnectionState.CONNECTING -> "TLS / HANDSHAKE" to MaterialTheme.colorScheme.tertiary
+                    adbState == AdbConnectionState.AWAITING_AUTHORIZATION -> "APPROVE" to MaterialTheme.colorScheme.tertiary
+                    adbState == AdbConnectionState.ERROR -> "ERROR" to MaterialTheme.colorScheme.error
+                    isSearchingAny -> "SCANNING" to MaterialTheme.colorScheme.primary
+                    else -> "OFFLINE" to MaterialTheme.colorScheme.outline
                 }
                 SectionHeader(
                     title = stringResource(R.string.section_wireless_devices),
@@ -980,44 +1389,34 @@ fun DockScreen(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Compact single-row Wireless Debugging actions: Pair, Scan, Add IP
+                // Merged Pair / Add IP expandable deck trigger + unified Search multi-transport scan
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
-                        onClick = {
-                            pairPrefillHost = uiState.selectedDevice?.host ?: ""
-                            pairPrefillPort = ""
-                            showPairDialog = true
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.tertiary,
-                            contentColor = MaterialTheme.colorScheme.onTertiary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("pair_with_code_button")
-                    ) {
-                        Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Pair",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                     FilledTonalButton(
-                        onClick = onToggleMdnsScan,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        colors = if (isMdnsScanning) {
+                        onClick = {
+                            if (!devicesPanelExpanded) {
+                                if (inlineAddHost.isBlank()) {
+                                    inlineAddHost = uiState.selectedDevice?.host.orEmpty()
+                                }
+                                if (inlinePairHost.isBlank()) {
+                                    inlinePairHost = uiState.selectedDevice?.host.orEmpty()
+                                }
+                            } else {
+                                onClearPairingFeedback()
+                            }
+                            val openingPanel = !devicesPanelExpanded
+                            devicesPanelExpanded = openingPanel
+                            if (openingPanel) {
+                                devicesPanelScrollNonce += 1
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        colors = if (devicesPanelExpanded) {
                             ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         } else {
                             ButtonDefaults.filledTonalButtonColors()
@@ -1025,37 +1424,311 @@ fun DockScreen(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .testTag("quick_scan_mdns_button")
+                            .testTag("devices_toggle_pair_add_btn")
                     ) {
                         Icon(
-                            imageVector = if (isMdnsScanning) Icons.Filled.Stop else Icons.Filled.Radar,
+                            imageVector = if (devicesPanelExpanded) Icons.Filled.ExpandLess else Icons.Filled.Add,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isMdnsScanning) "Stop" else "Scan",
+                            text = if (devicesPanelExpanded) "Close Form" else "Pair / Add IP",
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    OutlinedButton(
-                        onClick = { showAddDialog = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    Button(
+                        onClick = {
+                            if (isSearchingAny) {
+                                onStopSearchAllDevices()
+                            } else {
+                                onSearchAllDevices()
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        colors = if (isSearchingAny) {
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        } else {
+                            ButtonDefaults.buttonColors()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .testTag("quick_add_device_button")
+                            .testTag("devices_search_all_btn")
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            imageVector = if (isSearchingAny) Icons.Filled.Stop else Icons.Filled.Radar,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Add IP",
+                            text = if (isSearchingAny) "Stop Search" else "Search",
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+
+                // Expandable inline Pair & Add IP deck (replaces separate popup modals)
+                AnimatedVisibility(
+                    visible = devicesPanelExpanded,
+                    enter = DockMotion.panelEnter,
+                    exit = DockMotion.panelExit,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                            .testTag("devices_inline_pair_add_panel")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = devicesPanelMode == "add_ip",
+                                    onClick = { devicesPanelMode = "add_ip" },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text("Add IP", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("devices_inline_mode_add_ip")
+                                )
+                                FilterChip(
+                                    selected = devicesPanelMode == "pair",
+                                    onClick = { devicesPanelMode = "pair" },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text("Pair Code", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("devices_inline_mode_pair")
+                                )
+                            }
+
+                            if (devicesPanelMode == "add_ip") {
+                                Text(
+                                    text = "Save a known LAN or Tailscale IP (already trusted/5555) for ADB, stream & Link.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = inlineAddName,
+                                    onValueChange = { inlineAddName = it },
+                                    label = { Text("Device Label") },
+                                    placeholder = { Text("Pixel 9 Pro / Tab S9") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("device_name_input")
+                                )
+                                OutlinedTextField(
+                                    value = inlineAddHost,
+                                    onValueChange = { inlineAddHost = it },
+                                    label = { Text("Host IP (LAN or Tailscale)") },
+                                    placeholder = { Text("192.168.1.42 or 100.84.12.9") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("device_host_input")
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        value = inlineAddAdbPort,
+                                        onValueChange = { inlineAddAdbPort = it.filter(Char::isDigit).take(5) },
+                                        label = { Text("ADB Port") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("device_adb_port_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = inlineAddScrcpyPort,
+                                        onValueChange = { inlineAddScrcpyPort = it.filter(Char::isDigit).take(5) },
+                                        label = { Text("scrcpy Port") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("device_scrcpy_port_input")
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { devicesPanelExpanded = false },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Cancel")
+                                    }
+                                    Button(
+                                        onClick = {
+                                            onAddDevice(
+                                                inlineAddName,
+                                                inlineAddHost,
+                                                inlineAddAdbPort.toIntOrNull() ?: 5555,
+                                                inlineAddScrcpyPort.toIntOrNull() ?: 27183
+                                            )
+                                            inlineAddName = ""
+                                            inlineAddHost = ""
+                                            devicesPanelExpanded = false
+                                        },
+                                        enabled = inlineAddHost.isNotBlank(),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("confirm_add_device_button")
+                                    ) {
+                                        Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Save Target", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "First-time Wireless Debugging trust: open Developer options -> Wireless debugging -> Pair device with pairing code.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = inlinePairHost,
+                                    onValueChange = { raw ->
+                                        if (raw.count { it == ':' } == 1 && !raw.contains('[')) {
+                                            val h = raw.substringBefore(':')
+                                            val p = raw.substringAfter(':').filter(Char::isDigit).take(5)
+                                            inlinePairHost = h
+                                            if (p.isNotEmpty()) inlinePairPort = p
+                                        } else {
+                                            inlinePairHost = raw
+                                        }
+                                    },
+                                    label = { Text("Target IP Address") },
+                                    placeholder = { Text("192.168.1.42") },
+                                    singleLine = true,
+                                    enabled = !uiState.isPairing,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("pair_host_input")
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        value = inlinePairPort,
+                                        onValueChange = { inlinePairPort = it.filter(Char::isDigit).take(5) },
+                                        label = { Text("Pairing Port") },
+                                        placeholder = { Text("37421") },
+                                        singleLine = true,
+                                        enabled = !uiState.isPairing,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("pair_port_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = inlinePairCode,
+                                        onValueChange = { inlinePairCode = it.filter(Char::isDigit).take(6) },
+                                        label = { Text("6-Digit Code") },
+                                        placeholder = { Text("482910") },
+                                        singleLine = true,
+                                        enabled = !uiState.isPairing,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("pair_code_input")
+                                    )
+                                }
+                                if (!uiState.pairingStatusMessage.isNullOrBlank()) {
+                                    Surface(
+                                        color = if (uiState.pairingSucceeded) MaterialTheme.colorScheme.secondaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = uiState.pairingStatusMessage,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (uiState.pairingSucceeded) MaterialTheme.colorScheme.onSecondaryContainer
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            devicesPanelExpanded = false
+                                            onClearPairingFeedback()
+                                        },
+                                        enabled = !uiState.isPairing,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Text(if (uiState.pairingSucceeded) "Done" else "Close")
+                                    }
+                                    Button(
+                                        onClick = {
+                                            onPairDevice(
+                                                inlinePairHost.trim(),
+                                                inlinePairPort.toIntOrNull() ?: 0,
+                                                inlinePairCode
+                                            )
+                                        },
+                                        enabled = !uiState.isPairing &&
+                                            inlinePairHost.isNotBlank() &&
+                                            (inlinePairPort.toIntOrNull() ?: 0) in 1..65535 &&
+                                            inlinePairCode.length == 6,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.tertiary,
+                                            contentColor = MaterialTheme.colorScheme.onTertiary
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("confirm_pair_device_button")
+                                    ) {
+                                        Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (uiState.isPairing) "Pairing..." else "Pair Device",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1180,9 +1853,24 @@ fun DockScreen(
                         svc.isPairingService || svc.host.lowercase() !in savedAdbHosts
                     }
                 }
-                // Live mDNS Wireless Debugging Discoveries (excludes already-saved connect endpoints)
+                val discoveredLinkTargets = remember(linkTransportState.discoveredPeers, savedDeviceProfiles, savedDevices) {
+                    linkTransportState.discoveredPeers.filter { peer ->
+                        val matchedSaved = DeviceProfileMatcher.findForLinkPeer(
+                            profiles = savedDeviceProfiles,
+                            peerName = peer.name,
+                            address = peer.address,
+                            transportId = peer.transport.id
+                        ) != null
+                        val cleanAddr = peer.address.substringBefore(":").trim()
+                        val matchedLegacyAdb = cleanAddr.isNotBlank() && savedDevices.any {
+                            it.host.equals(cleanAddr, ignoreCase = true)
+                        }
+                        !matchedSaved && !matchedLegacyAdb
+                    }
+                }
+                // Live Multi-Transport Discoveries (mDNS Wireless Debugging + Bluetooth + Nearby + Tailscale + Wear)
                 AnimatedVisibility(
-                    visible = isMdnsScanning || newDiscoveredServices.isNotEmpty(),
+                    visible = isSearchingAny || newDiscoveredServices.isNotEmpty() || discoveredLinkTargets.isNotEmpty(),
                     enter = DockMotion.panelEnter,
                     exit = DockMotion.panelExit
                 ) {
@@ -1190,112 +1878,129 @@ fun DockScreen(
                         modifier = Modifier.padding(top = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isMdnsScanning || newDiscoveredServices.isNotEmpty()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Wifi,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (linkTransportState.isScanning) Icons.Filled.Bluetooth else Icons.Filled.Wifi,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isSearchingAny) {
+                                    "Scanning Wi-Fi mDNS, Bluetooth, Nearby & Link..."
+                                } else {
+                                    "Discovered Devices & Pairing Ports"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (isSearchingAny && newDiscoveredServices.isEmpty() && discoveredLinkTargets.isEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(99.dp))
                                 )
                                 Text(
-                                    text = if (isMdnsScanning) "Scanning mDNS (_adb-tls-pairing / _adb-tls-connect)..." else "Discovered Wireless Debugging Targets",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
+                                    text = "Scanning Wi-Fi mDNS (_adb-tls-*), Bluetooth Classic, Nearby, Tailscale & Wear nodes...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (newDiscoveredServices.isEmpty()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (isMdnsScanning) {
-                                        androidx.compose.material3.LinearProgressIndicator(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(99.dp))
-                                        )
-                                    }
-                                    Text(
-                                        text = "Open Developer Options -> Wireless debugging on your target phone. Tap 'Pair device with pairing code' to advertise a pairing port.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            if (isSearchingAny) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(99.dp))
+                                )
+                            }
+                            newDiscoveredServices.forEach { svc ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = MaterialTheme.shapes.small,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (svc.isPairingService) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                                     )
-                                }
-                            } else {
-                                newDiscoveredServices.forEach { svc ->
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        shape = MaterialTheme.shapes.small,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (svc.isPairingService) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
-                                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                        )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            Text(
+                                                text = svc.serviceName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${svc.host}:${svc.port}",
+                                                style = MonoTextStyle,
+                                                color = if (svc.isPairingService) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (svc.isPairingService) "Wi-Fi Pairing Port" else "Wi-Fi ADB Connect Port",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        if (svc.isPairingService) {
+                                            Button(
+                                                onClick = {
+                                                    inlinePairHost = svc.host
+                                                    inlinePairPort = svc.port.toString()
+                                                    devicesPanelMode = "pair"
+                                                    devicesPanelExpanded = true
+                                                    devicesPanelScrollNonce += 1
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.tertiary,
+                                                    contentColor = MaterialTheme.colorScheme.onTertiary
+                                                ),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("pair_mdns_${svc.port}")
                                             ) {
-                                                Text(
-                                                    text = svc.serviceName,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = "${svc.host}:${svc.port}",
-                                                    style = MonoTextStyle,
-                                                    color = if (svc.isPairingService) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = if (svc.isPairingService) "Pairing Port" else "Connect Port",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1
-                                                )
+                                                Text("Pair", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                             }
-                                            if (svc.isPairingService) {
-                                                Button(
-                                                    onClick = {
-                                                        pairPrefillHost = svc.host
-                                                        pairPrefillPort = svc.port.toString()
-                                                        showPairDialog = true
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = MaterialTheme.colorScheme.tertiary,
-                                                        contentColor = MaterialTheme.colorScheme.onTertiary
-                                                    ),
-                                                    modifier = Modifier
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("pair_mdns_${svc.port}")
-                                                ) {
-                                                    Text("Pair", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                                }
-                                            } else {
-                                                FilledTonalButton(
-                                                    onClick = { pendingMdnsSave = svc },
-                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                                    modifier = Modifier
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("import_mdns_${svc.port}")
-                                                ) {
-                                                    Text("Save", maxLines = 1, softWrap = false)
-                                                }
+                                        } else {
+                                            FilledTonalButton(
+                                                onClick = { pendingMdnsSave = svc },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("import_mdns_${svc.port}")
+                                            ) {
+                                                Text("Save", maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
                                 }
+                            }
+                            discoveredLinkTargets.forEach { peer ->
+                                DiscoveredLinkPeerRow(
+                                    peer = peer,
+                                    isConnected = linkTransportState.connectedPeer?.id == peer.id,
+                                    onConnect = { onConnectLinkPeer(peer) },
+                                    onSaveProfile = { onSaveDiscoveredPeerAsProfile(peer) }
+                                )
                             }
                         }
                     }
@@ -1303,7 +2008,7 @@ fun DockScreen(
             }
         }
 
-        // Unified Devices (ADB Targets + BT HID + Link peers + Telemetry in one card)
+        // Unified Saved Devices (Profiles + Telemetry)
         item {
             val savedOpenAdbHosts = remember(discoveredServices, savedDevices, savedDeviceProfiles) {
                 val savedHosts = buildSet {
@@ -1338,21 +2043,6 @@ fun DockScreen(
                 backgroundTelemetryEnabled = backgroundTelemetryEnabled,
                 isRefreshingFleetTelemetry = uiState.isRefreshingPeerTelemetry,
                 onRefreshFleetTelemetry = onRefreshFleetTelemetry,
-                onSetShareTelemetryEnabled = onSetShareTelemetryEnabled,
-                onSetBackgroundTelemetryEnabled = onSetBackgroundTelemetryEnabled,
-                onScanLinkPeers = onScanLinkPeers,
-                onStopLinkScan = onStopScanLinkPeers,
-                isMdnsScanning = isMdnsScanning,
-                onToggleMdnsScan = onToggleMdnsScan,
-                onSearchAllDevices = onSearchAllDevices,
-                onStopSearchAllDevices = onStopSearchAllDevices,
-                onOpenPairAdb = {
-                    pairPrefillHost = uiState.selectedDevice?.host ?: ""
-                    pairPrefillPort = ""
-                    showPairDialog = true
-                },
-                onOpenAddIp = { showAddDialog = true },
-                onConnectDirectIp = onConnectDirectIp,
                 onConnectLinkPeer = onConnectLinkPeer,
                 onSavePeerAsProfile = onSavePeerAsProfile,
                 onSaveDiscoveredPeerAsProfile = onSaveDiscoveredPeerAsProfile,
@@ -1370,12 +2060,18 @@ fun DockScreen(
                 onForceRestoreTargetDisplay = onForceRestoreTargetDisplay,
                 onResetToDeviceDefaults = onResetToDeviceDefaults,
                 onRefreshRecoveryStatus = onRefreshRecoveryStatus,
-                onClearSnapshotForKey = onClearSnapshotForKey
+                onClearSnapshotForKey = onClearSnapshotForKey,
+                showDiscoveredPeers = false
             )
             }
         }
     }
     }
+
+    DockScreenRippleOverlay(
+        state = screenRippleState,
+        modifier = Modifier.matchParentSize()
+    )
 
     AnimatedVisibility(
         visible = expandedDeck != ExpandedDockDeck.NONE,
@@ -1436,6 +2132,7 @@ fun DockScreen(
             onHideControlDeck = { onSetShowControlDeck(false) },
             onHideLinkDeck = { onSetShowLinkDeck(false) },
             onHideTerminalDeck = { onSetShowTerminalDeck(false) },
+            onHideAppsDeck = { onSetShowAppsDeck(false) },
             onMoveStreamDeckEarlier = if (normalizedDeckOrder.indexOf(DockDeckId.STREAM) > 0) {
                 { onMoveDeckOrder(DockDeckId.STREAM, -1) }
             } else null,
@@ -1460,12 +2157,42 @@ fun DockScreen(
             onMoveTerminalDeckLater = if (normalizedDeckOrder.indexOf(DockDeckId.TERMINAL) < normalizedDeckOrder.lastIndex) {
                 { onMoveDeckOrder(DockDeckId.TERMINAL, 1) }
             } else null,
+            pinnedRemoteApps = pinnedRemoteApps,
+            onLaunchPinnedApp = onLaunchPinnedApp,
+            onStreamPinnedApp = onStreamPinnedApp,
+            onRenamePinnedApp = onRenamePinnedApp,
+            onUnpinRemoteApp = onUnpinRemoteApp,
             onOpenSettings = onOpenSettings,
             heroBannerStyle = heroBannerStyle,
             customHeroBannerPath = customHeroBannerPath,
             onClose = { expandedDeckName = ExpandedDockDeck.NONE.name }
         )
     }
+    }
+    }
+}
+
+private sealed interface DockGridEntry {
+    val entryKey: String
+    val orientation: DockTileOrientation
+    data class BuiltIn(
+        val index: Int,
+        val deckId: DockDeckId,
+        val config: DockTileCustomConfig
+    ) : DockGridEntry {
+        override val entryKey: String get() = "b_${deckId.id}"
+        override val orientation: DockTileOrientation get() = config.orientation
+    }
+    data class Freeform(
+        val index: Int,
+        val deck: FreeformDockDeck
+    ) : DockGridEntry {
+        override val entryKey: String get() = "f_${deck.id}"
+        override val orientation: DockTileOrientation get() = deck.orientation
+    }
+    data object AddWidget : DockGridEntry {
+        override val entryKey: String get() = "add_widget"
+        override val orientation: DockTileOrientation get() = DockTileOrientation.COMPACT
     }
 }
 

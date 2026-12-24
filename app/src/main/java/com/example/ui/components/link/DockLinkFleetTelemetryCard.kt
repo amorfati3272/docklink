@@ -77,6 +77,7 @@ internal fun DevicesFleetControlsRow(
     isMdnsScanning: Boolean = false,
     directIpVisible: Boolean = false,
     canMergeProfiles: Boolean = false,
+    showTelemetryToggles: Boolean = true,
     shareTelemetryEnabled: Boolean,
     backgroundTelemetryEnabled: Boolean,
     onRefreshAll: () -> Unit,
@@ -160,7 +161,7 @@ internal fun DevicesFleetControlsRow(
                 },
                 label = {
                     Text(
-                        text = if (isSearchingAny) "Stop Search" else "Search All",
+                        text = if (isSearchingAny) "Stop Search" else "Search",
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false
@@ -253,18 +254,20 @@ internal fun DevicesFleetControlsRow(
                 modifier = Modifier.testTag("devices_open_merge_dialog_btn")
             )
         }
-        SettingToggleChip(
-            label = "Share Telemetry",
-            selected = shareTelemetryEnabled,
-            onToggle = onSetShareEnabled,
-            testTag = "link_fleet_share_toggle"
-        )
-        SettingToggleChip(
-            label = "5m Background",
-            selected = backgroundTelemetryEnabled,
-            onToggle = onSetBackgroundEnabled,
-            testTag = "link_fleet_bg_toggle"
-        )
+        if (showTelemetryToggles) {
+            SettingToggleChip(
+                label = "Share Telemetry",
+                selected = shareTelemetryEnabled,
+                onToggle = onSetShareEnabled,
+                testTag = "link_fleet_share_toggle"
+            )
+            SettingToggleChip(
+                label = "5m Background",
+                selected = backgroundTelemetryEnabled,
+                onToggle = onSetBackgroundEnabled,
+                testTag = "link_fleet_bg_toggle"
+            )
+        }
     }
 }
 

@@ -42,7 +42,23 @@ class LinkTransportRouter(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val securityPolicy = LinkSecurityPolicy(appContext)
-    val agent = LocalDeviceLinkAgent(appContext, securityPolicy, shizukuBridge)
+    val agent = LocalDeviceLinkAgent(
+        appContext,
+        securityPolicy,
+        shizukuBridge,
+        localShellChecker = {
+            val host = adbClient.connectedEndpoint.value.orEmpty().substringBefore(":")
+            adbClient.isConnected() && (host == "127.0.0.1" || host == "localhost" || host == "::1")
+        },
+        localShellExecutor = { cmd ->
+            val host = adbClient.connectedEndpoint.value.orEmpty().substringBefore(":")
+            if (adbClient.isConnected() && (host == "127.0.0.1" || host == "localhost" || host == "::1")) {
+                adbClient.shell(cmd, 5_000L)
+            } else {
+                Result.failure(IllegalStateException("Local ADB not connected"))
+            }
+        }
+    )
     val tcpChannel = LinkTcpChannel(agent, securityPolicy, appContext)
     val nearby = NearbyConnectionsTransport(appContext, agent, securityPolicy)
     val wifiMdns = WifiMdnsLinkTransport(appContext, tcpChannel)
@@ -148,6 +164,9 @@ class LinkTransportRouter(
         }
         scope.launch {
             wifiMdns.isScanning.collect { recomputeState() }
+        }
+        scope.launch {
+            rfcomm.isScanning.collect { recomputeState() }
         }
 
         refreshAvailability()
@@ -264,7 +283,7 @@ class LinkTransportRouter(
                     tailscale.refreshTailscalePeers(cachedSavedDevices, cachedExtraTailscalePeers)
                 }
                 if (isActive && (scanAllTransports || target == LinkTransportType.AUTO || target == LinkTransportType.BT_RFCOMM)) {
-                    rfcomm.refreshPairedPeers()
+                    rfcomm.startBluetoothDiscovery()
                 }
                 if (isActive && (scanAllTransports || target == LinkTransportType.AUTO || target == LinkTransportType.WEAR_DATA_LAYER)) {
                     if (avail.playServicesAvailable) {
@@ -277,7 +296,7 @@ class LinkTransportRouter(
             }
         }
 
-        // Automatically stop active BLE/Nearby/mDNS radio scanning after power-aware window
+        // Automatically stop active BLE/Nearby/mDNS/BT radio scanning after power-aware window
         scanAutoStopJob?.cancel()
         val timeoutMs = powerBudgetManager?.current()?.discoveryTimeoutMs ?: 20_000L
         scanAutoStopJob = scope.launch {
@@ -296,6 +315,7 @@ class LinkTransportRouter(
             nearby.stopAdvertising()
         }
         wifiMdns.stopDiscovery()
+        rfcomm.stopBluetoothDiscovery()
         _state.update { it.copy(isScanning = false) }
         recomputeState()
     }
@@ -399,6 +419,7 @@ class LinkTransportRouter(
             linkViewDetachedFromWatch = true
         }
         controllingLocalDevice = true
+        agent.ensureStateObserversRegistered()
         _state.update { it.copy(connectedPeer = null, isControllingLocalDevice = true, lastError = null) }
         recomputeState()
     }
@@ -518,7 +539,7 @@ class LinkTransportRouter(
             else -> null
         }
 
-        val activelyScanning = (scanJob?.isActive == true) || nearby.isDiscovering.value || wifiMdns.isScanning.value
+        val activelyScanning = (scanJob?.isActive == true) || nearby.isDiscovering.value || wifiMdns.isScanning.value || rfcomm.isScanning.value
 
         val status = when {
             controllingLocalDevice || liveDirect != null || adbConnected -> TransportLinkStatus.CONNECTED
@@ -610,6 +631,7 @@ class LinkTransportRouter(
         disconnectDirectPeersOnly(includeWear = true)
         agent.release()
         tcpChannel.release()
+        rfcomm.release()
         nearby.release()
     }
 }
