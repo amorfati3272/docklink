@@ -1,0 +1,26 @@
+name: DockLink
+options:
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  DockLink:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dock.link.companion
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: 1
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: DockLink
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: Connect to the DockLink Web Hub you choose on your local network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true

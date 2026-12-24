@@ -1,0 +1,26 @@
+name: DockLink iOS 15
+on:
+  push:
+    branches: [ios]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build device package
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          bash package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DockLink-iOS15-unsigned
+          path: ios/DockLink-unsigned.ipa
+          if-no-files-found: error
