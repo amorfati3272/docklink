@@ -301,12 +301,21 @@ fun LinkTransportHeaderCard(
                 }
             }
 
-            // Standard-size Recycle Devices Tile (cycles through This Device, peers & saved devices)
+            // Standard-size Recycle Devices Tile (tap cycles devices; long-press opens scrollable transport strip)
             com.example.ui.components.StandardTransportCycleTile(
                 label = stringResource(R.string.link_cycle_devices_short),
                 icon = Icons.Filled.Devices,
                 contentDescription = stringResource(R.string.cd_link_recycle_devices),
                 onClick = onCycleDevice,
+                stripChoices = LinkTransportType.cycleOrder.map { mode ->
+                    com.example.ui.components.StripChoice(
+                        id = mode.id,
+                        label = mode.shortLabel,
+                        selected = mode == transportState.selectedTransport,
+                        icon = mode.iconVector(),
+                        onSelect = { onSelectTransport(mode) }
+                    )
+                },
                 testTag = "link_recycle_devices_btn"
             )
         }

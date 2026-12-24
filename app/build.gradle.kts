@@ -12,8 +12,8 @@ android {
     applicationId = "com.aistudio.docklink.v7k2mx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 33
-    versionName = "33.0"
+    versionCode = 34
+    versionName = "34.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

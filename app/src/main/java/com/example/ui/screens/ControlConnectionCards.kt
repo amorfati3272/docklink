@@ -265,12 +265,20 @@ internal fun InputDeviceShareCard(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 InputSubset.entries.forEach { subset ->
                     val selected = streamConfig.inputSubset == subset
+                    val compactLabel = when (subset) {
+                        InputSubset.ALL -> "All Inputs"
+                        InputSubset.MOUSE -> "Mouse"
+                        InputSubset.KEYBOARD -> "Keyboard"
+                        InputSubset.CONTROLLER -> "Controller"
+                    }
                     Surface(
                         onClick = { onUpdateStreamConfig { it.copy(inputSubset = subset) } },
                         shape = RoundedCornerShape(10.dp),
@@ -280,22 +288,20 @@ internal fun InputDeviceShareCard(
                             if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("control_input_subset_${subset.id}")
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Text(
-                                text = subset.label,
+                                text = compactLabel,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false
                             )
                         }
                     }

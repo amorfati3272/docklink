@@ -37,7 +37,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,7 +83,18 @@ internal fun ControlMediaPane(
     onSendKeyWithStickyMods: (hidUsage: Byte, adbKeyCode: Int?) -> Unit,
     onExecuteMediaMacro: (MediaRemoteMacro, Boolean) -> Unit,
     onShowMediaMacrosDialog: () -> Unit,
-    onShowMediaQuickKeyboard: () -> Unit
+    onShowMediaQuickKeyboard: () -> Unit,
+    onHidKeyTap: (Byte, Byte) -> Unit = { _, _ -> },
+    onHidMouseMove: (dx: Int, dy: Int, wheel: Int) -> Unit = { _, _, _ -> },
+    onHidMouseClick: (Int) -> Unit = {},
+    onSetHidMouseButton: (Int, Boolean) -> Unit = { _, _ -> },
+    multimediaMode: Boolean = false,
+    pointerSpeed: Float = 1.0f,
+    onPointerSpeedChange: (Float) -> Unit = {},
+    scrollSpeed: Float = 1.0f,
+    onScrollSpeedChange: (Float) -> Unit = {},
+    tuneExpanded: Boolean = false,
+    onToggleTuneExpanded: () -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     // 3-tier Mouse-matched stage: Top Prev / Play-Pause / Next bar + Center D-pad & Volume stage + Bottom nav/slide pills
@@ -91,9 +105,78 @@ internal fun ControlMediaPane(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (multimediaMode) {
+            androidx.compose.animation.AnimatedVisibility(visible = tuneExpanded) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().testTag("multimedia_tune_panel")
+                ) {
+                    val speedSteps = listOf(0.75f, 1.0f, 1.5f, 2.0f)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Pointer", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                speedSteps.forEach { speed ->
+                                    val selected = kotlin.math.abs(pointerSpeed - speed) < 0.05f
+                                    androidx.compose.material3.FilterChip(
+                                        selected = selected,
+                                        onClick = { onPointerSpeedChange(speed) },
+                                        label = { Text("${speed}x", maxLines = 1) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Scroll", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                speedSteps.forEach { speed ->
+                                    val selected = kotlin.math.abs(scrollSpeed - speed) < 0.05f
+                                    androidx.compose.material3.FilterChip(
+                                        selected = selected,
+                                        onClick = { onScrollSpeedChange(speed) },
+                                        label = { Text("${speed}x", maxLines = 1) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            MultimediaRemoteDeck(
+                transport = transport,
+                activeRdMode = activeRdMode,
+                onHidConsumerKey = onHidConsumerKey,
+                onHidKeyTap = onHidKeyTap,
+                onHidMouseMove = onHidMouseMove,
+                onHidMouseClick = onHidMouseClick,
+                onHidMouseButton = onSetHidMouseButton,
+                onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
+                onAdbKey = onAdbKey,
+                onSendKeyWithStickyMods = onSendKeyWithStickyMods,
+                pointerSpeed = pointerSpeed,
+                scrollSpeed = scrollSpeed,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
+            return@Column
+        }
         // 1. Pinned Top Transport Bar: Previous | Play / Pause | Next
         Row(
             modifier = Modifier.fillMaxWidth(),

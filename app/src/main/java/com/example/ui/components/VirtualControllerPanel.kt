@@ -120,6 +120,8 @@ fun VirtualControllerPanel(
     onEnterFullScreenLandscape: (() -> Unit)? = null,
     showToolbar: Boolean = true,
     isStreamMidPanel: Boolean = false,
+    dsuServerRunning: Boolean = false,
+    dsuPort: Int = 26760,
     modifier: Modifier = Modifier
 ) {
     val runtime = rememberSharedGamepadRuntime(
@@ -163,9 +165,14 @@ fun VirtualControllerPanel(
     )
     val surfaceSpec = activeSurface.spec()
 
+    val gyroDrivenStick = if (gyroEnabled && hasGyro && !isSpecialistStage && gyroTarget == GamepadGyroTarget.RIGHT_STICK) "R" else null
+    val gyroTargetLabel = if (gyroTarget == GamepadGyroTarget.ADVANCED_AXES) "Slider / Dial" else "Right Stick"
+
     CompositionLocalProvider(
         LocalControllerVibrationIntensity provides vibrationIntensity.coerceIn(0.2f, 1.0f),
-        LocalControllerSurface provides activeSurface
+        LocalControllerSurface provides activeSurface,
+        LocalGamepadStyle provides gamepadStyle,
+        LocalGyroDrivenStickLabel provides gyroDrivenStick
     ) {
         Column(
             modifier = modifier
@@ -447,6 +454,18 @@ fun VirtualControllerPanel(
                 }
             }
 
+            if (gyroEnabled && hasGyro && !isSpecialistStage && !isStreamMidPanel && !editLayoutMode) {
+                GyroActiveStatusBanner(
+                    targetLabel = gyroTargetLabel,
+                    dsuRunning = dsuServerRunning,
+                    dsuPort = dsuPort,
+                    onTapAction = onOpenCustomize,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                )
+            }
+
             // 1b. Pinned Top System Bar (matches Media's Prev | Play-Pause | Next bar above the stage card)
             if (!isSpecialistStage && !editLayoutMode) {
                 Row(
@@ -560,7 +579,10 @@ fun VirtualControllerPanel(
                                 onSendFlightReport = onSendFlightReport,
                                 onSendMotionReport = onSendMotionReport,
                                 onSendButtonBoxReport = onSendButtonBoxReport,
-                                onResetSpecialized = onResetSpecialized
+                                onResetSpecialized = onResetSpecialized,
+                                dsuServerRunning = dsuServerRunning,
+                                dsuPort = dsuPort,
+                                onOpenTuneForUdp = onOpenCustomize
                             )
                         } else if (isStandaloneCustomGeometry(geometryLayout)) {
                             SharedCustomGeometryStage(
@@ -775,7 +797,8 @@ fun VirtualControllerPanel(
                                                         pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
                                                         accent = palette.leftAccent,
                                                         hapticsEnabled = hapticsEnabled,
-                                                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                                        stickyLocked = gamepadState.l3StickyLocked,
+                                                        onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(true) },
                                                         modifier = Modifier
                                                             .width(48.dp)
                                                             .height(48.dp)
@@ -845,7 +868,8 @@ fun VirtualControllerPanel(
                                                         pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
                                                         accent = palette.rightAccent,
                                                         hapticsEnabled = hapticsEnabled,
-                                                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
+                                                        stickyLocked = gamepadState.r3StickyLocked,
+                                                        onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(false) },
                                                         modifier = Modifier
                                                             .width(48.dp)
                                                             .height(48.dp)
@@ -971,7 +995,8 @@ fun VirtualControllerPanel(
                                                             pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
                                                             accent = palette.leftAccent,
                                                             hapticsEnabled = hapticsEnabled,
-                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                                            stickyLocked = gamepadState.l3StickyLocked,
+                                                            onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(true) },
                                                             modifier = Modifier
                                                                 .width(48.dp)
                                                                 .height(48.dp)
@@ -991,7 +1016,8 @@ fun VirtualControllerPanel(
                                                             pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
                                                             accent = palette.rightAccent,
                                                             hapticsEnabled = hapticsEnabled,
-                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
+                                                            stickyLocked = gamepadState.r3StickyLocked,
+                                                            onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(false) },
                                                             modifier = Modifier
                                                                 .width(48.dp)
                                                                 .height(48.dp)
@@ -1017,7 +1043,8 @@ fun VirtualControllerPanel(
                                                             pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
                                                             accent = palette.leftAccent,
                                                             hapticsEnabled = hapticsEnabled,
-                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                                            stickyLocked = gamepadState.l3StickyLocked,
+                                                            onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(true) },
                                                             modifier = Modifier
                                                                 .width(48.dp)
                                                                 .height(48.dp)
@@ -1037,7 +1064,8 @@ fun VirtualControllerPanel(
                                                             pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
                                                             accent = palette.rightAccent,
                                                             hapticsEnabled = hapticsEnabled,
-                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
+                                                            stickyLocked = gamepadState.r3StickyLocked,
+                                                            onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(false) },
                                                             modifier = Modifier
                                                                 .width(48.dp)
                                                                 .height(48.dp)

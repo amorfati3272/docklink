@@ -459,16 +459,6 @@ internal fun StreamViewportCard(
                                     label = moonlightPill,
                                     dotColor = MaterialTheme.colorScheme.primary
                                 )
-                            } else if (!telemetry.isStreaming && !uiState.streamConfig.mode.isPcRemote && isVideoMode) {
-                                val resTag = if (uiState.streamConfig.isCustomResolution) {
-                                    "${uiState.streamConfig.width}×${uiState.streamConfig.height}"
-                                } else {
-                                    uiState.streamConfig.resolutionTier.labelFor(resolutionLabelStyle)
-                                }
-                                TelemetryPill(
-                                    label = "$resTag · ${StreamConfig.formatFpsLabel(uiState.streamConfig.maxFps)} · ${StreamConfig.formatBitrateLabel(uiState.streamConfig.bitrateMbps)}",
-                                    dotColor = MaterialTheme.colorScheme.outline
-                                )
                             }
                         }
 
@@ -530,18 +520,6 @@ internal fun StreamViewportCard(
                                         imageVector = Icons.Filled.Stop,
                                         contentDescription = stringResource(R.string.action_stop_stream),
                                         tint = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                            if (onToggleTopBarHidden != null) {
-                                IconButton(
-                                    onClick = onToggleTopBarHidden,
-                                    modifier = Modifier.testTag("hud_hide_topbar_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ExpandLess,
-                                        contentDescription = "Hide top bar",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -1560,24 +1538,28 @@ internal fun StreamViewportCard(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (showEmbedded && activeHost.isNotBlank() && !isHostPaired) {
+                                if (showEmbedded && activeHost.isNotBlank() && (!isHostPaired || moonlightSessionState.isPairing)) {
                                     OutlinedButton(
                                         onClick = { onPairMoonlightHost(activeHost) },
-                                        enabled = !moonlightSessionState.isPairing,
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("preview_moonlight_pair_btn")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Key,
+                                            imageVector = if (moonlightSessionState.isPairing) Icons.Filled.Close else Icons.Filled.Key,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = moonlightSessionState.activePairPin?.let { "PIN $it" }
-                                                ?: stringResource(R.string.moonlight_pair_pin),
+                                            text = moonlightSessionState.activePairPin?.let {
+                                                if (moonlightSessionState.isPairing) "PIN $it · Cancel" else "PIN $it"
+                                            } ?: if (moonlightSessionState.isPairing) {
+                                                "Cancel Pair"
+                                            } else {
+                                                stringResource(R.string.moonlight_pair_pin)
+                                            },
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -1810,7 +1792,7 @@ internal fun StreamViewportCard(
                             selected = manualRotationOffsetDeg != 0,
                             onClick = onRotateCamera90,
                             leadingIcon = {
-                                Icon(Icons.Filled.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
                             label = { Text("${effectiveRemoteRotationDeg}°") },
                             modifier = Modifier.testTag("overlay_rotate_90")

@@ -22,7 +22,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import com.example.core.crypto.SelfSignedX509Generator
@@ -34,6 +37,7 @@ import java.net.Socket
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.Principal
 import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.Signature
@@ -46,6 +50,8 @@ import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -71,8 +77,12 @@ class MoonlightSessionClient(
     private val hostDiscovery = MoonlightHostDiscovery(context)
     private var telemetryLoopJob: Job? = null
     private val streamGen = AtomicLong(0L)
+    private val activePairingCall = AtomicReference<Call?>(null)
+    private val pairingCancelledByUser = AtomicBoolean(false)
     @Volatile private var powerBudgetManager: PowerBudgetManager? = null
     @Volatile var motionSnapshotProvider: (() -> com.example.core.hid.DsuMotionSnapshot)? = null
+    @Volatile private var cachedClientIdentity: ClientIdentity? = null
+    @Volatile private var lastClientIdentityError: String? = null
 
     fun attachSurface(surface: Surface?) {
         mediaReceiver.attachSurface(surface)
@@ -95,9 +105,24 @@ class MoonlightSessionClient(
         val keyManagerFactory: KeyManagerFactory
     )
 
-    private val clientIdentity: ClientIdentity? by lazy {
-        runCatching { loadOrCreateClientIdentity() }.getOrNull()
+    private fun getOrCreateClientIdentity(): ClientIdentity? {
+        cachedClientIdentity?.let { return it }
+        return synchronized(this) {
+            cachedClientIdentity?.let { return it }
+            runCatching { loadOrCreateClientIdentity() }
+                .onSuccess {
+                    cachedClientIdentity = it
+                    lastClientIdentityError = null
+                }
+                .onFailure { err ->
+                    lastClientIdentityError = err.message ?: err::class.java.simpleName
+                }
+                .getOrNull()
+        }
     }
+
+    private val clientIdentity: ClientIdentity?
+        get() = getOrCreateClientIdentity()
 
     /**
      * Long-timeout HTTP client for Step 1 (`phrase=getservercert`) of Sunshine/Apollo pairing,
@@ -115,16 +140,50 @@ class MoonlightSessionClient(
     /**
      * HTTPS client presenting DockLink's persistent Moonlight RSA client certificate
      * to Sunshine / Apollo / Vibepollo hosts (scoped to local/Tailnet GameStream ports).
+     * Uses a pinned X509ExtendedKeyManager so Android Conscrypt always sends our client
+     * certificate even when the host sends a mismatched/empty CA list in CertificateRequest.
      */
     private val sunshineHttpsClient: OkHttpClient by lazy {
-        val kmf = clientIdentity?.keyManagerFactory
+        val identity = clientIdentity
+        val keyManagers = identity?.let { id ->
+            val pinnedKm = object : X509ExtendedKeyManager() {
+                override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> =
+                    arrayOf("moonlight")
+
+                override fun chooseClientAlias(
+                    keyType: Array<out String>?,
+                    issuers: Array<out Principal>?,
+                    socket: Socket?
+                ): String = "moonlight"
+
+                override fun chooseEngineClientAlias(
+                    keyType: Array<out String>?,
+                    issuers: Array<out Principal>?,
+                    engine: SSLEngine?
+                ): String = "moonlight"
+
+                override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? = null
+
+                override fun chooseServerAlias(
+                    keyType: String?,
+                    issuers: Array<out Principal>?,
+                    socket: Socket?
+                ): String? = null
+
+                override fun getCertificateChain(alias: String?): Array<X509Certificate> =
+                    arrayOf(id.cert)
+
+                override fun getPrivateKey(alias: String?): PrivateKey = id.privateKey
+            }
+            arrayOf(pinnedKm)
+        }
         val trustManager = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
             override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
         val sslContext = SSLContext.getInstance("TLS").apply {
-            init(kmf?.keyManagers, arrayOf(trustManager), SecureRandom())
+            init(keyManagers, arrayOf(trustManager), SecureRandom())
         }
         DockHttpClients.shared.newBuilder()
             .sslSocketFactory(sslContext.socketFactory, trustManager)
@@ -340,6 +399,28 @@ class MoonlightSessionClient(
         }
     }
 
+    fun cancelPairing(rawHost: String = "", httpPort: Int = 47989) {
+        pairingCancelledByUser.set(true)
+        activePairingCall.getAndSet(null)?.cancel()
+        val cleanHost = sanitizeHost(rawHost).ifBlank { _state.value.hostInfo?.host.orEmpty() }
+        _state.update {
+            it.copy(
+                isPairing = false,
+                activePairPin = null,
+                error = null,
+                statusMessage = "Pairing cancelled"
+            )
+        }
+        if (cleanHost.isNotBlank()) {
+            scope.launch {
+                runCatching {
+                    val unpairUrl = "http://$cleanHost:$httpPort/unpair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}"
+                    executeGet(DockHttpClients.shared, unpairUrl)
+                }
+            }
+        }
+    }
+
     suspend fun startPairing(
         rawHost: String,
         httpPort: Int = 47989,
@@ -353,15 +434,24 @@ class MoonlightSessionClient(
             return@withContext Result.failure(IllegalArgumentException("Enter a Sunshine host first"))
         }
         val identity = clientIdentity
-            ?: return@withContext Result.failure(IllegalStateException("Client certificate unavailable"))
+            ?: return@withContext Result.failure(
+                IllegalStateException(
+                    lastClientIdentityError?.let { "Client certificate unavailable: $it" }
+                        ?: "Client certificate unavailable"
+                )
+            )
+        pairingCancelledByUser.set(false)
+        activePairingCall.getAndSet(null)?.cancel()
 
-        // Pre-flight /serverinfo (with mDNS IP recovery) to resolve fresh PairStatus, appversion, and HTTPS port
+        // Only run LAN mDNS discovery recovery for LAN/private addresses so Tailnet/WireGuard/WAN don't stall
+        val allowLanRecovery = isLikelyLanHost(cleanHost)
         val preInfo = probeHostWithRecovery(
             rawHost = cleanHost,
             httpPort = httpPort,
             expectedUniqueId = expectedUniqueId,
             expectedMac = expectedMac,
             expectedHostName = expectedHostName,
+            allowMdns = allowLanRecovery,
             onIpUpdated = onIpUpdated
         ).getOrNull()
         if (preInfo != null && preInfo.host.isNotBlank()) {
@@ -399,14 +489,18 @@ class MoonlightSessionClient(
             )
         }
 
+        var enteredStep1 = false
         val res = runCatching {
             // Step 1: getservercert (blocks on host until user enters PIN)
+            enteredStep1 = true
             val getCertUrl =
                 "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
                     "&devicename=roth&updateState=1&phrase=getservercert&salt=${saltBytes.toHexString()}&clientcert=$certPemHex"
-            val step1Xml = executeGet(pairingHttpClient, getCertUrl)
+            val step1Xml = executeGet(pairingHttpClient, getCertUrl, trackPairingCall = true)
             if (extractXmlTag(step1Xml, "paired") != "1") {
-                throw IllegalStateException("Host rejected or timed out pairing request")
+                throw IllegalStateException(
+                    formatPairingError(step1Xml, "Host rejected or timed out pairing request")
+                )
             }
             val plainCertHex = extractXmlTag(step1Xml, "plaincert").orEmpty()
             if (plainCertHex.isBlank()) {
@@ -426,9 +520,11 @@ class MoonlightSessionClient(
             val challengeUrl =
                 "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
                     "&devicename=roth&updateState=1&clientchallenge=${encChallenge.toHexString()}"
-            val step2Xml = executeGet(pairingHttpClient, challengeUrl)
+            val step2Xml = executeGet(pairingHttpClient, challengeUrl, trackPairingCall = true)
             if (extractXmlTag(step2Xml, "paired") != "1") {
-                throw IllegalStateException("Host rejected challenge — check PIN $pin")
+                throw IllegalStateException(
+                    formatPairingError(step2Xml, "Host rejected challenge — check PIN $pin")
+                )
             }
             val challengeRespHex = extractXmlTag(step2Xml, "challengeresponse").orEmpty()
             if (challengeRespHex.isBlank()) {
@@ -455,9 +551,11 @@ class MoonlightSessionClient(
             val serverRespUrl =
                 "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
                     "&devicename=roth&updateState=1&serverchallengeresp=${challengeRespEnc.toHexString()}"
-            val step3Xml = executeGet(pairingHttpClient, serverRespUrl)
+            val step3Xml = executeGet(pairingHttpClient, serverRespUrl, trackPairingCall = true)
             if (extractXmlTag(step3Xml, "paired") != "1") {
-                throw IllegalStateException("Host rejected challenge hash — verify PIN $pin")
+                throw IllegalStateException(
+                    formatPairingError(step3Xml, "Host rejected challenge hash — verify PIN $pin")
+                )
             }
             val serverSecretHex = extractXmlTag(step3Xml, "pairingsecret").orEmpty()
             val serverSecretResp = hexToBytes(serverSecretHex)
@@ -490,9 +588,11 @@ class MoonlightSessionClient(
             val clientSecretUrl =
                 "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
                     "&devicename=roth&updateState=1&clientpairingsecret=${clientPairingSecret.toHexString()}"
-            val step4Xml = executeGet(pairingHttpClient, clientSecretUrl)
+            val step4Xml = executeGet(pairingHttpClient, clientSecretUrl, trackPairingCall = true)
             if (extractXmlTag(step4Xml, "paired") != "1") {
-                throw IllegalStateException("Host rejected client pairing secret")
+                throw IllegalStateException(
+                    formatPairingError(step4Xml, "Host rejected client pairing secret")
+                )
             }
 
             // Step 5: HTTPS mutual-TLS pairchallenge
@@ -500,17 +600,31 @@ class MoonlightSessionClient(
             val pairChallengeUrl =
                 "https://$cleanHost:$httpsPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
                     "&devicename=roth&updateState=1&phrase=pairchallenge"
-            val step5Xml = executeGet(sunshineHttpsClient, pairChallengeUrl)
+            val step5Xml = executeGet(sunshineHttpsClient, pairChallengeUrl, trackPairingCall = true)
             if (extractXmlTag(step5Xml, "paired") != "1") {
-                throw IllegalStateException("Host rejected final HTTPS pair challenge")
+                throw IllegalStateException(
+                    formatPairingError(step5Xml, "Host rejected final HTTPS pair challenge")
+                )
             }
             pin
         }
+        activePairingCall.set(null)
 
         val failure = res.exceptionOrNull()
         if (failure is CancellationException) {
             _state.update { it.copy(isPairing = false, activePairPin = null) }
             throw failure
+        }
+        if (pairingCancelledByUser.getAndSet(false)) {
+            _state.update {
+                it.copy(
+                    isPairing = false,
+                    activePairPin = null,
+                    error = null,
+                    statusMessage = "Pairing cancelled"
+                )
+            }
+            return@withContext Result.success("")
         }
         res.onSuccess {
             _state.update {
@@ -524,9 +638,11 @@ class MoonlightSessionClient(
             probeHost(cleanHost, httpPort)
         }.onFailure { err ->
             // Clear any half-open pairing session on the host so retrying works immediately
-            runCatching {
-                val unpairUrl = "http://$cleanHost:$httpPort/unpair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}"
-                executeGet(DockHttpClients.shared, unpairUrl)
+            if (enteredStep1) {
+                runCatching {
+                    val unpairUrl = "http://$cleanHost:$httpPort/unpair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}"
+                    executeGet(DockHttpClients.shared, unpairUrl)
+                }
             }
             _state.update {
                 it.copy(
@@ -1211,17 +1327,35 @@ class MoonlightSessionClient(
         ((System.nanoTime() - startNs) / 1_000_000f).coerceAtLeast(0.5f)
     }.getOrNull()
 
-    private fun executeGet(client: OkHttpClient, url: String): String {
+    private fun executeGet(
+        client: OkHttpClient,
+        url: String,
+        trackPairingCall: Boolean = false
+    ): String {
         val req = Request.Builder()
             .url(url)
             .header("Cache-Control", "no-store")
             .get()
             .build()
-        client.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) {
-                throw IllegalStateException("HTTP ${res.code}")
+        val call = client.newCall(req)
+        if (trackPairingCall) {
+            activePairingCall.set(call)
+        }
+        try {
+            call.execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    val hostMsg = extractXmlAttr(body, "status_message")
+                    throw IllegalStateException(
+                        if (!hostMsg.isNullOrBlank()) "Host error (${res.code}): $hostMsg" else "HTTP ${res.code}"
+                    )
+                }
+                return body
             }
-            return res.body?.string().orEmpty()
+        } finally {
+            if (trackPairingCall) {
+                activePairingCall.compareAndSet(call, null)
+            }
         }
     }
 
@@ -1240,6 +1374,31 @@ class MoonlightSessionClient(
     private fun extractXmlTag(xml: String, tag: String): String? {
         val regex = Regex("<$tag>(.*?)</$tag>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
         return regex.find(xml)?.groupValues?.getOrNull(1)?.trim()
+    }
+
+    private fun extractXmlAttr(xml: String, attr: String): String? {
+        val regex = Regex("$attr=\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+        return regex.find(xml)?.groupValues?.getOrNull(1)?.trim()
+    }
+
+    private fun formatPairingError(xml: String, fallback: String): String {
+        val statusMsg = extractXmlAttr(xml, "status_message").orEmpty()
+        return if (statusMsg.isNotBlank()) statusMsg else fallback
+    }
+
+    private fun isLikelyLanHost(host: String): Boolean {
+        val lower = host.trim().lowercase().removeSurrounding("[", "]")
+        if (lower.endsWith(".ts.net")) return false
+        if (lower.endsWith(".local")) return true
+        val parts = lower.split('.')
+        if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
+            val a = parts[0].toInt()
+            val b = parts[1].toInt()
+            return a == 192 && b == 168 ||
+                a == 10 ||
+                (a == 172 && b in 16..31)
+        }
+        return false
     }
 
     private fun sanitizeHost(raw: String): String =

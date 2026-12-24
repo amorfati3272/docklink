@@ -162,6 +162,9 @@ internal fun SharedSpecialistControllerStage(
     onSendMotionReport: (Int, Int, Int, Int, Int, Int, Int, Int, Boolean) -> Unit,
     onSendButtonBoxReport: (Set<Int>) -> Unit,
     onResetSpecialized: () -> Unit,
+    dsuServerRunning: Boolean = false,
+    dsuPort: Int = 26760,
+    onOpenTuneForUdp: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     when (hidProfile) {
@@ -189,6 +192,9 @@ internal fun SharedSpecialistControllerStage(
             sensitivity = gyroSensitivity,
             onSendMotionReport = onSendMotionReport,
             onReset = onResetSpecialized,
+            dsuServerRunning = dsuServerRunning,
+            dsuPort = dsuPort,
+            onOpenTuneForUdp = onOpenTuneForUdp,
             modifier = modifier.fillMaxSize()
         )
         HidControllerProfile.BUTTON_BOX -> {

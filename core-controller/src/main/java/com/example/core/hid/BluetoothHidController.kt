@@ -47,6 +47,8 @@ data class BluetoothHidState(
     val connectedHostName: String? = null,
     val connectedHostAddress: String? = null,
     val bondedHosts: List<BondedBtHost> = emptyList(),
+    val discoveredHosts: List<BondedBtHost> = emptyList(),
+    val isScanning: Boolean = false,
     val activeProfile: HidControllerProfile = HidControllerProfile.WINDOWS_DINPUT,
     val buttonBoxCount: Int = 32,
     val statusDetail: String = "Tap Enable BT HID to act as a Bluetooth Mouse & Keyboard"
@@ -196,6 +198,32 @@ class BluetoothHidController(private val context: Context) {
                         refreshBondedHosts()
                     }
                 }
+                BluetoothDevice.ACTION_FOUND -> {
+                    if (!hasConnectPermission()) return
+                    @Suppress("DEPRECATION")
+                    val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    if (device != null && device.address != null) {
+                        val name = runCatching { device.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: device.address
+                        val addr = device.address
+                        _state.update { cur ->
+                            if (cur.bondedHosts.any { it.address == addr } || cur.discoveredHosts.any { it.address == addr }) {
+                                cur
+                            } else {
+                                cur.copy(
+                                    discoveredHosts = (cur.discoveredHosts + BondedBtHost(name = name, address = addr))
+                                        .sortedBy { it.name.lowercase() }
+                                )
+                            }
+                        }
+                    }
+                }
+                BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                    _state.update { it.copy(isScanning = false) }
+                }
             }
         }
     }
@@ -217,6 +245,8 @@ class BluetoothHidController(private val context: Context) {
         val filter = IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
         }
         runCatching {
             ContextCompat.registerReceiver(
@@ -243,6 +273,53 @@ class BluetoothHidController(private val context: Context) {
                 PackageManager.PERMISSION_GRANTED
         } else {
             true
+        }
+    }
+
+    fun hasScanPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startDiscoveryScan(): Boolean {
+        val adapter = bluetoothAdapter ?: return false
+        if (!adapter.isEnabled || !hasScanPermission() || !hasConnectPermission()) return false
+        runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
+        _state.update { it.copy(discoveredHosts = emptyList(), isScanning = true, statusDetail = "Scanning nearby Bluetooth hosts…") }
+        val started = runCatching { adapter.startDiscovery() }.getOrDefault(false)
+        if (!started) {
+            _state.update { it.copy(isScanning = false, statusDetail = "Could not start Bluetooth scan") }
+        }
+        return started
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopDiscoveryScan() {
+        val adapter = bluetoothAdapter ?: return
+        if (hasScanPermission()) {
+            runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
+        }
+        _state.update { it.copy(isScanning = false) }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun pairAndConnectHost(address: String): Boolean {
+        val adapter = bluetoothAdapter ?: return false
+        if (!hasConnectPermission()) return false
+        stopDiscoveryScan()
+        val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return false
+        return if (device.bondState == BluetoothDevice.BOND_BONDED) {
+            connectHost(address)
+            true
+        } else {
+            _state.update { it.copy(statusDetail = "Pairing with ${device.name ?: address}…") }
+            runCatching { device.createBond() }.getOrDefault(false)
         }
     }
 

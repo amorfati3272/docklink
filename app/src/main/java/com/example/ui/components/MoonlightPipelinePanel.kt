@@ -377,20 +377,35 @@ fun MoonlightSetupSection(
                     }
                 }
 
-                if (showRoutingChips && showEmbeddedControls && activeEndpointDraft.isNotBlank() && !isConnectedOrPaired) {
+                val hasLeadingActionChip = when {
+                    preferInstalledApp -> showRoutingChips || !moduleState.isReady
+                    !moduleState.isReady -> true
+                    sessionState.isStreaming || sessionState.isConnected || sessionState.isConnecting -> true
+                    else -> showRoutingChips
+                }
+                val hasPairPinChip = showRoutingChips && showEmbeddedControls && activeEndpointDraft.isNotBlank() && !isConnectedOrPaired
+                if (hasPairPinChip || sessionState.isPairing) {
                     PipelineActionChip(
-                        label = sessionState.activePairPin?.let { "PIN $it" }
-                            ?: stringResource(R.string.moonlight_pair_pin),
-                        icon = Icons.Filled.Key,
-                        enabled = !sessionState.isPairing,
-                        emphasized = sessionState.activePairPin != null,
+                        label = sessionState.activePairPin?.let {
+                            if (sessionState.isPairing) "PIN $it · Cancel" else "PIN $it"
+                        } ?: if (sessionState.isPairing) {
+                            "Cancel Pair"
+                        } else {
+                            stringResource(R.string.moonlight_pair_pin)
+                        },
+                        icon = if (sessionState.isPairing) Icons.Filled.Close else Icons.Filled.Key,
+                        enabled = true,
+                        emphasized = sessionState.activePairPin != null || sessionState.isPairing,
+                        destructive = sessionState.isPairing,
                         onClick = { onPairHost(activeEndpointDraft) },
                         testTag = "moonlight_pair_pin_btn"
                     )
                 }
 
                 if (showEmbeddedControls) {
-                    ChipGroupSeparator()
+                    if (hasLeadingActionChip || hasPairPinChip || sessionState.isPairing) {
+                        ChipGroupSeparator()
+                    }
                     vPlusConfig.savedHosts.forEach { host ->
                         val selected = host.id == (activeSavedHost?.id ?: "")
                         FilterChip(

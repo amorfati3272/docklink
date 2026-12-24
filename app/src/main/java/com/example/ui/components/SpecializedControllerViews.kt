@@ -1193,6 +1193,9 @@ fun MotionControllerStage(
         priority: Boolean
     ) -> Unit,
     onReset: () -> Unit,
+    dsuServerRunning: Boolean = false,
+    dsuPort: Int = 26760,
+    onOpenTuneForUdp: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1283,6 +1286,13 @@ fun MotionControllerStage(
             modifier = mod,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            GyroActiveStatusBanner(
+                targetLabel = "6-Axis IMU",
+                dsuRunning = dsuServerRunning,
+                dsuPort = dsuPort,
+                onTapAction = { onOpenTuneForUdp?.invoke() },
+                modifier = Modifier.fillMaxWidth()
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)

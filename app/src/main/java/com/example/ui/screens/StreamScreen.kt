@@ -57,6 +57,7 @@ import com.example.ui.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import com.example.ui.icons.filled.RestartAlt
 import com.example.ui.icons.filled.RotateRight
+import com.example.ui.icons.filled.OrientationSwitch
 import com.example.ui.icons.filled.ScreenRotation
 import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.StayCurrentLandscape
@@ -906,7 +907,7 @@ fun StreamScreen(
                                 modifier = Modifier.testTag("stream_fullscreen_rotate_btn")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.ScreenRotation,
+                                    imageVector = Icons.Filled.OrientationSwitch,
                                     contentDescription = "Rotate fullscreen viewport",
                                     tint = if (fullScreenLandscape) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                 )

@@ -971,7 +971,12 @@ internal class RemoteDesktopClientsDelegate(
         val s = settingsProvider()
         val vPlus = s.moonlightVPlusConfig
         val clean = host.trim()
+        val httpPort = s.sunshinePort.takeIf { it in 1..65535 } ?: 47989
         val (target, _) = resolveEffectivePcHost(clean)
+        if (moonlightSessionClient.state.value.isPairing) {
+            moonlightSessionClient.cancelPairing(rawHost = target.ifBlank { clean }, httpPort = httpPort)
+            return
+        }
         if (target.isBlank()) return
         val wgFallback = vPlus.wireguardHost.trim()
             .ifBlank { s.wireguardConfig.peerIp.trim() }
@@ -983,21 +988,24 @@ internal class RemoteDesktopClientsDelegate(
                 !clean.equals(wgFallback, ignoreCase = true) &&
                 clean != s.sunshineHost
             ) {
-                preferences.setSunshineEndpoint(clean, s.sunshinePort)
+                preferences.setSunshineEndpoint(clean, httpPort)
             }
             val res = moonlightSessionClient.startPairing(
                 rawHost = target,
+                httpPort = httpPort,
                 expectedUniqueId = activeHost?.uniqueId.orEmpty(),
                 expectedMac = activeHost?.macAddress?.ifBlank { vPlus.hostMacAddress } ?: vPlus.hostMacAddress,
                 expectedHostName = activeHost?.hostName.orEmpty(),
                 onIpUpdated = { newIp, info -> syncSavedHostMetadata(newIp, info) }
             )
-            res.onSuccess {
-                val info = moonlightSessionClient.state.value.hostInfo
-                if (info != null) {
-                    syncSavedHostMetadata(info.host, info.copy(isPaired = true))
-                } else {
-                    syncSavedHostPairedState(target, true)
+            res.onSuccess { pin ->
+                if (pin.isNotBlank()) {
+                    val info = moonlightSessionClient.state.value.hostInfo
+                    if (info != null) {
+                        syncSavedHostMetadata(info.host, info.copy(isPaired = true))
+                    } else {
+                        syncSavedHostPairedState(target, true)
+                    }
                 }
             }
             res.onFailure { showBanner(it.message ?: "Pairing failed") }

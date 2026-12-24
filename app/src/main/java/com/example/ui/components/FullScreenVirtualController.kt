@@ -121,7 +121,9 @@ fun FullScreenVirtualController(
     landscapeLocked: Boolean = false,
     onExitFullScreen: () -> Unit,
     overlayMode: Boolean = false,
-    overlayHeaderContent: (@Composable () -> Unit)? = null
+    overlayHeaderContent: (@Composable () -> Unit)? = null,
+    dsuServerRunning: Boolean = false,
+    dsuPort: Int = 26760
 ) {
     val bgColor = when {
         overlayMode -> Color.Transparent
@@ -164,9 +166,14 @@ fun FullScreenVirtualController(
         overlayMode = overlayMode
     )
 
+    val gyroDrivenStick = if (gyroEnabled && hasGyro && !isSpecialistStage && gyroTarget == GamepadGyroTarget.RIGHT_STICK) "R" else null
+    val gyroTargetLabel = if (gyroTarget == GamepadGyroTarget.ADVANCED_AXES) "Slider / Dial" else "Right Stick"
+
     CompositionLocalProvider(
         LocalControllerVibrationIntensity provides vibrationIntensity.coerceIn(0.2f, 1.0f),
-        LocalControllerSurface provides outerSurface
+        LocalControllerSurface provides outerSurface,
+        LocalGamepadStyle provides gamepadStyle,
+        LocalGyroDrivenStickLabel provides gyroDrivenStick
     ) {
         Column(
             modifier = Modifier
@@ -289,7 +296,10 @@ fun FullScreenVirtualController(
                         onSendFlightReport = onSendFlightReport,
                         onSendMotionReport = onSendMotionReport,
                         onSendButtonBoxReport = onSendButtonBoxReport,
-                        onResetSpecialized = onResetSpecialized
+                        onResetSpecialized = onResetSpecialized,
+                        dsuServerRunning = dsuServerRunning,
+                        dsuPort = dsuPort,
+                        onOpenTuneForUdp = onOpenCustomize
                     )
                 }
             } else {
@@ -386,6 +396,20 @@ fun FullScreenVirtualController(
                                 )
                             }
                         }
+                    }
+                }
+
+                if (gyroEnabled && hasGyro && !isSpecialistStage && !overlayMode) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        GyroActiveStatusBanner(
+                            targetLabel = gyroTargetLabel,
+                            dsuRunning = dsuServerRunning,
+                            dsuPort = dsuPort,
+                            onTapAction = onOpenCustomize
+                        )
                     }
                 }
 
@@ -753,7 +777,8 @@ fun FullScreenVirtualController(
                                                         pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
                                                         accent = palette.leftAccent,
                                                         hapticsEnabled = hapticsEnabled,
-                                                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                                        stickyLocked = gamepadState.l3StickyLocked,
+                                                        onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(true) },
                                                         modifier = Modifier
                                                             .size(48.dp)
                                                             .editableControlSlot(
@@ -819,7 +844,8 @@ fun FullScreenVirtualController(
                                                         pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
                                                         accent = palette.rightAccent,
                                                         hapticsEnabled = hapticsEnabled,
-                                                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
+                                                        stickyLocked = gamepadState.r3StickyLocked,
+                                                        onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(false) },
                                                         modifier = Modifier
                                                             .size(48.dp)
                                                             .editableControlSlot(
@@ -941,7 +967,8 @@ fun FullScreenVirtualController(
                                                             pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
                                                             accent = palette.leftAccent,
                                                             hapticsEnabled = hapticsEnabled,
-                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                                            stickyLocked = gamepadState.l3StickyLocked,
+                                                            onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(true) },
                                                             modifier = Modifier
                                                                 .size(48.dp)
                                                                 .editableControlSlot(
@@ -960,7 +987,8 @@ fun FullScreenVirtualController(
                                                             pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
                                                             accent = palette.rightAccent,
                                                             hapticsEnabled = hapticsEnabled,
-                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
+                                                            stickyLocked = gamepadState.r3StickyLocked,
+                                                            onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(false) },
                                                             modifier = Modifier
                                                                 .size(48.dp)
                                                                 .editableControlSlot(
@@ -985,7 +1013,8 @@ fun FullScreenVirtualController(
                                                             pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
                                                             accent = palette.leftAccent,
                                                             hapticsEnabled = hapticsEnabled,
-                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                                            stickyLocked = gamepadState.l3StickyLocked,
+                                                            onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(true) },
                                                             modifier = Modifier
                                                                 .size(48.dp)
                                                                 .testTag("fullscreen_gamepad_btn_l3")
@@ -995,7 +1024,8 @@ fun FullScreenVirtualController(
                                                             pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
                                                             accent = palette.rightAccent,
                                                             hapticsEnabled = hapticsEnabled,
-                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
+                                                            stickyLocked = gamepadState.r3StickyLocked,
+                                                            onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(false) },
                                                             modifier = Modifier
                                                                 .size(48.dp)
                                                                 .testTag("fullscreen_gamepad_btn_r3")
@@ -1158,7 +1188,8 @@ fun FullScreenVirtualController(
                                                             pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
                                                             accent = palette.leftAccent,
                                                             hapticsEnabled = hapticsEnabled,
-                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                                            stickyLocked = gamepadState.l3StickyLocked,
+                                                            onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(true) },
                                                             modifier = Modifier
                                                                 .size(48.dp)
                                                                 .editableControlSlot(
@@ -1207,7 +1238,8 @@ fun FullScreenVirtualController(
                                                                 pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_L3) != 0,
                                                                 accent = palette.leftAccent,
                                                                 hapticsEnabled = hapticsEnabled,
-                                                                onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_L3, 106, p) },
+                                                                stickyLocked = gamepadState.l3StickyLocked,
+                                                                onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(true) },
                                                                 modifier = Modifier
                                                                     .width(60.dp)
                                                                     .height(48.dp)
@@ -1444,7 +1476,8 @@ fun FullScreenVirtualController(
                                                         pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
                                                         accent = palette.rightAccent,
                                                         hapticsEnabled = hapticsEnabled,
-                                                        onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
+                                                        stickyLocked = gamepadState.r3StickyLocked,
+                                                        onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(false) },
                                                         modifier = Modifier
                                                             .size(48.dp)
                                                             .editableControlSlot(
@@ -1516,7 +1549,8 @@ fun FullScreenVirtualController(
                                                             pressed = (gamepadState.buttonsMask and BluetoothHidController.GAMEPAD_BTN_R3) != 0,
                                                             accent = palette.rightAccent,
                                                             hapticsEnabled = hapticsEnabled,
-                                                            onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_R3, 107, p) },
+                                                            stickyLocked = gamepadState.r3StickyLocked,
+                                                            onPressChanged = { p -> if (p) gamepadState.toggleStickClickSticky(false) },
                                                             modifier = Modifier
                                                                 .width(60.dp)
                                                                 .height(48.dp)

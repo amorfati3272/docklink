@@ -129,6 +129,8 @@ internal data class ControllerSurfaceSpec(
 )
 
 internal val LocalControllerSurface = compositionLocalOf { ControllerSurface.STANDARD }
+internal val LocalGamepadStyle = compositionLocalOf { GamepadStyle.XBOX }
+internal val LocalGyroDrivenStickLabel = compositionLocalOf<String?> { null }
 
 internal fun ControllerSurface.spec(): ControllerSurfaceSpec = when (this) {
     ControllerSurface.STANDARD -> ControllerSurfaceSpec(

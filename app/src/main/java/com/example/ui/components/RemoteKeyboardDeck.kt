@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -65,6 +66,7 @@ import kotlinx.coroutines.delay
 import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.HidKeyMap
+import com.example.ui.theme.MonoTextStyle
 
 private const val LIVE_SENTINEL = "\u200B"
 
@@ -96,6 +98,10 @@ fun RemoteKeyboardDeck(
     var batchMode by remember { mutableStateOf(false) }
     var batchDraft by remember { mutableStateOf("") }
     var showFnKeys by remember { mutableStateOf(false) }
+    var showNumpad by remember { mutableStateOf(false) }
+    var capsOn by remember { mutableStateOf(false) }
+    var numOn by remember { mutableStateOf(true) }
+    var scrOn by remember { mutableStateOf(false) }
     var clipboardSentBanner by remember { mutableStateOf(false) }
 
     LaunchedEffect(clipboardSentBanner) {
@@ -198,7 +204,81 @@ fun RemoteKeyboardDeck(
                         if (isBluetoothHid) onSendKey(0x07, meta, null) else onSendKey(null, 0, 3)
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val ctrlAlt = (ctrl.toInt() or alt.toInt()).toByte()
+                    val ctrlShift = (ctrl.toInt() or BluetoothHidController.MOD_SHIFT.toInt()).toByte()
+                    DeckComboChip("Ctrl+Alt+Del", Modifier.weight(1f)) {
+                        if (isBluetoothHid) onSendKey(HidKeyMap.KEY_DELETE, ctrlAlt, null)
+                        else onSendKey(HidKeyMap.KEY_DELETE, ctrlAlt, 112)
+                    }
+                    DeckComboChip("TaskMgr", Modifier.weight(1f)) {
+                        if (isBluetoothHid) onSendKey(HidKeyMap.KEY_ESC, ctrlShift, null)
+                        else onSendKey(HidKeyMap.KEY_ESC, ctrlShift, 111)
+                    }
+                }
             }
+        }
+
+        // Live Lock-LED indicator strip (CAPS / NUM / SCR) + Numpad quick toggle
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    Triple("CAPS", capsOn) { capsOn = !capsOn; onSendKey(0x39.toByte(), 0, 115) },
+                    Triple("NUM", numOn) { numOn = !numOn; onSendKey(0x53.toByte(), 0, 143) },
+                    Triple("SCR", scrOn) { scrOn = !scrOn; onSendKey(0x47.toByte(), 0, 116) }
+                ).forEach { (label, active, onClick) ->
+                    Surface(
+                        onClick = onClick,
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("live_kbd_led_${label.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(
+                                        if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = androidx.compose.foundation.shape.CircleShape
+                                    )
+                            )
+                            Text(label, style = MonoTextStyle, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            FilterChip(
+                selected = showNumpad,
+                onClick = { showNumpad = !showNumpad },
+                label = { Text("Numpad", style = MonoTextStyle, maxLines = 1) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("live_kbd_numpad_toggle")
+            )
+        }
+
+        if (showNumpad) {
+            TouchpadNumpadOverlay(
+                onSendKey = { hidUsage, adbKey -> fireKey(hidUsage, adbKey) },
+                onClose = { showNumpad = false },
+                modifier = Modifier.fillMaxWidth().height(260.dp)
+            )
         }
 
         if (!batchMode) {

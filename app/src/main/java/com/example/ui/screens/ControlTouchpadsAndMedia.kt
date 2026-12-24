@@ -242,6 +242,7 @@ internal fun HoldableLeftClickButton(
     onHidClick: (buttonBit: Int) -> Unit,
     onSetHidButton: (buttonBit: Int, pressed: Boolean) -> Unit,
     onAdbTap: (Float, Float) -> Unit,
+    compactLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -376,18 +377,169 @@ internal fun HoldableLeftClickButton(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(horizontal = if (compactLabel != null) 4.dp else 16.dp, vertical = 14.dp)
         ) {
             Text(
-                text = stringResource(
-                    when {
-                        showHeld -> R.string.control_holding_left
-                        showPressed -> R.string.control_left_pressed
-                        else -> R.string.control_left_click
-                    }
-                ),
+                text = when {
+                    compactLabel != null && showHeld -> "Hold"
+                    compactLabel != null -> compactLabel
+                    else -> stringResource(
+                        when {
+                            showHeld -> R.string.control_holding_left
+                            showPressed -> R.string.control_left_pressed
+                            else -> R.string.control_left_click
+                        }
+                    )
+                },
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+internal fun HoldableRightClickButton(
+    isBluetoothHid: Boolean,
+    isExternallyPressed: Boolean = false,
+    cornerRadiusDp: Int,
+    minHeightDp: Int,
+    testTagName: String,
+    amoledBlack: Boolean = false,
+    compactLabel: String? = null,
+    onHidClick: (buttonBit: Int) -> Unit,
+    onSetHidButton: (buttonBit: Int, pressed: Boolean) -> Unit,
+    onFallbackTap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val latestIsHid by rememberUpdatedState(isBluetoothHid)
+    val latestOnHidClick by rememberUpdatedState(onHidClick)
+    val latestOnSetHidBtn by rememberUpdatedState(onSetHidButton)
+    val latestOnFallbackTap by rememberUpdatedState(onFallbackTap)
+
+    var isPressed by remember { mutableStateOf(false) }
+    var isHolding by remember { mutableStateOf(false) }
+    var holdTimerJob by remember { mutableStateOf<Job?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            holdTimerJob?.cancel()
+            holdTimerJob = null
+            if (isHolding) {
+                isHolding = false
+                if (latestIsHid) {
+                    latestOnSetHidBtn(BluetoothHidController.MOUSE_RIGHT, false)
+                }
+            }
+            isPressed = false
+        }
+    }
+
+    val showHeld = isHolding
+    val showPressed = (isPressed || isExternallyPressed) && !showHeld
+    val buttonScale by animateFloatAsState(
+        targetValue = if (showPressed || showHeld) 0.96f else 1f,
+        label = "${testTagName}_scale"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            showHeld -> MaterialTheme.colorScheme.tertiary
+            showPressed -> MaterialTheme.colorScheme.secondaryContainer
+            amoledBlack -> Color(0xFF141414)
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        },
+        label = "${testTagName}_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            showHeld -> MaterialTheme.colorScheme.onTertiary
+            showPressed -> MaterialTheme.colorScheme.onSecondaryContainer
+            amoledBlack -> Color.White
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+        label = "${testTagName}_fg"
+    )
+    val shape = RoundedCornerShape(cornerRadiusDp.dp)
+
+    Surface(
+        shape = shape,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier
+            .heightIn(min = minHeightDp.dp)
+            .graphicsLayer {
+                scaleX = buttonScale
+                scaleY = buttonScale
+            }
+            .clip(shape)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    holdTimerJob?.cancel()
+                    holdTimerJob = null
+                    var enteredHold = false
+                    isPressed = true
+
+                    if (latestIsHid) {
+                        holdTimerJob = scope.launch {
+                            delay(LEFT_CLICK_HOLD_DELAY_MS)
+                            enteredHold = true
+                            isHolding = true
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            latestOnSetHidBtn(BluetoothHidController.MOUSE_RIGHT, true)
+                        }
+                    }
+
+                    val released = waitForUpOrCancellation() != null
+                    holdTimerJob?.cancel()
+                    holdTimerJob = null
+                    isPressed = false
+
+                    if (!released) {
+                        if (enteredHold) {
+                            isHolding = false
+                            if (latestIsHid) {
+                                latestOnSetHidBtn(BluetoothHidController.MOUSE_RIGHT, false)
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    if (latestIsHid) {
+                        if (enteredHold) {
+                            latestOnSetHidBtn(BluetoothHidController.MOUSE_RIGHT, false)
+                            isHolding = false
+                        } else {
+                            latestOnHidClick(BluetoothHidController.MOUSE_RIGHT)
+                        }
+                    } else {
+                        latestOnFallbackTap()
+                    }
+                }
+            }
+            .testTag(testTagName)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (compactLabel != null) 4.dp else 16.dp, vertical = 14.dp)
+        ) {
+            Text(
+                text = when {
+                    compactLabel != null && showHeld -> "Hold"
+                    compactLabel != null -> compactLabel
+                    showHeld -> "Holding"
+                    showPressed -> stringResource(R.string.control_right_pressed)
+                    else -> stringResource(R.string.control_right_click)
+                },
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false
             )
@@ -531,6 +683,7 @@ internal fun FullScreenMousePad(
     var hudNonce by remember { mutableIntStateOf(0) }
     var showInitialHint by remember { mutableStateOf(true) }
     var longPressHeld by remember { mutableStateOf(false) }
+    var buttonLayout by remember { mutableStateOf(com.example.ui.components.TouchpadButtonLayout.NONE) }
 
     LaunchedEffect(amoledBlack) {
         hudState = MouseFsHudState.EXPANDED
@@ -558,80 +711,155 @@ internal fun FullScreenMousePad(
         }
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(if (amoledBlack) Color.Black else MaterialTheme.colorScheme.background)
             .testTag("control_fullscreen_container")
     ) {
-        TrackpadSurface(
-            isBluetoothHid = isBluetoothHid,
-            sensitivity = sensitivity,
-            naturalScroll = naturalScroll,
-            dragLocked = dragLocked || longPressHeld,
-            amoledBlack = amoledBlack,
-            isEdgeToEdge = true,
-            accelCurve = accelCurve,
-            modifier = Modifier.fillMaxSize(),
-            onTripleTap = {
-                showInitialHint = false
-                if (amoledBlack) {
-                    hudState = if (hudState == MouseFsHudState.EXPANDED) {
-                        MouseFsHudState.DIM_EXIT
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            TrackpadSurface(
+                isBluetoothHid = isBluetoothHid,
+                sensitivity = sensitivity,
+                naturalScroll = naturalScroll,
+                dragLocked = dragLocked || longPressHeld,
+                amoledBlack = amoledBlack,
+                isEdgeToEdge = true,
+                accelCurve = accelCurve,
+                modifier = Modifier.fillMaxSize(),
+                onTripleTap = {
+                    showInitialHint = false
+                    if (amoledBlack) {
+                        hudState = if (hudState == MouseFsHudState.EXPANDED) {
+                            MouseFsHudState.DIM_EXIT
+                        } else {
+                            MouseFsHudState.EXPANDED
+                        }
+                        hudNonce += 1
                     } else {
-                        MouseFsHudState.EXPANDED
+                        hudState = MouseFsHudState.EXPANDED
                     }
-                    hudNonce += 1
-                } else {
-                    hudState = MouseFsHudState.EXPANDED
-                }
-            },
-            onHidMove = onHidMove,
-            onHidClick = onHidClick,
-            onPinchZoom = onPinchZoom,
-            onSetHidButton = { bit, pressed ->
-                if (bit == BluetoothHidController.MOUSE_LEFT) longPressHeld = pressed
-                onSetHidButton(bit, pressed)
-            },
-            onAdbTap = onAdbTap,
-            onAdbSwipe = onAdbSwipe
-        )
+                },
+                onHidMove = onHidMove,
+                onHidClick = onHidClick,
+                onPinchZoom = onPinchZoom,
+                onSetHidButton = { bit, pressed ->
+                    if (bit == BluetoothHidController.MOUSE_LEFT) longPressHeld = pressed
+                    onSetHidButton(bit, pressed)
+                },
+                onAdbTap = onAdbTap,
+                onAdbSwipe = onAdbSwipe
+            )
 
-        AnimatedVisibility(
-            visible = showInitialHint,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 24.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.trackpad_fs_hint),
-                style = MonoTextStyle,
-                color = if (amoledBlack) Color(0xFF4A4A4A) else MaterialTheme.colorScheme.onSurfaceVariant
+            androidx.compose.animation.AnimatedVisibility(
+                visible = hudState == MouseFsHudState.EXPANDED,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp)
+            ) {
+                FilterChip(
+                    selected = buttonLayout != com.example.ui.components.TouchpadButtonLayout.NONE,
+                    onClick = {
+                        hudNonce += 1
+                        buttonLayout = buttonLayout.next()
+                    },
+                    label = {
+                        Text(
+                            text = if (buttonLayout == com.example.ui.components.TouchpadButtonLayout.NONE) "Clickpad" else buttonLayout.label,
+                            style = MonoTextStyle,
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("fs_touchpad_button_layout_chip")
+                )
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showInitialHint,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.trackpad_fs_hint),
+                    style = MonoTextStyle,
+                    color = if (amoledBlack) Color(0xFF4A4A4A) else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            MouseFsCornerControls(
+                hudState = hudState,
+                amoledBlack = amoledBlack,
+                landscapeLocked = landscapeLocked,
+                exitTestTag = "fullscreen_exit_btn",
+                onExpand = {
+                    showInitialHint = false
+                    hudState = MouseFsHudState.EXPANDED
+                    hudNonce += 1
+                },
+                onToggleRotate = {
+                    hudNonce += 1
+                    onToggleRotate()
+                },
+                onToggleAmoled = {
+                    hudNonce += 1
+                    onToggleAmoled()
+                },
+                onExitFullScreen = onExitFullScreen
             )
         }
 
-        MouseFsCornerControls(
-            hudState = hudState,
-            amoledBlack = amoledBlack,
-            landscapeLocked = landscapeLocked,
-            exitTestTag = "fullscreen_exit_btn",
-            onExpand = {
-                showInitialHint = false
-                hudState = MouseFsHudState.EXPANDED
-                hudNonce += 1
-            },
-            onToggleRotate = {
-                hudNonce += 1
-                onToggleRotate()
-            },
-            onToggleAmoled = {
-                hudNonce += 1
-                onToggleAmoled()
-            },
-            onExitFullScreen = onExitFullScreen
-        )
+        if (buttonLayout != com.example.ui.components.TouchpadButtonLayout.NONE) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HoldableLeftClickButton(
+                    isBluetoothHid = isBluetoothHid,
+                    dragLocked = dragLocked || longPressHeld,
+                    isExternallyPressed = false,
+                    isExternallyHeld = dragLocked || longPressHeld,
+                    cornerRadiusDp = 24,
+                    minHeightDp = 52,
+                    testTagName = "fs_touchpad_left_btn",
+                    onHeldChanged = { longPressHeld = it },
+                    onUnlockDrag = { longPressHeld = false },
+                    onHidClick = onHidClick,
+                    onSetHidButton = onSetHidButton,
+                    onAdbTap = onAdbTap,
+                    modifier = Modifier.weight(1f)
+                )
+                if (buttonLayout == com.example.ui.components.TouchpadButtonLayout.THREE) {
+                    CompactMiddleClickButton(
+                        enabled = isBluetoothHid,
+                        minHeightDp = 52,
+                        cornerRadiusDp = 24,
+                        testTagName = "fs_touchpad_mid_btn",
+                        onClick = { onHidClick(BluetoothHidController.MOUSE_MIDDLE) }
+                    )
+                }
+                HoldableRightClickButton(
+                    isBluetoothHid = isBluetoothHid,
+                    cornerRadiusDp = 24,
+                    minHeightDp = 52,
+                    testTagName = "fs_touchpad_right_btn",
+                    amoledBlack = amoledBlack,
+                    onHidClick = onHidClick,
+                    onSetHidButton = onSetHidButton,
+                    onFallbackTap = { onAdbTap(0.5f, 0.5f) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
     }
 }
 
@@ -1041,7 +1269,10 @@ internal fun FullScreenKeyboardStage(
     showModifiers: Boolean,
     onToggleShowModifiers: (Boolean) -> Unit,
     onSendText: (String) -> Unit,
-    onSendKey: (hidUsage: Byte?, hidMods: Byte, adbKeyCode: Int?) -> Unit
+    onSendKey: (hidUsage: Byte?, hidMods: Byte, adbKeyCode: Int?) -> Unit,
+    mechanicalMode: Boolean = false,
+    onMechanicalModeChange: (Boolean) -> Unit = {},
+    onRequestLandscape: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -1056,11 +1287,27 @@ internal fun FullScreenKeyboardStage(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "FULLSCREEN KEYBOARD",
-                style = MonoTextStyle,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                color = if (amoledBlack) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
+            FilterChip(
+                selected = mechanicalMode,
+                onClick = { onMechanicalModeChange(!mechanicalMode) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.SwapHoriz,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = if (mechanicalMode) "Mechanical" else "Live",
+                        style = MonoTextStyle,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("fs_kbd_mode_swap_chip")
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1101,15 +1348,26 @@ internal fun FullScreenKeyboardStage(
             }
         }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            RemoteKeyboardDeck(
-                isBluetoothHid = isBluetoothHid,
-                showModifiers = showModifiers,
-                onToggleShowModifiers = onToggleShowModifiers,
-                stageMode = true,
-                onSendText = onSendText,
-                onSendKey = onSendKey,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (mechanicalMode) {
+                com.example.ui.components.MechanicalKeyboardDeck(
+                    isBluetoothHid = isBluetoothHid,
+                    onSendKey = onSendKey,
+                    onSendText = onSendText,
+                    onRequestLandscape = onRequestLandscape,
+                    onSwitchToLive = { onMechanicalModeChange(false) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                RemoteKeyboardDeck(
+                    isBluetoothHid = isBluetoothHid,
+                    showModifiers = showModifiers,
+                    onToggleShowModifiers = onToggleShowModifiers,
+                    stageMode = true,
+                    onSendText = onSendText,
+                    onSendKey = onSendKey,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }
@@ -1130,7 +1388,18 @@ internal fun FullScreenMediaStage(
     onSendKeyWithStickyMods: (hidUsage: Byte, adbKeyCode: Int?) -> Unit,
     onExecuteMediaMacro: (MediaRemoteMacro, Boolean) -> Unit,
     onShowMediaMacrosDialog: () -> Unit,
-    onShowMediaQuickKeyboard: () -> Unit
+    onShowMediaQuickKeyboard: () -> Unit,
+    onHidKeyTap: (Byte, Byte) -> Unit = { _, _ -> },
+    onHidMouseMove: (dx: Int, dy: Int, wheel: Int) -> Unit = { _, _, _ -> },
+    onHidMouseClick: (Int) -> Unit = {},
+    onSetHidMouseButton: (Int, Boolean) -> Unit = { _, _ -> },
+    multimediaMode: Boolean = false,
+    pointerSpeed: Float = 1.0f,
+    onPointerSpeedChange: (Float) -> Unit = {},
+    scrollSpeed: Float = 1.0f,
+    onScrollSpeedChange: (Float) -> Unit = {},
+    tuneExpanded: Boolean = false,
+    onToggleTuneExpanded: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -1146,7 +1415,7 @@ internal fun FullScreenMediaStage(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "FULLSCREEN MEDIA",
+                text = if (multimediaMode) "FULLSCREEN MULTIMEDIA" else "FULLSCREEN REMOTE",
                 style = MonoTextStyle,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                 color = if (amoledBlack) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
@@ -1155,6 +1424,20 @@ internal fun FullScreenMediaStage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                if (multimediaMode) {
+                    IconButton(
+                        onClick = onToggleTuneExpanded,
+                        modifier = Modifier.testTag("fullscreen_media_tune_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = "Pointer and scroll tuning",
+                            tint = if (tuneExpanded) MaterialTheme.colorScheme.primary
+                            else if (amoledBlack) androidx.compose.ui.graphics.Color.White
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onToggleRotate,
                     modifier = Modifier.testTag("fullscreen_rotate_btn")
@@ -1200,7 +1483,18 @@ internal fun FullScreenMediaStage(
                 onSendKeyWithStickyMods = onSendKeyWithStickyMods,
                 onExecuteMediaMacro = onExecuteMediaMacro,
                 onShowMediaMacrosDialog = onShowMediaMacrosDialog,
-                onShowMediaQuickKeyboard = onShowMediaQuickKeyboard
+                onShowMediaQuickKeyboard = onShowMediaQuickKeyboard,
+                onHidKeyTap = onHidKeyTap,
+                onHidMouseMove = onHidMouseMove,
+                onHidMouseClick = onHidMouseClick,
+                onSetHidMouseButton = onSetHidMouseButton,
+                multimediaMode = multimediaMode,
+                pointerSpeed = pointerSpeed,
+                onPointerSpeedChange = onPointerSpeedChange,
+                scrollSpeed = scrollSpeed,
+                onScrollSpeedChange = onScrollSpeedChange,
+                tuneExpanded = tuneExpanded,
+                onToggleTuneExpanded = onToggleTuneExpanded
             )
         }
     }

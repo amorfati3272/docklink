@@ -121,18 +121,10 @@ fun StandardTransportCycleTile(
     borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
     onClick: () -> Unit,
     testTag: String,
+    stripChoices: List<StripChoice> = emptyList(),
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = modifier
-            .width(122.dp)
-            .height(48.dp)
-            .testTag(testTag)
-    ) {
+    val tileContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -164,6 +156,32 @@ fun StandardTransportCycleTile(
                 modifier = Modifier.size(14.dp)
             )
         }
+    }
+    if (stripChoices.isNotEmpty()) {
+        TapCycleStripSurface(
+            shape = RoundedCornerShape(14.dp),
+            color = containerColor,
+            border = BorderStroke(1.dp, borderColor),
+            stripChoices = stripChoices,
+            onClick = onClick,
+            modifier = modifier
+                .width(122.dp)
+                .height(48.dp)
+                .testTag(testTag),
+            content = tileContent
+        )
+    } else {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(14.dp),
+            color = containerColor,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = modifier
+                .width(122.dp)
+                .height(48.dp)
+                .testTag(testTag),
+            content = tileContent
+        )
     }
 }
 

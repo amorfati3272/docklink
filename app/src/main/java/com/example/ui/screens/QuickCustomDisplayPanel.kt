@@ -70,7 +70,7 @@ private val QUICK_RATIOS = listOf(
     1f to 1f
 )
 
-private enum class CustomDisplayTab { SIZE, RATIO, TUNING }
+private enum class CustomDisplayTab { SIZE, TUNING }
 
 /**
  * Compact, chip-first tabbed inline tuning sheet for custom display geometry & pipeline tuning.
@@ -214,12 +214,6 @@ fun QuickCustomDisplayPanel(
                             onClick = { activeTab = CustomDisplayTab.SIZE },
                             label = { Text(stringResource(R.string.custom_display_tab_size), style = MaterialTheme.typography.labelMedium) },
                             modifier = Modifier.testTag("custom_display_tab_size")
-                        )
-                        FilterChip(
-                            selected = activeTab == CustomDisplayTab.RATIO,
-                            onClick = { activeTab = CustomDisplayTab.RATIO },
-                            label = { Text(stringResource(R.string.custom_display_tab_ratio), style = MaterialTheme.typography.labelMedium) },
-                            modifier = Modifier.testTag("custom_display_tab_ratio")
                         )
                     }
                     FilterChip(
@@ -404,6 +398,29 @@ fun QuickCustomDisplayPanel(
                     }
 
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        QUICK_RATIOS.forEach { (rw, rh) ->
+                            val label = "${rw.roundToInt()}:${rh.roundToInt()}"
+                            val isSelected = config.aspectRatioOption.label == label
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    ratioWInput = rw.roundToInt().toString()
+                                    ratioHInput = rh.roundToInt().toString()
+                                    onApplyCustomRatio(rw, rh, alignStep)
+                                },
+                                label = { Text(label, style = MonoTextStyle) },
+                                modifier = Modifier.testTag("custom_quick_ratio_$label")
+                            )
+                        }
+                    }
+
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -571,121 +588,6 @@ fun QuickCustomDisplayPanel(
                                     Text(stringResource(R.string.action_set), maxLines = 1, softWrap = false)
                                 }
                             }
-                        }
-                    }
-                }
-
-                CustomDisplayTab.RATIO -> {
-                    // Quick ratio chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        QUICK_RATIOS.forEach { (rw, rh) ->
-                            val label = "${rw.roundToInt()}:${rh.roundToInt()}"
-                            val isSelected = config.aspectRatioOption.label == label
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    ratioWInput = rw.roundToInt().toString()
-                                    ratioHInput = rh.roundToInt().toString()
-                                    onApplyCustomRatio(rw, rh, alignStep)
-                                },
-                                label = { Text(label, style = MonoTextStyle) },
-                                modifier = Modifier.testTag("custom_quick_ratio_$label")
-                            )
-                        }
-                    }
-
-                    // Custom W : H ratio inputs
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = ratioWInput,
-                            onValueChange = { raw ->
-                                ratioWInput = raw.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
-                            },
-                            label = { Text(stringResource(R.string.custom_ratio_w_label)) },
-                            singleLine = true,
-                            textStyle = MonoTextStyle,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("custom_ratio_w_input")
-                        )
-                        IconButton(
-                            onClick = {
-                                val oldRW = ratioWInput
-                                ratioWInput = ratioHInput
-                                ratioHInput = oldRW
-                            },
-                            modifier = Modifier.testTag("custom_ratio_swap_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.SwapHoriz,
-                                contentDescription = stringResource(R.string.cd_swap_ratio),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        OutlinedTextField(
-                            value = ratioHInput,
-                            onValueChange = { raw ->
-                                ratioHInput = raw.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
-                            },
-                            label = { Text(stringResource(R.string.custom_ratio_h_label)) },
-                            singleLine = true,
-                            textStyle = MonoTextStyle,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    if (validRatio && parsedRatioW != null && parsedRatioH != null) {
-                                        onApplyCustomRatio(parsedRatioW, parsedRatioH, alignStep)
-                                    }
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("custom_ratio_h_input")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val previewText = if (previewRatioConfig != null) {
-                            "${previewRatioConfig.aspectRatioOption.label} → ${previewRatioConfig.width}×${previewRatioConfig.height}"
-                        } else {
-                            stringResource(R.string.custom_ratio_hint)
-                        }
-                        Text(
-                            text = previewText,
-                            style = MonoTextStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(
-                            onClick = {
-                                if (parsedRatioW != null && parsedRatioH != null) {
-                                    onApplyCustomRatio(parsedRatioW, parsedRatioH, alignStep)
-                                }
-                            },
-                            enabled = validRatio,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("apply_custom_ratio_button")
-                        ) {
-                            Text(stringResource(R.string.action_apply), maxLines = 1, softWrap = false)
                         }
                     }
                 }

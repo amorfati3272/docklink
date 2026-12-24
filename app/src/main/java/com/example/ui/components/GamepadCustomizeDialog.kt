@@ -1235,6 +1235,46 @@ fun GamepadCustomizeDialog(
             Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 TextButton(
                     onClick = {
+                        val json = org.json.JSONObject().apply {
+                            put("scale", scale.toDouble())
+                            put("opacity", opacity.toDouble())
+                            put("haptics", haptics)
+                            put("vibration", vibrationIntensity.toDouble())
+                            put("showL3R3", showL3R3)
+                            put("geometry", selectedGeometry.name)
+                            put("buttonBoxCount", buttonBoxCount)
+                        }
+                        clipboard.setText(AnnotatedString(json.toString(2)))
+                    },
+                    modifier = Modifier.testTag("gamepad_export_layout_btn")
+                ) {
+                    Text("Export")
+                }
+                TextButton(
+                    onClick = {
+                        val raw = clipboard.getText()?.text.orEmpty()
+                        runCatching {
+                            val json = org.json.JSONObject(raw)
+                            if (json.has("scale")) scale = json.getDouble("scale").toFloat().coerceIn(0.7f, 1.35f)
+                            if (json.has("opacity")) opacity = json.getDouble("opacity").toFloat().coerceIn(0.35f, 1.0f)
+                            if (json.has("haptics")) haptics = json.getBoolean("haptics")
+                            if (json.has("vibration")) vibrationIntensity = json.getDouble("vibration").toFloat().coerceIn(0f, 1f)
+                            if (json.has("showL3R3")) showL3R3 = json.getBoolean("showL3R3")
+                            if (json.has("geometry")) {
+                                GamepadGeometryLayout.entries.firstOrNull { it.name == json.getString("geometry") }?.let {
+                                    selectedGeometry = it
+                                    onSelectGeometryLayout(it)
+                                }
+                            }
+                            if (json.has("buttonBoxCount")) buttonBoxCount = json.getInt("buttonBoxCount")
+                        }
+                    },
+                    modifier = Modifier.testTag("gamepad_import_layout_btn")
+                ) {
+                    Text("Import")
+                }
+                TextButton(
+                    onClick = {
                         onResetAll()
                         scale = 1.0f
                         opacity = 1.0f

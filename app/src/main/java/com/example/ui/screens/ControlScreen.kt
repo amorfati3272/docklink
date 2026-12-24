@@ -332,6 +332,14 @@ fun ControlScreen(
     var editGamepadLayoutMode by remember { mutableStateOf(false) }
     var showMediaMacrosDialog by remember { mutableStateOf(false) }
     var showMediaQuickKeyboard by remember { mutableStateOf(false) }
+    var keyboardMechanicalMode by remember { mutableStateOf(false) }
+    var keyboardT9Mode by remember { mutableStateOf(false) }
+    var mediaMultimediaMode by remember { mutableStateOf(false) }
+    var mediaTuneExpanded by remember { mutableStateOf(false) }
+    var multimediaPointerSpeed by remember { mutableFloatStateOf(1.0f) }
+    var multimediaScrollSpeed by remember { mutableFloatStateOf(1.0f) }
+    var octagonalStickGate by rememberSaveable { mutableStateOf(false) }
+    var showRadialMenu by remember { mutableStateOf(false) }
     var recenteredFeedbackNonce by remember { mutableIntStateOf(0) }
     var showRecenteredBadge by remember { mutableStateOf(false) }
 
@@ -352,15 +360,22 @@ fun ControlScreen(
         }
     }
 
+    var showShareInputScreen by rememberSaveable { mutableStateOf(false) }
     val availableTransports = ControlTransport.entries.filter {
         when (it) {
+            ControlTransport.SHARE_INPUT -> false
             ControlTransport.REMOTE_DESKTOP -> availableRdModes.isNotEmpty()
             ControlTransport.BLUETOOTH_HID -> hidState.isSupported
             else -> true
         }
     }
     LaunchedEffect(availableTransports, transport) {
-        if (transport !in availableTransports) transport = availableTransports.first()
+        if (transport == ControlTransport.SHARE_INPUT) {
+            showShareInputScreen = true
+            transport = availableTransports.first()
+        } else if (transport !in availableTransports) {
+            transport = availableTransports.first()
+        }
     }
     val generic = settings.gamepadHidProfile in listOf(
         HidControllerProfile.WINDOWS_DINPUT,
@@ -420,8 +435,8 @@ fun ControlScreen(
 
     LaunchedEffect(openSharePaneInitially) {
         if (openSharePaneInitially) {
-            transport = ControlTransport.SHARE_INPUT
-            connectionExpanded = true
+            showShareInputScreen = true
+            connectionExpanded = false
             onConsumedInitialPane()
         }
     }
@@ -442,8 +457,8 @@ fun ControlScreen(
                 "keyboard" -> activePane = ControlPane.KEYBOARD
                 "media" -> activePane = ControlPane.MEDIA
                 "passthrough" -> {
-                    transport = ControlTransport.SHARE_INPUT
-                    connectionExpanded = true
+                    showShareInputScreen = true
+                    connectionExpanded = false
                 }
             }
             onConsumedInitialControlMode()
@@ -539,7 +554,7 @@ fun ControlScreen(
         }
     }
     val sharing = isPhysicalGamepadSharingActive(
-        transport = transport,
+        transport = if (showShareInputScreen || source != null) ControlTransport.SHARE_INPUT else transport,
         canShare = canShare,
         selectedPadId = source,
         selectedTarget = selectedTarget
@@ -870,7 +885,14 @@ fun ControlScreen(
         onGamepadSnapshot = onUpdateDsuGamepadState
     )
 
+    var gamepadQuickSlots by remember {
+        mutableStateOf(com.example.ui.components.loadGamepadQuickSlots(context))
+    }
+    var showGamepadSlotsDialog by remember { mutableStateOf(false) }
+    var specialistSlotOverride by rememberSaveable { mutableStateOf<com.example.ui.components.GamepadQuickSlot?>(null) }
+
     val selectGamepadStyle: (GamepadStyle) -> Unit = { nextStyle ->
+        specialistSlotOverride = null
         onSetGamepadStyle(nextStyle)
         val mappedSpoof = when (nextStyle) {
             GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
@@ -880,9 +902,72 @@ fun ControlScreen(
         onUpdateMoonlightVPlusConfig { it.copy(controllerSpoof = mappedSpoof) }
     }
 
+    val activeGamepadQuickSlot = remember(
+        specialistSlotOverride,
+        settings.gamepadStyle,
+        settings.gamepadGeometryLayout,
+        settings.gamepadHidProfile,
+        bluetooth
+    ) {
+        val override = specialistSlotOverride
+        when {
+            override != null -> override
+            bluetooth && settings.gamepadHidProfile == HidControllerProfile.BUTTON_BOX ->
+                com.example.ui.components.GamepadQuickSlot.BUTTON_BOX
+            bluetooth && settings.gamepadHidProfile == HidControllerProfile.FLIGHT_STICK ->
+                com.example.ui.components.GamepadQuickSlot.FLIGHT
+            bluetooth && settings.gamepadHidProfile == HidControllerProfile.RACING_WHEEL ->
+                com.example.ui.components.GamepadQuickSlot.WHEEL
+            settings.gamepadGeometryLayout == com.example.data.GamepadGeometryLayout.ARCADE_6 ->
+                com.example.ui.components.GamepadQuickSlot.ARCADE
+            settings.gamepadGeometryLayout == com.example.data.GamepadGeometryLayout.RETRO ->
+                com.example.ui.components.GamepadQuickSlot.RETRO
+            else -> when (settings.gamepadStyle) {
+                GamepadStyle.XBOX -> com.example.ui.components.GamepadQuickSlot.XBOX
+                GamepadStyle.NINTENDO -> com.example.ui.components.GamepadQuickSlot.SWITCH
+                GamepadStyle.DUALSENSE -> com.example.ui.components.GamepadQuickSlot.DUALSENSE
+            }
+        }
+    }
+
+    val applyGamepadQuickSlot: (com.example.ui.components.GamepadQuickSlot) -> Unit = { slot ->
+        specialistSlotOverride = if (slot.isSpecialistStage) slot else null
+        slot.mappedStyle?.let { nextStyle ->
+            onSetGamepadStyle(nextStyle)
+            val mappedSpoof = when (nextStyle) {
+                GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
+                GamepadStyle.DUALSENSE -> MoonlightControllerSpoof.PS5_DUALSENSE
+                GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
+            }
+            onUpdateMoonlightVPlusConfig { it.copy(controllerSpoof = mappedSpoof) }
+        }
+        slot.mappedGeometry?.let(onSetGamepadGeometryLayout)
+        slot.mappedGenrePreset?.let(onApplyGamepadGenrePreset)
+        if (bluetooth && slot.mappedHidProfile != settings.gamepadHidProfile) {
+            if (hidState.connectedHostName != null) {
+                pendingHidProfileSwitch = slot.mappedHidProfile
+            } else {
+                onSetGamepadHidProfile(slot.mappedHidProfile)
+            }
+        }
+    }
+
+    val cycleGamepadQuickSlot = {
+        val slots = gamepadQuickSlots.ifEmpty { com.example.ui.components.GamepadQuickSlot.DEFAULT_SLOTS }
+        val currentIdx = slots.indexOf(activeGamepadQuickSlot)
+        val nextSlot = slots[(currentIdx + 1) % slots.size]
+        applyGamepadQuickSlot(nextSlot)
+    }
+
     val cycleGamepadStyle = {
         val styles = GamepadStyle.entries
         selectGamepadStyle(styles[(settings.gamepadStyle.ordinal + 1) % styles.size])
+    }
+
+    val effectiveHidProfile = when {
+        specialistSlotOverride != null -> specialistSlotOverride!!.mappedHidProfile
+        bluetooth -> settings.gamepadHidProfile
+        else -> HidControllerProfile.WINDOWS_DINPUT
     }
 
     val activeBtProfile = remember(settings.savedDeviceProfiles, hidState.connectedHostAddress, hidState.connectedHostName) {
@@ -981,8 +1066,106 @@ fun ControlScreen(
         onSendKeyWithStickyMods = ::sendKeyWithStickyMods
     )
 
+    val radialActions = remember(effectiveTransport, effectiveRdMode, dragLocked, octagonalStickGate) {
+        val ctrl = BluetoothHidController.MOD_CTRL.toInt()
+        val alt = BluetoothHidController.MOD_ALT.toInt()
+        val shift = BluetoothHidController.MOD_SHIFT.toInt()
+        val meta = BluetoothHidController.MOD_META.toInt()
+        fun sendCombo(usage: Byte, mod: Byte, adbKey: Int?) {
+            when (effectiveTransport) {
+                ControlTransport.BLUETOOTH_HID -> onHidKeyTap(usage, mod)
+                ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(
+                    effectiveRdMode,
+                    "Key usage=${usage.toInt() and 0xFF} mod=${mod.toInt() and 0xFF}"
+                )
+                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> {
+                    if (adbKey != null) onAdbKey(adbKey)
+                }
+            }
+        }
+        listOf(
+            com.example.ui.components.RadialShortcutAction("cad", "Ctrl+Alt+Del", emphasized = true) {
+                sendCombo(com.example.core.hid.HidKeyMap.KEY_DELETE, (ctrl or alt).toByte(), 112)
+            },
+            com.example.ui.components.RadialShortcutAction("taskmgr", "TaskMgr") {
+                sendCombo(com.example.core.hid.HidKeyMap.KEY_ESC, (ctrl or shift).toByte(), 111)
+            },
+            com.example.ui.components.RadialShortcutAction("alttab", "Alt+Tab") {
+                sendCombo(com.example.core.hid.HidKeyMap.KEY_TAB, alt.toByte(), 187)
+            },
+            com.example.ui.components.RadialShortcutAction("osd", "OS+D") {
+                sendCombo(0x07.toByte(), meta.toByte(), 3)
+            },
+            com.example.ui.components.RadialShortcutAction("copy", "Copy") {
+                sendCombo(0x06.toByte(), ctrl.toByte(), 278)
+            },
+            com.example.ui.components.RadialShortcutAction("paste", "Paste") {
+                sendCombo(0x19.toByte(), ctrl.toByte(), 279)
+            },
+            com.example.ui.components.RadialShortcutAction(
+                "gate",
+                if (octagonalStickGate) "8-Gate ON" else "8-Gate",
+                emphasized = octagonalStickGate
+            ) {
+                octagonalStickGate = !octagonalStickGate
+            },
+            com.example.ui.components.RadialShortcutAction("esc", "Esc") {
+                sendCombo(com.example.core.hid.HidKeyMap.KEY_ESC, 0, 111)
+            }
+        )
+    }
+
+    com.example.ui.components.RadialShortcutDialog(
+        visible = showRadialMenu,
+        actions = radialActions,
+        onDismiss = { showRadialMenu = false }
+    )
+
+    if (showGamepadSlotsDialog) {
+        com.example.ui.components.GamepadQuickSlotsDialog(
+            selectedSlots = gamepadQuickSlots,
+            onSave = { nextSlots ->
+                gamepadQuickSlots = nextSlots
+                com.example.ui.components.saveGamepadQuickSlots(context, nextSlots)
+                showGamepadSlotsDialog = false
+            },
+            onDismiss = { showGamepadSlotsDialog = false }
+        )
+    }
+
+    if (showShareInputScreen) {
+        val targetEndpointLabel = when (shareTarget) {
+            ShareInputTarget.BLUETOOTH_HID -> hidState.connectedHostName ?: hidState.connectedHostAddress
+            ShareInputTarget.MOONLIGHT -> if (moonlightSessionState.enetConnected) sunshineHost else null
+            ShareInputTarget.ADB_UHID -> connectedEndpoint
+        }
+        ShareInputScreen(
+            availableShareTargets = availableShareTargets,
+            shareTarget = shareTarget,
+            onSelectShareTarget = { shareTargetId = it.name },
+            targetEndpointLabel = targetEndpointLabel,
+            targetConnected = selectedTarget != null,
+            uhidShareActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share"),
+            padDevices = padDevices,
+            sharedPadId = source,
+            onToggleSharedPad = { id -> source = if (source == id) null else id },
+            adbState = adbState,
+            connectedEndpoint = connectedEndpoint,
+            streamConfig = streamConfig,
+            streamTelemetry = streamTelemetry,
+            onUpdateStreamConfig = onUpdateStreamConfig,
+            onStartInputPassthrough = onStartInputPassthrough,
+            onStopInputPassthrough = onStopInputPassthrough,
+            onBack = { showShareInputScreen = false }
+        )
+        return
+    }
+
     if (isFullScreen) {
         if (activePane == ControlPane.GAMEPAD) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.example.ui.components.LocalOctagonalStickGate provides octagonalStickGate
+            ) {
             FullScreenVirtualController(
                 gamepadState = gamepadState,
                 isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
@@ -1010,7 +1193,7 @@ fun ControlScreen(
                 editLayoutMode = editGamepadLayoutMode,
                 onEditLayoutModeChange = { editGamepadLayoutMode = it },
                 onControlOffsetsChange = onSetGamepadControlOffsets,
-                hidProfile = if (bluetooth) settings.gamepadHidProfile else HidControllerProfile.WINDOWS_DINPUT,
+                hidProfile = effectiveHidProfile,
                 geometryLayout = settings.gamepadGeometryLayout,
                 dualTouchpads = settings.gamepadGeometryLayout.dualTouchpads,
                 buttonBoxCount = settings.gamepadButtonBoxCount,
@@ -1043,6 +1226,8 @@ fun ControlScreen(
                 },
                 macros = settings.gamepadMacros,
                 onOpenCustomize = { showGamepadCustomize = true },
+                dsuServerRunning = dsuServerStatus.isRunning,
+                dsuPort = dsuServerStatus.port,
                 onToggleAmoled = {
                     val next = !amoledBlack
                     amoledBlack = next
@@ -1061,6 +1246,7 @@ fun ControlScreen(
                     onFullScreenChanged(false, false)
                 }
             )
+            }
         } else if (activePane == ControlPane.TRACKPAD) {
             if (airMouseMode) {
                 FullScreenAirMousePad(
@@ -1166,6 +1352,13 @@ fun ControlScreen(
                         }
                         ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> if (adbKey != null) onAdbKey(adbKey)
                     }
+                },
+                mechanicalMode = keyboardMechanicalMode,
+                onMechanicalModeChange = { keyboardMechanicalMode = it },
+                onRequestLandscape = {
+                    fullScreenLandscapeLocked = true
+                    enteredFullScreenByRotation = false
+                    onFullScreenChanged(true, true)
                 }
             )
         } else {
@@ -1197,7 +1390,18 @@ fun ControlScreen(
                 onSendKeyWithStickyMods = ::sendKeyWithStickyMods,
                 onExecuteMediaMacro = onExecuteMediaMacro,
                 onShowMediaMacrosDialog = { showMediaMacrosDialog = true },
-                onShowMediaQuickKeyboard = { showMediaQuickKeyboard = true }
+                onShowMediaQuickKeyboard = { showMediaQuickKeyboard = true },
+                onHidKeyTap = onHidKeyTap,
+                onHidMouseMove = effectiveMouseMove,
+                onHidMouseClick = effectiveMouseClick,
+                onSetHidMouseButton = effectiveSetMouseButton,
+                multimediaMode = mediaMultimediaMode,
+                pointerSpeed = multimediaPointerSpeed,
+                onPointerSpeedChange = { multimediaPointerSpeed = it },
+                scrollSpeed = multimediaScrollSpeed,
+                onScrollSpeedChange = { multimediaScrollSpeed = it },
+                tuneExpanded = mediaTuneExpanded,
+                onToggleTuneExpanded = { mediaTuneExpanded = !mediaTuneExpanded }
             )
         }
         return
@@ -1370,7 +1574,8 @@ fun ControlScreen(
 
                     // Context-aware Tune button (replaces Terminal; Terminal moved inside top dropdown)
                     val tuneActive = (activePane == ControlPane.TRACKPAD && speedPanelExpanded) ||
-                        (activePane == ControlPane.KEYBOARD && settings.showKeyboardModifiers)
+                        (activePane == ControlPane.KEYBOARD && settings.showKeyboardModifiers) ||
+                        (activePane == ControlPane.MEDIA && mediaMultimediaMode && mediaTuneExpanded)
                     Surface(
                         onClick = {
                             connectionExpanded = false
@@ -1378,7 +1583,11 @@ fun ControlScreen(
                                 ControlPane.TRACKPAD -> speedPanelExpanded = !speedPanelExpanded
                                 ControlPane.GAMEPAD -> showGamepadCustomize = true
                                 ControlPane.KEYBOARD -> onSetShowKeyboardModifiers(!settings.showKeyboardModifiers)
-                                ControlPane.MEDIA -> showMediaMacrosDialog = true
+                                ControlPane.MEDIA -> if (mediaMultimediaMode) {
+                                    mediaTuneExpanded = !mediaTuneExpanded
+                                } else {
+                                    showMediaMacrosDialog = true
+                                }
                             }
                         },
                         shape = RoundedCornerShape(14.dp),
@@ -1402,7 +1611,7 @@ fun ControlScreen(
                                     ControlPane.TRACKPAD -> "Tune mouse and trackpad"
                                     ControlPane.GAMEPAD -> stringResource(R.string.cd_customize_gamepad)
                                     ControlPane.KEYBOARD -> "Toggle keyboard modifiers"
-                                    ControlPane.MEDIA -> "Open media macros"
+                                    ControlPane.MEDIA -> if (mediaMultimediaMode) "Tune pointer and scroll speed" else "Open media macros"
                                 },
                                 tint = if (tuneActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
@@ -1434,6 +1643,19 @@ fun ControlScreen(
                             if (next == ControlTransport.SHARE_INPUT && source == null) {
                                 connectionExpanded = true
                             }
+                        },
+                        stripChoices = availableTransports.map { candidate ->
+                            com.example.ui.components.StripChoice(
+                                id = candidate.name,
+                                label = "${candidate.shortCode} · ${candidate.label.substringBefore(' ')}",
+                                selected = candidate == transport,
+                                onSelect = {
+                                    transport = candidate
+                                    if (candidate == ControlTransport.SHARE_INPUT && source == null) {
+                                        connectionExpanded = true
+                                    }
+                                }
+                            )
                         },
                         testTag = "control_transport_toggle"
                     )
@@ -1507,113 +1729,51 @@ fun ControlScreen(
                     onOpenGamepadCustomize = { showGamepadCustomize = true },
                     onToggleKeyboardModifiers = { onSetShowKeyboardModifiers(!settings.showKeyboardModifiers) },
                     onOpenMediaMacros = { showMediaMacrosDialog = true },
-                    onOpenTerminal = { showTerminalOverlay = true }
+                    onOpenTerminal = { showTerminalOverlay = true },
+                    onOpenShareInput = { showShareInputScreen = true }
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    panes.forEach { pane ->
-                        val selected = activePane == pane
-                        val paneIcon = when {
-                            pane == ControlPane.TRACKPAD && selected ->
-                                if (airMouseMode) Icons.Filled.Mouse else Icons.Filled.Touchpad
-                            else -> pane.icon
+                ControlModeTabBar(
+                    panes = panes,
+                    activePane = activePane,
+                    airMouseMode = airMouseMode,
+                    keyboardMechanicalMode = keyboardMechanicalMode,
+                    keyboardT9Mode = keyboardT9Mode,
+                    mediaMultimediaMode = mediaMultimediaMode,
+                    activeGamepadQuickSlot = activeGamepadQuickSlot,
+                    gamepadQuickSlots = gamepadQuickSlots,
+                    onSelectPane = { activePane = it; connectionExpanded = false },
+                    onToggleAirMouse = { airMouseMode = !airMouseMode; connectionExpanded = false },
+                    onSetAirMouse = { activePane = ControlPane.TRACKPAD; airMouseMode = it; connectionExpanded = false },
+                    onCycleGamepadSlot = { cycleGamepadQuickSlot(); connectionExpanded = false },
+                    onApplyGamepadSlot = { slot ->
+                        activePane = ControlPane.GAMEPAD
+                        applyGamepadQuickSlot(slot)
+                        connectionExpanded = false
+                    },
+                    onOpenGamepadSlots = { showGamepadSlotsDialog = true; connectionExpanded = false },
+                    onToggleKeyboardMode = {
+                        when {
+                            !keyboardMechanicalMode -> { keyboardMechanicalMode = true; keyboardT9Mode = false }
+                            !keyboardT9Mode -> { keyboardT9Mode = true }
+                            else -> { keyboardMechanicalMode = false; keyboardT9Mode = false }
                         }
-                        val paneLabel = when {
-                            pane == ControlPane.TRACKPAD && selected -> stringResource(
-                                if (airMouseMode) R.string.control_mode_air_mouse else R.string.control_mode_trackpad
-                            )
-                            pane == ControlPane.GAMEPAD && selected -> when (settings.gamepadStyle) {
-                                GamepadStyle.XBOX -> "Xbox"
-                                GamepadStyle.DUALSENSE -> "DualSense"
-                                GamepadStyle.NINTENDO -> "Switch"
-                            }
-                            else -> stringResource(pane.labelRes)
-                        }
-                        Surface(
-                            onClick = {
-                                if (selected) {
-                                    when (pane) {
-                                        ControlPane.TRACKPAD -> {
-                                            airMouseMode = !airMouseMode
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                        ControlPane.GAMEPAD -> {
-                                            cycleGamepadStyle()
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                        else -> Unit
-                                    }
-                                } else {
-                                    activePane = pane
-                                }
-                                connectionExpanded = false
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("control_pane_${pane.name.lowercase()}")
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = paneIcon,
-                                    contentDescription = null,
-                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = paneLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        connectionExpanded = false
+                    },
+                    onSetKeyboardMode = { mech, t9 ->
+                        activePane = ControlPane.KEYBOARD
+                        keyboardMechanicalMode = mech
+                        keyboardT9Mode = t9
+                        connectionExpanded = false
+                    },
+                    onToggleMediaMode = { mediaMultimediaMode = !mediaMultimediaMode; connectionExpanded = false },
+                    onSetMediaMode = { activePane = ControlPane.MEDIA; mediaMultimediaMode = it; connectionExpanded = false },
+                    onEnterFullScreen = {
+                        enteredFullScreenByRotation = false
+                        fullScreenLandscapeLocked = false
+                        onFullScreenChanged(true, false)
                     }
-                    Surface(
-                        onClick = {
-                            enteredFullScreenByRotation = false
-                            fullScreenLandscapeLocked = false
-                            onFullScreenChanged(true, false)
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("control_fullscreen_toggle_btn")
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Fullscreen,
-                                contentDescription = "Enter full screen control",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
+                )
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1677,7 +1837,17 @@ fun ControlScreen(
                             onAdbTap = onAdbTap,
                             onAdbSwipe = onAdbSwipe,
                             onAdbKey = onAdbKey,
-                            showTopToolbar = false
+                            showTopToolbar = false,
+                            ctrlHeld = ctrlHeld,
+                            altHeld = altHeld,
+                            shiftHeld = shiftHeld,
+                            metaHeld = metaHeld,
+                            onToggleCtrl = { ctrlHeld = !ctrlHeld },
+                            onToggleAlt = { altHeld = !altHeld },
+                            onToggleShift = { shiftHeld = !shiftHeld },
+                            onToggleMeta = { metaHeld = !metaHeld },
+                            onSendKeyWithStickyMods = ::sendKeyWithStickyMods,
+                            onOpenRadialMenu = { showRadialMenu = true }
                         )
                     }
 
@@ -1688,6 +1858,9 @@ fun ControlScreen(
                                 .fillMaxSize()
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                com.example.ui.components.LocalOctagonalStickGate provides octagonalStickGate
+                            ) {
                             VirtualControllerPanel(
                                 gamepadState = gamepadState,
                                 isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
@@ -1714,7 +1887,7 @@ fun ControlScreen(
                                 editLayoutMode = editGamepadLayoutMode,
                                 onEditLayoutModeChange = { editGamepadLayoutMode = it },
                                 onControlOffsetsChange = onSetGamepadControlOffsets,
-                                hidProfile = if (bluetooth) settings.gamepadHidProfile else HidControllerProfile.WINDOWS_DINPUT,
+                                hidProfile = effectiveHidProfile,
                                 geometryLayout = settings.gamepadGeometryLayout,
                                 dualTouchpads = settings.gamepadGeometryLayout.dualTouchpads,
                                 buttonBoxCount = settings.gamepadButtonBoxCount,
@@ -1754,36 +1927,64 @@ fun ControlScreen(
                                 onOpenCustomize = { showGamepadCustomize = true },
                                 onEnterFullScreenLandscape = null,
                                 showToolbar = false,
+                                dsuServerRunning = dsuServerStatus.isRunning,
+                                dsuPort = dsuServerStatus.port,
                                 modifier = Modifier.fillMaxSize()
                             )
+                            }
                         }
                     }
 
                     ControlPane.KEYBOARD -> {
-                        RemoteKeyboardDeck(
-                            isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
-                            showModifiers = settings.showKeyboardModifiers,
-                            onToggleShowModifiers = onSetShowKeyboardModifiers,
-                            stageMode = true,
-                            onSendText = { payload ->
-                                when (effectiveTransport) {
-                                    ControlTransport.BLUETOOTH_HID -> onHidText(payload)
-                                    ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
-                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
+                        val sendKbdKey: (Byte?, Byte, Int?) -> Unit = { hidUsage, hidMods, adbKey ->
+                            when (effectiveTransport) {
+                                ControlTransport.BLUETOOTH_HID -> if (hidUsage != null) onHidKeyTap(hidUsage, hidMods)
+                                ControlTransport.REMOTE_DESKTOP -> if (hidUsage != null) {
+                                    onDispatchRemoteDesktopInput(effectiveRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${hidMods.toInt() and 0xFF}")
+                                } else if (adbKey != null) {
+                                    onDispatchRemoteDesktopInput(effectiveRdMode, "Key adb=$adbKey")
                                 }
-                            },
-                            onSendKey = { hidUsage, hidMods, adbKey ->
-                                when (effectiveTransport) {
-                                    ControlTransport.BLUETOOTH_HID -> if (hidUsage != null) onHidKeyTap(hidUsage, hidMods)
-                                    ControlTransport.REMOTE_DESKTOP -> if (hidUsage != null) {
-                                        onDispatchRemoteDesktopInput(effectiveRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${hidMods.toInt() and 0xFF}")
-                                    } else if (adbKey != null) {
-                                        onDispatchRemoteDesktopInput(effectiveRdMode, "Key adb=$adbKey")
-                                    }
-                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> if (adbKey != null) onAdbKey(adbKey)
-                                }
+                                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> if (adbKey != null) onAdbKey(adbKey)
                             }
-                        )
+                        }
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            if (keyboardMechanicalMode) {
+                                com.example.ui.components.MechanicalKeyboardDeck(
+                                    isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
+                                    onSendKey = sendKbdKey,
+                                    onSendText = { payload ->
+                                        when (effectiveTransport) {
+                                            ControlTransport.BLUETOOTH_HID -> onHidText(payload)
+                                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
+                                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
+                                        }
+                                    },
+                                    onRequestLandscape = {
+                                        fullScreenLandscapeLocked = true
+                                        enteredFullScreenByRotation = false
+                                        onFullScreenChanged(true, true)
+                                    },
+                                    onSwitchToLive = { keyboardMechanicalMode = false; keyboardT9Mode = false },
+                                    initialT9Mode = keyboardT9Mode,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                RemoteKeyboardDeck(
+                                    isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
+                                    showModifiers = settings.showKeyboardModifiers,
+                                    onToggleShowModifiers = onSetShowKeyboardModifiers,
+                                    stageMode = true,
+                                    onSendText = { payload ->
+                                        when (effectiveTransport) {
+                                            ControlTransport.BLUETOOTH_HID -> onHidText(payload)
+                                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
+                                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
+                                        }
+                                    },
+                                    onSendKey = sendKbdKey
+                                )
+                            }
+                        }
                     }
 
                     ControlPane.MEDIA -> {
@@ -1797,7 +1998,18 @@ fun ControlScreen(
                             onSendKeyWithStickyMods = ::sendKeyWithStickyMods,
                             onExecuteMediaMacro = onExecuteMediaMacro,
                             onShowMediaMacrosDialog = { showMediaMacrosDialog = true },
-                            onShowMediaQuickKeyboard = { showMediaQuickKeyboard = true }
+                            onShowMediaQuickKeyboard = { showMediaQuickKeyboard = true },
+                            onHidKeyTap = onHidKeyTap,
+                            onHidMouseMove = effectiveMouseMove,
+                            onHidMouseClick = effectiveMouseClick,
+                            onSetHidMouseButton = effectiveSetMouseButton,
+                            multimediaMode = mediaMultimediaMode,
+                            pointerSpeed = multimediaPointerSpeed,
+                            onPointerSpeedChange = { multimediaPointerSpeed = it },
+                            scrollSpeed = multimediaScrollSpeed,
+                            onScrollSpeedChange = { multimediaScrollSpeed = it },
+                            tuneExpanded = mediaTuneExpanded,
+                            onToggleTuneExpanded = { mediaTuneExpanded = !mediaTuneExpanded }
                         )
                     }
                 }
@@ -1819,4 +2031,173 @@ fun ControlScreen(
         }
     }
 }
+
+@Composable
+private fun ControlModeTabBar(
+    panes: List<ControlPane>,
+    activePane: ControlPane,
+    airMouseMode: Boolean,
+    keyboardMechanicalMode: Boolean,
+    keyboardT9Mode: Boolean,
+    mediaMultimediaMode: Boolean,
+    activeGamepadQuickSlot: com.example.ui.components.GamepadQuickSlot,
+    gamepadQuickSlots: List<com.example.ui.components.GamepadQuickSlot>,
+    onSelectPane: (ControlPane) -> Unit,
+    onToggleAirMouse: () -> Unit,
+    onSetAirMouse: (Boolean) -> Unit,
+    onCycleGamepadSlot: () -> Unit,
+    onApplyGamepadSlot: (com.example.ui.components.GamepadQuickSlot) -> Unit,
+    onOpenGamepadSlots: () -> Unit,
+    onToggleKeyboardMode: () -> Unit,
+    onSetKeyboardMode: (mechanical: Boolean, t9: Boolean) -> Unit,
+    onToggleMediaMode: () -> Unit,
+    onSetMediaMode: (Boolean) -> Unit,
+    onEnterFullScreen: () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        panes.forEach { pane ->
+            val selected = activePane == pane
+            val paneIcon = when {
+                pane == ControlPane.TRACKPAD && selected ->
+                    if (airMouseMode) Icons.Filled.Mouse else Icons.Filled.Touchpad
+                else -> pane.icon
+            }
+            val paneLabel = when {
+                pane == ControlPane.TRACKPAD && selected -> stringResource(
+                    if (airMouseMode) R.string.control_mode_air_mouse else R.string.control_mode_trackpad
+                )
+                pane == ControlPane.GAMEPAD && selected -> activeGamepadQuickSlot.shortLabel
+                pane == ControlPane.KEYBOARD && selected -> when {
+                    keyboardMechanicalMode && keyboardT9Mode -> "T9"
+                    keyboardMechanicalMode -> "Mechanical"
+                    else -> "Live"
+                }
+                pane == ControlPane.MEDIA && selected -> if (mediaMultimediaMode) "Multimedia" else "Remote"
+                else -> stringResource(pane.labelRes)
+            }
+            val paneStripChoices = when (pane) {
+                ControlPane.TRACKPAD -> listOf(
+                    com.example.ui.components.StripChoice("trackpad", "Trackpad", !airMouseMode && selected, Icons.Filled.Touchpad) {
+                        onSetAirMouse(false)
+                    },
+                    com.example.ui.components.StripChoice("air_mouse", "Air Mouse", airMouseMode && selected, Icons.Filled.Mouse) {
+                        onSetAirMouse(true)
+                    }
+                )
+                ControlPane.GAMEPAD -> gamepadQuickSlots.map { slot ->
+                    com.example.ui.components.StripChoice(
+                        id = "slot_${slot.id}",
+                        label = slot.shortLabel,
+                        selected = selected && activeGamepadQuickSlot == slot,
+                        icon = Icons.Filled.SportsEsports
+                    ) { onApplyGamepadSlot(slot) }
+                } + com.example.ui.components.StripChoice(
+                    id = "edit_gamepad_slots",
+                    label = "Slots…",
+                    selected = false,
+                    icon = Icons.Filled.Tune
+                ) { onOpenGamepadSlots() }
+                ControlPane.KEYBOARD -> listOf(
+                    com.example.ui.components.StripChoice("live", "Live", !keyboardMechanicalMode && selected, Icons.Filled.Keyboard) {
+                        onSetKeyboardMode(false, false)
+                    },
+                    com.example.ui.components.StripChoice("mechanical", "Mechanical", keyboardMechanicalMode && !keyboardT9Mode && selected, Icons.Filled.Keyboard) {
+                        onSetKeyboardMode(true, false)
+                    },
+                    com.example.ui.components.StripChoice("t9", "T9", keyboardMechanicalMode && keyboardT9Mode && selected, Icons.Filled.Keyboard) {
+                        onSetKeyboardMode(true, true)
+                    }
+                )
+                ControlPane.MEDIA -> listOf(
+                    com.example.ui.components.StripChoice("remote", "Remote", !mediaMultimediaMode && selected, Icons.Filled.PlayCircle) {
+                        onSetMediaMode(false)
+                    },
+                    com.example.ui.components.StripChoice("multimedia", "Multimedia", mediaMultimediaMode && selected, Icons.Filled.PlayCircle) {
+                        onSetMediaMode(true)
+                    }
+                )
+            }
+            com.example.ui.components.TapCycleStripSurface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                ),
+                stripChoices = paneStripChoices,
+                popupAlignment = Alignment.BottomCenter,
+                popupOffset = androidx.compose.ui.unit.IntOffset(0, -148),
+                fillSurfaceWidth = true,
+                onClick = {
+                    if (selected) {
+                        when (pane) {
+                            ControlPane.TRACKPAD -> onToggleAirMouse()
+                            ControlPane.GAMEPAD -> onCycleGamepadSlot()
+                            ControlPane.KEYBOARD -> onToggleKeyboardMode()
+                            ControlPane.MEDIA -> onToggleMediaMode()
+                        }
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    } else {
+                        onSelectPane(pane)
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("control_pane_${pane.name.lowercase()}")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = paneIcon,
+                        contentDescription = null,
+                        tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = paneLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Surface(
+            onClick = onEnterFullScreen,
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("control_fullscreen_toggle_btn")
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Fullscreen,
+                    contentDescription = "Enter full screen control",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
 

@@ -64,6 +64,11 @@ import com.example.data.DockSettings
 import com.example.data.VolumeKeyClickMode
 import com.example.ui.components.SettingOptionChipStrip
 import com.example.ui.components.SettingToggleChip
+import com.example.ui.components.TouchpadButtonLayout
+import com.example.ui.components.TouchpadExtrasToolbarRow
+import com.example.ui.components.TouchpadModifierRailPosition
+import com.example.ui.components.TouchpadNumpadOverlay
+import com.example.ui.components.TouchpadStickyModifierRail
 import com.example.ui.components.TrackpadSurface
 import com.example.ui.icons.filled.CenterFocusStrong
 import com.example.ui.icons.filled.Mouse
@@ -72,6 +77,7 @@ import com.example.ui.icons.filled.SwapVert
 import com.example.ui.icons.filled.Touchpad
 import com.example.ui.icons.filled.Tune
 import com.example.ui.theme.MonoTextStyle
+import androidx.compose.runtime.mutableStateOf
 
 @Composable
 internal fun ControlTrackpadPane(
@@ -112,8 +118,23 @@ internal fun ControlTrackpadPane(
     onAdbTap: (Float, Float) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit,
     onAdbKey: (Int) -> Unit,
-    showTopToolbar: Boolean = true
+    showTopToolbar: Boolean = true,
+    ctrlHeld: Boolean = false,
+    altHeld: Boolean = false,
+    shiftHeld: Boolean = false,
+    metaHeld: Boolean = false,
+    onToggleCtrl: () -> Unit = {},
+    onToggleAlt: () -> Unit = {},
+    onToggleShift: () -> Unit = {},
+    onToggleMeta: () -> Unit = {},
+    onSendKeyWithStickyMods: (hidUsage: Byte, adbKeyCode: Int?) -> Unit = { _, adb -> if (adb != null) onAdbKey(adb) },
+    onOpenRadialMenu: () -> Unit = {}
 ) {
+    var modifierRailPos by remember { mutableStateOf(TouchpadModifierRailPosition.OFF) }
+    var numpadVisible by remember { mutableStateOf(false) }
+    var buttonLayout by remember(showPhysicalButtons) {
+        mutableStateOf(if (showPhysicalButtons) TouchpadButtonLayout.THREE else TouchpadButtonLayout.NONE)
+    }
     val haptics = LocalHapticFeedback.current
     val latestNaturalScroll by rememberUpdatedState(settings.naturalScroll)
     val latestTransport by rememberUpdatedState(transport)
@@ -294,16 +315,95 @@ internal fun ControlTrackpadPane(
                             testTag = "control_natural_scroll_toggle"
                         )
                         if (!airMouseMode) {
-                            SettingToggleChip(
-                                label = stringResource(
-                                    if (showPhysicalButtons) R.string.control_buttons_shown else R.string.control_buttons_hidden
-                                ),
-                                selected = showPhysicalButtons,
-                                onToggle = { onTogglePhysicalButtons() },
-                                icon = Icons.Filled.Touchpad,
-                                testTag = "control_tune_buttons_toggle"
+                            FilterChip(
+                                selected = buttonLayout != TouchpadButtonLayout.NONE,
+                                onClick = {
+                                    val next = buttonLayout.next()
+                                    buttonLayout = next
+                                    val shouldShow = next != TouchpadButtonLayout.NONE
+                                    if (shouldShow != showPhysicalButtons) onTogglePhysicalButtons()
+                                },
+                                label = {
+                                    Text(
+                                        text = buttonLayout.label,
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("control_tune_buttons_toggle")
+                            )
+                            FilterChip(
+                                selected = modifierRailPos != TouchpadModifierRailPosition.OFF,
+                                onClick = { modifierRailPos = modifierRailPos.next() },
+                                label = {
+                                    Text(
+                                        text = modifierRailPos.label,
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("touchpad_mods_rail_chip")
+                            )
+                            FilterChip(
+                                selected = numpadVisible,
+                                onClick = { numpadVisible = !numpadVisible },
+                                label = {
+                                    Text(
+                                        text = "Numpad",
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("touchpad_numpad_chip")
                             )
                         }
+                        FilterChip(
+                            selected = dragLocked,
+                            onClick = {
+                                if (dragLocked) {
+                                    effectiveSetMouseButton(BluetoothHidController.MOUSE_LEFT, false)
+                                    onUnlockDrag()
+                                } else {
+                                    effectiveSetMouseButton(BluetoothHidController.MOUSE_LEFT, true)
+                                    onLongPressHeldChange(true)
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = if (dragLocked) "Drag ON" else "Box-Sel",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("touchpad_box_select_chip")
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = onOpenRadialMenu,
+                            label = {
+                                Text(
+                                    text = "Radial",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("touchpad_radial_menu_chip")
+                        )
                         if (airMouseMode) {
                             FilterChip(
                                 selected = true,
@@ -582,65 +682,83 @@ internal fun ControlTrackpadPane(
                     testTagName = "air_mouse_middle_click_btn",
                     onClick = { effectiveMouseClick(BluetoothHidController.MOUSE_MIDDLE) }
                 )
-                Button(
-                    onClick = {
-                        if (useRelativeMouse) {
-                            effectiveMouseClick(BluetoothHidController.MOUSE_RIGHT)
-                        } else {
-                            onAdbKey(4)
-                        }
-                    },
-                    shape = RoundedCornerShape(26.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = rightContainerColor,
-                        contentColor = rightContentColor
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 52.dp)
-                        .graphicsLayer {
-                            scaleX = rightScale
-                            scaleY = rightScale
-                        }
-                        .testTag("air_mouse_right_click_btn")
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (volumeRightPressed) R.string.control_right_pressed else R.string.control_right_click
-                        ),
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                HoldableRightClickButton(
+                    isBluetoothHid = useRelativeMouse,
+                    isExternallyPressed = volumeRightPressed,
+                    cornerRadiusDp = 26,
+                    minHeightDp = 52,
+                    testTagName = "air_mouse_right_click_btn",
+                    onHidClick = effectiveMouseClick,
+                    onSetHidButton = effectiveSetMouseButton,
+                    onFallbackTap = { onAdbKey(4) },
+                    modifier = Modifier.weight(1f)
+                )
             }
         } else {
-            // Pinned Full-Weight Trackpad Surface (never slips vertically)
-            TrackpadSurface(
-                isBluetoothHid = useRelativeMouse,
-                sensitivity = trackpadSensitivity,
-                naturalScroll = settings.naturalScroll,
-                dragLocked = dragLocked || longPressHeld || touchpadLeftHeld,
-                amoledBlack = false,
-                accelCurve = settings.trackpadAccelCurve,
+            // Pinned Full-Weight Trackpad Surface with optional edge-docked sticky modifier rail & Numpad overlay
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                onHidMove = effectiveMouseMove,
-                onHidClick = effectiveMouseClick,
-                onPinchZoom = effectiveZoomWheel,
-                onSetHidButton = { bit, pressed ->
-                    if (bit == BluetoothHidController.MOUSE_LEFT) {
-                        onLongPressHeldChange(pressed)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (modifierRailPos == TouchpadModifierRailPosition.LEFT) {
+                    TouchpadStickyModifierRail(
+                        ctrlHeld = ctrlHeld,
+                        altHeld = altHeld,
+                        shiftHeld = shiftHeld,
+                        metaHeld = metaHeld,
+                        onToggleCtrl = onToggleCtrl,
+                        onToggleAlt = onToggleAlt,
+                        onToggleShift = onToggleShift,
+                        onToggleMeta = onToggleMeta
+                    )
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    TrackpadSurface(
+                        isBluetoothHid = useRelativeMouse,
+                        sensitivity = trackpadSensitivity,
+                        naturalScroll = settings.naturalScroll,
+                        dragLocked = dragLocked || longPressHeld || touchpadLeftHeld,
+                        amoledBlack = false,
+                        accelCurve = settings.trackpadAccelCurve,
+                        modifier = Modifier.fillMaxSize(),
+                        onHidMove = effectiveMouseMove,
+                        onHidClick = effectiveMouseClick,
+                        onPinchZoom = effectiveZoomWheel,
+                        onSetHidButton = { bit, pressed ->
+                            if (bit == BluetoothHidController.MOUSE_LEFT) {
+                                onLongPressHeldChange(pressed)
+                            }
+                            effectiveSetMouseButton(bit, pressed)
+                        },
+                        onAdbTap = onAdbTap,
+                        onAdbSwipe = onAdbSwipe
+                    )
+                    if (numpadVisible) {
+                        TouchpadNumpadOverlay(
+                            onSendKey = { hidUsage, adbKey -> onSendKeyWithStickyMods(hidUsage, adbKey) },
+                            onClose = { numpadVisible = false },
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
-                    effectiveSetMouseButton(bit, pressed)
-                },
-                onAdbTap = onAdbTap,
-                onAdbSwipe = onAdbSwipe
-            )
+                }
+                if (modifierRailPos == TouchpadModifierRailPosition.RIGHT) {
+                    TouchpadStickyModifierRail(
+                        ctrlHeld = ctrlHeld,
+                        altHeld = altHeld,
+                        shiftHeld = shiftHeld,
+                        metaHeld = metaHeld,
+                        onToggleCtrl = onToggleCtrl,
+                        onToggleAlt = onToggleAlt,
+                        onToggleShift = onToggleShift,
+                        onToggleMeta = onToggleMeta
+                    )
+                }
+            }
 
-            // Pinned Bottom Physical Mouse Buttons
-            if (showPhysicalButtons) {
+            // Pinned Bottom Physical Mouse Buttons (0 = clickpad, 2 = L+R, 3 = L+M+R)
+            if (buttonLayout != TouchpadButtonLayout.NONE) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -664,38 +782,25 @@ internal fun ControlTrackpadPane(
                         onAdbTap = onAdbTap,
                         modifier = Modifier.weight(1f)
                     )
-                    CompactMiddleClickButton(
-                        enabled = useRelativeMouse,
-                        minHeightDp = 52,
-                        cornerRadiusDp = 26,
-                        testTagName = "control_middle_click_btn",
-                        onClick = { effectiveMouseClick(BluetoothHidController.MOUSE_MIDDLE) }
-                    )
-                    Button(
-                        onClick = {
-                            if (useRelativeMouse) {
-                                effectiveMouseClick(BluetoothHidController.MOUSE_RIGHT)
-                            } else {
-                                onAdbKey(4)
-                            }
-                        },
-                        shape = RoundedCornerShape(26.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp)
-                            .testTag("control_right_click_btn")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.control_right_click),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
+                    if (buttonLayout == TouchpadButtonLayout.THREE) {
+                        CompactMiddleClickButton(
+                            enabled = useRelativeMouse,
+                            minHeightDp = 52,
+                            cornerRadiusDp = 26,
+                            testTagName = "control_middle_click_btn",
+                            onClick = { effectiveMouseClick(BluetoothHidController.MOUSE_MIDDLE) }
                         )
                     }
+                    HoldableRightClickButton(
+                        isBluetoothHid = useRelativeMouse,
+                        cornerRadiusDp = 26,
+                        minHeightDp = 52,
+                        testTagName = "control_right_click_btn",
+                        onHidClick = effectiveMouseClick,
+                        onSetHidButton = effectiveSetMouseButton,
+                        onFallbackTap = { onAdbKey(4) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

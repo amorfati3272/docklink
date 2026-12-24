@@ -20,10 +20,13 @@ import com.example.ui.icons.filled.Devices
 import com.example.ui.icons.filled.Stop
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
@@ -129,49 +132,166 @@ internal fun ControlConnectionDrawer(
     onOpenGamepadCustomize: () -> Unit = {},
     onToggleKeyboardModifiers: () -> Unit = {},
     onOpenMediaMacros: () -> Unit = {},
-    onOpenTerminal: () -> Unit = {}
+    onOpenTerminal: () -> Unit = {},
+    onOpenShareInput: () -> Unit = {}
 ) {
     AnimatedVisibility(
         visible = visible,
         enter = DockMotion.panelEnter,
         exit = DockMotion.panelExit
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 3.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("control_connection_dropdown_card")
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                availableTransports.forEach { option ->
-                    FilterChip(
-                        selected = transport == option,
-                        onClick = { onSelectTransport(option) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = when (option) {
-                                    ControlTransport.ALL -> Icons.Filled.Devices
-                                    ControlTransport.REMOTE_DESKTOP -> Icons.Filled.DesktopWindows
-                                    ControlTransport.BLUETOOTH_HID -> Icons.Filled.Bluetooth
-                                    ControlTransport.SCRCPY -> Icons.Filled.Touchpad
-                                    ControlTransport.SHARE_INPUT -> Icons.Filled.Usb
-                                },
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
+                // Header: Title + dedicated Share Input button + Terminal + Close
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Connection & Tools",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        onClick = {
+                            onCollapseDrawer()
+                            onOpenShareInput()
                         },
-                        label = {
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("control_open_share_input_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Usb,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = "${option.label} (${option.shortCode})",
-                                style = MonoTextStyle,
+                                text = "Share Input",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 maxLines = 1,
                                 softWrap = false
                             )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            onCollapseDrawer()
+                            onOpenTerminal()
                         },
-                        modifier = Modifier.testTag("control_input_chip_${option.shortCode.lowercase()}")
-                    )
+                        modifier = Modifier.testTag("control_header_terminal_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Terminal,
+                            contentDescription = "Open Terminal",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onCollapseDrawer,
+                        modifier = Modifier.testTag("control_drawer_close_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close dropdown",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
-            }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                // Section 1: Transport selector (virtual control transports only)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "TRANSPORT",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        availableTransports.forEach { option ->
+                            val cleanLabel = when (option) {
+                                ControlTransport.ALL -> "All"
+                                ControlTransport.SCRCPY -> "scrcpy"
+                                ControlTransport.BLUETOOTH_HID -> "Bluetooth"
+                                ControlTransport.REMOTE_DESKTOP -> "Remote"
+                                ControlTransport.SHARE_INPUT -> "Share"
+                            }
+                            FilterChip(
+                                selected = transport == option,
+                                onClick = { onSelectTransport(option) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = when (option) {
+                                            ControlTransport.ALL -> Icons.Filled.Devices
+                                            ControlTransport.REMOTE_DESKTOP -> Icons.Filled.DesktopWindows
+                                            ControlTransport.BLUETOOTH_HID -> Icons.Filled.Bluetooth
+                                            ControlTransport.SCRCPY -> Icons.Filled.Touchpad
+                                            ControlTransport.SHARE_INPUT -> Icons.Filled.Usb
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = cleanLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (transport == option) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("control_input_chip_${option.shortCode.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                // Section 2: Active mode quick actions
+                Text(
+                    text = "QUICK ACTIONS",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
             // Active Input Pane Controls + Terminal shortcut (moved from per-pane sub-toolbars)
             Row(
@@ -382,27 +502,16 @@ internal fun ControlConnectionDrawer(
                         )
                     }
                 }
-
-                FilterChip(
-                    selected = false,
-                    onClick = {
-                        onCollapseDrawer()
-                        onOpenTerminal()
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(15.dp))
-                    },
-                    label = {
-                        Text(
-                            text = "Terminal",
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("control_header_terminal_btn")
-                )
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+            Text(
+                text = "HOSTS & STATUS",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             when (transport) {
                 ControlTransport.ALL -> {
@@ -463,6 +572,18 @@ internal fun ControlConnectionDrawer(
                                     label = { Text(stringResource(R.string.action_refresh), style = MonoTextStyle) },
                                     modifier = Modifier.testTag("hid_refresh_hosts_btn")
                                 )
+                                val btCtx = androidx.compose.ui.platform.LocalContext.current
+                                val btController = (btCtx.applicationContext as? com.example.DockLinkApplication)?.bluetoothHidController
+                                FilterChip(
+                                    selected = hidState.isScanning,
+                                    onClick = {
+                                        if (hidState.isScanning) btController?.stopDiscoveryScan()
+                                        else btController?.startDiscoveryScan()
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.BluetoothSearching, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text(if (hidState.isScanning) "Scanning…" else "Scan Nearby", style = MonoTextStyle) },
+                                    modifier = Modifier.testTag("hid_scan_nearby_btn")
+                                )
                                 hidState.bondedHosts.forEach { host ->
                                     val isConnected = hidState.connectedHostAddress == host.address
                                     FilterChip(
@@ -474,6 +595,15 @@ internal fun ControlConnectionDrawer(
                                         leadingIcon = if (isConnected) { { Icon(Icons.Filled.BluetoothConnected, contentDescription = null, modifier = Modifier.size(14.dp)) } } else null,
                                         label = { Text(host.name, style = MonoTextStyle) },
                                         modifier = Modifier.testTag("hid_host_chip_${host.address}")
+                                    )
+                                }
+                                hidState.discoveredHosts.forEach { host ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { btController?.pairAndConnectHost(host.address) },
+                                        leadingIcon = { Icon(Icons.Filled.Bluetooth, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                        label = { Text("Pair ${host.name}", style = MonoTextStyle) },
+                                        modifier = Modifier.testTag("hid_discovered_chip_${host.address}")
                                     )
                                 }
                             }
@@ -570,52 +700,6 @@ internal fun ControlConnectionDrawer(
                             }
                         }
 
-                        // 4. Share Input Solution
-                        val isSharingActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share")
-                        MergedSolutionCard(
-                            title = "Share Input (SH)",
-                            subtitle = if (isSharingActive) "UHID LIVE • ${streamTelemetry.transportLabel}" else "Forward USB/BT Gamepads",
-                            icon = Icons.Filled.Usb,
-                            active = isSharingActive || shareTargetConnected,
-                            modifier = Modifier.testTag("merged_solution_card_sh")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                availableShareTargets.forEach { target ->
-                                    FilterChip(
-                                        selected = shareTarget == target,
-                                        onClick = { onSelectShareTarget(target) },
-                                        label = { Text(target.label, style = MonoTextStyle) },
-                                        modifier = Modifier.testTag("share_target_${target.shortCode.lowercase()}")
-                                    )
-                                }
-                                if (shareTarget == ShareInputTarget.ADB_UHID) {
-                                    FilterChip(
-                                        selected = isSharingActive,
-                                        onClick = { if (isSharingActive) onStopInputPassthrough() else onStartInputPassthrough() },
-                                        leadingIcon = { Icon(if (isSharingActive) Icons.Filled.Stop else Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                        label = { Text(if (isSharingActive) "Stop UHID" else "Start UHID", style = MonoTextStyle) },
-                                        modifier = Modifier.testTag("share_passthrough_toggle_btn")
-                                    )
-                                }
-                                padDevices.forEach { (id, name) ->
-                                    val isShared = sharedPadId == id
-                                    FilterChip(
-                                        selected = isShared,
-                                        enabled = shareTargetConnected,
-                                        onClick = { onToggleSharedPad(id) },
-                                        leadingIcon = { Icon(Icons.Filled.Usb, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                        label = { Text(if (isShared) "Stop $name" else "Share $name", style = MonoTextStyle) },
-                                        modifier = Modifier.testTag("share_pad_$id")
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
                 ControlTransport.REMOTE_DESKTOP -> {
@@ -892,6 +976,65 @@ internal fun ControlConnectionDrawer(
                             },
                             modifier = Modifier.testTag("hid_open_bt_settings_btn")
                         )
+                        val btCtx = androidx.compose.ui.platform.LocalContext.current
+                        val btController = (btCtx.applicationContext as? com.example.DockLinkApplication)?.bluetoothHidController
+                        FilterChip(
+                            selected = hidState.isScanning,
+                            onClick = {
+                                if (hidState.isScanning) btController?.stopDiscoveryScan()
+                                else btController?.startDiscoveryScan()
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.BluetoothSearching,
+                                    contentDescription = "Scan nearby Bluetooth devices",
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (hidState.isScanning) "Scanning…" else "Scan Nearby",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("hid_scan_nearby_btn_expanded")
+                        )
+                    }
+                    if (hidState.discoveredHosts.isNotEmpty()) {
+                        val btCtxDisc = androidx.compose.ui.platform.LocalContext.current
+                        val btCtrlDisc = (btCtxDisc.applicationContext as? com.example.DockLinkApplication)?.bluetoothHidController
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            hidState.discoveredHosts.forEach { host ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { btCtrlDisc?.pairAndConnectHost(host.address) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Bluetooth,
+                                            contentDescription = "Pair discovered Bluetooth host",
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "Pair ${host.name}",
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("hid_discovered_chip_exp_${host.address}")
+                                )
+                            }
+                        }
                     }
                     if (hidState.bondedHosts.isNotEmpty()) {
                         Row(
@@ -1065,107 +1208,40 @@ internal fun ControlConnectionDrawer(
                     )
                 }
                 ControlTransport.SHARE_INPUT -> {
-                    Column(
+                    Surface(
+                        onClick = {
+                            onCollapseDrawer()
+                            onOpenShareInput()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 320.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("control_drawer_goto_share_input")
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            availableShareTargets.forEach { target ->
-                                FilterChip(
-                                    selected = shareTarget == target,
-                                    onClick = { onSelectShareTarget(target) },
-                                    label = {
-                                        Text(
-                                            text = target.label,
-                                            style = MonoTextStyle,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("share_target_${target.shortCode.lowercase()}")
-                                )
-                            }
-                        }
-
-                        if (padDevices.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.share_input_empty),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Icon(
+                                imageVector = Icons.Filled.Usb,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
                             )
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                padDevices.forEach { (id, name) ->
-                                    val isShared = sharedPadId == id
-                                    FilterChip(
-                                        selected = isShared,
-                                        enabled = shareTargetConnected,
-                                        onClick = { onToggleSharedPad(id) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Filled.Usb,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = if (isShared) {
-                                                    stringResource(R.string.share_input_stop_device, name)
-                                                } else {
-                                                    stringResource(R.string.share_input_start_device, name, id)
-                                                },
-                                                style = MonoTextStyle,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("share_pad_$id")
-                                    )
-                                }
-                            }
-                        }
-
-                        if (!shareTargetConnected) {
                             Text(
-                                text = stringResource(
-                                    if (shareTarget == ShareInputTarget.ADB_UHID) R.string.share_input_start_uhid
-                                    else R.string.share_input_connect_target
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        if (shareTarget == ShareInputTarget.ADB_UHID) {
-                            InputDeviceShareCard(
-                                adbState = adbState,
-                                connectedEndpoint = connectedEndpoint,
-                                streamConfig = streamConfig,
-                                streamTelemetry = streamTelemetry,
-                                onUpdateStreamConfig = onUpdateStreamConfig,
-                                onStartPassthrough = onStartInputPassthrough,
-                                onStopPassthrough = onStopInputPassthrough,
-                                compactDrawer = true
+                                text = "Open Share Input Screen",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
                     }
                 }
+            }
             }
         }
     }

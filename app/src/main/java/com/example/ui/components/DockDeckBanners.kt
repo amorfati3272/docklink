@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.link.transports.LinkTransportState
+import com.example.core.link.transports.LinkTransportType
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.CustomDockMode
 import com.example.core.model.DeviceRole
@@ -580,15 +581,24 @@ fun ControlDeckBanner(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ExcludeFromParentRipple(modifier = Modifier.weight(1f)) {
-                        Surface(
+                        TapCycleStripSurface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = bannerPillBg,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+                            stripChoices = visibleOptions.map { opt ->
+                                StripChoice(
+                                    id = opt.id,
+                                    label = opt.label,
+                                    selected = opt.id == activeOption.id,
+                                    icon = opt.icon,
+                                    onSelect = { onCycleInputMode(opt.id) }
+                                )
+                            },
                             onClick = {
                                 val idx = visibleOptions.indexOf(activeOption)
                                 val next = visibleOptions[(idx + 1).mod(visibleOptions.size)]
                                 onCycleInputMode(next.id)
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            color = bannerPillBg,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
@@ -1006,11 +1016,20 @@ fun LinkDeckBanner(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ExcludeFromParentRipple(modifier = Modifier.weight(1f)) {
-                        Surface(
-                            onClick = onCycleTransport,
+                        TapCycleStripSurface(
                             shape = RoundedCornerShape(14.dp),
                             color = bannerPillBg,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                            stripChoices = LinkTransportType.cycleOrder.map { mode ->
+                                StripChoice(
+                                    id = mode.id,
+                                    label = mode.shortLabel,
+                                    selected = mode == selectedTransport,
+                                    icon = mode.iconVector(),
+                                    onSelect = { onCycleTransport() }
+                                )
+                            },
+                            onClick = onCycleTransport,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
