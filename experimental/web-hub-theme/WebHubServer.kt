@@ -1,5 +1,16 @@
 package com.example.core.webhub
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -179,6 +190,7 @@ class WebHubServer(
 
     fun updateAccessToken(token: String) {
         accessToken = token
+        clearSharing()
         sseSessions.clear()
         authThrottles.clear()
     }
@@ -257,6 +269,7 @@ class WebHubServer(
         val snapshot = activeSockets.toList()
         activeSockets.clear()
         snapshot.forEach { socket -> runCatching { socket.close() } }
+        clearSharing()
         sseSessions.clear()
         authThrottles.clear()
         sseClientCounter.set(0)
@@ -266,6 +279,159 @@ class WebHubServer(
     fun shutdown() {
         stop()
         scope.cancel()
+    }
+
+    // Mount server.SharingControls() in the Android Hub screen, below DockLinkTheme.
+    // Only user-selected documents and the visible DockLink window are shared.
+    private data class SharedFile(val name: String, val bytes: ByteArray)
+    private val incoming = MutableStateFlow<SharedFile?>(null)
+    private val outgoing = MutableStateFlow<SharedFile?>(null)
+    private val preview = MutableStateFlow(false)
+    private val accepting = MutableStateFlow(false)
+    private val sharingEpoch = AtomicInteger()
+    private val uploadBusy = java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile private var frame: ByteArray? = null
+
+    @Synchronized
+    private fun clearSharing() {
+        sharingEpoch.incrementAndGet()
+        accepting.value = false
+        preview.value = false
+        frame = null
+        outgoing.value = null
+        incoming.value = null
+    }
+
+    @Composable
+    fun SharingControls() {
+        BindActiveTheme()
+        val context = LocalContext.current
+        val view = LocalView.current
+        val uiScope = rememberCoroutineScope()
+        val received by incoming.collectAsState()
+        val sent by outgoing.collectAsState()
+        val enabled by preview.collectAsState()
+        val ready by accepting.collectAsState()
+        val running by isRunning.collectAsState()
+        var message by remember { mutableStateOf("") }
+        var saving by remember { mutableStateOf<SharedFile?>(null) }
+        var pickEpoch by remember { mutableIntStateOf(-1) }
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val epoch = pickEpoch
+            if (uri != null && epoch == sharingEpoch.get()) uiScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val resolver = context.contentResolver
+                        val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "download.bin"
+                        val bytes = checkNotNull(resolver.openInputStream(uri)).use { source ->
+                            val out = ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val n = source.read(buffer)
+                                if (n < 0) break
+                                require(out.size() + n <= FILE_LIMIT)
+                                out.write(buffer, 0, n)
+                            }
+                            out.toByteArray()
+                        }
+                        SharedFile(name, bytes)
+                    }.getOrNull()
+                }
+                if (epoch == sharingEpoch.get() && isRunning.value) {
+                    outgoing.value = result
+                    message = if (result == null) "Cannot read file or larger than 4 MiB" else "Available for two minutes"
+                }
+            }
+        }
+        val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            val file = saving
+            saving = null
+            if (uri != null && file != null && incoming.value === file) uiScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching { checkNotNull(context.contentResolver.openOutputStream(uri)).use { it.write(file.bytes) } }.isSuccess
+                }
+                if (ok) incoming.compareAndSet(file, null)
+                message = if (ok) "Saved" else "Could not save"
+            }
+        }
+        DisposableEffect(this) { onDispose { clearSharing() } }
+        LaunchedEffect(sent) {
+            val file = sent ?: return@LaunchedEffect
+            delay(120_000)
+            outgoing.compareAndSet(file, null)
+        }
+        LaunchedEffect(ready) {
+            if (ready) { delay(120_000); accepting.value = false }
+        }
+        LaunchedEffect(enabled) {
+            if (!enabled) { frame = null; return@LaunchedEffect }
+            val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
+            try {
+                while (preview.value && view.hasWindowFocus() && view.isShown &&
+                    view.width > 0 && view.height > 0 && android.os.SystemClock.elapsedRealtime() < deadline) {
+                    val scale = minOf(1f, 960f / maxOf(view.width, view.height))
+                    val bitmap = Bitmap.createBitmap(maxOf(1, (view.width * scale).toInt()),
+                        maxOf(1, (view.height * scale).toInt()), Bitmap.Config.ARGB_8888)
+                    val bytes = try {
+                        val canvas = Canvas(bitmap)
+                        canvas.scale(scale, scale)
+                        view.draw(canvas)
+                        withContext(Dispatchers.Default) {
+                            ByteArrayOutputStream().use {
+                                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 70, it))
+                                it.toByteArray()
+                            }
+                        }
+                    } finally { bitmap.recycle() }
+                    if (preview.value && view.hasWindowFocus()) frame = bytes
+                    delay(1000)
+                }
+            } catch (_: RuntimeException) {
+                message = "Preview stopped"
+            } finally { frame = null; preview.value = false }
+        }
+        if (!running) return
+        Column {
+            Text("The visible window can include PINs and private data. All unlocked Web Hub clients can access shared items. Use a trusted connection. Limit 4 MiB.")
+            Button(onClick = { preview.value = !enabled }) {
+                Text(if (enabled) "Stop sharing DockLink" else "Share visible DockLink window for 2 min")
+            }
+            Button(onClick = { pickEpoch = sharingEpoch.get(); pick.launch(arrayOf("*/*")) }) {
+                Text(sent?.let { "Sharing " + it.name + " · Replace" } ?: "Choose file to share")
+            }
+            val pending = received
+            if (pending == null) {
+                Button(onClick = { accepting.value = !ready }) {
+                    Text(if (ready) "Cancel incoming transfer" else "Allow one upload for 2 min")
+                }
+            } else {
+                Button(onClick = { saving = pending; save.launch(pending.name) }) {
+                    Text("Save " + pending.name + " (" + pending.bytes.size + " bytes)")
+                }
+            }
+            Button(onClick = { clearSharing(); message = "Sharing stopped" }) { Text("Stop and clear transfers") }
+            Text(message)
+        }
+    }
+
+    private fun receiveFile(socket: Socket, input: BufferedInputStream, size: Int, encodedName: String?) {
+        if (!accepting.value || !uploadBusy.compareAndSet(false, true))
+            throw HttpRequestException("409 Conflict", "Enable receiving on Android")
+        val epoch = sharingEpoch.get()
+        try {
+            val name = runCatching { URLDecoder.decode(encodedName.orEmpty(), "UTF-8") }.getOrNull()
+                ?.replace(Regex("[^a-zA-Z0-9._ -]"), "_")?.trim(' ', '.')?.take(100)
+                ?.takeIf { it.isNotEmpty() } ?: "upload.bin"
+            val data = ByteArray(size)
+            java.io.DataInputStream(input).readFully(data)
+            synchronized(this) {
+                if (epoch != sharingEpoch.get() || !accepting.compareAndSet(true, false) ||
+                    !incoming.compareAndSet(null, SharedFile(name, data)))
+                    throw HttpRequestException("409 Conflict", "Transfer expired")
+            }
+            writeJson(socket, "200 OK", JSONObject().put("ok", true))
+        } finally { uploadBusy.set(false) }
     }
 
     private suspend fun handleClient(socket: Socket) {
@@ -323,6 +489,8 @@ class WebHubServer(
             }
 
             // Parse byte-accurate Content-Length
+            val upload = method == "POST" && path == "/api/files/upload"
+            val limit = if (upload) FILE_LIMIT else MAX_BODY_BYTES
             val rawLengthHeader = headers["content-length"]
             val contentLength = when {
                 rawLengthHeader == null -> 0
@@ -332,14 +500,14 @@ class WebHubServer(
                     if (parsed < 0) {
                         throw HttpRequestException("400 Bad Request", "Negative Content-Length header")
                     }
-                    if (parsed > MAX_BODY_BYTES) {
-                        throw HttpRequestException("413 Payload Too Large", "Request body exceeds $MAX_BODY_BYTES byte limit")
+                    if (parsed > limit) {
+                        throw HttpRequestException("413 Payload Too Large", "Request body exceeds $limit byte limit")
                     }
                     parsed
                 }
             }
 
-            val body = if (contentLength > 0) {
+            val body = if (!upload && contentLength > 0) {
                 val bodyBytes = ByteArray(contentLength)
                 var totalRead = 0
                 while (totalRead < contentLength) {
@@ -354,6 +522,27 @@ class WebHubServer(
                 ""
             }
 
+            if (method == "GET") when (path) {
+                "/manifest.webmanifest" -> return writeResponse(socket, "200 OK", "application/manifest+json", MANIFEST)
+                "/hub-worker.js" -> return writeResponse(socket, "200 OK", "text/javascript", WORKER)
+                "/hub-192.png", "/hub-512.png" -> {
+                    val size = if (path == "/hub-192.png") 192 else 512
+                    val icon = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(icon)
+                    canvas.drawColor(0xff18191d.toInt())
+                    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xffffe46b.toInt()
+                        textSize = size * .54f
+                        textAlign = android.graphics.Paint.Align.CENTER
+                        isFakeBoldText = true
+                    }
+                    canvas.drawText("DL", size / 2f, size / 2f - (paint.ascent() + paint.descent()) / 2, paint)
+                    val out = ByteArrayOutputStream()
+                    icon.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    icon.recycle()
+                    return writeBytes(socket, "200 OK", "image/png", out.toByteArray())
+                }
+            }
             // Serve static Web Hub UI at root and ultra-compact Wear OS browser UI at /watch
             if (path == "/" || path == "/index.html" || path == "/watch") {
                 if (method != "GET") {
@@ -371,7 +560,7 @@ class WebHubServer(
                     contentType = "text/html; charset=utf-8",
                     body = themedPage(path == "/watch"),
                     extraHeaders = mapOf(
-                        "Content-Security-Policy" to "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self';"
+                        "Content-Security-Policy" to "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' http: https:; worker-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none';"
                     )
                 )
                 return
@@ -427,6 +616,16 @@ class WebHubServer(
             }
 
             when {
+                upload -> receiveFile(socket, input, contentLength, headers["x-file-name"])
+                path == "/api/files/download" -> {
+                    val file = outgoing.value ?: throw HttpRequestException("404 Not Found", "No shared file")
+                    writeBytes(socket, "200 OK", "application/octet-stream", file.bytes)
+                }
+                path == "/api/preview" -> {
+                    val image = frame?.takeIf { preview.value }
+                        ?: throw HttpRequestException("404 Not Found", "Preview inactive")
+                    writeBytes(socket, "200 OK", "image/jpeg", image)
+                }
                 method == "POST" && path == "/api/auth/session" -> {
                     val sessionId = issueSseSession()
                     writeJson(
@@ -744,6 +943,10 @@ class WebHubServer(
         val snap = statusProvider()
         val pc = snap.homePc
         return JSONObject().apply {
+            put("shellAllowed", allowRemoteAdbShellProvider())
+            put("previewReady", preview.value && frame != null)
+            put("uploadReady", accepting.value)
+            put("downloadName", outgoing.value?.name.orEmpty())
             put("themeCss", activeThemeCss)
             put("dock", JSONObject().apply {
                 put("lanIp", snap.network.lanIp ?: "Unavailable")
@@ -912,7 +1115,11 @@ class WebHubServer(
         body: String,
         extraHeaders: Map<String, String> = emptyMap()
     ) {
-        val bytes = body.toByteArray(Charsets.UTF_8)
+        writeBytes(socket, status, contentType, body.toByteArray(Charsets.UTF_8), extraHeaders)
+    }
+
+    private fun writeBytes(socket: Socket, status: String, contentType: String, bytes: ByteArray,
+                           extraHeaders: Map<String, String> = emptyMap()) {
         val out = socket.getOutputStream()
         val sb = StringBuilder()
         sb.append("HTTP/1.1 ").append(status).append("\r\n")
@@ -931,6 +1138,22 @@ class WebHubServer(
     }
 
     companion object {
+        private const val FILE_LIMIT = 4 * 1024 * 1024
+        private const val MANIFEST = """
+          {"name":"DockLink Web Hub","short_name":"DockLink","start_url":"/","scope":"/",
+           "display":"standalone","background_color":"#18191d","theme_color":"#18191d",
+           "icons":[{"src":"/hub-192.png","sizes":"192x192","type":"image/png"},
+                    {"src":"/hub-512.png","sizes":"512x512","type":"image/png"}]}
+        """
+        // Never persist credentials, telemetry, files or screen frames in a service worker.
+        private const val WORKER = """
+          self.addEventListener('fetch', event => {
+            if (event.request.mode === 'navigate') {
+              event.respondWith(fetch(event.request).catch(() => new Response(
+                'DockLink is offline. Reconnect to the dock and reload.', {headers:{'Content-Type':'text/plain'}})));
+            }
+          });
+        """
         private const val MAX_BODY_BYTES = 16_384
         private const val MAX_HEADER_COUNT = 40
         private const val MAX_HEADER_LINE_BYTES = 4_096
@@ -947,6 +1170,9 @@ class WebHubServer(
             "/" to setOf("GET"),
             "/index.html" to setOf("GET"),
             "/watch" to setOf("GET"),
+            "/api/files/upload" to setOf("POST"),
+            "/api/files/download" to setOf("GET"),
+            "/api/preview" to setOf("GET"),
             "/api/auth/session" to setOf("POST"),
             "/api/status" to setOf("GET"),
             "/api/telemetry" to setOf("GET"),
@@ -1017,6 +1243,7 @@ class WebHubServer(
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
+<link rel="manifest" href="/manifest.webmanifest">
 <title>DockLink // Web Hub &amp; Home PC</title>
 <style id="dockTheme">:root{__DOCKLINK_THEME__}</style>
 <style>
@@ -1068,7 +1295,44 @@ class WebHubServer(
   #logs,#shellOut{font-family:ui-monospace,monospace;font-size:.76rem;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px;height:140px;overflow:auto;white-space:pre-wrap;color:var(--text);margin-top:8px}
   .hidden{display:none!important}
   a.watch-link{color:var(--tertiary);font-size:.78rem;text-decoration:none;border:1px solid var(--tertiary);padding:5px 11px;border-radius:99px;font-weight:600}
+  #hubMain{display:grid;grid-template-columns:158px minmax(0,1fr);gap:18px}
+  .tabs{position:sticky;top:96px;align-self:start;flex-direction:column}
+  .tab{text-align:left;border-radius:12px}
+  #foldNav{display:none}
+  @media(min-width:801px){
+    #foldNav{display:block}
+    #hubMain.folded{grid-template-columns:64px minmax(0,1fr)}
+    #hubMain.folded .tab{font-size:0;text-align:center}
+    #hubMain.folded .tab:after{content:attr(data-short);font-size:13px}
+  }
+  .grid{align-content:start;min-width:0;align-items:start}
+  .card,.kpi,.svc{min-width:0;overflow-wrap:anywhere}
+  h3{font-size:.95rem;margin:20px 0 10px}
+  .btn-row{align-items:center}
+  select{padding:11px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);color:var(--text);max-width:100%}
+  #prefs label{display:block;margin:12px 0}
+  input[type=checkbox]{width:auto}
+  #frame{width:100%;max-height:60vh;object-fit:contain;margin-top:12px}
+  #notice{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:30;background:var(--primary);color:var(--on-primary);border-radius:12px;padding:12px 18px}
+  .compact .grid,.compact .kpi-grid{gap:7px}
+  .compact .card{padding:10px}
+  canvas{width:100%;height:46px;display:block}
+  #profiles .svc{cursor:default}
+  #profiles button{font-size:.77rem;padding:7px}
+  :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  @media(max-width:800px){
+    body{padding:10px 10px 96px}
+    #hubMain{display:block}
+    .tabs{position:fixed;inset:auto 0 0;display:grid;grid-template-columns:repeat(3,1fr);margin:0;padding:5px 6px calc(5px + env(safe-area-inset-bottom));background:var(--surface);z-index:20;gap:3px}
+    .tab{text-align:center;font-size:.76rem;padding:6px;min-height:40px}
+    header{position:static}
+    h2{flex-wrap:wrap}
+    .grid{grid-template-columns:minmax(0,1fr)}
+    .svc-grid{grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr))}
+    body{padding-bottom:calc(106px + env(safe-area-inset-bottom))}
+  }
 </style>
+<style id="localTheme"></style>
 </head>
 <body>
 <header>
@@ -1076,7 +1340,7 @@ class WebHubServer(
     <div class="brand">DOCKLINK // WEB HUB</div>
     <div id="heroSub" class="sub">Unified Home PC, Remote Control &amp; Dock Telemetry</div>
   </div>
-  <div class="pills">
+  <div class="pills"><button id="lock" class="hidden">Lock</button>
     <span id="pcPill" class="pill">Home PC: —</span>
     <span id="adbPill" class="pill">ADB: —</span>
     <a class="watch-link" href="/watch">Watch UI</a>
@@ -1095,14 +1359,72 @@ class WebHubServer(
 </section>
 
 <main id="hubMain" class="hidden">
-  <div class="tabs">
-    <button class="tab active" data-view="all">All Command</button>
-    <button class="tab" data-view="home">Home PC</button>
-    <button class="tab" data-view="remote">Remote &amp; Stream</button>
-    <button class="tab" data-view="shell">Monitor &amp; Shell</button>
-  </div>
-
+  <nav class="tabs" aria-label="Workspace">
+      <button class="tab" data-view="Overview">Overview</button>
+      <button class="tab" data-view="Remote">Remote</button>
+      <button class="tab" data-view="Streaming">Streaming</button>
+      <button class="tab" data-view="Servers">Servers</button>
+      <button class="tab" data-view="Tools">Tools</button>
+      <button class="tab" data-view="Settings">Settings</button>
+      <button id="foldNav" aria-label="Toggle sidebar" aria-expanded="true">Collapse</button>
+  </nav>
+  <div id="notice" role="status" class="hidden"></div>
   <div class="grid">
+    <section id="summary" class="card wide">
+      <h2>Overview <span id="updated"></span></h2>
+      <div id="metrics" class="kpi-grid"></div>
+      <div id="trends" class="kpi-grid"></div>
+      <h3>Quick actions</h3>
+      <div class="btn-row"><button class="primary" data-go="Remote">Use trackpad</button><button data-go="Servers">Manage servers</button><button data-go="Streaming">Stream controls</button><button data-go="Tools">Transfer files</button></div>
+      <h3>Favorites</h3><div id="favorites" class="svc-grid"></div>
+    </section>
+    <section id="profiles" class="card wide">
+      <h2>My servers <span class="sub">Saved in this browser</span></h2>
+      <div class="btn-row"><select id="server" aria-label="Selected server"></select><button id="addServer">Add server</button><button id="editServer">Edit</button><button id="removeServer">Remove</button></div>
+      <div class="btn-row"><button class="primary" id="openServer">Open server</button><button id="checkServer">Check connection</button><span id="serverResult" role="status"></span></div>
+      <p class="sub">Checks use this browser. A response shows reachability, not login or application health. Browser policies can block checks.</p>
+      <div id="services" class="svc-grid"></div>
+      <div class="btn-row"><select id="templates" aria-label="Service template"></select><button id="addService">Add service</button></div>
+      <p class="sub">Device controls and telemetry below always refer to DockLink’s configured Home PC.</p>
+    </section>
+    <section id="keys" class="card"><h2>Navigation</h2>
+      <div class="btn-row">
+        <button data-key="4">Back</button>
+        <button data-key="3">Home</button>
+        <button data-key="187">Recents</button>
+        <button data-key="26">Power</button>
+      </div>
+      <h2 style="margin-top:14px">Clipboard &amp; Text</h2>
+      <div style="display:flex;gap:8px">
+        <input id="textInput" type="text" placeholder="Type text or sync clipboard..."/>
+        <button class="primary" id="sendTextBtn">Type</button>
+      </div>
+      <div class="btn-row">
+        <button id="pullClipBtn" style="flex:1">Pull Phone Clipboard</button>
+        <button id="pushClipBtn" style="flex:1">Push to Phone</button>
+      </div>
+      <p id="clipStatus" class="sub" style="margin:6px 0 0"></p>
+      <button id="fullscreen">Toggle fullscreen</button>
+    </section>
+    <section id="previewCard" class="card">
+      <h2>DockLink window</h2><p class="sub">On Android, enable window sharing. Preview refreshes once per second while this tab is visible.</p>
+      <button id="previewBtn" disabled>Waiting for Android</button>
+      <img id="frame" class="hidden" alt="Shared DockLink window">
+    </section>
+    <section id="files" class="card wide">
+      <h2>File transfer · 4 MiB maximum</h2>
+      <p class="sub">Enable one upload or choose a file in DockLink on Android. The recipient decides where to save it.</p>
+      <input type="file" id="filePick" aria-label="File to send">
+      <div class="btn-row"><button id="sendFile" disabled>Waiting for Android</button><button id="download" disabled>No file shared</button></div>
+      <p id="fileStatus" role="status"></p>
+    </section>
+    <section id="prefs" class="card wide">
+      <h2>Preferences</h2>
+      <label>Start page <select id="startPage"></select></label>
+      <label>Appearance <select id="appearance"><option>DockLink</option><option>Light</option><option>Dark</option><option>AMOLED</option></select></label>
+      <label><input type="checkbox" id="compact"> Compact spacing</label>
+      <h3>Install DockLink</h3><button id="install" class="hidden">Install app</button><p id="installHelp" class="sub">Use your browser’s Install or Add to Home Screen menu over HTTPS or localhost. Live controls need a connection.</p>
+    </section>
     <section id="cardHomePc" class="card wide">
       <h2>
         <span id="pcTitle">Home PC Command</span>
@@ -1171,22 +1493,6 @@ class WebHubServer(
         <button data-mode="moonlight">Moonlight</button>
         <button data-mode="rdp">RDP</button>
       </div>
-      <div class="btn-row">
-        <button data-key="4">Back</button>
-        <button data-key="3">Home</button>
-        <button data-key="187">Recents</button>
-        <button data-key="26">Power</button>
-      </div>
-      <h2 style="margin-top:14px">Clipboard &amp; Text</h2>
-      <div style="display:flex;gap:8px">
-        <input id="textInput" type="text" placeholder="Type text or sync clipboard..."/>
-        <button class="primary" id="sendTextBtn">Type</button>
-      </div>
-      <div class="btn-row">
-        <button id="pullClipBtn" style="flex:1">Pull Phone Clipboard</button>
-        <button id="pushClipBtn" style="flex:1">Push to Phone</button>
-      </div>
-      <p id="clipStatus" class="sub" style="margin:6px 0 0"></p>
       <h2 style="margin-top:14px">Launcher Shortcuts</h2>
       <div id="shortcutsRow" class="btn-row">
         <button data-shortcut="moonlight">Moonlight</button>
@@ -1205,7 +1511,7 @@ class WebHubServer(
       <div class="stat-row"><span>FPS / Decode</span><span id="mPerf" class="mono">-</span></div>
       <div class="stat-row"><span>Dock Battery</span><span id="mDockBatt" class="mono">-</span></div>
       <div class="stat-row"><span>Dock Tailscale</span><span id="mTailscale" class="mono">-</span></div>
-      <div id="logs">Waiting for events...</div>
+      <details><summary>Event log</summary><div id="logs">Waiting for events...</div></details>
     </section>
 
     <section id="cardShell" class="card">
@@ -1259,7 +1565,7 @@ class WebHubServer(
       },
       body: body ? JSON.stringify(body) : undefined
     });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.ok) { if (path !== '/api/auth/session') tell('Request failed · HTTP '+res.status); throw new Error('HTTP ' + res.status); }
     return res.json();
   }
 
@@ -1430,6 +1736,7 @@ class WebHubServer(
       btn.classList.toggle('active', btn.dataset.mode === d.stream.mode);
     });
     renderHomePc(d.homePc);
+    updateDashboard(d);
     if (d.shortcuts) renderShortcuts(d.shortcuts);
   }
 
@@ -1443,6 +1750,7 @@ class WebHubServer(
       renderStatus(status);
       authCard.classList.add('hidden');
       hubMain.classList.remove('hidden');
+      el('lock').classList.remove('hidden');
       badge.textContent = 'Live';
       badge.className = 'pill ok';
       if (sse) sse.close();
@@ -1456,18 +1764,286 @@ class WebHubServer(
     }
   }
 
-  document.querySelectorAll('.tab[data-view]').forEach(tab => {
-    tab.addEventListener('click', () => {
-      const view = tab.dataset.view;
-      document.querySelectorAll('.tab[data-view]').forEach(t => t.classList.toggle('active', t === tab));
-      document.getElementById('cardHomePc').classList.toggle('hidden', view !== 'all' && view !== 'home');
-      document.getElementById('cardPad').classList.toggle('hidden', view !== 'all' && view !== 'remote');
-      document.getElementById('cardStream').classList.toggle('hidden', view !== 'all' && view !== 'remote');
-      document.getElementById('cardMonitor').classList.toggle('hidden', view !== 'all' && view !== 'shell');
-      document.getElementById('cardShell').classList.toggle('hidden', view !== 'all' && view !== 'shell');
+  const el = id => document.getElementById(id);
+  const pages = {
+    Overview:['summary'], Remote:['cardPad','keys'], Streaming:['cardStream','previewCard'],
+    Servers:['profiles','cardHomePc'], Tools:['files','cardMonitor','cardShell'], Settings:['prefs']
+  };
+  const node = (tag, label, style) => {
+    const n = document.createElement(tag);
+    if (label != null) n.textContent = label;
+    if (style) n.className = style;
+    return n;
+  };
+  function button(label, click) {
+    const b = node('button', label);
+    b.onclick = click;
+    return b;
+  }
+  let noticeTimer;
+  function tell(msg) {
+    el('notice').textContent = msg;
+    el('notice').classList.remove('hidden');
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => el('notice').classList.add('hidden'),3200);
+  }
+  const storageKey = 'docklink.hub.v2';
+  const prefs = {start:'Overview', appearance:'DockLink', compact:false, servers:[], index:0};
+  try { Object.assign(prefs, JSON.parse(localStorage.getItem(storageKey) || '{}')); } catch (_) {}
+  function savePrefs() {
+    try { localStorage.setItem(storageKey, JSON.stringify(prefs)); }
+    catch (_) { tell('Browser storage unavailable. Changes are temporary.'); }
+  }
+  let page, statusData, watching = false, pendingFrame = false, frameUrl;
+  function navigate(view) {
+    page = Object.prototype.hasOwnProperty.call(pages,view) ? view : 'Overview';
+    if (page !== 'Streaming') stopPreview();
+    document.querySelectorAll('.tab[data-view]').forEach(t => {
+      t.classList.toggle('active', t.dataset.view === page);
+      t.setAttribute('aria-pressed', String(t.dataset.view === page));
     });
+    Object.values(pages).flat().forEach(id => el(id).classList.toggle('hidden',
+      !pages[page].includes(id) || (id === 'cardShell' && !statusData?.shellAllowed)));
+    window.scrollTo(0,0);
+  }
+  document.querySelectorAll('[data-view],[data-go]').forEach(b => b.onclick = () => navigate(b.dataset.view || b.dataset.go));
+  document.querySelectorAll('.tab[data-view]').forEach(t => {
+    t.dataset.short = t.dataset.view.slice(0,2);
+    t.title = t.dataset.view;
+    t.setAttribute('aria-label',t.dataset.view);
   });
+  el('foldNav').onclick = () => {
+    const folded = hubMain.classList.toggle('folded');
+    el('foldNav').textContent = folded ? '»' : 'Collapse';
+    el('foldNav').setAttribute('aria-expanded',String(!folded));
+  };
+  Object.keys(pages).forEach(p => el('startPage').add(new Option(p,p)));
+  el('startPage').value = prefs.start;
+  el('appearance').value = prefs.appearance;
+  el('compact').checked = prefs.compact;
+  function appearance() {
+    const light = prefs.appearance === 'Light';
+    const palette = light ?
+      'color-scheme:light;--bg:#faf9f6;--surface:#fff;--surface2:#f2f1ec;--border:#cccac0;--text:#201f1b;--muted:#59574e;--primary:#735a00;--on-primary:white;--selected:#fff2b2;--on-selected:#362900;--secondary:#006849;--on-secondary:white;--tertiary:#924600;--error:#a32238' :
+      'color-scheme:dark;--bg:#111214;--surface:#18191d;--surface2:#202227;--border:#383b45;--text:#f7f6f2;--muted:#a5a7b0;--primary:#ffe46b;--on-primary:#1a1612;--selected:#352f1a;--on-selected:#fff5c2;--secondary:#6ee0b8;--on-secondary:#1a1612;--tertiary:#f6ae65;--error:#f47b8a';
+    el('localTheme').textContent = prefs.appearance === 'DockLink' ? '' : ':root{' + palette +
+      (prefs.appearance === 'AMOLED' ? ';--bg:black;--surface:#070709;--surface2:#111215' : '') + '}';
+    document.body.classList.toggle('compact', prefs.compact);
+  }
+  appearance();
+  el('prefs').onchange = () => {
+    prefs.start = el('startPage').value;
+    prefs.appearance = el('appearance').value;
+    prefs.compact = el('compact').checked;
+    savePrefs(); appearance();
+  };
+  el('lock').onclick = () => {
+    if (sse) sse.close();
+    stopPreview(); authToken = ''; el('pinInput').value = '';
+    hubMain.classList.add('hidden');
+    el('lock').classList.add('hidden');
+    authCard.classList.remove('hidden');
+    location.replace('/');
+  };
+  el('fullscreen').onclick = async () => {
+    try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
+    catch (_) { tell('Fullscreen unavailable in this browser'); }
+  };
+  let installPrompt;
+  if (window.isSecureContext && 'serviceWorker' in navigator)
+    navigator.serviceWorker.register('/hub-worker.js').catch(() => el('installHelp').textContent = 'Installation unavailable in this browser.');
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault(); installPrompt = e; el('install').classList.remove('hidden');
+  });
+  el('install').onclick = async () => {
+    if (installPrompt) await installPrompt.prompt();
+    installPrompt = null; el('install').classList.add('hidden');
+  };
 
+  function validUrl(raw) {
+    try {
+      const u = new URL(raw);
+      if (['http:','https:'].includes(u.protocol) && !u.username && !u.password) return u.href;
+    } catch (_) {}
+    return '';
+  }
+  function editEntry(old, base) {
+    const name = prompt('Display name', old?.name || '')?.trim();
+    if (!name) return null;
+    const raw = prompt('HTTP or HTTPS address. Do not include secrets.', old?.url || base);
+    if (raw == null) return null;
+    const url = validUrl(raw);
+    if (!url) { tell('Use a complete HTTP or HTTPS URL without credentials'); return null; }
+    return {...old, name:name.slice(0,64), url};
+  }
+  async function probe(url, output) {
+    const target = validUrl(url);
+    if (!target) return;
+    const ac = new AbortController();
+    const timeout = setTimeout(() => ac.abort(), 5000);
+    output.textContent = 'Checking…';
+    try {
+      const res = await fetch(target, {method:'HEAD', mode:'no-cors',credentials:'omit',
+        cache:'no-store',redirect:'manual',referrerPolicy:'no-referrer',signal:ac.signal});
+      output.textContent = res.status ? 'HTTP ' + res.status : 'Responded';
+    } catch (_) { output.textContent = ac.signal.aborted ? 'Timed out' : 'Blocked or unreachable'; }
+    finally { clearTimeout(timeout); }
+  }
+  const templates = [{name:'Custom URL'}, ...SERVICES,
+    {name:'Home Assistant',port:8123},{name:'Immich',port:2283},{name:'Syncthing',port:8384},
+    {name:'Portainer',port:9443,scheme:'https'},{name:'Proxmox',port:8006,scheme:'https'},
+    {name:'Grafana',port:3000},{name:'Sunshine',port:47990,scheme:'https'}];
+  templates.forEach((t,i) => el('templates').add(new Option(t.name,String(i))));
+  const selected = () => prefs.servers[prefs.index];
+  function changed() { savePrefs(); renderProfiles(); }
+  el('server').onchange = e => { prefs.index = Number(e.target.value); changed(); };
+  el('addServer').onclick = () => {
+    const entry = editEntry(null, currentPcUrl || 'https://');
+    if (!entry) return;
+    prefs.index = prefs.servers.push({...entry, services:[]}) - 1; changed();
+  };
+  el('editServer').onclick = () => {
+    const entry = editEntry(selected());
+    if (entry) { prefs.servers[prefs.index] = entry; changed(); }
+  };
+  el('removeServer').onclick = () => {
+    if (confirm('Remove this browser profile and its saved services?')) {
+      prefs.servers.splice(prefs.index,1); prefs.index = 0; changed();
+    }
+  };
+  el('checkServer').onclick = () => {
+    const output = node('span','Checking…');
+    el('serverResult').replaceChildren(output);
+    probe(selected().url,output);
+  };
+  el('openServer').onclick = () => safeOpenUrl(validUrl(selected().url));
+  el('addService').onclick = () => {
+    const host = new URL(selected().url);
+    const t = templates[Number(el('templates').value)];
+    const url = t.fixed || (t.port ? (t.scheme || 'http') + '://' + host.hostname + ':' + t.port : host.href);
+    const entry = editEntry({name:t.port || t.fixed ? t.name : '',url});
+    if (entry) { selected().services.push(entry); changed(); }
+  };
+  function renderProfiles() {
+    const profile = selected();
+    el('server').replaceChildren();
+    prefs.servers.forEach((p,i) => el('server').add(new Option(p.name,String(i))));
+    el('server').value = String(prefs.index);
+    ['server','editServer','removeServer','openServer','checkServer','templates','addService'].forEach(id => el(id).disabled = !profile);
+    el('serverResult').style.overflowWrap = 'anywhere';
+    el('serverResult').textContent = profile?.url || 'Add your first server to save service links.';
+    el('services').replaceChildren();
+    el('favorites').replaceChildren();
+    prefs.servers.forEach(p => p.services.forEach((item,i) => {
+      const open = () => safeOpenUrl(validUrl(item.url));
+      if (item.favorite) el('favorites').append(button(p.name + ' · ' + item.name,open));
+      if (p !== profile) return;
+      const box = node('div',null,'svc');
+      const result = node('span',item.url,'svc-sub');
+      const row = node('div',null,'btn-row');
+      row.append(button('Check',()=>probe(item.url,result)),
+        button(item.favorite ? 'Unpin' : 'Pin',()=>{item.favorite = !item.favorite; changed();}),
+        button('Edit',()=>{const edit = editEntry(item); if(edit){p.services[i]=edit;changed();}}),
+        button('Remove',()=>{if(confirm('Remove '+item.name+'?')){p.services.splice(i,1);changed();}}));
+      box.append(button(item.name,open),result,row);
+      el('services').append(box);
+    }));
+    if (!el('favorites').childElementCount) el('favorites').append(node('span','Pin a service in Servers to show it here.','sub'));
+  }
+  renderProfiles();
+
+  const historyData = new Map();
+  let lastTick = 0;
+  function updateDashboard(d) {
+    statusData = d;
+    el('cardShell').classList.toggle('hidden',page !== 'Tools' || !d.shellAllowed);
+    el('sendFile').disabled = !d.uploadReady;
+    el('sendFile').textContent = d.uploadReady ? 'Send to Android' : 'Waiting for Android';
+    el('download').disabled = !d.downloadName;
+    el('download').textContent = d.downloadName ? 'Save '+d.downloadName : 'No file shared';
+    if (!d.previewReady) stopPreview();
+    el('previewBtn').disabled = !d.previewReady;
+    el('previewBtn').textContent = !d.previewReady ? 'Waiting for Android' : watching ? 'Hide preview' : 'Show preview';
+    const now = Date.now();
+    if (now - lastTick < 950) return;
+    lastTick = now;
+    el('updated').textContent = new Date().toLocaleTimeString();
+    const pc = d.homePc || {};
+    el('metrics').replaceChildren(); el('trends').replaceChildren();
+    for (const [k,v] of [['Dock battery',d.dock.batteryPct+'%'],['Stream',d.stream.modeTitle],['Tailscale',d.dock.tailscaleActive ? d.dock.tailscaleIp : 'Inactive'],['Home PC',pc.deviceName || 'Not configured']]) {
+      const box = node('div',null,'kpi');
+      box.append(node('div',k,'k'),node('div',v,'v')); el('metrics').append(box);
+    }
+    for (const [k,v,unit] of [['CPU',pc.cpuPercent,'%'],['GPU',pc.gpuPercent,'%'],['RAM',pc.ramPercent,'%'],['Download',pc.rxMbps,' Mbps'],['Upload',pc.txMbps,' Mbps'],['Latency',d.stream.latencyMs,' ms']]) {
+      const values = historyData.get(k) || [];
+      values.push(Number.isFinite(v) ? v : null);
+      if (values.length > 60) values.shift();
+      historyData.set(k,values);
+      const box = node('div',null,'kpi');
+      const graph = node('canvas'); graph.width = 240; graph.height = 92;
+      box.append(node('div',k,'k'),node('div',Number.isFinite(v) ? Math.round(v*10)/10+unit : '—','v'),graph);
+      el('trends').append(box);
+      const ctx = graph.getContext('2d');
+      const peak = unit === '%' ? 100 : Math.max(1,...values);
+      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
+      ctx.lineWidth = 4; ctx.beginPath();
+      values.forEach((n,i) => {
+        if (n == null) return;
+        const x = 238 - (values.length-1-i)*4, y = 88 - 82*n/peak;
+        if (values[i-1] == null) ctx.moveTo(x-2,y);
+        ctx.lineTo(x,y);
+      });
+      ctx.stroke();
+    }
+  }
+  async function binary(path,opts={}) {
+    const res = await fetch('/api/'+path,{...opts,cache:'no-store',redirect:'error',headers:{...opts.headers,Authorization:'Bearer '+authToken}});
+    if (!res.ok) throw new Error('HTTP '+res.status);
+    return res;
+  }
+  el('sendFile').onclick = async () => {
+    const file = el('filePick').files[0];
+    const label = el('fileStatus');
+    if (!file || file.size > 4194304) { label.textContent = 'Choose a file up to 4 MiB.'; return; }
+    label.textContent = 'Sending…';
+    try {
+      await binary('files/upload',{method:'POST',body:file,headers:{'X-File-Name':encodeURIComponent(file.name)}});
+      label.textContent = 'Delivered. Save the file on Android.'; el('filePick').value = '';
+    } catch (e) { label.textContent = 'Transfer failed: '+e.message; }
+  };
+  el('download').onclick = async () => {
+    try {
+      const name = statusData.downloadName;
+      const url = URL.createObjectURL(await (await binary('files/download')).blob());
+      const link = node('a'); link.href = url; link.download = name; link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),30000);
+    } catch (e) { tell('Download failed: '+e.message); }
+  };
+  function stopPreview() {
+    watching = false;
+    if (frameUrl) URL.revokeObjectURL(frameUrl);
+    frameUrl = null; el('frame').removeAttribute('src'); el('frame').classList.add('hidden');
+    el('previewBtn').textContent = 'Show preview';
+  }
+  async function refreshFrame() {
+    if (!watching || pendingFrame || document.hidden) return;
+    pendingFrame = true;
+    try {
+      const blob = await (await binary('preview')).blob();
+      if (!watching) return;
+      if (frameUrl) URL.revokeObjectURL(frameUrl);
+      frameUrl = URL.createObjectURL(blob);
+      el('frame').src = frameUrl; el('frame').classList.remove('hidden');
+    } catch (_) { stopPreview(); tell('Preview ended'); }
+    finally { pendingFrame = false; }
+  }
+  el('previewBtn').onclick = () => {
+    if (watching) return stopPreview();
+    watching = true; el('previewBtn').textContent = 'Hide preview'; refreshFrame();
+  };
+  setInterval(refreshFrame,1000);
+  document.addEventListener('visibilitychange',()=>{ if(document.hidden && watching) stopPreview(); });
+  navigate(prefs.start);
   document.getElementById('unlockBtn').addEventListener('click', () => {
     unlockWithPin(document.getElementById('pinInput').value);
   });
