@@ -68,48 +68,17 @@ fun HubVncSettingsCard(
         else MaterialTheme.colorScheme.outlineVariant,
         modifier = modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Filled.Monitor, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
-                Column {
-                    Text("VNC (RFB + External Apps)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (moduleState.isReady) "Embedded RFB ready · :${vncConfig.port}" else "Disabled · external VNC apps only",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+        HubRemoteDesktopSolutionHeader(
+            icon = Icons.Filled.Monitor,
+            title = "VNC (RFB + External Apps)",
+            subtitle = if (moduleState.isReady) "Embedded RFB ready · :${vncConfig.port}" else "Disabled · external VNC apps only",
+            trailingPill = {
+                TelemetryPill(
+                    label = if (moduleState.isReady) "ON" else "OFF",
+                    dotColor = if (moduleState.isReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
+                )
             }
-            if (moduleState.isReady) {
-                OutlinedButton(
-                    onClick = { onSetModuleEnabled(false) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_vnc_remove_btn")
-                ) {
-                    Icon(Icons.Filled.Delete, null, Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Remove")
-                }
-            } else {
-                Button(
-                    onClick = { onSetModuleEnabled(true) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_vnc_enable_btn")
-                ) {
-                    Icon(Icons.Filled.Download, null, Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Enable")
-                }
-            }
-        }
+        )
 
         Row(
             modifier = Modifier
@@ -133,12 +102,31 @@ fun HubVncSettingsCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (onOpenInStream != null) {
-                OutlinedButton(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_vnc_open_stream_btn")) {
-                    Text("Stream", maxLines = 1)
+                Button(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_vnc_open_stream_btn")) {
+                    Text("Stream", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
             OutlinedButton(onClick = onOpenVncApp, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Open App", maxLines = 1)
+            }
+            if (moduleState.isReady) {
+                OutlinedButton(
+                    onClick = { onSetModuleEnabled(false) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_vnc_remove_btn")
+                ) {
+                    Icon(Icons.Filled.Delete, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Remove", maxLines = 1)
+                }
+            } else {
+                Button(
+                    onClick = { onSetModuleEnabled(true) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_vnc_enable_btn")
+                ) {
+                    Icon(Icons.Filled.Download, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Enable", maxLines = 1)
+                }
             }
             HubSettingsToggleButton(
                 expanded = expanded,
@@ -183,12 +171,10 @@ fun HubVncSettingsCard(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
-                VncDisplaySettingsSection(
-                    routingPreference = routingPreference,
-                    moduleState = moduleState,
-                    vncConfig = vncConfig,
-                    onUpdateConfig = onUpdateConfig,
-                    onSpecialAction = {}
+                Text(
+                    text = "Encoding, scaling & session tuning live in Stream → Tuning.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -219,48 +205,17 @@ fun HubWindowsRdpSettingsCard(
         else MaterialTheme.colorScheme.outlineVariant,
         modifier = modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Filled.Computer, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
-                Column {
-                    Text("Windows RD (FreeRDP)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (moduleState.isReady) "Embedded FreeRDP X.224 ready · :${rdpConfig.port}" else "Disabled · external RDP app only",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+        HubRemoteDesktopSolutionHeader(
+            icon = Icons.Filled.Computer,
+            title = "Windows RD (FreeRDP)",
+            subtitle = if (moduleState.isReady) "Embedded FreeRDP X.224 ready · :${rdpConfig.port}" else "Disabled · external RDP app only",
+            trailingPill = {
+                TelemetryPill(
+                    label = if (moduleState.isReady) "ON" else "OFF",
+                    dotColor = if (moduleState.isReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
+                )
             }
-            if (moduleState.isReady) {
-                OutlinedButton(
-                    onClick = { onSetModuleEnabled(false) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_freerdp_remove_btn")
-                ) {
-                    Icon(Icons.Filled.Delete, null, Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Remove")
-                }
-            } else {
-                Button(
-                    onClick = { onSetModuleEnabled(true) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_freerdp_enable_btn")
-                ) {
-                    Icon(Icons.Filled.Download, null, Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Enable")
-                }
-            }
-        }
+        )
 
         Row(
             modifier = Modifier
@@ -283,12 +238,31 @@ fun HubWindowsRdpSettingsCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (onOpenInStream != null) {
-                OutlinedButton(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_rdp_open_stream_btn")) {
-                    Text("Stream", maxLines = 1)
+                Button(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_rdp_open_stream_btn")) {
+                    Text("Stream", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
             OutlinedButton(onClick = onOpenRdpApp, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Open App", maxLines = 1)
+            }
+            if (moduleState.isReady) {
+                OutlinedButton(
+                    onClick = { onSetModuleEnabled(false) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_freerdp_remove_btn")
+                ) {
+                    Icon(Icons.Filled.Delete, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Remove", maxLines = 1)
+                }
+            } else {
+                Button(
+                    onClick = { onSetModuleEnabled(true) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_freerdp_enable_btn")
+                ) {
+                    Icon(Icons.Filled.Download, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Enable", maxLines = 1)
+                }
             }
             HubSettingsToggleButton(
                 expanded = expanded,
@@ -340,11 +314,10 @@ fun HubWindowsRdpSettingsCard(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
-                FreeRdpDisplaySettingsSection(
-                    routingPreference = routingPreference,
-                    moduleState = moduleState,
-                    rdpConfig = rdpConfig,
-                    onUpdateConfig = onUpdateConfig
+                Text(
+                    text = "Display, audio, security & channel tuning live in Stream → Tuning.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

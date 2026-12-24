@@ -473,6 +473,9 @@ internal fun StreamTuningCard(
                             ).copy(maxFps = 60, dpi = 0, bitrateMbps = 0f, scrcpyPort = 27183)
                         }
                     },
+                    onUpdateConfig = onUpdateConfig,
+                    moonlightVPlusConfig = moonlightVPlusConfig,
+                    onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
                     onClose = { showCustomDisplayPanel = false }
                 )
                 Spacer(Modifier.height(4.dp))

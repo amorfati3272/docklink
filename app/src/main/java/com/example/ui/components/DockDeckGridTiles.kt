@@ -33,15 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -165,44 +160,16 @@ internal fun TouchGridDeckPrimaryArea(
     summaryContent: (@Composable () -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
-    val screenRipple = LocalDockScreenRipple.current
     val isWide = orientation.isFullWidth
-    var areaCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var lastPressInWindow by remember { mutableStateOf<Offset?>(null) }
-
-    fun fireScreenRipple() {
-        val origin = lastPressInWindow ?: areaCoords?.takeIf { it.isAttached }?.let {
-            it.localToWindow(Offset(it.size.width / 2f, it.size.height / 2f))
-        } ?: return
-        screenRipple?.trigger(origin, accent)
-    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .onGloballyPositioned { areaCoords = it }
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        event.changes.firstOrNull { it.changedToDown() && !it.isConsumed }?.let { down ->
-                            val coords = areaCoords
-                            if (coords != null && coords.isAttached) {
-                                lastPressInWindow = coords.localToWindow(down.position)
-                            }
-                        }
-                    }
-                }
-            }
             .clip(RoundedCornerShape(14.dp))
             .combinedClickable(
-                onClick = {
-                    fireScreenRipple()
-                    onClick()
-                },
+                onClick = onClick,
                 onLongClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    fireScreenRipple()
                     onLongClick()
                 }
             )

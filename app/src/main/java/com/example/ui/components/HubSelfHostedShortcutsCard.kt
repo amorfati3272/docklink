@@ -71,7 +71,7 @@ fun HubSelfHostedShortcutsCard(
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(true) }
     var showAltIpEditor by rememberSaveable { mutableStateOf(false) }
     var selectedCategory by rememberSaveable { mutableStateOf(SelfHostedCategory.ALL.id) }
     val activeCategory = SelfHostedCategory.entries.firstOrNull { it.id == selectedCategory } ?: SelfHostedCategory.ALL

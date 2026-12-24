@@ -48,27 +48,24 @@ import com.example.ui.icons.filled.Lan
 import com.example.ui.icons.filled.Language
 import com.example.ui.icons.filled.Monitor
 import com.example.ui.icons.filled.PowerSettingsNew
-import com.example.ui.icons.filled.QrCode2
 import com.example.ui.icons.filled.RestartAlt
 import com.example.ui.icons.filled.Terminal
 import com.example.ui.theme.MonoTextStyle
 
 enum class HubDomainFilter(val label: String, val shortCode: String) {
     ALL("All", "ALL"),
+    SERVICES("Shortcuts & Services", "SVC"),
     REMOTE_DESKTOP("Remote Desktop", "RD"),
     NETWORKING("Networking", "NET"),
-    SHARING("Web Hub & Share", "WEB"),
     FILES("Files & Transfer", "FILE"),
-    SERVICES("Services", "SVC"),
     ADMINISTRATION("Admin & Routines", "ADM");
 
     fun iconVector(): ImageVector = when (this) {
         ALL -> Icons.Filled.Hub
+        SERVICES -> Icons.Filled.Dns
         REMOTE_DESKTOP -> Icons.Filled.Monitor
         NETWORKING -> Icons.Filled.Lan
-        SHARING -> Icons.Filled.QrCode2
         FILES -> Icons.Filled.FolderOpen
-        SERVICES -> Icons.Filled.Dns
         ADMINISTRATION -> Icons.Filled.Terminal
     }
 }
@@ -215,7 +212,7 @@ fun HubTransportHeader(
             StandardTransportCycleTile(
                 label = activeFilter.shortCode,
                 icon = activeFilter.iconVector(),
-                contentDescription = "Cycle Hub domain: All, Remote Desktop, Networking, Web Hub & Share, Files & Transfer, Services, Admin & Routines",
+                contentDescription = "Cycle Hub domain: All, Shortcuts & Services, Remote Desktop, Networking, Files & Transfer, Admin & Routines",
                 onClick = onCycleFilter,
                 testTag = "hub_domain_cycle_btn"
             )

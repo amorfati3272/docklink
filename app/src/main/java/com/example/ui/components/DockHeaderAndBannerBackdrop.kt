@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,12 +51,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToDown
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -259,8 +253,9 @@ fun DockAmbientHeader(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(if (expanded) 10.dp else 0.dp)
         ) {
+            val thisDeviceLabel = stringResource(R.string.this_device_label)
             val headerDeviceName = spotlightDevice?.displayName?.ifBlank { "Connected Device" }
-                ?: if (localTelemetry != null) "This Device" else subtitle
+                ?: if (localTelemetry != null) thisDeviceLabel else subtitle
             val headerBatteryText = when {
                 spotlightDevice?.batteryPercent in 0..100 ->
                     "${spotlightDevice?.batteryPercent}%${if (spotlightDevice?.isCharging == true) "+" else ""}"
@@ -284,46 +279,10 @@ fun DockAmbientHeader(
 
             // Full-width interactive top bar over the seamless full-tab ambient background;
             // Settings / Refresh / Done child controls consume their own clicks independently.
-            val screenRipple = LocalDockScreenRipple.current
-            val headerInteraction = remember { MutableInteractionSource() }
-            var headerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-            var headerLastPressInWindow by remember { mutableStateOf<Offset?>(null) }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onGloballyPositioned { headerCoords = it }
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Main)
-                                event.changes.firstOrNull { it.changedToDown() && !it.isConsumed }?.let { down ->
-                                    val coords = headerCoords
-                                    if (coords != null && coords.isAttached) {
-                                        headerLastPressInWindow = coords.localToWindow(down.position)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .then(
-                        if (screenRipple != null) {
-                            Modifier.clickable(
-                                enabled = !isEditingDecks,
-                                interactionSource = headerInteraction,
-                                indication = null
-                            ) {
-                                val origin = headerLastPressInWindow ?: headerCoords?.takeIf { it.isAttached }?.let {
-                                    it.localToWindow(Offset(it.size.width / 2f, it.size.height / 2f))
-                                }
-                                if (origin != null) {
-                                    screenRipple.trigger(origin, glowPrimary)
-                                }
-                                expanded = !expanded
-                            }
-                        } else {
-                            Modifier.clickable(enabled = !isEditingDecks) { expanded = !expanded }
-                        }
-                    )
+                    .clickable(enabled = !isEditingDecks) { expanded = !expanded }
                     .testTag("dock_header_expand_toggle")
             ) {
                 Column(
@@ -719,12 +678,12 @@ fun DockAmbientHeader(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.Devices,
-                                            contentDescription = "This Device",
+                                            contentDescription = thisDeviceLabel,
                                             tint = colorScheme.secondary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = "This Device · ${localTelemetry.deviceName}",
+                                            text = "$thisDeviceLabel · ${localTelemetry.deviceName}",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             color = onHeaderColor,
@@ -903,34 +862,14 @@ internal fun DockTabAmbientBackground(
     heroBannerStyle: DeckHeroBannerStyle,
     modifier: Modifier = Modifier
 ) {
+    // Keep the top edge completely transparent so MainActivity's edge-to-edge ambient
+    // gradient flows behind the status bar and down the Dock tab with zero seam.
+    if (heroBannerStyle == DeckHeroBannerStyle.MINIMAL) return
     val scheme = MaterialTheme.colorScheme
-    val topAlpha = if (heroBannerStyle == DeckHeroBannerStyle.MINIMAL) 0.04f else 0.13f
-    val secondaryAlpha = if (isConnected) 0.08f else 0.045f
+    val secondaryAlpha = if (isConnected) 0.07f else 0.04f
     Box(
         modifier = modifier
-            .background(scheme.background)
             .drawBehind {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            scheme.primary.copy(alpha = topAlpha * 0.55f),
-                            scheme.primary.copy(alpha = topAlpha * 0.22f),
-                            scheme.surfaceContainerLow.copy(alpha = 0.28f),
-                            Color.Transparent
-                        )
-                    )
-                )
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            scheme.primary.copy(alpha = topAlpha),
-                            scheme.secondary.copy(alpha = secondaryAlpha * 0.5f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.18f, size.height * 0.09f),
-                        radius = size.width * 0.95f
-                    )
-                )
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -939,7 +878,7 @@ internal fun DockTabAmbientBackground(
                             Color.Transparent
                         ),
                         center = Offset(size.width * 0.86f, size.height * 0.62f),
-                        radius = size.width * 1.05f
+                        radius = size.width * 0.9f
                     )
                 )
             }

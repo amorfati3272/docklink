@@ -299,9 +299,9 @@ fun ShizukuStatusCard(
         Text(
             text = when {
                 status.isExternalShizukuReady -> "External Shizuku binder active (UID ${status.uid}). Local shell & Moonlight Host input injection ready."
-                status.embeddedAdbConnected -> "Embedded Local ADB active on ${status.embeddedAdbEndpoint} (UID 2000). Local shell & Moonlight Host input injection ready without external Shizuku."
-                status.isBinderAlive -> "External Shizuku is running — grant permission below, or connect DockLink's Embedded Local ADB."
-                else -> "Built-in Shizuku-compatible bridge via on-device Wireless Debugging (127.0.0.1). Pair once in Developer Options, then connect the Wireless Debugging port."
+                status.embeddedAdbConnected -> "Local ADB active on ${status.embeddedAdbEndpoint} (UID 2000). Local shell & Moonlight Host input injection ready without external Shizuku."
+                status.isBinderAlive -> "External Shizuku is running — grant permission below, or connect DockLink's Local ADB."
+                else -> "Local ADB bridge via on-device Wireless Debugging (127.0.0.1). Pair once in Developer Options, then connect the Wireless Debugging port."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -326,7 +326,7 @@ fun ShizukuStatusCard(
                     .heightIn(min = 48.dp)
                     .testTag("embedded_shizuku_disconnect_button")
             ) {
-                Text("Disconnect Embedded Local ADB (${status.embeddedAdbEndpoint})", fontWeight = FontWeight.Bold)
+                Text("Disconnect Local ADB (${status.embeddedAdbEndpoint})", fontWeight = FontWeight.Bold)
             }
         } else {
             Row(

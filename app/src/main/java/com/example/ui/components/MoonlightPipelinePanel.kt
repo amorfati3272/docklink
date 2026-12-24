@@ -222,12 +222,19 @@ fun MoonlightSetupSection(
                         onScan = onScanHosts,
                         testTag = "moonlight_find_host_btn"
                     )
-                    MoonlightHostRoute.entries.forEach { route ->
+                    val routesToShow = if (showRoutingChips) {
+                        MoonlightHostRoute.entries
+                    } else {
+                        listOf(vPlusConfig.hostRoute)
+                    }
+                    routesToShow.forEach { route ->
                         val isEditingRoute = (route == MoonlightHostRoute.LAN && showHostEditor) ||
                             (route == MoonlightHostRoute.TAILNET && showTailnetEditor) ||
                             (route == MoonlightHostRoute.WIREGUARD && showWireGuardEditor)
                         val labelText = when (route) {
-                            MoonlightHostRoute.AUTO_DUAL -> route.label
+                            MoonlightHostRoute.AUTO_DUAL -> {
+                                if (!showRoutingChips && hostDraft.isNotBlank()) "Auto · $hostDraft" else route.label
+                            }
                             MoonlightHostRoute.LAN -> if (hostDraft.isNotBlank()) "LAN · $hostDraft" else "LAN"
                             MoonlightHostRoute.TAILNET -> if (tailnetDraft.isNotBlank()) "Tailnet · $tailnetDraft" else "Tailnet"
                             MoonlightHostRoute.WIREGUARD -> if (effectiveWireGuardDraft.isNotBlank()) "WireGuard · $effectiveWireGuardDraft" else "WireGuard"
@@ -237,11 +244,20 @@ fun MoonlightSetupSection(
                             onClick = {
                                 when (route) {
                                     MoonlightHostRoute.AUTO_DUAL -> {
-                                        onUpdateVPlusConfig { it.copy(hostRoute = route) }
-                                        showHostEditor = false
-                                        showTailnetEditor = false
-                                        showWireGuardEditor = false
-                                        showAddHostEditor = false
+                                        if (!showRoutingChips) {
+                                            showHostEditor = !showHostEditor
+                                            if (showHostEditor) {
+                                                showTailnetEditor = false
+                                                showWireGuardEditor = false
+                                                showAddHostEditor = false
+                                            }
+                                        } else {
+                                            onUpdateVPlusConfig { it.copy(hostRoute = route) }
+                                            showHostEditor = false
+                                            showTailnetEditor = false
+                                            showWireGuardEditor = false
+                                            showAddHostEditor = false
+                                        }
                                     }
                                     MoonlightHostRoute.LAN -> {
                                         val wasSelected = vPlusConfig.hostRoute == MoonlightHostRoute.LAN
@@ -275,7 +291,7 @@ fun MoonlightSetupSection(
                                     }
                                 }
                             },
-                            trailingIcon = if (route != MoonlightHostRoute.AUTO_DUAL) {
+                            trailingIcon = if (route != MoonlightHostRoute.AUTO_DUAL || !showRoutingChips) {
                                 {
                                     Icon(
                                         imageVector = Icons.Filled.Edit,

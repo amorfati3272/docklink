@@ -660,7 +660,7 @@
     <string name="action_start_host">Start Host</string>
     <string name="action_stop_host">Stop Host</string>
     <string name="section_moonlight_host">Moonlight Host (Sunshine)</string>
-    <string name="section_embedded_shizuku">Embedded Shizuku &amp; Local ADB</string>
+    <string name="section_embedded_shizuku">Local ADB</string>
     <string name="rd_vol_muted">Muted</string>
     <string name="rd_vol_sync">Sync</string>
     <string name="cd_rd_vol_mute">Mute remote host audio</string>
@@ -724,4 +724,5 @@
     <string name="action_shizuku_install_apk_play_tag">Install .APK (Play Store Tag)</string>
     <string name="action_shizuku_installing_apk">Installing APK…</string>
     <string name="shizuku_install_apk_hint">Sideloads a local .APK through Shizuku / Local ADB tagged as Google Play Store (com.android.vending). Play-signed PairIP bundles still require Play Store licensing — use GitHub Release APKs for sideloads.</string>
+    <string name="this_device_label">This Device</string>
 </resources>

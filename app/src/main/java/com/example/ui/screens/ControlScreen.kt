@@ -89,6 +89,7 @@ import com.example.ui.components.VirtualControllerPanel
 import com.example.ui.components.rememberVirtualGamepadState
 import com.example.ui.icons.filled.Devices
 import com.example.ui.icons.filled.Fullscreen
+import com.example.ui.icons.filled.StayCurrentLandscape
 import com.example.ui.icons.filled.Bluetooth
 import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
@@ -334,6 +335,9 @@ fun ControlScreen(
     var showMediaQuickKeyboard by remember { mutableStateOf(false) }
     var keyboardMechanicalMode by remember { mutableStateOf(false) }
     var keyboardT9Mode by remember { mutableStateOf(false) }
+    var keyboardTuneExpanded by remember { mutableStateOf(false) }
+    var mechSwitchSound by remember { mutableStateOf(com.example.ui.components.MechSwitchSound.MX_BROWN) }
+    var mechKeycapTheme by remember { mutableStateOf(com.example.ui.components.MechKeycapTheme.BLUSH) }
     var mediaMultimediaMode by remember { mutableStateOf(false) }
     var mediaTuneExpanded by remember { mutableStateOf(false) }
     var multimediaPointerSpeed by remember { mutableFloatStateOf(1.0f) }
@@ -1355,6 +1359,10 @@ fun ControlScreen(
                 },
                 mechanicalMode = keyboardMechanicalMode,
                 onMechanicalModeChange = { keyboardMechanicalMode = it },
+                mechSwitchSound = mechSwitchSound,
+                onMechSwitchSoundChange = { mechSwitchSound = it },
+                mechKeycapTheme = mechKeycapTheme,
+                onMechKeycapThemeChange = { mechKeycapTheme = it },
                 onRequestLandscape = {
                     fullScreenLandscapeLocked = true
                     enteredFullScreenByRotation = false
@@ -1574,7 +1582,7 @@ fun ControlScreen(
 
                     // Context-aware Tune button (replaces Terminal; Terminal moved inside top dropdown)
                     val tuneActive = (activePane == ControlPane.TRACKPAD && speedPanelExpanded) ||
-                        (activePane == ControlPane.KEYBOARD && settings.showKeyboardModifiers) ||
+                        (activePane == ControlPane.KEYBOARD && if (keyboardMechanicalMode) keyboardTuneExpanded else settings.showKeyboardModifiers) ||
                         (activePane == ControlPane.MEDIA && mediaMultimediaMode && mediaTuneExpanded)
                     Surface(
                         onClick = {
@@ -1582,7 +1590,11 @@ fun ControlScreen(
                             when (activePane) {
                                 ControlPane.TRACKPAD -> speedPanelExpanded = !speedPanelExpanded
                                 ControlPane.GAMEPAD -> showGamepadCustomize = true
-                                ControlPane.KEYBOARD -> onSetShowKeyboardModifiers(!settings.showKeyboardModifiers)
+                                ControlPane.KEYBOARD -> if (keyboardMechanicalMode) {
+                                    keyboardTuneExpanded = !keyboardTuneExpanded
+                                } else {
+                                    onSetShowKeyboardModifiers(!settings.showKeyboardModifiers)
+                                }
                                 ControlPane.MEDIA -> if (mediaMultimediaMode) {
                                     mediaTuneExpanded = !mediaTuneExpanded
                                 } else {
@@ -1769,9 +1781,10 @@ fun ControlScreen(
                     onToggleMediaMode = { mediaMultimediaMode = !mediaMultimediaMode; connectionExpanded = false },
                     onSetMediaMode = { activePane = ControlPane.MEDIA; mediaMultimediaMode = it; connectionExpanded = false },
                     onEnterFullScreen = {
+                        val lockLandscape = activePane == ControlPane.KEYBOARD && keyboardMechanicalMode && !keyboardT9Mode
                         enteredFullScreenByRotation = false
-                        fullScreenLandscapeLocked = false
-                        onFullScreenChanged(true, false)
+                        fullScreenLandscapeLocked = lockLandscape
+                        onFullScreenChanged(true, lockLandscape)
                     }
                 )
             }
@@ -1936,55 +1949,42 @@ fun ControlScreen(
                     }
 
                     ControlPane.KEYBOARD -> {
-                        val sendKbdKey: (Byte?, Byte, Int?) -> Unit = { hidUsage, hidMods, adbKey ->
-                            when (effectiveTransport) {
-                                ControlTransport.BLUETOOTH_HID -> if (hidUsage != null) onHidKeyTap(hidUsage, hidMods)
-                                ControlTransport.REMOTE_DESKTOP -> if (hidUsage != null) {
-                                    onDispatchRemoteDesktopInput(effectiveRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${hidMods.toInt() and 0xFF}")
-                                } else if (adbKey != null) {
-                                    onDispatchRemoteDesktopInput(effectiveRdMode, "Key adb=$adbKey")
+                        ControlKeyboardPane(
+                            isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
+                            keyboardMechanicalMode = keyboardMechanicalMode,
+                            keyboardT9Mode = keyboardT9Mode,
+                            keyboardTuneExpanded = keyboardTuneExpanded,
+                            mechSwitchSound = mechSwitchSound,
+                            onSelectSound = { mechSwitchSound = it },
+                            mechKeycapTheme = mechKeycapTheme,
+                            onSelectTheme = { mechKeycapTheme = it },
+                            showModifiers = settings.showKeyboardModifiers,
+                            onToggleShowModifiers = onSetShowKeyboardModifiers,
+                            onSendKey = { hidUsage, hidMods, adbKey ->
+                                when (effectiveTransport) {
+                                    ControlTransport.BLUETOOTH_HID -> if (hidUsage != null) onHidKeyTap(hidUsage, hidMods)
+                                    ControlTransport.REMOTE_DESKTOP -> if (hidUsage != null) {
+                                        onDispatchRemoteDesktopInput(effectiveRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${hidMods.toInt() and 0xFF}")
+                                    } else if (adbKey != null) {
+                                        onDispatchRemoteDesktopInput(effectiveRdMode, "Key adb=$adbKey")
+                                    }
+                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> if (adbKey != null) onAdbKey(adbKey)
                                 }
-                                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> if (adbKey != null) onAdbKey(adbKey)
-                            }
-                        }
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            if (keyboardMechanicalMode) {
-                                com.example.ui.components.MechanicalKeyboardDeck(
-                                    isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
-                                    onSendKey = sendKbdKey,
-                                    onSendText = { payload ->
-                                        when (effectiveTransport) {
-                                            ControlTransport.BLUETOOTH_HID -> onHidText(payload)
-                                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
-                                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
-                                        }
-                                    },
-                                    onRequestLandscape = {
-                                        fullScreenLandscapeLocked = true
-                                        enteredFullScreenByRotation = false
-                                        onFullScreenChanged(true, true)
-                                    },
-                                    onSwitchToLive = { keyboardMechanicalMode = false; keyboardT9Mode = false },
-                                    initialT9Mode = keyboardT9Mode,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                RemoteKeyboardDeck(
-                                    isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
-                                    showModifiers = settings.showKeyboardModifiers,
-                                    onToggleShowModifiers = onSetShowKeyboardModifiers,
-                                    stageMode = true,
-                                    onSendText = { payload ->
-                                        when (effectiveTransport) {
-                                            ControlTransport.BLUETOOTH_HID -> onHidText(payload)
-                                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
-                                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
-                                        }
-                                    },
-                                    onSendKey = sendKbdKey
-                                )
-                            }
-                        }
+                            },
+                            onSendText = { payload ->
+                                when (effectiveTransport) {
+                                    ControlTransport.BLUETOOTH_HID -> onHidText(payload)
+                                    ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
+                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
+                                }
+                            },
+                            onRequestLandscape = {
+                                fullScreenLandscapeLocked = true
+                                enteredFullScreenByRotation = false
+                                onFullScreenChanged(true, true)
+                            },
+                            onSwitchToLive = { keyboardMechanicalMode = false; keyboardT9Mode = false }
+                        )
                     }
 
                     ControlPane.MEDIA -> {
@@ -2189,9 +2189,10 @@ private fun ControlModeTabBar(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
+                val isMechLandscapeFullscreen = activePane == ControlPane.KEYBOARD && keyboardMechanicalMode && !keyboardT9Mode
                 Icon(
-                    imageVector = Icons.Filled.Fullscreen,
-                    contentDescription = "Enter full screen control",
+                    imageVector = if (isMechLandscapeFullscreen) Icons.Filled.StayCurrentLandscape else Icons.Filled.Fullscreen,
+                    contentDescription = if (isMechLandscapeFullscreen) "Enter full screen landscape keyboard" else "Enter full screen control",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )

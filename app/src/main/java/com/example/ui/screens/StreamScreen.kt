@@ -1112,6 +1112,19 @@ fun StreamScreen(
         }
     }
 
+    val headerClipboard = LocalClipboardManager.current
+    val liveSnapshotText = if (isConnectedStreaming) {
+        if (isMoonlightMode) {
+            val host = moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
+                ?: sunshineHost.ifBlank { "PC Host" }
+            val rtt = if (moonlightSessionState.enetRttMs > 0f) moonlightSessionState.enetRttMs else moonlightSessionState.rttMs
+            "$host · ${moonlightSessionState.activeCodec} · RTT ${"%.0f".format(rtt)}ms · Dec ${"%.1f".format(moonlightSessionState.decodeMs)}ms · ${"%.1f".format(moonlightSessionState.packetLossPct)}% loss"
+        } else {
+            val ep = connectedEndpoint?.takeIf { it.isNotBlank() } ?: activeDeviceName ?: "Device"
+            "$ep · ${streamTelemetry.codecName} · Dec ${"%.1f".format(streamTelemetry.decodeLatencyMs)}ms · ${"%.0f".format(streamTelemetry.fps)} fps"
+        }
+    } else null
+
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             StreamTransportHeader(
@@ -1129,7 +1142,26 @@ fun StreamScreen(
                 onToggleStream = {
                     if (isConnectedStreaming) onStopStream() else onStartStream()
                 },
-                onOpenTerminal = { showTerminalOverlay = true }
+                onOpenTerminal = { showTerminalOverlay = true },
+                activeHostRoute = moonlightVPlusConfig.hostRoute,
+                onSelectHostRoute = { route ->
+                    onUpdateMoonlightVPlusConfig { it.copy(hostRoute = route) }
+                },
+                onReconnect = onReconnectStream,
+                onEnterFullScreen = enterFullScreenOverlay,
+                onWakeHost = {
+                    val mac = moonlightVPlusConfig.hostMacAddress.ifBlank {
+                        moonlightSessionState.hostInfo?.macAddress.orEmpty()
+                    }
+                    onWakeMoonlightHost(mac)
+                },
+                onCopyCommand = {
+                    val serial = connectedEndpoint?.takeIf { it.isNotBlank() } ?: "<device>"
+                    val cmd = uiState.streamConfig.buildScrcpyCommand(serial)
+                    headerClipboard.setText(AnnotatedString(cmd))
+                    onNotify("Copied scrcpy command")
+                },
+                liveSnapshotText = liveSnapshotText
             )
             BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 val isWide = maxWidth >= 760.dp

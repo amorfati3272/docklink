@@ -854,8 +854,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         moonlightHostServer.refreshInputBackend()
         when {
             st.isReady -> showBanner("Privileged bridge ready (${st.activeBackendLabel})")
-            !st.isInstalled -> showBanner("Use Embedded Local ADB (127.0.0.1) below or install Shizuku")
-            !st.isBinderAlive -> showBanner("Start Shizuku service or connect Embedded Local ADB below")
+            !st.isInstalled -> showBanner("Use Local ADB (127.0.0.1) below or install Shizuku")
+            !st.isBinderAlive -> showBanner("Start Shizuku service or connect Local ADB below")
             requested -> logEvent("SHIZUKU", "Requested Shizuku runtime permission")
         }
     }
@@ -866,7 +866,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             res.fold(
                 onSuccess = {
                     logEvent("SHIZUKU", "Paired embedded local ADB on 127.0.0.1:$pairingPort")
-                    showBanner("Embedded Local ADB paired — now enter the Wireless Debugging connect port")
+                    showBanner("Local ADB paired — now enter the Wireless Debugging connect port")
                 },
                 onFailure = {
                     showBanner("Failed to pair (ADB)")
@@ -882,7 +882,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             res.fold(
                 onSuccess = {
                     logEvent("SHIZUKU", "Embedded local ADB active on 127.0.0.1:$connectPort")
-                    showBanner("Embedded Shizuku (Local ADB) active on 127.0.0.1:$connectPort")
+                    showBanner("Local ADB active on 127.0.0.1:$connectPort")
                 },
                 onFailure = {
                     showBanner("Failed to connect (ADB)")
@@ -894,7 +894,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnectEmbeddedLocalAdb() {
         shizukuBridge.disconnectEmbeddedLocalAdb()
         moonlightHostServer.refreshInputBackend()
-        showBanner("Embedded Local ADB disconnected")
+        showBanner("Local ADB disconnected")
     }
 
     fun updateMoonlightHostConfig(transform: (com.example.core.moonlight.MoonlightHostConfig) -> com.example.core.moonlight.MoonlightHostConfig) {

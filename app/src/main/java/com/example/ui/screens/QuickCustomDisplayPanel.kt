@@ -54,6 +54,11 @@ import com.example.core.model.CursorMode
 import com.example.core.model.RemoteMode
 import com.example.core.model.StreamConfig
 import com.example.core.model.VideoCodecType
+import com.example.core.moonlight.MoonlightAudioChannels
+import com.example.core.moonlight.MoonlightAudioLatency
+import com.example.core.moonlight.MoonlightFramePacingMode
+import com.example.core.moonlight.MoonlightTouchMode
+import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.ui.theme.MonoTextStyle
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -92,6 +97,9 @@ fun QuickCustomDisplayPanel(
     onResetTargetDeviceResolution: (() -> Unit)? = null,
     onResetToStandard: () -> Unit,
     onClose: () -> Unit,
+    onUpdateConfig: (((StreamConfig) -> StreamConfig) -> Unit)? = null,
+    moonlightVPlusConfig: MoonlightVPlusConfig? = null,
+    onUpdateMoonlightVPlusConfig: (((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val supportsCustomGeometry = config.mode != RemoteMode.MIC_AUDIO
@@ -593,8 +601,261 @@ fun QuickCustomDisplayPanel(
                 }
 
                 CustomDisplayTab.TUNING -> {
-                    // Video codec, FPS, and Bitrate/ABR live in the main Display chip rows above;
-                    // keep Audio Codec, Cursor Mode, and exact numeric overrides here.
+                    val isMoonlight = config.mode == RemoteMode.MOONLIGHT &&
+                        moonlightVPlusConfig != null &&
+                        onUpdateMoonlightVPlusConfig != null
+
+                    // One-tap tuning presets (wired to real StreamConfig & MoonlightVPlusConfig fields)
+                    if (supportsVideoTuning) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Preset",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val presets = listOf(
+                                Triple("Low Lat", 60, 12f),
+                                Triple("Balanced", 60, 20f),
+                                Triple("Sharp Text", 60, 40f),
+                                Triple("Battery", 30, 8f)
+                            )
+                            presets.forEach { (label, fps, mbps) ->
+                                val selected = config.maxFps == fps && config.bitrateMbps == mbps
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        onSetMaxFps(fps)
+                                        onSetBitrate(mbps)
+                                        if (label == "Low Lat" || label == "Battery") {
+                                            onUpdateConfig?.invoke { it.copy(lowLatencyDecoder = true) }
+                                        }
+                                        if (isMoonlight) {
+                                            onUpdateMoonlightVPlusConfig?.invoke { cfg ->
+                                                when (label) {
+                                                    "Low Lat" -> cfg.copy(
+                                                        framePacing = MoonlightFramePacingMode.ULTRA_LOW_LATENCY,
+                                                        chroma444 = false,
+                                                        lowLatencyDecode = true,
+                                                        adaptiveBitrate = true
+                                                    )
+                                                    "Sharp Text" -> cfg.copy(
+                                                        framePacing = MoonlightFramePacingMode.BALANCED,
+                                                        chroma444 = true,
+                                                        fullColorRange = true
+                                                    )
+                                                    "Battery" -> cfg.copy(
+                                                        framePacing = MoonlightFramePacingMode.SMOOTHEST,
+                                                        chroma444 = false,
+                                                        hdrEnabled = false,
+                                                        adaptiveBitrate = true
+                                                    )
+                                                    else -> cfg.copy(
+                                                        framePacing = MoonlightFramePacingMode.BALANCED,
+                                                        chroma444 = false,
+                                                        lowLatencyDecode = true,
+                                                        adaptiveBitrate = true
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    label = { Text(label, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("tuning_preset_${label.lowercase().replace(' ', '_')}")
+                                )
+                            }
+                        }
+                    }
+
+                    // Video & encoder tuning row
+                    if (isMoonlight && moonlightVPlusConfig != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Video",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FilterChip(
+                                selected = moonlightVPlusConfig.hdrEnabled,
+                                onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(hdrEnabled = !it.hdrEnabled) } },
+                                label = { Text("HDR", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_ml_hdr")
+                            )
+                            FilterChip(
+                                selected = moonlightVPlusConfig.chroma444,
+                                onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(chroma444 = !it.chroma444) } },
+                                label = { Text("4:4:4", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_ml_chroma444")
+                            )
+                            FilterChip(
+                                selected = moonlightVPlusConfig.fullColorRange,
+                                onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(fullColorRange = !it.fullColorRange) } },
+                                label = { Text("Full Range", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_ml_full_range")
+                            )
+                            FilterChip(
+                                selected = moonlightVPlusConfig.lowLatencyDecode,
+                                onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(lowLatencyDecode = !it.lowLatencyDecode) } },
+                                label = { Text("Low-Lat Dec", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_ml_lowlat_dec")
+                            )
+                            FilterChip(
+                                selected = moonlightVPlusConfig.adaptiveBitrate,
+                                onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(adaptiveBitrate = !it.adaptiveBitrate) } },
+                                label = { Text("ABR", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_ml_abr")
+                            )
+                        }
+
+                        // Frame pacing row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Pacing",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            MoonlightFramePacingMode.entries.forEach { pacing ->
+                                val shortLabel = when (pacing) {
+                                    MoonlightFramePacingMode.ULTRA_LOW_LATENCY -> "Low Latency"
+                                    MoonlightFramePacingMode.BALANCED -> "Balanced"
+                                    MoonlightFramePacingMode.SMOOTHEST -> "Smooth"
+                                }
+                                FilterChip(
+                                    selected = moonlightVPlusConfig.framePacing == pacing,
+                                    onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(framePacing = pacing) } },
+                                    label = { Text(shortLabel, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("tuning_ml_pacing_${pacing.id}")
+                                )
+                            }
+                        }
+
+                        // Audio row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Audio",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            MoonlightAudioChannels.entries.forEach { ch ->
+                                FilterChip(
+                                    selected = moonlightVPlusConfig.audioChannels == ch,
+                                    onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(audioChannels = ch) } },
+                                    label = { Text(ch.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("tuning_ml_ch_${ch.id}")
+                                )
+                            }
+                            MoonlightAudioLatency.entries.forEach { lat ->
+                                FilterChip(
+                                    selected = moonlightVPlusConfig.audioLatency == lat,
+                                    onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(audioLatency = lat) } },
+                                    label = { Text(lat.label, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("tuning_ml_aud_lat_${lat.id}")
+                                )
+                            }
+                            FilterChip(
+                                selected = moonlightVPlusConfig.muteClientAudio,
+                                onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(muteClientAudio = !it.muteClientAudio) } },
+                                label = { Text("Mute Phone", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_ml_mute_client")
+                            )
+                            FilterChip(
+                                selected = moonlightVPlusConfig.playAudioOnHost,
+                                onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(playAudioOnHost = !it.playAudioOnHost) } },
+                                label = { Text("Host Audio", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_ml_host_audio")
+                            )
+                        }
+
+                        // Input & sync row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Input",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            MoonlightTouchMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = moonlightVPlusConfig.touchMode == mode,
+                                    onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(touchMode = mode) } },
+                                    label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("tuning_ml_touch_${mode.id}")
+                                )
+                            }
+                            FilterChip(
+                                selected = moonlightVPlusConfig.clipboardSync,
+                                onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(clipboardSync = !it.clipboardSync) } },
+                                label = { Text("Clipboard", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_ml_clipboard")
+                            )
+                            FilterChip(
+                                selected = moonlightVPlusConfig.rumbleEnabled,
+                                onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(rumbleEnabled = !it.rumbleEnabled) } },
+                                label = { Text("Rumble", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_ml_rumble")
+                            )
+                        }
+                    } else if (!config.mode.isPcRemote && onUpdateConfig != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Device",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FilterChip(
+                                selected = config.lowLatencyDecoder,
+                                onClick = { onUpdateConfig { it.copy(lowLatencyDecoder = !it.lowLatencyDecoder) } },
+                                label = { Text("Low-Lat Dec", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_scrcpy_lowlat_dec")
+                            )
+                            FilterChip(
+                                selected = config.turnScreenOff,
+                                onClick = { onUpdateConfig { it.copy(turnScreenOff = !it.turnScreenOff) } },
+                                label = { Text("Screen Off", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_scrcpy_screen_off")
+                            )
+                            FilterChip(
+                                selected = config.stayAwake,
+                                onClick = { onUpdateConfig { it.copy(stayAwake = !it.stayAwake) } },
+                                label = { Text("Stay Awake", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("tuning_scrcpy_stay_awake")
+                            )
+                        }
+                    }
 
                     if (supportsAudioCodec) {
                         Row(

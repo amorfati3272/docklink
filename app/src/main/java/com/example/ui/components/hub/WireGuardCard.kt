@@ -99,40 +99,36 @@ fun EmbeddedWireGuardCard(
                     modifier = Modifier.size(22.dp)
                 )
                 Column {
-                    Text("WireGuard", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("WireGuard", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        when {
+                        text = when {
                             state.isConnected -> state.statusDetail
+                            state.isConnecting -> state.statusDetail
                             !moduleState.isReady -> "Disabled · external app only"
                             wireguardAppInstalled -> "Userspace bridge ready · app installed"
                             else -> "Userspace bridge ready · no VpnService"
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = if (state.isConnected) MonoTextStyle else MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            if (moduleState.isReady) {
-                OutlinedButton(
-                    onClick = { onSetModuleEnabled(false) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_wireguard_remove_btn")
-                ) {
-                    Icon(Icons.Filled.Delete, null, Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Remove")
+            TelemetryPill(
+                label = when {
+                    state.isConnected -> "WG LIVE"
+                    state.isConnecting -> "CONNECTING"
+                    moduleState.isReady -> "READY"
+                    else -> "DISABLED"
+                },
+                dotColor = when {
+                    state.isConnected -> MaterialTheme.colorScheme.secondary
+                    state.isConnecting -> MaterialTheme.colorScheme.tertiary
+                    moduleState.isReady -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.tertiary
                 }
-            } else {
-                Button(
-                    onClick = { onSetModuleEnabled(true) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_wireguard_enable_btn")
-                ) {
-                    Icon(Icons.Filled.Download, null, Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Enable")
-                }
-            }
+            )
         }
 
         Row(
@@ -150,8 +146,12 @@ fun EmbeddedWireGuardCard(
             )
         }
 
+        state.error?.let { err ->
+            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -159,40 +159,70 @@ fun EmbeddedWireGuardCard(
                 Button(
                     onClick = onToggleConnect,
                     colors = if (state.isConnected) {
-                        ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
                     } else {
                         ButtonDefaults.buttonColors()
                     },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_wireguard_connect_btn")
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("hub_wireguard_connect_btn")
                 ) {
                     Icon(Icons.Filled.PowerSettingsNew, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        when {
+                        text = when {
                             state.isConnected -> "Disconnect"
                             state.isConnecting -> "Starting…"
                             else -> "Start Bridge"
-                        }
+                        },
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
+                OutlinedButton(
+                    onClick = { onSetModuleEnabled(false) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("hub_wireguard_remove_btn")
+                ) {
+                    Icon(Icons.Filled.Delete, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Remove", maxLines = 1)
+                }
+            } else {
+                Button(
+                    onClick = { onSetModuleEnabled(true) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("hub_wireguard_enable_btn")
+                ) {
+                    Icon(Icons.Filled.Download, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Enable WireGuard Bridge", fontWeight = FontWeight.Bold, maxLines = 1)
+                }
             }
-            OutlinedButton(
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.FilledTonalButton(
                 onClick = onOpenWireGuardApp,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("hub_wireguard_open_app_btn")
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("hub_wireguard_open_app_btn")
             ) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (wireguardAppInstalled) "WireGuard" else "Get WireGuard")
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (wireguardAppInstalled) "Open WireGuard" else "Get WireGuard",
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             HubSettingsToggleButton(
                 expanded = expanded,
                 onClick = { expanded = !expanded },
                 testTag = "hub_wireguard_settings_btn"
             )
-        }
-
-        state.error?.let { err ->
-            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
 
         AnimatedVisibility(visible = expanded) {

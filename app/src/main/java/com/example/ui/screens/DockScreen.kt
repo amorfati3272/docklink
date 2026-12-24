@@ -146,10 +146,7 @@ import com.example.ui.components.DockAddWidgetTileCard
 import com.example.ui.components.DockAmbientHeader
 import com.example.ui.components.DockGridEditRestoreStrip
 import com.example.ui.components.DockHeroBanner
-import com.example.ui.components.DockScreenRippleOverlay
-import com.example.ui.components.DockScreenRippleState
 import com.example.ui.components.DockTabAmbientBackground
-import com.example.ui.components.LocalDockScreenRipple
 import com.example.ui.components.DockTileCustomizerDialog
 import com.example.ui.components.DockWidgetStoreDialog
 import com.example.ui.components.EditableDockDeckWrapper
@@ -679,9 +676,7 @@ fun DockScreen(
     }
 
     val isAnyDockConnected = linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
-    val screenRippleState = remember { DockScreenRippleState() }
 
-    CompositionLocalProvider(LocalDockScreenRipple provides screenRippleState) {
     Box(modifier = modifier.fillMaxSize()) {
         DockTabAmbientBackground(
             isConnected = isAnyDockConnected,
@@ -2093,12 +2088,6 @@ fun DockScreen(
             }
         }
     }
-    }
-
-    DockScreenRippleOverlay(
-        state = screenRippleState,
-        modifier = Modifier.matchParentSize()
-    )
 
     AnimatedVisibility(
         visible = expandedDeck != ExpandedDockDeck.NONE,

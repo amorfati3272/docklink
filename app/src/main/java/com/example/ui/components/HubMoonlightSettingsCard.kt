@@ -71,9 +71,7 @@ import com.example.ui.theme.MonoTextStyle
 import kotlin.math.roundToInt
 
 private enum class HubMoonlightTab(val label: String) {
-    VIDEO("Bitrate & Video"),
-    INPUT("Controller & Input"),
-    AUDIO_BRIGHT("Brightness & Audio"),
+    TUNING("ABR & Spoof"),
     STEAM("Steam & ID"),
     HOSTS_WOL("Hosts & WoL")
 }
@@ -98,7 +96,7 @@ fun HubMoonlightSettingsContent(
     onDeleteSteamGame: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var activeTab by rememberSaveable { mutableStateOf(HubMoonlightTab.VIDEO) }
+    var activeTab by rememberSaveable { mutableStateOf(HubMoonlightTab.TUNING) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(
@@ -118,19 +116,9 @@ fun HubMoonlightSettingsContent(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         when (activeTab) {
-            HubMoonlightTab.VIDEO -> VideoAndBitrateTab(
+            HubMoonlightTab.TUNING -> HubExclusiveMoonlightTab(
                 vPlusConfig = vPlusConfig,
                 onUpdateVPlusConfig = onUpdateVPlusConfig
-            )
-            HubMoonlightTab.INPUT -> ControllerAndInputTab(
-                vPlusConfig = vPlusConfig,
-                onUpdateVPlusConfig = onUpdateVPlusConfig
-            )
-            HubMoonlightTab.AUDIO_BRIGHT -> BrightnessAndAudioTab(
-                vPlusConfig = vPlusConfig,
-                sessionState = sessionState,
-                onUpdateVPlusConfig = onUpdateVPlusConfig,
-                onSetSyncedBrightness = onSetSyncedBrightness
             )
             HubMoonlightTab.STEAM -> SteamInMoonlightTab(
                 vPlusConfig = vPlusConfig,
@@ -428,13 +416,21 @@ fun HubMoonlightSettingsCard(
 }
 
 @Composable
-private fun VideoAndBitrateTab(
+private fun HubExclusiveMoonlightTab(
     vPlusConfig: MoonlightVPlusConfig,
     onUpdateVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit
 ) {
     val abrFloorPresets = listOf(2, 5, 10, 15, 25, 40, 60)
     val abrCeilPresets = listOf(15, 25, 40, 60, 80, 100, 150)
+    val deadzonePresets = listOf(0, 3, 5, 8, 10, 15, 20, 25)
+    val deadzoneNearest = deadzonePresets.minByOrNull { kotlin.math.abs(it - vPlusConfig.stickDeadzonePct) } ?: 5
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Codec, frame pacing, audio, input & DDC brightness tuning live in Stream → Tuning.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
         SettingToggleChipFlow(
             items = listOf(
                 ToggleChipSpec(
@@ -442,54 +438,6 @@ private fun VideoAndBitrateTab(
                     selected = vPlusConfig.adaptiveBitrate,
                     onToggle = { v -> onUpdateVPlusConfig { it.copy(adaptiveBitrate = v) } },
                     testTag = "hub_ml_abr_switch"
-                ),
-                ToggleChipSpec(
-                    label = "Low-Latency Decode",
-                    selected = vPlusConfig.lowLatencyDecode,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(lowLatencyDecode = v) } },
-                    testTag = "hub_ml_low_lat_decode"
-                ),
-                ToggleChipSpec(
-                    label = "Unlock FPS Cap",
-                    selected = vPlusConfig.unlockFps,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(unlockFps = v) } },
-                    testTag = "hub_ml_unlock_fps"
-                ),
-                ToggleChipSpec(
-                    label = "Full Color 0–255",
-                    selected = vPlusConfig.fullColorRange,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(fullColorRange = v) } },
-                    testTag = "hub_ml_full_range"
-                ),
-                ToggleChipSpec(
-                    label = "Optimize Game (SOPS)",
-                    selected = vPlusConfig.sopsEnabled,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(sopsEnabled = v) } },
-                    testTag = "hub_ml_sops"
-                ),
-                ToggleChipSpec(
-                    label = "Virtual Display (Apollo)",
-                    selected = vPlusConfig.virtualDisplayOnHost,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(virtualDisplayOnHost = v) } },
-                    testTag = "hub_ml_vdisplay"
-                ),
-                ToggleChipSpec(
-                    label = "HDR 10-bit",
-                    selected = vPlusConfig.hdrEnabled,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(hdrEnabled = v) } },
-                    testTag = "hub_ml_hdr"
-                ),
-                ToggleChipSpec(
-                    label = "YUV 4:4:4",
-                    selected = vPlusConfig.chroma444,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(chroma444 = v) } },
-                    testTag = "hub_ml_chroma444"
-                ),
-                ToggleChipSpec(
-                    label = "Stats HUD",
-                    selected = vPlusConfig.showStatsOverlay,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(showStatsOverlay = v) } },
-                    testTag = "hub_ml_stats_hud"
                 )
             )
         )
@@ -532,43 +480,8 @@ private fun VideoAndBitrateTab(
             )
         }
 
-        ChipSelectorRow(
-            title = "Video Stretch Mode",
-            items = MoonlightVideoStretchMode.entries,
-            selected = vPlusConfig.videoStretchMode,
-            labelFor = { it.label },
-            tagFor = { "hub_ml_stretch_${it.id}" },
-            onSelect = { m -> onUpdateVPlusConfig { it.copy(videoStretchMode = m) } }
-        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        ChipSelectorRow(
-            title = "Frame Pacing",
-            items = MoonlightFramePacingMode.entries,
-            selected = vPlusConfig.framePacing,
-            labelFor = { it.label },
-            tagFor = { "hub_ml_pacing_${it.id}" },
-            onSelect = { p -> onUpdateVPlusConfig { it.copy(framePacing = p) } }
-        )
-
-        ChipSelectorRow(
-            title = "Preferred Codec",
-            items = MoonlightPreferredCodec.entries,
-            selected = vPlusConfig.preferredCodec,
-            labelFor = { it.label },
-            tagFor = { "hub_ml_codec_${it.id}" },
-            onSelect = { c -> onUpdateVPlusConfig { it.copy(preferredCodec = c) } }
-        )
-    }
-}
-
-@Composable
-private fun ControllerAndInputTab(
-    vPlusConfig: MoonlightVPlusConfig,
-    onUpdateVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit
-) {
-    val deadzonePresets = listOf(0, 3, 5, 8, 10, 15, 20, 25)
-    val deadzoneNearest = deadzonePresets.minByOrNull { kotlin.math.abs(it - vPlusConfig.stickDeadzonePct) } ?: 5
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ChipSelectorRow(
             title = "Controller Spoof Profile (Host ViGEm)",
             items = MoonlightControllerSpoof.entries,
@@ -586,173 +499,6 @@ private fun ControllerAndInputTab(
             labelOf = { "$it%" },
             onSelect = { pct -> onUpdateVPlusConfig { it.copy(stickDeadzonePct = pct) } },
             testTagPrefix = "hub_ml_deadzone"
-        )
-
-        ChipSelectorRow(
-            title = "Touchscreen Input Mode",
-            items = MoonlightTouchMode.entries,
-            selected = vPlusConfig.touchMode,
-            labelFor = { it.label },
-            tagFor = { "hub_ml_touch_${it.id}" },
-            onSelect = { t -> onUpdateVPlusConfig { it.copy(touchMode = t) } }
-        )
-
-        ChipSelectorRow(
-            title = "Fullscreen Back Button Action",
-            items = MoonlightBackButtonAction.entries,
-            selected = vPlusConfig.backButtonAction,
-            labelFor = { it.label },
-            tagFor = { "hub_ml_back_${it.id}" },
-            onSelect = { b -> onUpdateVPlusConfig { it.copy(backButtonAction = b) } }
-        )
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-        SettingToggleChipFlow(
-            items = listOf(
-                ToggleChipSpec(
-                    label = "Rumble & Haptics",
-                    selected = vPlusConfig.rumbleEnabled,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(rumbleEnabled = v) } },
-                    testTag = "hub_ml_rumble"
-                ),
-                ToggleChipSpec(
-                    label = "Gyro Aiming",
-                    selected = vPlusConfig.gyroAimEnabled,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(gyroAimEnabled = v) } },
-                    testTag = "hub_ml_gyro"
-                ),
-                ToggleChipSpec(
-                    label = "Swap A/B & X/Y",
-                    selected = vPlusConfig.swapFaceButtons,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(swapFaceButtons = v) } },
-                    testTag = "hub_ml_swap_abxy"
-                ),
-                ToggleChipSpec(
-                    label = "Invert Scroll",
-                    selected = vPlusConfig.invertScroll,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(invertScroll = v) } },
-                    testTag = "hub_ml_invert_scroll"
-                ),
-                ToggleChipSpec(
-                    label = "Volume Keys → Host",
-                    selected = vPlusConfig.volumeKeysRemote,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(volumeKeysRemote = v) } },
-                    testTag = "hub_ml_volume_remote"
-                ),
-                ToggleChipSpec(
-                    label = "Clipboard Sync",
-                    selected = vPlusConfig.clipboardSync,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(clipboardSync = v) } },
-                    testTag = "hub_ml_clipboard_sync"
-                )
-            )
-        )
-    }
-}
-
-@Composable
-private fun BrightnessAndAudioTab(
-    vPlusConfig: MoonlightVPlusConfig,
-    sessionState: MoonlightSessionState,
-    onUpdateVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit,
-    onSetSyncedBrightness: (Int) -> Unit
-) {
-    val activePct = (sessionState.hostBrightnessPct ?: vPlusConfig.syncedBrightnessPct).coerceIn(1, 100)
-    val brightnessPresets = listOf(10, 25, 40, 55, 70, 85, 100)
-    val nearestBright = brightnessPresets.minByOrNull { kotlin.math.abs(it - activePct) } ?: 70
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ChipSelectorRow(
-            title = "DDC/CI Host Monitor Brightness Sync",
-            items = MoonlightBrightnessSyncMode.entries,
-            selected = vPlusConfig.brightnessSyncMode,
-            labelFor = { it.label },
-            tagFor = { "hub_ml_ddc_${it.id}" },
-            onSelect = { m -> onUpdateVPlusConfig { it.copy(brightnessSyncMode = m) } }
-        )
-
-        if (vPlusConfig.brightnessSyncMode != MoonlightBrightnessSyncMode.OFF) {
-            SettingOptionChipStrip(
-                title = "Target Synced Brightness",
-                valueBadge = "$activePct%",
-                options = brightnessPresets,
-                selected = nearestBright,
-                labelOf = { "$it%" },
-                onSelect = onSetSyncedBrightness,
-                testTagPrefix = "hub_ml_brightness"
-            )
-        }
-
-        if (sessionState.brightnessBridgeStatus.isNotBlank()) {
-            Text(
-                text = sessionState.brightnessBridgeStatus,
-                style = MonoTextStyle,
-                color = MaterialTheme.colorScheme.secondary
-            )
-        }
-
-        ChipSelectorRow(
-            title = "Audio Channels",
-            items = MoonlightAudioChannels.entries,
-            selected = vPlusConfig.audioChannels,
-            labelFor = { it.label },
-            tagFor = { "hub_ml_audio_ch_${it.id}" },
-            onSelect = { ch -> onUpdateVPlusConfig { it.copy(audioChannels = ch) } }
-        )
-
-        ChipSelectorRow(
-            title = "Opus Audio Bitrate",
-            items = MoonlightAudioBitrate.entries,
-            selected = vPlusConfig.audioBitrate,
-            labelFor = { it.label },
-            tagFor = { "hub_ml_audio_br_${it.id}" },
-            onSelect = { br -> onUpdateVPlusConfig { it.copy(audioBitrate = br) } }
-        )
-
-        ChipSelectorRow(
-            title = "Audio Buffer Latency",
-            items = MoonlightAudioLatency.entries,
-            selected = vPlusConfig.audioLatency,
-            labelFor = { it.label },
-            tagFor = { "hub_ml_audio_lat_${it.id}" },
-            onSelect = { lat -> onUpdateVPlusConfig { it.copy(audioLatency = lat) } }
-        )
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-        SettingToggleChipFlow(
-            items = listOf(
-                ToggleChipSpec(
-                    label = "Background Play",
-                    selected = vPlusConfig.backgroundPlay,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(backgroundPlay = v) } },
-                    testTag = "hub_ml_bg_play"
-                ),
-                ToggleChipSpec(
-                    label = "Audio on Host PC",
-                    selected = vPlusConfig.playAudioOnHost,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(playAudioOnHost = v) } },
-                    testTag = "hub_ml_host_audio"
-                ),
-                ToggleChipSpec(
-                    label = "Mute Client Audio",
-                    selected = vPlusConfig.muteClientAudio,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(muteClientAudio = v) } },
-                    testTag = "hub_ml_mute_client"
-                ),
-                ToggleChipSpec(
-                    label = "Mic Passthrough",
-                    selected = vPlusConfig.micPassthrough,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(micPassthrough = v) } },
-                    testTag = "hub_ml_mic_pass"
-                ),
-                ToggleChipSpec(
-                    label = "Quit App on Disconnect",
-                    selected = vPlusConfig.quitOnDisconnect,
-                    onToggle = { v -> onUpdateVPlusConfig { it.copy(quitOnDisconnect = v) } },
-                    testTag = "hub_ml_quit_on_dc"
-                )
-            )
         )
     }
 }

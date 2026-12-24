@@ -244,8 +244,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         physicalPads = PhysicalPads(this)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(ObsidianBg.toArgb()),
-            navigationBarStyle = SystemBarStyle.dark(ObsidianBg.toArgb())
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         pendingShortcutSurface.value = intent?.getStringExtra("wear_surface")
         if (pendingShortcutSurface.value != null) {
@@ -263,16 +263,11 @@ class MainActivity : ComponentActivity() {
                     pendingShortcutSurface.value = null
                     intent?.removeExtra("wear_surface")
                 },
-                onSystemBarThemeChanged = { darkTheme, amoled ->
-                    val barColor = when {
-                        amoled -> Color.Black.toArgb()
-                        darkTheme -> ObsidianBg.toArgb()
-                        else -> LightBg.toArgb()
-                    }
+                onSystemBarThemeChanged = { darkTheme, _ ->
                     val style = if (darkTheme) {
-                        SystemBarStyle.dark(barColor)
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                     } else {
-                        SystemBarStyle.light(barColor, barColor)
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                     }
                     enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
                 },

@@ -1272,6 +1272,10 @@ internal fun FullScreenKeyboardStage(
     onSendKey: (hidUsage: Byte?, hidMods: Byte, adbKeyCode: Int?) -> Unit,
     mechanicalMode: Boolean = false,
     onMechanicalModeChange: (Boolean) -> Unit = {},
+    mechSwitchSound: com.example.ui.components.MechSwitchSound? = null,
+    onMechSwitchSoundChange: ((com.example.ui.components.MechSwitchSound) -> Unit)? = null,
+    mechKeycapTheme: com.example.ui.components.MechKeycapTheme? = null,
+    onMechKeycapThemeChange: ((com.example.ui.components.MechKeycapTheme) -> Unit)? = null,
     onRequestLandscape: (() -> Unit)? = null
 ) {
     Column(
@@ -1355,6 +1359,10 @@ internal fun FullScreenKeyboardStage(
                     onSendText = onSendText,
                     onRequestLandscape = onRequestLandscape,
                     onSwitchToLive = { onMechanicalModeChange(false) },
+                    switchSound = mechSwitchSound,
+                    onSwitchSoundChange = onMechSwitchSoundChange,
+                    keycapTheme = mechKeycapTheme,
+                    onKeycapThemeChange = onMechKeycapThemeChange,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -1366,6 +1374,68 @@ internal fun FullScreenKeyboardStage(
                     onSendText = onSendText,
                     onSendKey = onSendKey,
                     modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ControlKeyboardPane(
+    isBluetoothHid: Boolean,
+    keyboardMechanicalMode: Boolean,
+    keyboardT9Mode: Boolean,
+    keyboardTuneExpanded: Boolean,
+    mechSwitchSound: com.example.ui.components.MechSwitchSound,
+    onSelectSound: (com.example.ui.components.MechSwitchSound) -> Unit,
+    mechKeycapTheme: com.example.ui.components.MechKeycapTheme,
+    onSelectTheme: (com.example.ui.components.MechKeycapTheme) -> Unit,
+    showModifiers: Boolean,
+    onToggleShowModifiers: (Boolean) -> Unit,
+    onSendKey: (hidUsage: Byte?, hidMods: Byte, adbKeyCode: Int?) -> Unit,
+    onSendText: (String) -> Unit,
+    onRequestLandscape: () -> Unit,
+    onSwitchToLive: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = keyboardMechanicalMode && keyboardTuneExpanded,
+            enter = com.example.ui.components.DockMotion.panelEnter,
+            exit = com.example.ui.components.DockMotion.panelExit
+        ) {
+            com.example.ui.components.MechanicalKeyboardTunePanel(
+                switchSound = mechSwitchSound,
+                onSelectSound = onSelectSound,
+                keycapTheme = mechKeycapTheme,
+                onSelectTheme = onSelectTheme,
+                showModifiers = showModifiers,
+                onToggleShowModifiers = onToggleShowModifiers
+            )
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (keyboardMechanicalMode) {
+                com.example.ui.components.MechanicalKeyboardDeck(
+                    isBluetoothHid = isBluetoothHid,
+                    onSendKey = onSendKey,
+                    onSendText = onSendText,
+                    onRequestLandscape = onRequestLandscape,
+                    onSwitchToLive = onSwitchToLive,
+                    initialT9Mode = keyboardT9Mode,
+                    switchSound = mechSwitchSound,
+                    onSwitchSoundChange = onSelectSound,
+                    keycapTheme = mechKeycapTheme,
+                    onKeycapThemeChange = onSelectTheme,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                RemoteKeyboardDeck(
+                    isBluetoothHid = isBluetoothHid,
+                    showModifiers = showModifiers,
+                    onToggleShowModifiers = onToggleShowModifiers,
+                    stageMode = true,
+                    onSendText = onSendText,
+                    onSendKey = onSendKey
                 )
             }
         }

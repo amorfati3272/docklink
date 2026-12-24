@@ -77,7 +77,7 @@ internal enum class MechLayout(val label: String) {
     INLINE_75("Inline 75%")
 }
 
-internal enum class MechSwitchSound(val label: String, val freqHz: Double, val clicky: Boolean, val heavy: Boolean) {
+enum class MechSwitchSound(val label: String, val freqHz: Double, val clicky: Boolean, val heavy: Boolean) {
     OFF("Off", 0.0, false, false),
     MX_BROWN("MX Browns", 480.0, false, false),
     HOLY_PANDA("Holy Pandas", 620.0, false, true),
@@ -88,7 +88,7 @@ internal enum class MechSwitchSound(val label: String, val freqHz: Double, val c
     BLUE_ALPS("Blue Alps", 1420.0, true, true)
 }
 
-internal enum class MechKeycapTheme(
+enum class MechKeycapTheme(
     val label: String,
     val alphaFace: Color,
     val alphaSkirt: Color,
@@ -214,6 +214,10 @@ fun MechanicalKeyboardDeck(
     onRequestLandscape: (() -> Unit)? = null,
     onSwitchToLive: (() -> Unit)? = null,
     initialT9Mode: Boolean = false,
+    switchSound: MechSwitchSound? = null,
+    onSwitchSoundChange: ((MechSwitchSound) -> Unit)? = null,
+    keycapTheme: MechKeycapTheme? = null,
+    onKeycapThemeChange: ((MechKeycapTheme) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -224,8 +228,10 @@ fun MechanicalKeyboardDeck(
         mutableStateOf(if (initialT9Mode) PortraitPadMode.T9 else PortraitPadMode.NUMPAD)
     }
     var layout by remember { mutableStateOf(MechLayout.COMPACT_75) }
-    var switchSound by remember { mutableStateOf(MechSwitchSound.MX_BROWN) }
-    var theme by remember { mutableStateOf(MechKeycapTheme.BLUSH) }
+    var localSwitchSound by remember { mutableStateOf(MechSwitchSound.MX_BROWN) }
+    var localTheme by remember { mutableStateOf(MechKeycapTheme.BLUSH) }
+    val activeSound = switchSound ?: localSwitchSound
+    val activeTheme = keycapTheme ?: localTheme
     var layoutMenuOpen by remember { mutableStateOf(false) }
     var soundMenuOpen by remember { mutableStateOf(false) }
     var themeMenuOpen by remember { mutableStateOf(false) }
@@ -250,7 +256,7 @@ fun MechanicalKeyboardDeck(
 
     fun handleKey(key: MechKey) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        audioPlayer.play(switchSound)
+        audioPlayer.play(activeSound)
         when (key.modKind) {
             "CTRL" -> { ctrlHeld = !ctrlHeld; return }
             "SHIFT" -> { shiftHeld = !shiftHeld; return }
@@ -331,187 +337,42 @@ fun MechanicalKeyboardDeck(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth().testTag("mech_keyboard_landscape_gate")
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Text(
+                            text = if (portraitPadMode == PortraitPadMode.T9) "T9 Keypad" else "Mechanical Numpad",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (portraitPadMode == PortraitPadMode.T9) "T9 Keypad" else "Mechanical Numpad",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                LockLed("NUM", numOn)
-                                LockLed("CAPS", capsOn)
-                            }
-                        }
-                        // All 5 portrait controls kept identical in size (no %75 layout chip in portrait)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                onClick = {
-                                    portraitPadMode = PortraitPadMode.NUMPAD
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (portraitPadMode == PortraitPadMode.NUMPAD) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (portraitPadMode == PortraitPadMode.NUMPAD) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("mech_portrait_numpad_btn")
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) {
-                                    Text(
-                                        text = "Num",
-                                        style = MonoTextStyle.copy(fontSize = 10.sp),
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (portraitPadMode == PortraitPadMode.NUMPAD) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                            Surface(
-                                onClick = {
-                                    portraitPadMode = PortraitPadMode.T9
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (portraitPadMode == PortraitPadMode.T9) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (portraitPadMode == PortraitPadMode.T9) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("mech_portrait_t9_btn")
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) {
-                                    Text(
-                                        text = "T9",
-                                        style = MonoTextStyle.copy(fontSize = 10.sp),
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (portraitPadMode == PortraitPadMode.T9) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                            Box(modifier = Modifier.weight(1f)) {
-                                val shortSound = switchSound.label
-                                    .removePrefix("MX ")
-                                    .replace("Buckling Spring", "Spring")
-                                    .replace("Holy Pandas", "Pandas")
-                                    .replace("Blue Alps", "Alps")
-                                MechStripChip(
-                                    label = shortSound,
-                                    onClick = { soundMenuOpen = true },
-                                    tag = "mech_portrait_sound_chip",
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                                )
-                                DropdownMenu(expanded = soundMenuOpen, onDismissRequest = { soundMenuOpen = false }) {
-                                    MechSwitchSound.entries.forEach { option ->
-                                        DropdownMenuItem(
-                                            text = { Text(option.label) },
-                                            onClick = { switchSound = option; soundMenuOpen = false; audioPlayer.play(option) }
-                                        )
-                                    }
-                                }
-                            }
-                            Box(modifier = Modifier.weight(1f)) {
-                                MechStripChip(
-                                    label = theme.label,
-                                    onClick = { themeMenuOpen = true },
-                                    tag = "mech_portrait_theme_chip",
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                                )
-                                DropdownMenu(expanded = themeMenuOpen, onDismissRequest = { themeMenuOpen = false }) {
-                                    MechKeycapTheme.entries.forEach { option ->
-                                        DropdownMenuItem(
-                                            text = { Text(option.label) },
-                                            onClick = { theme = option; themeMenuOpen = false }
-                                        )
-                                    }
-                                }
-                            }
-                            Surface(
-                                onClick = { onRequestLandscape?.invoke() },
-                                enabled = onRequestLandscape != null,
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("mech_open_landscape_btn")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Filled.OrientationSwitch,
-                                        contentDescription = "Open full landscape keyboard",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
+                            LockLed("NUM", numOn)
+                            LockLed("CAPS", capsOn)
                         }
                     }
                 }
                 if (portraitPadMode == PortraitPadMode.T9) {
                     MechT9Keypad(
-                        theme = theme,
+                        theme = activeTheme,
                         capsOn = capsOn,
                         onToggleCaps = {
                             capsOn = !capsOn
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            audioPlayer.play(switchSound)
+                            audioPlayer.play(activeSound)
                         },
                         onKeyClickFeedback = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            audioPlayer.play(switchSound)
+                            audioPlayer.play(activeSound)
                         },
                         onCommitChar = { ch ->
                             if (onSendText != null) {
@@ -537,7 +398,7 @@ fun MechanicalKeyboardDeck(
                                 row.forEach { key ->
                                     MechKeycap(
                                         key = key,
-                                        theme = theme,
+                                        theme = activeTheme,
                                         latched = (key.modKind == "NUM" && numOn),
                                         showUpper = !numOn,
                                         onClick = { handleKey(key) },
@@ -588,23 +449,32 @@ fun MechanicalKeyboardDeck(
                         }
                     }
                     Box {
-                        MechToolbarChip(switchSound.label, { soundMenuOpen = true }, "mech_sound_chip")
+                        MechToolbarChip(activeSound.label, { soundMenuOpen = true }, "mech_sound_chip")
                         DropdownMenu(expanded = soundMenuOpen, onDismissRequest = { soundMenuOpen = false }) {
                             MechSwitchSound.entries.forEach { opt ->
                                 DropdownMenuItem(
                                     text = { Text(opt.label) },
-                                    onClick = { switchSound = opt; soundMenuOpen = false; audioPlayer.play(opt) }
+                                    onClick = {
+                                        localSwitchSound = opt
+                                        onSwitchSoundChange?.invoke(opt)
+                                        soundMenuOpen = false
+                                        audioPlayer.play(opt)
+                                    }
                                 )
                             }
                         }
                     }
                     Box {
-                        MechToolbarChip(theme.label, { themeMenuOpen = true }, "mech_theme_chip")
+                        MechToolbarChip(activeTheme.label, { themeMenuOpen = true }, "mech_theme_chip")
                         DropdownMenu(expanded = themeMenuOpen, onDismissRequest = { themeMenuOpen = false }) {
                             MechKeycapTheme.entries.forEach { opt ->
                                 DropdownMenuItem(
                                     text = { Text(opt.label) },
-                                    onClick = { theme = opt; themeMenuOpen = false }
+                                    onClick = {
+                                        localTheme = opt
+                                        onKeycapThemeChange?.invoke(opt)
+                                        themeMenuOpen = false
+                                    }
                                 )
                             }
                         }
@@ -615,7 +485,7 @@ fun MechanicalKeyboardDeck(
             // Outer mechanical keyboard frame
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = theme.modSkirt,
+                color = activeTheme.modSkirt,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -645,7 +515,7 @@ fun MechanicalKeyboardDeck(
                                 }
                                 MechKeycap(
                                     key = key,
-                                    theme = theme,
+                                    theme = activeTheme,
                                     latched = modLatched,
                                     showUpper = shiftHeld || (capsOn && key.label.length == 1 && key.label[0].isLetter()),
                                     onClick = { handleKey(key) },
@@ -702,23 +572,136 @@ private fun MechToolbarChip(label: String, onClick: () -> Unit, tag: String) {
 }
 
 @Composable
-private fun MechStripChip(label: String, onClick: () -> Unit, tag: String, modifier: Modifier = Modifier) {
+fun MechanicalKeyboardTunePanel(
+    switchSound: MechSwitchSound,
+    onSelectSound: (MechSwitchSound) -> Unit,
+    keycapTheme: MechKeycapTheme,
+    onSelectTheme: (MechKeycapTheme) -> Unit,
+    showModifiers: Boolean,
+    onToggleShowModifiers: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val audioPlayer = remember { MechSwitchAudioPlayer() }
+    DisposableEffect(Unit) { onDispose { audioPlayer.release() } }
+
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.heightIn(min = 48.dp).testTag(tag)
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag("mech_keyboard_tune_panel")
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-            Text(
-                text = label,
-                style = MonoTextStyle.copy(fontSize = 10.sp),
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "SOUND & THEME",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                androidx.compose.material3.FilterChip(
+                    selected = showModifiers,
+                    onClick = { onToggleShowModifiers(!showModifiers) },
+                    label = {
+                        Text(
+                            text = if (showModifiers) "Modifiers On" else "Modifiers",
+                            style = MonoTextStyle.copy(fontSize = 11.sp),
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("mech_tune_modifiers_chip")
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Sound",
+                    style = MonoTextStyle.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(42.dp)
+                )
+                MechSwitchSound.entries.forEach { option ->
+                    val shortLabel = option.label
+                        .removePrefix("MX ")
+                        .replace("Buckling Spring", "Spring")
+                        .replace("Holy Pandas", "Pandas")
+                        .replace("Blue Alps", "Alps")
+                    androidx.compose.material3.FilterChip(
+                        selected = switchSound == option,
+                        onClick = {
+                            onSelectSound(option)
+                            audioPlayer.play(option)
+                        },
+                        label = {
+                            Text(
+                                text = shortLabel,
+                                style = MonoTextStyle.copy(fontSize = 11.sp),
+                                maxLines = 1
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("mech_tune_sound_${option.name.lowercase()}")
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Theme",
+                    style = MonoTextStyle.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(42.dp)
+                )
+                MechKeycapTheme.entries.forEach { option ->
+                    androidx.compose.material3.FilterChip(
+                        selected = keycapTheme == option,
+                        onClick = { onSelectTheme(option) },
+                        label = {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(option.accentFace)
+                                )
+                                Text(
+                                    text = option.label,
+                                    style = MonoTextStyle.copy(fontSize = 11.sp),
+                                    maxLines = 1
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("mech_tune_theme_${option.name.lowercase()}")
+                    )
+                }
+            }
         }
     }
 }

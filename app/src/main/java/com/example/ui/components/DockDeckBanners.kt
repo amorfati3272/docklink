@@ -38,10 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -133,18 +130,8 @@ internal fun ClassicDeckBannerCard(
     content: @Composable BoxScope.() -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    val screenRipple = LocalDockScreenRipple.current
     val shape = MaterialTheme.shapes.extraLarge
     val interactionSource = remember { MutableInteractionSource() }
-    var bannerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var lastPressInWindow by remember { mutableStateOf<Offset?>(null) }
-
-    fun fireScreenRipple() {
-        val origin = lastPressInWindow ?: bannerCoords?.takeIf { it.isAttached }?.let {
-            it.localToWindow(Offset(it.size.width / 2f, it.size.height / 2f))
-        } ?: return
-        screenRipple?.trigger(origin, accentColor)
-    }
 
     Surface(
         shape = shape,
@@ -157,31 +144,13 @@ internal fun ClassicDeckBannerCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .onGloballyPositioned { bannerCoords = it }
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            event.changes.firstOrNull { it.changedToDown() && !it.isConsumed }?.let { down ->
-                                val coords = bannerCoords
-                                if (coords != null && coords.isAttached) {
-                                    lastPressInWindow = coords.localToWindow(down.position)
-                                }
-                            }
-                        }
-                    }
-                }
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication = null,
-                    onClick = {
-                        fireScreenRipple()
-                        onClick()
-                    },
+                    onClick = onClick,
                     onLongClick = if (onLongClick != null) {
                         {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            fireScreenRipple()
                             onLongClick()
                         }
                     } else null

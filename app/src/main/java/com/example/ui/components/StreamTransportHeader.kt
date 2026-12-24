@@ -18,7 +18,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,13 +39,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.RemoteMode
+import com.example.core.moonlight.MoonlightHostRoute
+import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.DesktopWindows
 import com.example.ui.icons.filled.Devices
 import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
+import com.example.ui.icons.filled.Fullscreen
 import com.example.ui.icons.filled.PhoneAndroid
+import com.example.ui.icons.filled.PowerSettingsNew
 import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.Terminal
+import com.example.ui.theme.MonoTextStyle
 
 enum class StreamTransportFamily(val label: String, val shortCode: String) {
     ALL("All Transports", "ALL"),
@@ -54,7 +61,8 @@ enum class StreamTransportFamily(val label: String, val shortCode: String) {
 /**
  * Pinned top bar matching ControlScreen and LinkTransportHeader:
  * Expandable mode/status pill + quick Start/Stop Stream pill + ALL/SCRCPY/RD transport cycle tile.
- * Terminal is cleanly housed inside the expandable top dropdown.
+ * Dropdown houses Transport selector, Route switcher (Auto/LAN/Tailnet/WireGuard), Quick Actions,
+ * Terminal, and a live session snapshot when streaming.
  */
 @Composable
 fun StreamTransportHeader(
@@ -67,12 +75,20 @@ fun StreamTransportHeader(
     onCycleFamily: () -> Unit,
     onToggleStream: () -> Unit = {},
     onOpenTerminal: () -> Unit,
+    activeHostRoute: MoonlightHostRoute = MoonlightHostRoute.AUTO_DUAL,
+    onSelectHostRoute: (MoonlightHostRoute) -> Unit = {},
+    onReconnect: () -> Unit = {},
+    onEnterFullScreen: (() -> Unit)? = null,
+    onWakeHost: (() -> Unit)? = null,
+    onCopyCommand: (() -> Unit)? = null,
+    liveSnapshotText: String? = null,
     modifier: Modifier = Modifier
 ) {
     var drawerExpanded by rememberSaveable { mutableStateOf(false) }
     val isRdFamily = activeFamily == StreamTransportFamily.REMOTE_DESKTOP
     val isAllFamily = activeFamily == StreamTransportFamily.ALL
     val isRdEffective = isRdFamily || (isAllFamily && activeMode.isPcRemote)
+    val isMoonlight = activeMode == RemoteMode.MOONLIGHT
     val dotColor = when {
         isStreaming && isRdEffective -> MaterialTheme.colorScheme.tertiary
         isStreaming -> MaterialTheme.colorScheme.secondary
@@ -145,7 +161,7 @@ fun StreamTransportHeader(
                 }
             }
 
-            // Quick 48dp Start/Stop Stream pill (replaces Terminal button in top bar)
+            // Quick 48dp Start/Stop Stream pill
             Surface(
                 onClick = onToggleStream,
                 shape = RoundedCornerShape(14.dp),
@@ -192,80 +208,213 @@ fun StreamTransportHeader(
                 StreamTransportFamily.SCRCPY,
                 StreamTransportFamily.REMOTE_DESKTOP
             )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    orderedFamilies.forEach { family ->
+                    Text(
+                        text = "TRANSPORT",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        orderedFamilies.forEach { family ->
+                            FilterChip(
+                                selected = activeFamily == family,
+                                onClick = {
+                                    onSelectFamily(family)
+                                    drawerExpanded = false
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = when (family) {
+                                            StreamTransportFamily.REMOTE_DESKTOP -> Icons.Filled.DesktopWindows
+                                            StreamTransportFamily.SCRCPY -> Icons.Filled.PhoneAndroid
+                                            StreamTransportFamily.ALL -> Icons.Filled.Devices
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "${family.label} (${family.shortCode})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag("stream_family_chip_${family.shortCode.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (isMoonlight) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        Text(
+                            text = "ROUTE",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            MoonlightHostRoute.entries.forEach { route ->
+                                FilterChip(
+                                    selected = activeHostRoute == route,
+                                    onClick = { onSelectHostRoute(route) },
+                                    label = {
+                                        Text(
+                                            text = route.label,
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("stream_drawer_route_${route.id}")
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    Text(
+                        text = "QUICK ACTIONS",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         FilterChip(
-                            selected = activeFamily == family,
+                            selected = false,
                             onClick = {
-                                onSelectFamily(family)
                                 drawerExpanded = false
+                                onReconnect()
                             },
                             leadingIcon = {
-                                Icon(
-                                    imageVector = when (family) {
-                                        StreamTransportFamily.REMOTE_DESKTOP -> Icons.Filled.DesktopWindows
-                                        StreamTransportFamily.SCRCPY -> Icons.Filled.PhoneAndroid
-                                        StreamTransportFamily.ALL -> Icons.Filled.Devices
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
                             },
-                            label = {
-                                Text(
-                                    text = "${family.label} (${family.shortCode})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                            label = { Text("Reconnect", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("stream_drawer_reconnect_btn")
+                        )
+                        if (onEnterFullScreen != null && activeMode != RemoteMode.MIC_AUDIO) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    drawerExpanded = false
+                                    onEnterFullScreen()
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(15.dp))
+                                },
+                                label = { Text("Fullscreen", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("stream_drawer_fullscreen_btn")
+                            )
+                        }
+                        if (activeMode.isPcRemote && onWakeHost != null) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    drawerExpanded = false
+                                    onWakeHost()
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                },
+                                label = { Text("Wake PC", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("stream_drawer_wol_btn")
+                            )
+                        }
+                        if (!activeMode.isPcRemote && onCopyCommand != null) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    drawerExpanded = false
+                                    onCopyCommand()
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                },
+                                label = { Text("Copy Cmd", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("stream_drawer_copy_cmd_btn")
+                            )
+                        }
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                drawerExpanded = false
+                                onOpenTerminal()
                             },
-                            modifier = Modifier.testTag("stream_family_chip_${family.shortCode.lowercase()}")
+                            leadingIcon = {
+                                Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = { Text("Terminal", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("stream_header_terminal_btn")
                         )
                     }
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            drawerExpanded = false
-                            onOpenTerminal()
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Terminal,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    if (isStreaming && !liveSnapshotText.isNullOrBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("stream_drawer_live_snapshot")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
                             )
-                        },
-                        label = {
                             Text(
-                                text = "Terminal",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = liveSnapshotText,
+                                style = MonoTextStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                softWrap = false
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
-                        },
-                        modifier = Modifier.testTag("stream_header_terminal_btn")
-                    )
+                        }
+                    } else {
+                        Text(
+                            text = when (activeFamily) {
+                                StreamTransportFamily.ALL -> "Active: ${activeMode.title} · Showing all transports"
+                                StreamTransportFamily.REMOTE_DESKTOP -> "Active: ${activeMode.title} · Remote Desktop"
+                                StreamTransportFamily.SCRCPY -> "Active: ${activeMode.title} · Screen Copy"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                Text(
-                    text = when (activeFamily) {
-                        StreamTransportFamily.ALL ->
-                            "Active: ${activeMode.title} • Showing all Screen Copy & Remote Desktop transports"
-                        StreamTransportFamily.REMOTE_DESKTOP ->
-                            "Active: ${activeMode.title} • Tap RD/ALL/SCRCPY tile to switch transports"
-                        StreamTransportFamily.SCRCPY ->
-                            "Active: ${activeMode.title} • Tap SCRCPY/RD/ALL tile to switch transports"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
     }
