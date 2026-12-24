@@ -12,6 +12,7 @@ import com.example.core.model.SavedDeviceProfile
 import com.example.core.modules.ClientRoutingPreference
 import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.power.BatteryPowerMode
+import com.example.core.power.PowerSubsystemOverrides
 import com.example.core.tailnet.EmbeddedTailnetConfig
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,14 +41,15 @@ enum class AppAccentPreset(val id: String, val label: String) {
 }
 
 enum class DeckHeroBannerStyle(val id: String, val label: String, val description: String) {
-    STUDIO_DEFAULT("studio_default", "Per-Deck Studio", "Unique studio backdrop per deck"),
+    STUDIO_DEFAULT("studio_default", "Per-Deck Studio", "Unique studio artwork for each of the 5 main decks"),
     THEME_GRADIENT("theme_gradient", "Theme Gradient", "Smooth tint from your active accent"),
-    STUDIO_LINK("studio_link", "Network Hub", "Network topology artwork on all decks"),
-    STUDIO_CONTROL("studio_control", "Precision Pad", "Tactile grid artwork on all decks"),
-    STUDIO_STREAM("studio_stream", "Broadcast Deck", "Circuit console artwork on all decks"),
-    STUDIO_TERMINAL("studio_terminal", "Signal Console", "Amber bus artwork on all decks"),
+    STUDIO_LINK("studio_link", "Network Hub", "Network topology artwork across all decks"),
+    STUDIO_CONTROL("studio_control", "Precision Pad", "Tactile grid artwork across all decks"),
+    STUDIO_STREAM("studio_stream", "Broadcast Deck", "Circuit console artwork across all decks"),
+    STUDIO_TERMINAL("studio_terminal", "Signal Console", "Amber bus artwork across all decks"),
+    STUDIO_APPS("studio_apps", "Workspace Launcher", "Workspace showcase artwork across all decks"),
     MINIMAL("minimal", "Clean Solid", "Minimal flat cards with no backdrop"),
-    CUSTOM_IMAGE("custom_image", "Custom Photo", "Your chosen image from phone storage");
+    CUSTOM_IMAGE("custom_image", "5 Deck Photos", "Pick up to 5 banner photos (Link, Control, Stream, Terminal, Apps)");
 
     companion object {
         fun fromId(id: String?): DeckHeroBannerStyle =
@@ -514,6 +516,10 @@ data class DockSettings(
     val gridProfile: DockLayoutProfileConfig = DockLayoutProfileConfig(),
     val deckHeroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
     val customHeroBannerPath: String = "",
+    val customHeroBannerPaths: List<String> = emptyList(),
+    val powerSubsystemOverrides: PowerSubsystemOverrides = PowerSubsystemOverrides(),
+    val startupGuideDevices: Set<String> = emptySet(),
+    val startupGuideServices: Set<String> = emptySet(),
     val shareTelemetryWithPeers: Boolean = true,
     val backgroundTelemetryEnabled: Boolean = true,
     val backgroundTelemetryIntervalMinutes: Int = 5,
@@ -532,6 +538,19 @@ data class DockSettings(
             deckOrder = dockDeckOrder,
             freeformDecks = freeformDockDecks
         )
+
+    fun resolvedCustomHeroBannerPaths(): List<String> {
+        val cleaned = customHeroBannerPaths.map { it.trim() }.filter { it.isNotBlank() }.take(5)
+        if (cleaned.isNotEmpty()) return cleaned
+        val single = customHeroBannerPath.trim()
+        return if (single.isNotBlank()) listOf(single) else emptyList()
+    }
+
+    fun heroBannerPathForDeck(slotIndex: Int): String {
+        val paths = resolvedCustomHeroBannerPaths()
+        if (paths.isEmpty()) return ""
+        return paths.getOrNull(slotIndex) ?: paths[slotIndex % paths.size]
+    }
 
     fun profileFor(style: DockDeckLayoutStyle): DockLayoutProfileConfig = when (style) {
         DockDeckLayoutStyle.CLASSIC_BANNERS -> bannerProfile

@@ -13,6 +13,10 @@ class MoonlightDynamicProvider : MoonlightModuleContract {
     override val moduleVersion: String = "1.0.0-vplus"
 
     override val hasNativeMoonlightCore: Boolean = runCatching {
+        val loader = MoonlightDynamicProvider::class.java.classLoader
+        if (loader is dalvik.system.BaseDexClassLoader && loader.findLibrary("moonlight-core") == null) {
+            return@runCatching false
+        }
         System.loadLibrary("moonlight-core")
         true
     }.getOrDefault(false)

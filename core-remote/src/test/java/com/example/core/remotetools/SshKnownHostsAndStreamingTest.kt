@@ -143,4 +143,18 @@ class SshKnownHostsAndStreamingTest {
         assertEquals("notes.txt", entries[1].name)
         assertEquals(42L, entries[1].sizeBytes)
     }
+
+    @Test
+    fun pureKotlinBase64_roundTripsAllByteLengthsForApi24Compatibility() {
+        for (len in 0..35) {
+            val raw = ByteArray(len) { idx -> ((idx * 53 + 17) and 0xFF).toByte() }
+            val padded = SshKnownHostsStore.encodeBase64(raw, padded = true)
+            val unpadded = SshKnownHostsStore.encodeBase64(raw, padded = false)
+            assertArrayEquals("Length $len padded mismatch", raw, SshKnownHostsStore.decodeBase64(padded))
+            assertArrayEquals("Length $len unpadded mismatch", raw, SshKnownHostsStore.decodeBase64(unpadded))
+        }
+        assertArrayEquals("abc".toByteArray(), SshKnownHostsStore.decodeBase64(" YW Jj "))
+        assertNull(SshKnownHostsStore.decodeBase64("abc!"))
+        assertNull(SshKnownHostsStore.decodeBase64("a"))
+    }
 }

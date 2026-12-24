@@ -124,6 +124,7 @@ data class FreeRdpSessionState(
     val isConnecting: Boolean = false,
     val isConnected: Boolean = false,
     val isProbing: Boolean = false,
+    val isNativeAvailable: Boolean = true,
     val endpoint: String = "",
     val routeLabel: String = "",
     val negotiatedProtocol: String = "",

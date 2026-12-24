@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,14 +34,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.link.DeviceLinkState
 import com.example.core.link.PeerDeviceTelemetry
-import com.example.core.link.transports.LinkTransportState
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceTelemetry
 import com.example.core.model.StreamTelemetry
 import com.example.data.DeckHeroBannerStyle
-import com.example.data.DockTileCustomConfig
-import com.example.data.DockTileOrientation
-import com.example.data.DockTileWidgetStyle
 import com.example.data.FreeformDeckFeature
 import com.example.data.FreeformDockDeck
 import com.example.data.LinkQuickToggleOption
@@ -81,7 +76,7 @@ internal fun iconForFreeformFeature(feature: FreeformDeckFeature): ImageVector =
     FreeformDeckFeature.LINK_JUMP -> Icons.Filled.Link
 }
 
-private fun freeformLiveStatusLabel(
+internal fun freeformLiveStatusLabel(
     deck: FreeformDockDeck,
     linkDeviceState: DeviceLinkState,
     adbTelemetry: DeviceTelemetry,
@@ -123,7 +118,7 @@ private fun freeformLiveStatusLabel(
     }
 }
 
-private fun freeformActionButtonLabel(deck: FreeformDockDeck): String {
+internal fun freeformActionButtonLabel(deck: FreeformDockDeck): String {
     val activeOpt = deck.activeOption()
     return when (deck.feature) {
         FreeformDeckFeature.MEDIA_DECK -> when (activeOpt.key) {
@@ -136,7 +131,11 @@ private fun freeformActionButtonLabel(deck: FreeformDockDeck): String {
             val shortName = LinkQuickToggleOption.fromId(activeOpt.key)?.shortLabel ?: activeOpt.label
             "Toggle $shortName"
         }
-        FreeformDeckFeature.HARDWARE_MONITOR -> if (activeOpt.key == "open_link") "Open Stats" else "Refresh"
+        FreeformDeckFeature.HARDWARE_MONITOR -> when (activeOpt.key) {
+            "open_link" -> "Open Stats"
+            "home_status" -> "Home PC"
+            else -> "Refresh"
+        }
         FreeformDeckFeature.CONTROL_SHORTCUT -> "Open ${activeOpt.label}"
         FreeformDeckFeature.STREAM_SHORTCUT -> "Start ${activeOpt.label}"
         FreeformDeckFeature.TERMINAL_ACTION -> if (activeOpt.key == "open_console") "Console" else "Run ${activeOpt.label}"
@@ -154,6 +153,7 @@ fun FreeformDeckBanner(
     adbState: AdbConnectionState,
     heroBannerStyle: DeckHeroBannerStyle,
     customHeroBannerPath: String,
+    isTv: Boolean = false,
     onExecuteAction: () -> Unit,
     onCycleOption: () -> Unit,
     onEditDeck: () -> Unit,
@@ -198,6 +198,7 @@ fun FreeformDeckBanner(
         customHeroBannerPath = customHeroBannerPath,
         onClick = onEditDeck,
         onLongClick = onLongClick,
+        isTv = isTv,
         modifier = modifier.testTag("freeform_deck_banner_${deck.id}")
     ) {
         Column(
@@ -339,161 +340,6 @@ fun FreeformDeckBanner(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun FreeformGridDeckTile(
-    deck: FreeformDockDeck,
-    linkTransportState: LinkTransportState,
-    linkDeviceState: DeviceLinkState,
-    adbState: AdbConnectionState,
-    adbTelemetry: DeviceTelemetry,
-    localTelemetry: PeerDeviceTelemetry?,
-    streamTelemetry: StreamTelemetry,
-    onExecuteAction: () -> Unit,
-    onCycleOption: () -> Unit,
-    onLongClick: () -> Unit,
-    onMediaAction: (String) -> Unit,
-    onToggleMute: () -> Unit,
-    onSetVolume: (Int) -> Unit,
-    onSetBrightness: (Int) -> Unit,
-    onToggleAutoBrightness: () -> Unit,
-    onToggleQuickSettingById: (String) -> Unit,
-    onSelectQuickOptionKey: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val orientation = deck.orientation
-    val accent = freeformAccentColor(deck.accentKey)
-    val (statusLabel, isLive) = freeformLiveStatusLabel(
-        deck = deck,
-        linkDeviceState = linkDeviceState,
-        adbTelemetry = adbTelemetry,
-        localTelemetry = localTelemetry,
-        streamTelemetry = streamTelemetry,
-        adbState = adbState
-    )
-    val featureIcon = remember(deck.feature) { iconForFreeformFeature(deck.feature) }
-    val tileConfig = remember(deck) {
-        DockTileCustomConfig(
-            orientation = deck.orientation,
-            widgetStyle = deck.widgetStyle,
-            quickToggleIds = deck.quickToggleIds
-        )
-    }
-    val resolvedStyle = if (deck.widgetStyle != DockTileWidgetStyle.AUTO) {
-        deck.widgetStyle
-    } else {
-        when (deck.feature) {
-            FreeformDeckFeature.MEDIA_DECK -> DockTileWidgetStyle.MEDIA_CONTROLS
-            FreeformDeckFeature.QUICK_TOGGLE -> DockTileWidgetStyle.QUICK_TOGGLES
-            FreeformDeckFeature.HARDWARE_MONITOR -> DockTileWidgetStyle.HARDWARE_MONITOR
-            FreeformDeckFeature.CONTROL_SHORTCUT,
-            FreeformDeckFeature.STREAM_SHORTCUT,
-            FreeformDeckFeature.TERMINAL_ACTION,
-            FreeformDeckFeature.LINK_JUMP -> DockTileWidgetStyle.ACTIONS_PAD
-        }
-    }
-
-    TouchGridDeckSurface(
-        isLive = isLive,
-        orientation = orientation,
-        accent = accent,
-        onLongClick = onLongClick,
-        modifier = modifier
-    ) {
-        TouchGridDeckPrimaryArea(
-            title = deck.title,
-            icon = featureIcon,
-            accent = accent,
-            isLive = isLive,
-            statusLabel = statusLabel,
-            orientation = orientation,
-            onClick = onExecuteAction,
-            onLongClick = onLongClick,
-            tileTestTag = "freeform_grid_tile_${deck.id}"
-        ) {
-            if (deck.subtitle.isNotBlank()) {
-                Text(
-                    text = deck.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        if (resolvedStyle != DockTileWidgetStyle.ACTIONS_PAD) {
-            CustomWidgetOverlayForTile(
-                style = resolvedStyle,
-                orientation = orientation,
-                tileConfig = tileConfig,
-                linkDeviceState = linkDeviceState,
-                adbTelemetry = adbTelemetry,
-                localTelemetry = localTelemetry,
-                streamTelemetry = streamTelemetry,
-                adbState = adbState,
-                linkTransportState = linkTransportState,
-                accent = accent,
-                onMediaAction = onMediaAction,
-                onToggleMute = onToggleMute,
-                onSetVolume = onSetVolume,
-                onSetBrightness = onSetBrightness,
-                onToggleAutoBrightness = onToggleAutoBrightness,
-                onToggleQuickSettingById = onToggleQuickSettingById,
-                testTagPrefix = "freeform_${deck.id}"
-            )
-            if (orientation == DockTileOrientation.HORIZONTAL && deck.feature == FreeformDeckFeature.HARDWARE_MONITOR) {
-                TouchGridActionPill(
-                    label = freeformActionButtonLabel(deck),
-                    selected = true,
-                    accent = accent,
-                    icon = featureIcon,
-                    onClick = onExecuteAction,
-                    testTag = "freeform_grid_action_${deck.id}",
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        } else {
-            val opts = remember(deck.feature) { deck.resolvedOptions() }
-            val activeOpt = remember(deck.actionKey, opts) {
-                opts.firstOrNull { it.key == deck.actionKey } ?: opts.first()
-            }
-            val activeIdx = remember(activeOpt, opts) { opts.indexOf(activeOpt).coerceAtLeast(0) }
-
-            SwipeableGridStepPill(
-                label = freeformActionButtonLabel(deck),
-                icon = featureIcon,
-                accent = accent,
-                active = isLive,
-                currentIndex = activeIdx,
-                totalSteps = opts.size.coerceAtLeast(1),
-                onTap = onExecuteAction,
-                onStepDelta = { _ -> onCycleOption() },
-                testTag = "freeform_grid_action_${deck.id}",
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (orientation != DockTileOrientation.COMPACT) {
-                val quickOpts = opts.take(if (orientation == DockTileOrientation.HORIZONTAL) 4 else 2)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    quickOpts.forEach { opt ->
-                        TouchGridActionPill(
-                            label = opt.label,
-                            selected = opt.key == activeOpt.key,
-                            accent = accent,
-                            onClick = { onSelectQuickOptionKey(opt.key) },
-                            testTag = "freeform_grid_opt_${deck.id}_${opt.key}",
-                            modifier = Modifier.weight(1f)
                         )
                     }
                 }

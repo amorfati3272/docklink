@@ -52,13 +52,13 @@ import com.example.ui.icons.filled.RestartAlt
 import com.example.ui.icons.filled.Terminal
 import com.example.ui.theme.MonoTextStyle
 
-enum class HubDomainFilter(val label: String, val shortCode: String) {
-    ALL("All", "ALL"),
-    SERVICES("Shortcuts & Services", "SVC"),
-    REMOTE_DESKTOP("Remote Desktop", "RD"),
-    NETWORKING("Networking", "NET"),
-    FILES("Files & Transfer", "FILE"),
-    ADMINISTRATION("Admin & Routines", "ADM");
+enum class HubDomainFilter(val labelRes: Int, val shortCode: String) {
+    ALL(R.string.hub_domain_all, "ALL"),
+    SERVICES(R.string.hub_domain_services, "SVC"),
+    REMOTE_DESKTOP(R.string.hub_domain_remote_desktop, "RD"),
+    NETWORKING(R.string.hub_domain_networking, "NET"),
+    FILES(R.string.hub_domain_files, "FILE"),
+    ADMINISTRATION(R.string.hub_domain_admin, "ADM");
 
     fun iconVector(): ImageVector = when (this) {
         ALL -> Icons.Filled.Hub
@@ -101,17 +101,20 @@ fun HubTransportHeader(
         else -> MaterialTheme.colorScheme.outline
     }
 
+    val activeFilterLabel = stringResource(activeFilter.labelRes)
     val headerTitle = if (activeFilter == HubDomainFilter.ALL) {
-        "Hub · All Domains"
+        stringResource(R.string.hub_header_all_domains)
     } else {
-        "Hub · ${activeFilter.label}"
+        stringResource(R.string.hub_header_domain, activeFilterLabel)
     }
+    val enginesText = stringResource(R.string.hub_header_engines_on, readyCount, totalCount)
+    val switchHintText = stringResource(R.string.hub_header_tap_switch)
     val headerSubtitle = buildString {
-        append("$readyCount/$totalCount engines ON")
+        append(enginesText)
         if (isWebHubRunning) {
             append(" · Web Hub :$activePort")
         } else {
-            append(" · Tap to switch domains")
+            append(" · $switchHintText")
         }
     }
 
@@ -253,7 +256,7 @@ fun HubTransportHeader(
                             },
                             label = {
                                 Text(
-                                    text = "${filter.label} (${filter.shortCode})",
+                                    text = "${stringResource(filter.labelRes)} (${filter.shortCode})",
                                     style = MonoTextStyle,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                     maxLines = 1,
@@ -292,7 +295,7 @@ fun HubTransportHeader(
                         },
                         label = {
                             Text(
-                                text = "Refresh",
+                                text = stringResource(R.string.action_refresh),
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
@@ -320,7 +323,10 @@ fun HubTransportHeader(
                         },
                         label = {
                             Text(
-                                text = if (readyCount > 0) "Disable Engines" else "Enable Engines",
+                                text = stringResource(
+                                    if (readyCount > 0) R.string.hub_header_disable_engines
+                                    else R.string.hub_header_enable_engines
+                                ),
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
@@ -348,7 +354,7 @@ fun HubTransportHeader(
                         },
                         label = {
                             Text(
-                                text = if (isWebHubRunning) "Web Hub :$activePort" else "Start Web Hub",
+                                text = if (isWebHubRunning) "Web Hub :$activePort" else stringResource(R.string.hub_header_start_web_hub),
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
@@ -379,7 +385,7 @@ fun HubTransportHeader(
                         },
                         label = {
                             Text(
-                                text = "App Settings",
+                                text = stringResource(R.string.hub_header_app_settings),
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false

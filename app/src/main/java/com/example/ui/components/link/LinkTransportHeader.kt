@@ -128,7 +128,9 @@ fun LinkTransportHeaderCard(
         adbState == AdbConnectionState.CONNECTED
     val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
     val avail = transportState.availability
-    val needsPermissions = !avail.nearbyPermissionsGranted || !avail.bluetoothPermissionsGranted
+    val needsPermissions = !avail.nearbyPermissionsGranted ||
+        !avail.bluetoothPermissionsGranted ||
+        !avail.localNetworkPermissionGranted
     var tailscaleEditorVisible by rememberSaveable { mutableStateOf(false) }
     var tailscaleHostDraft by rememberSaveable { mutableStateOf("") }
     val activePeerProfile = remember(
@@ -168,7 +170,7 @@ fun LinkTransportHeaderCard(
 
     val connectedPeer = transportState.connectedPeer
     val headerTitle = when {
-        transportState.isControllingLocalDevice -> "This Device"
+        transportState.isControllingLocalDevice -> stringResource(R.string.this_device_label)
         activePeerProfile != null && isConnected -> activePeerProfile.displayName
         connectedPeer != null -> connectedPeer.name
         adbState == AdbConnectionState.CONNECTED -> activeDeviceName ?: stringResource(R.string.link_connected_device)
@@ -515,7 +517,7 @@ fun LinkTransportHeaderCard(
                         },
                         label = {
                             Text(
-                                text = "Settings",
+                                text = stringResource(R.string.nav_settings),
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
@@ -533,7 +535,7 @@ fun LinkTransportHeaderCard(
                             },
                             label = {
                                 Text(
-                                    text = "Permissions",
+                                    text = stringResource(R.string.action_permissions),
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false
@@ -551,7 +553,7 @@ fun LinkTransportHeaderCard(
                         },
                         label = {
                             Text(
-                                text = "Watch UI",
+                                text = stringResource(R.string.action_watch_ui),
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
@@ -796,7 +798,7 @@ fun LinkTransportHeaderCard(
                         },
                         label = {
                             Text(
-                                text = "This Device",
+                                text = stringResource(R.string.this_device_label),
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false

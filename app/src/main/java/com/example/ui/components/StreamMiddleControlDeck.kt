@@ -119,6 +119,8 @@ fun StreamMiddleControlDeck(
     scanningRemoteServices: Set<String> = emptySet(),
     onScanRemoteHosts: (com.example.core.network.RemoteDiscoveryService) -> Unit = {},
     onSelectDiscoveredRemoteHost: (com.example.core.network.RemoteDiscoveryService, com.example.core.network.DiscoveredRemoteHost) -> Unit = { _, _ -> },
+    steamLinkState: com.example.core.steam.SteamLinkSessionState = com.example.core.steam.SteamLinkSessionState(),
+    onPairSteamHost: (String) -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -170,6 +172,8 @@ fun StreamMiddleControlDeck(
                     isScanningHosts = extraDiscService.id in scanningRemoteServices,
                     onScanHosts = { onScanRemoteHosts(extraDiscService) },
                     onSelectDiscoveredHost = { onSelectDiscoveredRemoteHost(extraDiscService, it) },
+                    steamLinkState = steamLinkState,
+                    onPairSteamHost = onPairSteamHost,
                     showRoutingChips = false
                 )
             }

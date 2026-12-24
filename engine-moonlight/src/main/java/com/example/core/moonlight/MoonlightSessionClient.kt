@@ -315,13 +315,14 @@ class MoonlightSessionClient(
         httpPort: Int = 47989
     ): Result<MoonlightHostInfo> = withContext(Dispatchers.IO) {
         val cleanHost = sanitizeHost(rawHost)
+        val gameStreamHttpPort = if (httpPort in 1..65535 && httpPort != 47990) httpPort else 47989
         if (cleanHost.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Enter a Sunshine / PC host address"))
         }
         _state.update {
-            it.copy(isQueryingHost = true, error = null, statusMessage = "Querying $cleanHost:$httpPort…")
+            it.copy(isQueryingHost = true, error = null, statusMessage = "Querying $cleanHost:$gameStreamHttpPort…")
         }
-        val result = runCatching { queryServerInfo(cleanHost, httpPort) }
+        val result = runCatching { queryServerInfo(cleanHost, gameStreamHttpPort) }
         val failure = result.exceptionOrNull()
         if (failure is CancellationException) throw failure
         result.onSuccess { info ->
@@ -345,7 +346,7 @@ class MoonlightSessionClient(
                 it.copy(
                     isQueryingHost = false,
                     error = err.message ?: "Host unreachable",
-                    statusMessage = "Could not reach Sunshine on $cleanHost:$httpPort"
+                    statusMessage = "Could not reach Sunshine on $cleanHost:$gameStreamHttpPort"
                 )
             }
         }
@@ -430,6 +431,7 @@ class MoonlightSessionClient(
         onIpUpdated: (suspend (String, MoonlightHostInfo) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         var cleanHost = sanitizeHost(rawHost)
+        val gameStreamHttpPort = if (httpPort in 1..65535 && httpPort != 47990) httpPort else 47989
         if (cleanHost.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Enter a Sunshine host first"))
         }
@@ -447,7 +449,7 @@ class MoonlightSessionClient(
         val allowLanRecovery = isLikelyLanHost(cleanHost)
         val preInfo = probeHostWithRecovery(
             rawHost = cleanHost,
-            httpPort = httpPort,
+            httpPort = gameStreamHttpPort,
             expectedUniqueId = expectedUniqueId,
             expectedMac = expectedMac,
             expectedHostName = expectedHostName,
@@ -494,7 +496,7 @@ class MoonlightSessionClient(
             // Step 1: getservercert (blocks on host until user enters PIN)
             enteredStep1 = true
             val getCertUrl =
-                "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
+                "http://$cleanHost:$gameStreamHttpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
                     "&devicename=roth&updateState=1&phrase=getservercert&salt=${saltBytes.toHexString()}&clientcert=$certPemHex"
             val step1Xml = executeGet(pairingHttpClient, getCertUrl, trackPairingCall = true)
             if (extractXmlTag(step1Xml, "paired") != "1") {
@@ -518,7 +520,7 @@ class MoonlightSessionClient(
             val randomChallenge = ByteArray(16).also { SecureRandom().nextBytes(it) }
             val encChallenge = aes128EcbNoPadding(Cipher.ENCRYPT_MODE, aesKey, randomChallenge)
             val challengeUrl =
-                "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
+                "http://$cleanHost:$gameStreamHttpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
                     "&devicename=roth&updateState=1&clientchallenge=${encChallenge.toHexString()}"
             val step2Xml = executeGet(pairingHttpClient, challengeUrl, trackPairingCall = true)
             if (extractXmlTag(step2Xml, "paired") != "1") {
@@ -549,7 +551,7 @@ class MoonlightSessionClient(
             )
             val challengeRespEnc = aes128EcbNoPadding(Cipher.ENCRYPT_MODE, aesKey, challengeRespHash)
             val serverRespUrl =
-                "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
+                "http://$cleanHost:$gameStreamHttpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
                     "&devicename=roth&updateState=1&serverchallengeresp=${challengeRespEnc.toHexString()}"
             val step3Xml = executeGet(pairingHttpClient, serverRespUrl, trackPairingCall = true)
             if (extractXmlTag(step3Xml, "paired") != "1") {
@@ -586,7 +588,7 @@ class MoonlightSessionClient(
             }
             val clientPairingSecret = clientSecret + clientSignature
             val clientSecretUrl =
-                "http://$cleanHost:$httpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
+                "http://$cleanHost:$gameStreamHttpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
                     "&devicename=roth&updateState=1&clientpairingsecret=${clientPairingSecret.toHexString()}"
             val step4Xml = executeGet(pairingHttpClient, clientSecretUrl, trackPairingCall = true)
             if (extractXmlTag(step4Xml, "paired") != "1") {
@@ -635,12 +637,12 @@ class MoonlightSessionClient(
                     statusMessage = "Paired with $cleanHost"
                 )
             }
-            probeHost(cleanHost, httpPort)
+            probeHost(cleanHost, gameStreamHttpPort)
         }.onFailure { err ->
             // Clear any half-open pairing session on the host so retrying works immediately
             if (enteredStep1) {
                 runCatching {
-                    val unpairUrl = "http://$cleanHost:$httpPort/unpair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}"
+                    val unpairUrl = "http://$cleanHost:$gameStreamHttpPort/unpair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}"
                     executeGet(DockHttpClients.shared, unpairUrl)
                 }
             }
@@ -1335,6 +1337,7 @@ class MoonlightSessionClient(
         val req = Request.Builder()
             .url(url)
             .header("Cache-Control", "no-store")
+            .header("Connection", "close")
             .get()
             .build()
         val call = client.newCall(req)

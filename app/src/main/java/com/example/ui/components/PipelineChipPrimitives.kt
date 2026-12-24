@@ -62,9 +62,9 @@ internal fun PipelineRoutingChips(
     selected: ClientRoutingPreference,
     onSelect: (ClientRoutingPreference) -> Unit,
     testTagPrefix: String? = null,
-    autoLabel: String = "Auto",
-    embeddedLabel: String = "Built-in",
-    externalLabel: String = "App",
+    autoLabel: String = stringResource(R.string.label_auto),
+    embeddedLabel: String = stringResource(R.string.label_built_in),
+    externalLabel: String = stringResource(R.string.label_app),
     hasEmbedded: Boolean = true,
     hasExternal: Boolean = true,
     chipModifier: Modifier = Modifier
@@ -79,7 +79,7 @@ internal fun PipelineRoutingChips(
         val nextPref = if (isExternal) ClientRoutingPreference.EMBEDDED else ClientRoutingPreference.EXTERNAL_APP
         val activeLabel = if (isExternal) externalLabel else embeddedLabel
         val activeIcon = if (isExternal) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.PlayArrow
-        val activeCd = if (isExternal) "External app" else "Built-in player"
+        val activeCd = if (isExternal) stringResource(R.string.label_external_app) else stringResource(R.string.label_built_in_player)
         FilterChip(
             selected = true,
             onClick = { onSelect(nextPref) },

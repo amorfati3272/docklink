@@ -382,6 +382,13 @@ private fun DockLinkApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
 
+    DisposableEffect(physicalPads, viewModel) {
+        viewModel.attachPhysicalPads(physicalPads)
+        onDispose {
+            viewModel.detachPhysicalPads(physicalPads)
+        }
+    }
+
     // Coordinate foreground/background battery budget & unstick any held Bluetooth HID inputs
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -836,6 +843,10 @@ private fun DockLinkApp(
                         ) {
                             StartupGuideDeckBanner(
                                 heroBannerStyle = settings.deckHeroBannerStyle,
+                                customHeroBannerPath = settings.heroBannerPathForDeck(2),
+                                initialSelectedDevices = settings.startupGuideDevices,
+                                initialSelectedServices = settings.startupGuideServices,
+                                onApplySetup = viewModel::applyStartupGuideAutomation,
                                 onDismiss = {
                                     onboardingPrefs.edit().putBoolean("completed_v1", true).apply()
                                     showStartupGuide = false

@@ -115,6 +115,7 @@ data class TransportAvailability(
     val playServicesAvailable: Boolean = false,
     val nearbyPermissionsGranted: Boolean = false,
     val bluetoothPermissionsGranted: Boolean = false,
+    val localNetworkPermissionGranted: Boolean = true,
     val bluetoothEnabled: Boolean = false,
     val tailscaleActive: Boolean = false,
     val localTailscaleIp: String? = null,

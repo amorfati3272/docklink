@@ -414,7 +414,7 @@ private fun LinkQuickBrightnessCard(
         icon = Icons.Filled.BrightnessHigh,
         testTag = "link_quick_card_brightness",
         initiallyExpanded = true,
-        collapsedSummary = "$pct% • ${if (state.autoBrightness) "Auto" else "Manual"}",
+        collapsedSummary = "$pct% • ${if (state.autoBrightness) stringResource(R.string.label_auto) else stringResource(R.string.label_manual)}",
         trailing = {
             Text(
                 text = "$pct%",

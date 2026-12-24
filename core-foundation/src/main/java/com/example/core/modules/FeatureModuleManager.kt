@@ -56,13 +56,22 @@ data class FeatureModulesState(
     }
 }
 
-private class EmbeddedMoonlightProvider : MoonlightModuleContract {
-    override val moduleVersion: String = "1.0.0-vplus"
-
-    override val hasNativeMoonlightCore: Boolean = runCatching {
-        System.loadLibrary("moonlight-core")
+internal fun tryLoadBundledLibrary(libName: String, classLoader: ClassLoader?): Boolean {
+    if (classLoader is dalvik.system.BaseDexClassLoader) {
+        val found = runCatching { classLoader.findLibrary(libName) != null }.getOrDefault(false)
+        if (!found) return false
+    }
+    return runCatching {
+        System.loadLibrary(libName)
         true
     }.getOrDefault(false)
+}
+
+private class EmbeddedMoonlightProvider(classLoader: ClassLoader?) : MoonlightModuleContract {
+    override val moduleVersion: String = "1.0.0-vplus"
+
+    override val hasNativeMoonlightCore: Boolean =
+        tryLoadBundledLibrary("moonlight-core", classLoader)
 
     override val supportedFeatures: List<String> = listOf(
         "background_play",
@@ -76,13 +85,11 @@ private class EmbeddedMoonlightProvider : MoonlightModuleContract {
     )
 }
 
-private class EmbeddedTailnetProvider : TailnetModuleContract {
+private class EmbeddedTailnetProvider(classLoader: ClassLoader?) : TailnetModuleContract {
     override val moduleVersion: String = "1.0.0-tsnet"
 
-    override val hasNativeTsnetCore: Boolean = runCatching {
-        System.loadLibrary("tailscale")
-        true
-    }.getOrDefault(false)
+    override val hasNativeTsnetCore: Boolean =
+        tryLoadBundledLibrary("tailscale", classLoader)
 
     override val defaultLocalProxyPort: Int = 1055
 }
@@ -96,8 +103,16 @@ class FeatureModuleManager(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("docklink_feature_modules", Context.MODE_PRIVATE)
 
-    private val moonlightContract: MoonlightModuleContract by lazy { EmbeddedMoonlightProvider() }
-    private val tailnetContract: TailnetModuleContract by lazy { EmbeddedTailnetProvider() }
+    private val moonlightContract: MoonlightModuleContract by lazy { EmbeddedMoonlightProvider(context.classLoader) }
+    private val tailnetContract: TailnetModuleContract by lazy { EmbeddedTailnetProvider(context.classLoader) }
+    private val freeRdpNativeCoreAvailable: Boolean by lazy {
+        runCatching {
+            val cls = Class.forName("com.freerdp.freerdpcore.services.LibFreeRDP")
+            (cls.getMethod("isNativeAvailable").invoke(null) as? Boolean) ?: false
+        }.getOrElse {
+            tryLoadBundledLibrary("freerdp-android", context.classLoader)
+        }
+    }
 
     private val _state = MutableStateFlow(FeatureModulesState())
     val state: StateFlow<FeatureModulesState> = _state.asStateFlow()
@@ -159,11 +174,13 @@ class FeatureModuleManager(private val context: Context) {
         val enabled = isEmbeddedEnabledFlag(moduleId)
         val hasNative = when (moduleId) {
             DynamicModuleIds.FEATURE_MOONLIGHT -> moonlightContract.hasNativeMoonlightCore
+            DynamicModuleIds.FEATURE_FREERDP -> freeRdpNativeCoreAvailable
             DynamicModuleIds.FEATURE_TAILNET -> tailnetContract.hasNativeTsnetCore
             else -> false
         }
         val status = when {
             enabled && hasNative -> "Built-in + native core"
+            enabled && moduleId == DynamicModuleIds.FEATURE_FREERDP -> "X.224 probe · External RDP App"
             enabled -> "Built-in · Ready"
             else -> "Disabled (tap Enable)"
         }
@@ -178,8 +195,7 @@ class FeatureModuleManager(private val context: Context) {
     }
 
     private fun isEmbeddedEnabledFlag(moduleId: String): Boolean {
-        val defaultEnabled = moduleId != DynamicModuleIds.FEATURE_VNC
-        return prefs.getBoolean("embedded_enabled_$moduleId", defaultEnabled)
+        return prefs.getBoolean("embedded_enabled_$moduleId", true)
     }
 
     private fun setEmbeddedEnabledFlag(moduleId: String, enabled: Boolean) {

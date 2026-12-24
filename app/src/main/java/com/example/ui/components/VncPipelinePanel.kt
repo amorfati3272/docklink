@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -101,7 +103,15 @@ fun VncSetupSection(
 ) {
     var editingRoute by rememberSaveable { mutableStateOf<String?>(null) }
     var hostDraft by rememberSaveable { mutableStateOf("") }
+    var editingPassword by rememberSaveable { mutableStateOf(false) }
+    var passwordDraft by rememberSaveable { mutableStateOf(vncConfig.password) }
     var showAppPicker by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(vncState.needsPassword) {
+        if (vncState.needsPassword) {
+            passwordDraft = vncConfig.password
+            editingPassword = true
+        }
+    }
 
     val effectiveLan = vncConfig.lanHost.ifBlank { fallbackLanIp }
     val effectiveTn = vncConfig.tailnetHost.ifBlank { fallbackTailnetIp }
@@ -302,6 +312,18 @@ fun VncSetupSection(
                 )
 
                 if (!preferExternal) {
+                    PipelineActionChip(
+                        label = if (vncConfig.password.isNotEmpty()) "Password ✓" else "Password",
+                        icon = Icons.Filled.Key,
+                        emphasized = vncState.needsPassword,
+                        onClick = {
+                            if (!editingPassword) {
+                                passwordDraft = vncConfig.password
+                            }
+                            editingPassword = !editingPassword
+                        },
+                        testTag = "vnc_password_toggle_btn"
+                    )
                     FilterChip(
                         selected = false,
                         enabled = !vncState.isProbing && resolvedHost.isNotBlank(),
@@ -430,6 +452,55 @@ fun VncSetupSection(
             }
         }
 
+        // Expandable inline VNC password editor (auto-revealed if TightVNC / VNC server requires password)
+        AnimatedVisibility(
+            visible = editingPassword,
+            enter = DockMotion.rowEnter,
+            exit = DockMotion.rowExit
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = passwordDraft,
+                    onValueChange = { passwordDraft = it },
+                    label = {
+                        Text(
+                            text = "VNC Password",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    placeholder = { Text("Enter TightVNC / VNC password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    textStyle = MonoTextStyle,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("vnc_inline_password_input")
+                )
+                IconButton(
+                    onClick = {
+                        val nextPw = passwordDraft
+                        onUpdateConfig { it.copy(password = nextPw) }
+                        editingPassword = false
+                        if (resolvedHost.isNotBlank()) onConnectEmbedded()
+                    },
+                    modifier = Modifier.testTag("vnc_inline_password_save_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = stringResource(R.string.action_save),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
         // Show compact status/error line only when relevant (keeps idle height identical to Moonlight)
         AnimatedVisibility(
             visible = vncState.error != null ||
@@ -437,7 +508,8 @@ fun VncSetupSection(
                 vncState.isProbing ||
                 vncState.isConnected ||
                 vncState.latencyMs != null ||
-                editingRoute != null,
+                editingRoute != null ||
+                editingPassword,
             enter = DockMotion.rowEnter,
             exit = DockMotion.rowExit
         ) {

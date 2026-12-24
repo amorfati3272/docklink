@@ -155,15 +155,19 @@ class SteamLinkClient {
         )
         private const val MSG_TYPE_DISCOVERY = 0
         private const val MSG_TYPE_STATUS = 1
-        private const val MSG_TYPE_DEVICE_AUTH_REQ = 4
-        private const val MSG_TYPE_DEVICE_AUTH_RESP = 5
-        private const val PAIRING_RESPONSE_TIMEOUT_MS = 2_500L
+        private const val MSG_TYPE_DEVICE_AUTH_REQ = 3
+        private const val MSG_TYPE_DEVICE_AUTH_RESP = 4
+        private const val MSG_TYPE_DEVICE_AUTH_CANCEL = 5
+        private const val PAIRING_RESPONSE_TIMEOUT_MS = 45_000L
+        private const val PAIRING_RESEND_INTERVAL_MS = 2_000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessionGen = AtomicLong(0L)
     private val localClientId: Long = abs(SecureRandom().nextLong()).coerceAtLeast(1000L)
     private var sessionJob: Job? = null
+    private var pairingJob: Job? = null
+    private val pairingGen = AtomicLong(0L)
     private val sentPacketCount = AtomicLong(0L)
     private val ackPacketCount = AtomicLong(0L)
     private val failedPacketCount = AtomicLong(0L)
@@ -279,11 +283,41 @@ class SteamLinkClient {
         }
     }
 
+    fun cancelPairing(onLog: (String) -> Unit = {}) {
+        pairingGen.incrementAndGet()
+        pairingJob?.cancel()
+        pairingJob = null
+        val activePin = _state.value.activePairPin
+        val host = sanitizeHost(_state.value.activeHost).ifBlank {
+            _state.value.discoveredHosts.firstOrNull()?.host.orEmpty()
+        }
+        val port = _state.value.activePort.takeIf { it in 1..65535 } ?: DEFAULT_DISCOVERY_PORT
+        if (activePin != null && host.isNotBlank()) {
+            scope.launch {
+                runCatching {
+                    val pkt = buildAuthCancelPacket()
+                    DatagramSocket().use { sock ->
+                        sock.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName(host), port))
+                    }
+                }
+            }
+            onLog("STEAM LINK: Cancelled pairing PIN $activePin for $host")
+        }
+        _state.update {
+            it.copy(
+                isPairing = false,
+                activePairPin = null,
+                statusMessage = "Steam Link pairing cancelled"
+            )
+        }
+    }
+
     fun requestPairing(
         rawHost: String,
         port: Int = DEFAULT_DISCOVERY_PORT,
         deviceName: String = "DockLink Android",
         responseTimeoutMs: Long = PAIRING_RESPONSE_TIMEOUT_MS,
+        customPin: String? = null,
         onLog: (String) -> Unit = {}
     ) {
         val host = sanitizeHost(rawHost)
@@ -291,11 +325,16 @@ class SteamLinkClient {
             _state.update { it.copy(error = "Enter a Steam host IP first") }
             return
         }
-        scope.launch {
-            val pin = "%04d".format(SecureRandom().nextInt(10_000))
+        pairingJob?.cancel()
+        val gen = pairingGen.incrementAndGet()
+        pairingJob = scope.launch {
+            val cleanedCustom = customPin?.filter(Char::isDigit)?.take(4).orEmpty()
+            val pin = if (cleanedCustom.length == 4) cleanedCustom else "%04d".format(SecureRandom().nextInt(10_000))
             _state.update {
                 it.copy(
                     isPairing = true,
+                    activeHost = host,
+                    activePort = port,
                     activePairPin = pin,
                     error = null,
                     statusMessage = "Enter PIN $pin in Steam -> Settings -> Remote Play on $host"
@@ -306,24 +345,33 @@ class SteamLinkClient {
             val authOutcome: AuthExchangeResult = runCatching {
                 val authPkt = buildAuthRequestPacket(deviceName = deviceName, pin = pin)
                 DatagramSocket().use { sock ->
-                    sock.soTimeout = responseTimeoutMs.coerceIn(250L, 1_000L).toInt()
+                    val effectiveTimeout = responseTimeoutMs.coerceAtLeast(250L)
+                    sock.soTimeout = effectiveTimeout.coerceIn(250L, 1_000L).toInt()
                     val addr = InetAddress.getByName(host)
                     sock.send(DatagramPacket(authPkt, authPkt.size, addr, port))
                     sentPacketCount.incrementAndGet()
 
-                    val deadline = System.currentTimeMillis() + responseTimeoutMs.coerceAtLeast(250L)
+                    val deadline = System.currentTimeMillis() + effectiveTimeout
+                    var nextResendAt = System.currentTimeMillis() + PAIRING_RESEND_INTERVAL_MS
                     val buf = ByteArray(2048)
-                    while (System.currentTimeMillis() < deadline) {
+                    while (isActive && gen == pairingGen.get() && System.currentTimeMillis() < deadline) {
                         val rx = DatagramPacket(buf, buf.size)
                         val received = runCatching {
                             sock.receive(rx)
                             true
                         }.getOrDefault(false)
-                        if (!received) continue
-                        val parsed = parseAuthResponsePacket(buf, rx.length)
-                        if (parsed != null) {
-                            ackPacketCount.incrementAndGet()
-                            return@use parsed
+                        if (received) {
+                            val parsed = parseAuthResponsePacket(buf, rx.length)
+                            if (parsed != null) {
+                                ackPacketCount.incrementAndGet()
+                                return@use parsed
+                            }
+                        } else if (System.currentTimeMillis() >= nextResendAt && effectiveTimeout >= PAIRING_RESEND_INTERVAL_MS) {
+                            runCatching {
+                                sock.send(DatagramPacket(authPkt, authPkt.size, addr, port))
+                                sentPacketCount.incrementAndGet()
+                            }
+                            nextResendAt = System.currentTimeMillis() + PAIRING_RESEND_INTERVAL_MS
                         }
                     }
                     AuthExchangeResult.NoResponse
@@ -332,6 +380,8 @@ class SteamLinkClient {
                 failedPacketCount.incrementAndGet()
                 AuthExchangeResult.TransportError(err.message ?: "UDP send failed")
             }
+
+            if (gen != pairingGen.get()) return@launch
 
             when (authOutcome) {
                 is AuthExchangeResult.Approved -> {
@@ -359,6 +409,7 @@ class SteamLinkClient {
                     _state.update { cur ->
                         cur.copy(
                             isPairing = false,
+                            activePairPin = null,
                             pairedHosts = cur.pairedHosts - host,
                             discoveredHosts = cur.discoveredHosts.map {
                                 if (it.host.equals(host, ignoreCase = true)) it.copy(isPaired = false) else it
@@ -372,11 +423,12 @@ class SteamLinkClient {
                     }
                 }
                 is AuthExchangeResult.NoResponse -> {
-                    val msg = "No pairing authorization response from $host:$port — confirm PIN $pin in Steam"
+                    val msg = "Pairing PIN $pin timed out waiting for $host:$port — confirm Steam Remote Play is enabled"
                     onLog("STEAM LINK: $msg")
                     _state.update { cur ->
                         cur.copy(
                             isPairing = false,
+                            activePairPin = null,
                             pairedHosts = cur.pairedHosts - host,
                             discoveredHosts = cur.discoveredHosts.map {
                                 if (it.host.equals(host, ignoreCase = true)) it.copy(isPaired = false) else it
@@ -395,6 +447,7 @@ class SteamLinkClient {
                     _state.update { cur ->
                         cur.copy(
                             isPairing = false,
+                            activePairPin = null,
                             packetsSent = sentPacketCount.get(),
                             packetsAcknowledged = ackPacketCount.get(),
                             packetsFailed = failedPacketCount.get(),
@@ -648,16 +701,42 @@ class SteamLinkClient {
         return wrapValveBroadcast(header, body)
     }
 
+    private fun buildClientToken(): ByteArray {
+        val token = ByteArray(16)
+        var v = localClientId
+        for (i in 0 until 8) {
+            token[i] = ((v ushr (i * 8)) and 0xFF).toByte()
+            token[i + 8] = (((v xor 0x5A3C96E1L) ushr (i * 8)) and 0xFF).toByte()
+        }
+        return token
+    }
+
     private fun buildAuthRequestPacket(deviceName: String, pin: String): ByteArray {
+        val token = buildClientToken()
         val header = ByteArrayOutputStream().apply {
             writeProtoVarintField(1, localClientId)
             writeProtoVarintField(2, MSG_TYPE_DEVICE_AUTH_REQ.toLong())
         }.toByteArray()
+        val escrowTicket = ByteArrayOutputStream().apply {
+            writeProtoBytesField(1, pin.toByteArray(Charsets.UTF_8)) // password
+            writeProtoVarintField(2, localClientId) // identifier
+            writeProtoBytesField(3, token) // payload
+            writeProtoVarintField(4, System.currentTimeMillis() / 1000L) // timestamp
+        }.toByteArray()
         val body = ByteArrayOutputStream().apply {
-            writeProtoStringField(1, deviceName)
-            writeProtoStringField(2, pin)
+            writeProtoBytesField(1, token) // device_token
+            writeProtoStringField(2, deviceName) // device_name
+            writeProtoBytesField(3, escrowTicket) // encrypted_request
         }.toByteArray()
         return wrapValveBroadcast(header, body)
+    }
+
+    private fun buildAuthCancelPacket(): ByteArray {
+        val header = ByteArrayOutputStream().apply {
+            writeProtoVarintField(1, localClientId)
+            writeProtoVarintField(2, MSG_TYPE_DEVICE_AUTH_CANCEL.toLong())
+        }.toByteArray()
+        return wrapValveBroadcast(header, ByteArray(0))
     }
 
     private fun wrapValveBroadcast(header: ByteArray, body: ByteArray): ByteArray {
@@ -716,7 +795,7 @@ class SteamLinkClient {
         if (headerLen < 0 || 12 + headerLen + 4 > length) return null
         val headerEnd = 12 + headerLen
         val msgType = extractProtobufVarintField(raw, 12, headerEnd, fieldNumber = 2)?.toInt()
-        if (msgType != MSG_TYPE_DEVICE_AUTH_RESP) return null
+        if (msgType != MSG_TYPE_DEVICE_AUTH_RESP && msgType != 5) return null
 
         val bodyLen = readIntLE(raw, headerEnd)
         val bodyStart = headerEnd + 4
@@ -833,7 +912,10 @@ class SteamLinkClient {
     }
 
     private fun ByteArrayOutputStream.writeProtoStringField(fieldNumber: Int, text: String) {
-        val bytes = text.toByteArray(Charsets.UTF_8)
+        writeProtoBytesField(fieldNumber, text.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun ByteArrayOutputStream.writeProtoBytesField(fieldNumber: Int, bytes: ByteArray) {
         writeVarint(((fieldNumber shl 3) or 2).toLong())
         writeVarint(bytes.size.toLong())
         write(bytes)

@@ -29,10 +29,75 @@ public final class LibFreeRDP {
     private static String pin, rejected;
     private static Bitmap image;
     private static Runnable redraw;
+    private static volatile Boolean nativeAvailable;
+    private static volatile String nativeLoadError;
+
+    private static boolean hasBundledLibrary(ClassLoader loader, String libName) {
+        if (loader instanceof dalvik.system.BaseDexClassLoader) {
+            try {
+                return ((dalvik.system.BaseDexClassLoader) loader).findLibrary(libName) != null;
+            } catch (LinkageError | RuntimeException ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    public static synchronized boolean isNativeAvailable() {
+        if (nativeAvailable != null) {
+            return nativeAvailable;
+        }
+        ClassLoader loader = LibFreeRDP.class.getClassLoader();
+        boolean usesDexClassLoader = loader instanceof dalvik.system.BaseDexClassLoader;
+        if (usesDexClassLoader && !hasBundledLibrary(loader, "freerdp-android")) {
+            nativeAvailable = Boolean.FALSE;
+            nativeLoadError = "FreeRDP JNI unavailable. Check the installed ABI and native dependencies.";
+            return false;
+        }
+        if (usesDexClassLoader) {
+            String[] deps = {"c++_shared", "crypto", "ssl", "winpr3", "freerdp3", "freerdp-client3"};
+            for (String dep : deps) {
+                if (!hasBundledLibrary(loader, dep)) {
+                    continue;
+                }
+                try {
+                    System.loadLibrary(dep);
+                } catch (LinkageError | RuntimeException ignored) {
+                    // Optional/bundled dependency may already be static or loaded transitively.
+                }
+            }
+        }
+        try {
+            System.loadLibrary("freerdp-android");
+            nativeAvailable = Boolean.TRUE;
+            nativeLoadError = null;
+        } catch (LinkageError | RuntimeException e) {
+            nativeAvailable = Boolean.FALSE;
+            String detail = e.getMessage();
+            nativeLoadError = (detail != null && !detail.isEmpty())
+                ? "FreeRDP JNI unavailable (" + detail + "). Check the installed ABI and native dependencies."
+                : "FreeRDP JNI unavailable. Check the installed ABI and native dependencies.";
+        }
+        return nativeAvailable;
+    }
+
+    public static synchronized String getNativeLoadError() {
+        if (nativeAvailable == null) {
+            isNativeAvailable();
+        }
+        return nativeLoadError;
+    }
 
     public static synchronized void start(Context context, String[] args, String trusted, Listener sink) {
         if (listener != null) {
             sink.ended("Previous desktop is closing. Retry in a moment.", null);
+            return;
+        }
+        if (!isNativeAvailable()) {
+            String msg = nativeLoadError != null
+                ? nativeLoadError
+                : "FreeRDP JNI unavailable. Check the installed ABI and native dependencies.";
+            sink.ended(msg, null);
             return;
         }
         listener = sink;
@@ -45,12 +110,18 @@ public final class LibFreeRDP {
     private static synchronized void open(Context context, String[] args) {
         try {
             if (stopping) { clear(null); return; }
-            System.loadLibrary("freerdp-android");
+            if (!isNativeAvailable()) {
+                clear(nativeLoadError != null ? nativeLoadError : "FreeRDP JNI unavailable. Check the installed ABI and native dependencies.");
+                return;
+            }
             handle = freerdp_new(context);
             if (handle == 0 || !freerdp_parse_arguments(handle, args) || !freerdp_connect(handle))
                 clear("FreeRDP could not start. Check the connection options.");
         } catch (LinkageError | RuntimeException e) {
-            clear("FreeRDP JNI unavailable. Check the installed ABI and native dependencies.");
+            String detail = e.getMessage();
+            clear((detail != null && !detail.isEmpty())
+                ? "FreeRDP JNI unavailable (" + detail + "). Check the installed ABI and native dependencies."
+                : "FreeRDP JNI unavailable. Check the installed ABI and native dependencies.");
         } finally {
             java.util.Arrays.fill(args, null);
         }
@@ -84,7 +155,7 @@ public final class LibFreeRDP {
         pin = null;
         Listener sink = listener;
         listener = null;
-        sink.ended(error, rejected);
+        if (sink != null) sink.ended(error, rejected);
     }
 
     private static synchronized int verify(long id, String fingerprint) {
@@ -97,7 +168,8 @@ public final class LibFreeRDP {
     private static synchronized void status(long id, boolean connected) {
         if (id != handle || stopping) return;
         ready = connected;
-        listener.connected(connected);
+        Listener sink = listener;
+        if (sink != null) sink.connected(connected);
     }
 
     public static synchronized void observe(Runnable callback) { redraw = callback; }

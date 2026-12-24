@@ -110,12 +110,17 @@ fun MoonlightDisplaySettingsSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MoonlightFramePacingMode.entries.forEach { pacing ->
+                        val pacingLabel = when (pacing) {
+                            MoonlightFramePacingMode.ULTRA_LOW_LATENCY -> stringResource(R.string.pipeline_pacing_ultra_low)
+                            MoonlightFramePacingMode.BALANCED -> stringResource(R.string.pipeline_pacing_balanced)
+                            MoonlightFramePacingMode.SMOOTHEST -> stringResource(R.string.pipeline_pacing_smoothest)
+                        }
                         FilterChip(
                             selected = vPlusConfig.framePacing == pacing,
                             onClick = { onUpdateVPlusConfig { it.copy(framePacing = pacing) } },
                             label = {
                                 Text(
-                                    text = pacing.label,
+                                    text = pacingLabel,
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false
@@ -125,6 +130,11 @@ fun MoonlightDisplaySettingsSection(
                         )
                     }
                     ChipGroupSeparator()
+                    val stretchLabel = when (vPlusConfig.videoStretchMode) {
+                        MoonlightVideoStretchMode.FIT -> stringResource(R.string.pipeline_stretch_fit)
+                        MoonlightVideoStretchMode.FILL -> stringResource(R.string.pipeline_stretch_fill)
+                        MoonlightVideoStretchMode.STRETCH -> stringResource(R.string.pipeline_stretch_stretch)
+                    }
                     FilterChip(
                         selected = true,
                         onClick = {
@@ -134,7 +144,7 @@ fun MoonlightDisplaySettingsSection(
                         },
                         label = {
                             Text(
-                                text = "Stretch · ${vPlusConfig.videoStretchMode.label}",
+                                text = stringResource(R.string.pipeline_stretch_prefix, stretchLabel),
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
@@ -152,21 +162,21 @@ fun MoonlightDisplaySettingsSection(
                     )
                     PipelineFeatureChip(
                         selected = vPlusConfig.lowLatencyDecode,
-                        label = "Low-Lat Decode",
+                        label = stringResource(R.string.pipeline_low_lat_decode),
                         icon = Icons.Filled.Speed,
                         onClick = { onUpdateVPlusConfig { it.copy(lowLatencyDecode = !it.lowLatencyDecode) } },
                         testTag = "moonlight_fork_low_latency"
                     )
                     PipelineFeatureChip(
                         selected = vPlusConfig.unlockFps,
-                        label = "Unlock FPS",
+                        label = stringResource(R.string.pipeline_unlock_fps),
                         icon = Icons.Filled.PlayArrow,
                         onClick = { onUpdateVPlusConfig { it.copy(unlockFps = !it.unlockFps) } },
                         testTag = "moonlight_fork_unlock_fps"
                     )
                     PipelineFeatureChip(
                         selected = vPlusConfig.fullColorRange,
-                        label = "Full Range",
+                        label = stringResource(R.string.pipeline_full_range),
                         icon = Icons.Filled.Tune,
                         onClick = { onUpdateVPlusConfig { it.copy(fullColorRange = !it.fullColorRange) } },
                         testTag = "moonlight_fork_full_range"
@@ -228,12 +238,17 @@ fun MoonlightDisplaySettingsSection(
                     }
                     ChipGroupSeparator()
                     MoonlightAudioLatency.entries.forEach { lat ->
+                        val latLabel = when (lat) {
+                            MoonlightAudioLatency.LOW -> stringResource(R.string.pipeline_audio_buf_low)
+                            MoonlightAudioLatency.BALANCED -> stringResource(R.string.pipeline_audio_buf_bal)
+                            MoonlightAudioLatency.SAFE -> stringResource(R.string.pipeline_audio_buf_safe)
+                        }
                         FilterChip(
                             selected = vPlusConfig.audioLatency == lat,
                             onClick = { onUpdateVPlusConfig { it.copy(audioLatency = lat) } },
                             label = {
                                 Text(
-                                    text = lat.label,
+                                    text = latLabel,
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false
@@ -281,6 +296,11 @@ fun MoonlightDisplaySettingsSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MoonlightTouchMode.entries.forEach { touch ->
+                        val touchLabel = when (touch) {
+                            MoonlightTouchMode.NATIVE_MULTITOUCH -> stringResource(R.string.pipeline_touch_multitouch)
+                            MoonlightTouchMode.TRACKPAD -> stringResource(R.string.pipeline_touch_trackpad)
+                            MoonlightTouchMode.DIRECT_MOUSE -> stringResource(R.string.pipeline_touch_mouse)
+                        }
                         FilterChip(
                             selected = vPlusConfig.touchMode == touch,
                             onClick = { onUpdateVPlusConfig { it.copy(touchMode = touch) } },
@@ -289,7 +309,7 @@ fun MoonlightDisplaySettingsSection(
                             } else null,
                             label = {
                                 Text(
-                                    text = touch.label,
+                                    text = touchLabel,
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false

@@ -101,7 +101,7 @@ fun DockTileCustomizerDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 Text(
-                    text = "One UI Widget Scheme",
+                    text = "Dock Widget Scheme",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -361,7 +361,7 @@ fun FreeformDeckEditorDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 Text(
-                    text = "Grid Layout & One UI Widget",
+                    text = "Grid Layout & Dock Widget",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )

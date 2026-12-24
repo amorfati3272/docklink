@@ -189,11 +189,13 @@ class VncRfbFramebufferDecoder(
 
     private fun decodeZlibRect(data: DataInputStream, rx: Int, ry: Int, rw: Int, rh: Int) {
         val compressedLen = data.readInt()
-        if (compressedLen <= 0 || compressedLen > MAX_ZLIB_BLOCK) {
+        if (compressedLen < 0 || compressedLen > MAX_ZLIB_BLOCK) {
             throw IllegalStateException("Invalid RFB Zlib block size: $compressedLen")
         }
+        if (compressedLen == 0) return
         val compressed = ByteArray(compressedLen)
         data.readFully(compressed)
+        if (rw <= 0 || rh <= 0) return
         val expectedRawBytes = rw * rh * 4
         if (expectedRawBytes <= 0) return
         val raw = ByteArray(expectedRawBytes)
@@ -275,7 +277,7 @@ class VncRfbFramebufferDecoder(
         private const val HEXTILE_SUBRECTS_COLOURED = 16
 
         private const val OPAQUE_BLACK = 0xFF000000.toInt()
-        private const val MAX_DIM = 4096
+        private const val MAX_DIM = 8192
         private const val MAX_ZLIB_BLOCK = 16 * 1024 * 1024
 
         /**

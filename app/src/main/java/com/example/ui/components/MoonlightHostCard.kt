@@ -282,7 +282,7 @@ fun MoonlightHostServerCard(
                             .heightIn(min = 48.dp)
                             .testTag("moonlight_host_pair_pin_button")
                     ) {
-                        Text("Pair", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text(stringResource(R.string.action_pair), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
 

@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+import org.json.JSONObject
+
 /**
  * User-selectable power budget profile shared across Phone and Wear OS.
  */
@@ -27,6 +29,65 @@ enum class BatteryPowerMode(val id: String, val label: String) {
 }
 
 /**
+ * Optional per-subsystem interval overrides in seconds (`0` = Automatic from Power Mode).
+ */
+data class PowerSubsystemOverrides(
+    val adbTelemetrySec: Int = 0,
+    val networkRefreshSec: Int = 0,
+    val homePerfPollSec: Int = 0,
+    val discoveryTimeoutSec: Int = 0,
+    val wearHubPollSec: Int = 0,
+    val moonlightAbrSec: Int = 0
+) {
+    val hasCustomOverrides: Boolean
+        get() = adbTelemetrySec > 0 ||
+            networkRefreshSec > 0 ||
+            homePerfPollSec > 0 ||
+            discoveryTimeoutSec > 0 ||
+            wearHubPollSec > 0 ||
+            moonlightAbrSec > 0
+
+    fun sanitized(): PowerSubsystemOverrides = copy(
+        adbTelemetrySec = if (adbTelemetrySec <= 0) 0 else adbTelemetrySec.coerceIn(2, 120),
+        networkRefreshSec = if (networkRefreshSec <= 0) 0 else networkRefreshSec.coerceIn(10, 600),
+        homePerfPollSec = if (homePerfPollSec <= 0) 0 else homePerfPollSec.coerceIn(2, 120),
+        discoveryTimeoutSec = if (discoveryTimeoutSec <= 0) 0 else discoveryTimeoutSec.coerceIn(5, 90),
+        wearHubPollSec = if (wearHubPollSec <= 0) 0 else wearHubPollSec.coerceIn(3, 180),
+        moonlightAbrSec = if (moonlightAbrSec <= 0) 0 else moonlightAbrSec.coerceIn(1, 30)
+    )
+
+    companion object {
+        fun encode(overrides: PowerSubsystemOverrides): String {
+            val s = overrides.sanitized()
+            if (!s.hasCustomOverrides) return ""
+            return JSONObject()
+                .put("adbTelemetrySec", s.adbTelemetrySec)
+                .put("networkRefreshSec", s.networkRefreshSec)
+                .put("homePerfPollSec", s.homePerfPollSec)
+                .put("discoveryTimeoutSec", s.discoveryTimeoutSec)
+                .put("wearHubPollSec", s.wearHubPollSec)
+                .put("moonlightAbrSec", s.moonlightAbrSec)
+                .toString()
+        }
+
+        fun decode(raw: String?): PowerSubsystemOverrides {
+            if (raw.isNullOrBlank()) return PowerSubsystemOverrides()
+            return runCatching {
+                val obj = JSONObject(raw)
+                PowerSubsystemOverrides(
+                    adbTelemetrySec = obj.optInt("adbTelemetrySec", 0),
+                    networkRefreshSec = obj.optInt("networkRefreshSec", 0),
+                    homePerfPollSec = obj.optInt("homePerfPollSec", 0),
+                    discoveryTimeoutSec = obj.optInt("discoveryTimeoutSec", 0),
+                    wearHubPollSec = obj.optInt("wearHubPollSec", 0),
+                    moonlightAbrSec = obj.optInt("moonlightAbrSec", 0)
+                ).sanitized()
+            }.getOrDefault(PowerSubsystemOverrides())
+        }
+    }
+}
+
+/**
  * Snapshot of current device power/lifecycle state and computed adaptive intervals.
  * Eliminates fixed tight polling loops across both Phone and Wear OS.
  */
@@ -37,7 +98,8 @@ data class PowerBudgetState(
     val isWearOs: Boolean = false,
     val isSystemPowerSave: Boolean = false,
     val isCharging: Boolean = false,
-    val batteryPercent: Int = 100
+    val batteryPercent: Int = 100,
+    val subsystemOverrides: PowerSubsystemOverrides = PowerSubsystemOverrides()
 ) {
     /** True when we should aggressively conserve battery (Eco mode, OS Battery Saver, or low unplugged battery). */
     val isLowPowerEffective: Boolean
@@ -51,19 +113,21 @@ data class PowerBudgetState(
 
     /** Network/battery snapshot refresh interval (replaces fixed 15s loop). */
     val networkRefreshIntervalMs: Long
-        get() = when {
-            isLowPowerEffective -> if (isWearOs) 180_000L else 90_000L
-            userMode == BatteryPowerMode.PERFORMANCE && isAppForeground -> if (isWearOs) 45_000L else 25_000L
-            else -> if (isWearOs) 120_000L else 45_000L
-        }
+        get() = subsystemOverrides.networkRefreshSec.takeIf { it > 0 }?.let { it * 1000L }
+            ?: when {
+                isLowPowerEffective -> if (isWearOs) 180_000L else 90_000L
+                userMode == BatteryPowerMode.PERFORMANCE && isAppForeground -> if (isWearOs) 45_000L else 25_000L
+                else -> if (isWearOs) 120_000L else 45_000L
+            }
 
     /** Wireless ADB device telemetry interval (replaces fixed 4s loop). */
     val adbTelemetryIntervalMs: Long
-        get() = when {
-            isLowPowerEffective -> 25_000L
-            userMode == BatteryPowerMode.PERFORMANCE -> 5_000L
-            else -> 10_000L
-        }
+        get() = subsystemOverrides.adbTelemetrySec.takeIf { it > 0 }?.let { it * 1000L }
+            ?: when {
+                isLowPowerEffective -> 25_000L
+                userMode == BatteryPowerMode.PERFORMANCE -> 5_000L
+                else -> 10_000L
+            }
 
     /** Wireless ADB socket keepalive interval (replaces fixed 20s loop). */
     val adbHeartbeatIntervalMs: Long
@@ -75,35 +139,39 @@ data class PowerBudgetState(
 
     /** Home Server live performance chart polling interval (replaces fixed 5s loop). */
     val homePerfPollIntervalMs: Long
-        get() = when {
-            isLowPowerEffective -> 20_000L
-            userMode == BatteryPowerMode.PERFORMANCE -> 4_000L
-            else -> 8_000L
-        }
+        get() = subsystemOverrides.homePerfPollSec.takeIf { it > 0 }?.let { it * 1000L }
+            ?: when {
+                isLowPowerEffective -> 20_000L
+                userMode == BatteryPowerMode.PERFORMANCE -> 4_000L
+                else -> 8_000L
+            }
 
     /** Moonlight V+ adaptive bitrate probe interval (replaces fixed 1.5s loop). */
     val moonlightAbrIntervalMs: Long
-        get() = when {
-            !isAppForeground || isLowPowerEffective -> 6_000L
-            userMode == BatteryPowerMode.PERFORMANCE -> 1_500L
-            else -> 3_000L
-        }
+        get() = subsystemOverrides.moonlightAbrSec.takeIf { it > 0 }?.let { it * 1000L }
+            ?: when {
+                !isAppForeground || isLowPowerEffective -> 6_000L
+                userMode == BatteryPowerMode.PERFORMANCE -> 1_500L
+                else -> 3_000L
+            }
 
     /** Auto-stop timeout for Nearby/mDNS radio discovery scans so radios never stay stuck on. */
     val discoveryTimeoutMs: Long
-        get() = when {
-            isLowPowerEffective -> if (isWearOs) 10_000L else 15_000L
-            userMode == BatteryPowerMode.PERFORMANCE -> if (isWearOs) 20_000L else 35_000L
-            else -> if (isWearOs) 12_000L else 22_000L
-        }
+        get() = subsystemOverrides.discoveryTimeoutSec.takeIf { it > 0 }?.let { it * 1000L }
+            ?: when {
+                isLowPowerEffective -> if (isWearOs) 10_000L else 15_000L
+                userMode == BatteryPowerMode.PERFORMANCE -> if (isWearOs) 20_000L else 35_000L
+                else -> if (isWearOs) 12_000L else 22_000L
+            }
 
     /** Wear OS remote Web Hub status poll interval (replaces fixed 3s loop). */
     val wearHubPollIntervalMs: Long
-        get() = when {
-            isLowPowerEffective -> 25_000L
-            userMode == BatteryPowerMode.PERFORMANCE -> 6_000L
-            else -> 12_000L
-        }
+        get() = subsystemOverrides.wearHubPollSec.takeIf { it > 0 }?.let { it * 1000L }
+            ?: when {
+                isLowPowerEffective -> 25_000L
+                userMode == BatteryPowerMode.PERFORMANCE -> 6_000L
+                else -> 12_000L
+            }
 
     /** Wear OS quick-settings phone status poll interval (replaces fixed 25s loop). */
     val wearQuickStatusIntervalMs: Long
@@ -204,6 +272,10 @@ class PowerBudgetManager(context: Context) {
 
     fun setPausePollingInBackground(enabled: Boolean) {
         _state.update { it.copy(pausePollingInBackground = enabled) }
+    }
+
+    fun setSubsystemOverrides(overrides: PowerSubsystemOverrides) {
+        _state.update { it.copy(subsystemOverrides = overrides.sanitized()) }
     }
 
     fun current(): PowerBudgetState = _state.value

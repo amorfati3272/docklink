@@ -169,6 +169,7 @@ import com.example.ui.components.StreamTransportHeader
 import com.example.ui.components.TelemetryPill
 import com.example.ui.components.TrackpadSurface
 import com.example.ui.components.VirtualControllerPanel
+import com.example.ui.components.rememberIsAndroidTv
 import com.example.ui.components.rememberVirtualGamepadState
 import com.example.ui.theme.MonoTextStyle
 import kotlin.math.roundToInt
@@ -653,6 +654,11 @@ fun StreamScreen(
                 onProbeExtraRemote = onProbeOrConnectExtraRemote,
                 onToggleRemoteAppDisabled = onToggleRemoteAppDisabled,
                 vncFramebuffer = vncFramebuffer,
+                vncConfig = vncConfig,
+                vncSessionState = vncSessionState,
+                vncRoutingPreference = vncRoutingPreference,
+                onProbeVncHost = onProbeVncHost,
+                onUpdateVncConfig = onUpdateVncConfig,
                 steamLinkState = steamLinkState,
                 onDiscoverSteamHosts = onDiscoverSteamHosts,
                 onPairSteamHost = onPairSteamHost,
@@ -753,6 +759,8 @@ fun StreamScreen(
                     scanningRemoteServices = scanningRemoteServices,
                     onScanRemoteHosts = onScanRemoteHosts,
                     onSelectDiscoveredRemoteHost = onSelectDiscoveredRemoteHost,
+                    steamLinkState = steamLinkState,
+                    onPairSteamHost = onPairSteamHost,
                     onNotify = onNotify
                 )
                 StreamTuningCard(
@@ -1096,11 +1104,12 @@ fun StreamScreen(
     } else {
         activeDeviceName ?: uiState.streamConfig.mode.title
     }
+    val liveUpperLabel = stringResource(R.string.label_live_upper)
     val headerSubtitle = buildString {
         append(uiState.streamConfig.mode.shortLabel)
         append(" · ")
         if (isConnectedStreaming) {
-            append(streamTelemetry.transportLabel.ifBlank { "LIVE" })
+            append(streamTelemetry.transportLabel.ifBlank { liveUpperLabel })
         } else if (activeStreamFamily == StreamTransportFamily.ALL) {
             append("All Transports")
         } else if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
@@ -1161,7 +1170,8 @@ fun StreamScreen(
                     headerClipboard.setText(AnnotatedString(cmd))
                     onNotify("Copied scrcpy command")
                 },
-                liveSnapshotText = liveSnapshotText
+                liveSnapshotText = liveSnapshotText,
+                isTv = rememberIsAndroidTv()
             )
             BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 val isWide = maxWidth >= 760.dp
@@ -1221,6 +1231,11 @@ fun StreamScreen(
                             moonlightModuleReady = moonlightModuleState.isReady,
                             moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
                             vncFramebuffer = vncFramebuffer,
+                            vncConfig = vncConfig,
+                            vncSessionState = vncSessionState,
+                            vncRoutingPreference = vncRoutingPreference,
+                            onProbeVncHost = onProbeVncHost,
+                            onUpdateVncConfig = onUpdateVncConfig,
                             moonlightRoutingPreference = moonlightRoutingPreference,
                             onProbeMoonlightHost = onProbeMoonlightHost,
                             onPairMoonlightHost = onPairMoonlightHost,
@@ -1363,6 +1378,8 @@ fun StreamScreen(
                                 scanningRemoteServices = scanningRemoteServices,
                                 onScanRemoteHosts = onScanRemoteHosts,
                                 onSelectDiscoveredRemoteHost = onSelectDiscoveredRemoteHost,
+                                steamLinkState = steamLinkState,
+                                onPairSteamHost = onPairSteamHost,
                                 onNotify = onNotify
                             )
                         }
@@ -1621,6 +1638,11 @@ fun StreamScreen(
                             nomachineInstalled = uiState.installedStatus.nomachineInstalled,
                             steamLinkInstalled = uiState.installedStatus.steamLinkInstalled,
                             vncFramebuffer = vncFramebuffer,
+                            vncConfig = vncConfig,
+                            vncSessionState = vncSessionState,
+                            vncRoutingPreference = vncRoutingPreference,
+                            onProbeVncHost = onProbeVncHost,
+                            onUpdateVncConfig = onUpdateVncConfig,
                             embeddedStreamWebUrl = embeddedStreamWebUrl,
                             embeddedStreamWebLabel = embeddedStreamWebLabel,
                             tailnetState = tailnetState,
@@ -1779,6 +1801,11 @@ fun StreamScreen(
                             moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
                             moonlightRoutingPreference = moonlightRoutingPreference,
                             vncFramebuffer = vncFramebuffer,
+                            vncConfig = vncConfig,
+                            vncSessionState = vncSessionState,
+                            vncRoutingPreference = vncRoutingPreference,
+                            onProbeVncHost = onProbeVncHost,
+                            onUpdateVncConfig = onUpdateVncConfig,
                             onProbeMoonlightHost = onProbeMoonlightHost,
                             onPairMoonlightHost = onPairMoonlightHost,
                             onSelectMoonlightApp = { app ->
@@ -1898,6 +1925,8 @@ fun StreamScreen(
                             scanningRemoteServices = scanningRemoteServices,
                             onScanRemoteHosts = onScanRemoteHosts,
                             onSelectDiscoveredRemoteHost = onSelectDiscoveredRemoteHost,
+                            steamLinkState = steamLinkState,
+                            onPairSteamHost = onPairSteamHost,
                             onNotify = onNotify
                         )
                     }

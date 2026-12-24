@@ -5,7 +5,6 @@ import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.UserInfo
 import java.io.File
 import java.security.MessageDigest
-import java.util.Base64
 
 data class SshHostKeyMismatch(
     val host: String,
@@ -74,7 +73,7 @@ class SshKnownHostsStore(
         val normType = normalizeKeyType(keyType)
         val mapKey = "$hostId|$normType"
         val actualFp = computeSha256Fingerprint(keyBytes)
-        val actualB64 = Base64.getEncoder().encodeToString(keyBytes)
+        val actualB64 = encodeBase64(keyBytes, padded = true)
 
         val existing = entries[mapKey]
         if (existing == null) {
@@ -110,7 +109,7 @@ class SshKnownHostsStore(
     }
 
     fun trustHostKey(mismatch: SshHostKeyMismatch) {
-        val decoded = Base64.getDecoder().decode(mismatch.actualKeyBase64)
+        val decoded = decodeBase64(mismatch.actualKeyBase64) ?: return
         trustHostKey(mismatch.host, mismatch.port, mismatch.keyType, decoded)
     }
 
@@ -118,7 +117,7 @@ class SshKnownHostsStore(
         val hostId = formatHostId(host, port)
         val normType = normalizeKeyType(keyType)
         val fp = computeSha256Fingerprint(keyBytes)
-        val b64 = Base64.getEncoder().encodeToString(keyBytes)
+        val b64 = encodeBase64(keyBytes, padded = true)
         entries["$hostId|$normType"] = StoredKey(
             hostId = hostId,
             keyType = normType,
@@ -170,7 +169,7 @@ class SshKnownHostsStore(
                     keyType = normType,
                     expectedFingerprint = existing.fingerprint,
                     actualFingerprint = computeSha256Fingerprint(key),
-                    actualKeyBase64 = Base64.getEncoder().encodeToString(key)
+                    actualKeyBase64 = encodeBase64(key, padded = true)
                 )
                 HostKeyRepository.CHANGED
             }
@@ -180,7 +179,7 @@ class SshKnownHostsStore(
     override fun add(hostkey: HostKey?, ui: UserInfo?) {
         if (hostkey == null) return
         val (cleanHost, port) = parseJschHost(hostkey.host.orEmpty())
-        val raw = runCatching { Base64.getDecoder().decode(hostkey.key) }.getOrNull() ?: return
+        val raw = hostkey.key?.let { decodeBase64(it) } ?: return
         trustHostKey(cleanHost, port, hostkey.type.orEmpty(), raw)
     }
 
@@ -255,7 +254,7 @@ class SshKnownHostsStore(
                 val hostId = parts[0]
                 val keyType = normalizeKeyType(parts[1])
                 val b64 = parts[2]
-                val bytes = runCatching { Base64.getDecoder().decode(b64) }.getOrNull() ?: return@forEach
+                val bytes = decodeBase64(b64) ?: return@forEach
                 val fp = computeSha256Fingerprint(bytes)
                 entries["$hostId|$keyType"] = StoredKey(hostId, keyType, bytes, b64, fp)
             }
@@ -272,9 +271,90 @@ class SshKnownHostsStore(
     }
 
     companion object {
+        private const val BASE64_ALPHABET =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+        private val BASE64_DECODE_TABLE = IntArray(256) { -1 }.apply {
+            for (i in BASE64_ALPHABET.indices) {
+                this[BASE64_ALPHABET[i].code] = i
+            }
+        }
+
+        /**
+         * Pure-Kotlin RFC 4648 Base64 encoder that avoids `java.util.Base64` (Android API 26+)
+         * and works identically on Android 7 (API 24+) and local JVM unit tests.
+         */
+        internal fun encodeBase64(input: ByteArray, padded: Boolean = true): String {
+            if (input.isEmpty()) return ""
+            val out = StringBuilder(((input.size + 2) / 3) * 4)
+            var i = 0
+            while (i < input.size) {
+                val b0 = input[i].toInt() and 0xFF
+                val hasB1 = i + 1 < input.size
+                val hasB2 = i + 2 < input.size
+                val b1 = if (hasB1) input[i + 1].toInt() and 0xFF else 0
+                val b2 = if (hasB2) input[i + 2].toInt() and 0xFF else 0
+                val triple = (b0 shl 16) or (b1 shl 8) or b2
+
+                out.append(BASE64_ALPHABET[(triple ushr 18) and 0x3F])
+                out.append(BASE64_ALPHABET[(triple ushr 12) and 0x3F])
+                if (hasB1) {
+                    out.append(BASE64_ALPHABET[(triple ushr 6) and 0x3F])
+                } else if (padded) {
+                    out.append('=')
+                }
+                if (hasB2) {
+                    out.append(BASE64_ALPHABET[triple and 0x3F])
+                } else if (padded) {
+                    out.append('=')
+                }
+                i += 3
+            }
+            return out.toString()
+        }
+
+        /**
+         * Pure-Kotlin RFC 4648 Base64 decoder (returns null on invalid characters).
+         */
+        internal fun decodeBase64(encoded: String): ByteArray? {
+            if (encoded.isEmpty()) return ByteArray(0)
+            val clean = buildString(encoded.length) {
+                for (ch in encoded) {
+                    if (!ch.isWhitespace()) append(ch)
+                }
+            }
+            if (clean.isEmpty()) return ByteArray(0)
+            if (clean.length % 4 == 1) return null
+            val unpaddedLen = clean.trimEnd('=').length
+            val out = ByteArray((unpaddedLen * 3) / 4)
+            var outIdx = 0
+            var buffer = 0
+            var bitsCollected = 0
+            for (idx in clean.indices) {
+                val ch = clean[idx]
+                if (ch == '=') {
+                    if (idx < unpaddedLen) return null
+                    continue
+                }
+                val code = ch.code
+                if (code >= BASE64_DECODE_TABLE.size) return null
+                val value = BASE64_DECODE_TABLE[code]
+                if (value < 0) return null
+                buffer = (buffer shl 6) or value
+                bitsCollected += 6
+                if (bitsCollected >= 8) {
+                    bitsCollected -= 8
+                    if (outIdx < out.size) {
+                        out[outIdx++] = ((buffer ushr bitsCollected) and 0xFF).toByte()
+                    }
+                }
+            }
+            return if (outIdx == out.size) out else out.copyOf(outIdx)
+        }
+
         fun computeSha256Fingerprint(keyBytes: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(keyBytes)
-            val encoded = Base64.getEncoder().withoutPadding().encodeToString(digest)
+            val encoded = encodeBase64(digest, padded = false)
             return "SHA256:$encoded"
         }
 

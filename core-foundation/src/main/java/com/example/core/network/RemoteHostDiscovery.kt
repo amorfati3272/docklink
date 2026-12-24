@@ -1,9 +1,12 @@
 package com.example.core.network
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -130,12 +133,23 @@ data class DiscoveredRemoteHost(
  */
 class RemoteHostDiscovery(private val context: Context) {
 
+    fun hasLocalNetworkPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < 37) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_LOCAL_NETWORK
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     suspend fun discover(
         service: RemoteDiscoveryService,
         extraPorts: List<Int> = emptyList(),
         mdnsTimeoutMs: Long = MDNS_TIMEOUT_MS,
         enableSubnetScan: Boolean = true
     ): List<DiscoveredRemoteHost> = withContext(Dispatchers.IO) {
+        if (!hasLocalNetworkPermission()) {
+            return@withContext emptyList()
+        }
         val results = ConcurrentHashMap<String, DiscoveredRemoteHost>()
         val portsToScan = (service.tcpPorts + extraPorts)
             .filter { it in 1..65535 }

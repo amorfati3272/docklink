@@ -146,7 +146,7 @@ fun LinkDisplaySection(
             icon = Icons.Filled.BrightnessHigh,
             testTag = "link_card_brightness_power",
             initiallyExpanded = true,
-            collapsedSummary = "$pct% • ${if (state.autoBrightness) "Auto" else "Manual"}",
+            collapsedSummary = "$pct% • ${if (state.autoBrightness) stringResource(R.string.label_auto) else stringResource(R.string.label_manual)}",
             trailing = {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
@@ -299,7 +299,7 @@ fun LinkDisplaySection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = if (state.autoRotation) "Auto" else state.forcedOrientation.shortLabel,
+                    text = if (state.autoRotation) stringResource(R.string.label_auto) else state.forcedOrientation.shortLabel,
                     style = MonoTextStyle,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -319,7 +319,7 @@ fun LinkDisplaySection(
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    label = { Text("Auto", maxLines = 1, softWrap = false) },
+                    label = { Text(stringResource(R.string.label_auto), maxLines = 1, softWrap = false) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -603,7 +603,7 @@ fun LinkDisplaySection(
                 FilterChip(
                     selected = state.peakRefreshRateHz <= 0f,
                     onClick = { onSetRefreshRate(null) },
-                    label = { Text("Auto", maxLines = 1, softWrap = false) },
+                    label = { Text(stringResource(R.string.label_auto), maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag("link_hz_auto")
                 )
                 rates.forEach { hz ->

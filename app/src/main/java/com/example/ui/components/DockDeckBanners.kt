@@ -126,6 +126,7 @@ internal fun ClassicDeckBannerCard(
     customHeroBannerPath: String,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    isTv: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -139,6 +140,7 @@ internal fun ClassicDeckBannerCard(
         border = BorderStroke(1.dp, accentColor.copy(alpha = 0.42f)),
         modifier = modifier
             .fillMaxWidth()
+            .then(if (isTv) Modifier.tvFocusHighlight(shape = shape, focusColor = accentColor) else Modifier)
             .clip(shape)
     ) {
         Box(
@@ -210,7 +212,8 @@ fun DockHeroBanner(
         heroBannerStyle = heroBannerStyle,
         customHeroBannerPath = customHeroBannerPath,
         onClick = onExpandDeck,
-        onLongClick = onLongClick
+        onLongClick = onLongClick,
+        isTv = isTv
     ) {
             Column(
                 modifier = Modifier
@@ -219,9 +222,9 @@ fun DockHeroBanner(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val streamBadgeLabel = when {
-                    streamTelemetry.isStreaming -> "STREAM LIVE"
-                    streamDeckModeScope == StreamDeckModeScope.ADB_MODES -> "ADB MODES"
-                    streamDeckModeScope == StreamDeckModeScope.REMOTE_DESKTOP -> "REMOTE PC"
+                    streamTelemetry.isStreaming -> stringResource(R.string.deck_badge_stream_live)
+                    streamDeckModeScope == StreamDeckModeScope.ADB_MODES -> stringResource(R.string.deck_badge_adb_modes)
+                    streamDeckModeScope == StreamDeckModeScope.REMOTE_DESKTOP -> stringResource(R.string.deck_badge_remote_pc)
                     else -> "ADB / PC"
                 }
                 Row(
@@ -238,12 +241,12 @@ fun DockHeroBanner(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "STREAM DECK",
+                            text = stringResource(R.string.deck_stream_eyebrow),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Wireless virtual display, Android mirroring, and PC game streaming.",
+                            text = stringResource(R.string.deck_stream_desc),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                             color = bannerFg,
@@ -350,7 +353,7 @@ fun DockHeroBanner(
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Stream", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Text(stringResource(R.string.deck_stream_action), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -435,15 +438,15 @@ fun DockHeroBanner(
 
 internal enum class ControlLaunchOption(
     val id: String,
-    val label: String,
+    val labelRes: Int,
     val description: String,
     val icon: ImageVector
 ) {
-    MOUSE("mouse", "Mouse", "Trackpad & Air Mouse pointer", Icons.Filled.Mouse),
-    GAMEPAD("gamepad", "Controller", "Virtual gamepad & macros", Icons.Filled.SportsEsports),
-    KEYBOARD("keyboard", "Keyboard", "Live typing & OS modifiers", Icons.Filled.Keyboard),
-    MEDIA("media", "Media", "Playback, volume & D-pad", Icons.Filled.PlayCircle),
-    PASSTHROUGH("passthrough", "Share Input", "Share Input transport (USB/BT)", Icons.Filled.Usb);
+    MOUSE("mouse", R.string.control_opt_mouse, "Trackpad & Air Mouse pointer", Icons.Filled.Mouse),
+    GAMEPAD("gamepad", R.string.control_opt_gamepad, "Virtual gamepad & macros", Icons.Filled.SportsEsports),
+    KEYBOARD("keyboard", R.string.control_opt_keyboard, "Live typing & OS modifiers", Icons.Filled.Keyboard),
+    MEDIA("media", R.string.control_opt_media, "Playback, volume & D-pad", Icons.Filled.PlayCircle),
+    PASSTHROUGH("passthrough", R.string.control_opt_passthrough, "Share Input transport (USB/BT)", Icons.Filled.Usb);
 
     companion object {
         fun fromId(id: String?): ControlLaunchOption = when (id) {
@@ -468,6 +471,7 @@ fun ControlDeckBanner(
     onOpenControl: (String) -> Unit,
     heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
     customHeroBannerPath: String = "",
+    isTv: Boolean = false,
     onExpandDeck: () -> Unit = {},
     onLongClick: (() -> Unit)? = null
 ) {
@@ -481,16 +485,14 @@ fun ControlDeckBanner(
         val parsed = ControlLaunchOption.fromId(activeInputModeId)
         if (parsed in visibleOptions) parsed else visibleOptions.first()
     }
-    val scopeDescription = when (controlDeckTransportScope) {
-        ControlDeckTransportScope.ADB_CONTROL ->
-            "Wireless trackpad, air mouse, keyboard, media & ADB Share Input."
-        ControlDeckTransportScope.BT_CONTROL ->
-            "Bluetooth HID trackpad, air mouse, virtual gamepad, keyboard & media."
-        ControlDeckTransportScope.MOONLIGHT_CONTROL ->
-            "Remote desktop trackpad, air mouse, controller spoof, keyboard & media."
-        ControlDeckTransportScope.ALL ->
-            "Trackpad, air mouse, virtual gamepad, keyboard, media & Share Input."
-    }
+    val scopeDescription = stringResource(
+        when (controlDeckTransportScope) {
+            ControlDeckTransportScope.ADB_CONTROL -> R.string.deck_control_desc_adb
+            ControlDeckTransportScope.BT_CONTROL -> R.string.deck_control_desc_bt
+            ControlDeckTransportScope.MOONLIGHT_CONTROL -> R.string.deck_control_desc_remote
+            ControlDeckTransportScope.ALL -> R.string.deck_control_desc_all
+        }
+    )
 
     ClassicDeckBannerCard(
         drawableRes = R.drawable.img_deck_control_bg,
@@ -500,7 +502,8 @@ fun ControlDeckBanner(
         heroBannerStyle = heroBannerStyle,
         customHeroBannerPath = customHeroBannerPath,
         onClick = onExpandDeck,
-        onLongClick = onLongClick
+        onLongClick = onLongClick,
+        isTv = isTv
     ) {
             Column(
                 modifier = Modifier
@@ -522,7 +525,7 @@ fun ControlDeckBanner(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "CONTROL DECK",
+                            text = stringResource(R.string.deck_control_eyebrow),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -557,7 +560,7 @@ fun ControlDeckBanner(
                             stripChoices = visibleOptions.map { opt ->
                                 StripChoice(
                                     id = opt.id,
-                                    label = opt.label,
+                                    label = stringResource(opt.labelRes),
                                     selected = opt.id == activeOption.id,
                                     icon = opt.icon,
                                     onSelect = { onCycleInputMode(opt.id) }
@@ -590,7 +593,7 @@ fun ControlDeckBanner(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = activeOption.label,
+                                        text = stringResource(activeOption.labelRes),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = bannerFg,
@@ -624,7 +627,7 @@ fun ControlDeckBanner(
                         ) {
                             Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Control", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Text(stringResource(R.string.deck_control_action), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -710,6 +713,7 @@ fun TerminalDeckBanner(
     onOpenTermuxPackage: (String?) -> Unit = { onOpenTermux() },
     heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
     customHeroBannerPath: String = "",
+    isTv: Boolean = false,
     onLongClick: (() -> Unit)? = null
 ) {
     val lightTextSurface = deckBannerUsesLightSurface(heroBannerStyle)
@@ -731,10 +735,10 @@ fun TerminalDeckBanner(
     }
     val canCycle = launchOptions.size > 1
     val statusBadge = when {
-        activeOption.isEmbedded && isAdbLive -> "ADB LIVE"
-        activeOption.isEmbedded -> "CLI READY"
+        activeOption.isEmbedded && isAdbLive -> stringResource(R.string.deck_badge_adb_live)
+        activeOption.isEmbedded -> stringResource(R.string.deck_badge_cli_ready)
         activeOption.isInstalled -> activeOption.badge
-        else -> "GET TERMUX"
+        else -> stringResource(R.string.terminal_chip_get_termux).uppercase()
     }
 
     ClassicDeckBannerCard(
@@ -746,6 +750,7 @@ fun TerminalDeckBanner(
         customHeroBannerPath = customHeroBannerPath,
         onClick = onExpandTerminal,
         onLongClick = onLongClick,
+        isTv = isTv,
         modifier = Modifier.testTag("terminal_deck_banner")
     ) {
             Column(
@@ -768,12 +773,12 @@ fun TerminalDeckBanner(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "TERMINAL DECK",
+                            text = stringResource(R.string.deck_terminal_eyebrow),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.tertiary
                         )
                         Text(
-                            text = "Embedded mode CLI, package tools, wireless ADB shell & Termux providers.",
+                            text = stringResource(R.string.deck_terminal_desc),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                             color = bannerFg,
@@ -885,7 +890,7 @@ fun TerminalDeckBanner(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "Terminal",
+                                text = stringResource(R.string.deck_terminal_action),
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 softWrap = false
@@ -908,6 +913,7 @@ fun LinkDeckBanner(
     deviceCount: Int = 0,
     heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
     customHeroBannerPath: String = "",
+    isTv: Boolean = false,
     onCycleTransport: () -> Unit,
     onOpenLink: () -> Unit,
     onExpandDeck: () -> Unit,
@@ -921,8 +927,8 @@ fun LinkDeckBanner(
         adbState == AdbConnectionState.CONNECTED
     val selectedTransport = linkTransportState.selectedTransport
     val statusBadge = when {
-        linkTransportState.isControllingLocalDevice -> "LOCAL"
-        isConnected -> "LIVE"
+        linkTransportState.isControllingLocalDevice -> stringResource(R.string.deck_badge_local)
+        isConnected -> stringResource(R.string.deck_badge_live)
         else -> selectedTransport.badgeTag
     }
 
@@ -935,6 +941,7 @@ fun LinkDeckBanner(
         customHeroBannerPath = customHeroBannerPath,
         onClick = onExpandDeck,
         onLongClick = onLongClick,
+        isTv = isTv,
         modifier = Modifier.testTag("link_deck_banner")
     ) {
             Column(
@@ -957,12 +964,12 @@ fun LinkDeckBanner(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "LINK DECK",
+                            text = stringResource(R.string.deck_link_eyebrow),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Remote volume, media playback, display controls, apps & device switching.",
+                            text = stringResource(R.string.deck_link_desc),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                             color = bannerFg,
@@ -1055,7 +1062,7 @@ fun LinkDeckBanner(
                         ) {
                             Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Link", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Text(stringResource(R.string.deck_link_action), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -1069,6 +1076,7 @@ fun AppsDeckBanner(
     connectedEndpoint: String?,
     heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
     customHeroBannerPath: String = "",
+    isTv: Boolean = false,
     onLaunchApp: (PinnedRemoteApp) -> Unit,
     onExpandDeck: () -> Unit,
     onLongClick: (() -> Unit)? = null
@@ -1084,7 +1092,7 @@ fun AppsDeckBanner(
     val isSelectedOnline = selectedApp != null && connectedEndpoint == "${selectedApp.deviceHost}:${selectedApp.adbPort}"
 
     ClassicDeckBannerCard(
-        drawableRes = R.drawable.img_dock_hero_banner_1797562393701,
+        drawableRes = R.drawable.img_deck_apps_bg,
         backdropDescription = "Apps Deck backdrop",
         accentColor = accent,
         lightTextSurface = lightTextSurface,
@@ -1092,6 +1100,7 @@ fun AppsDeckBanner(
         customHeroBannerPath = customHeroBannerPath,
         onClick = onExpandDeck,
         onLongClick = onLongClick,
+        isTv = isTv,
         modifier = Modifier.testTag("apps_deck_banner")
     ) {
         Column(
@@ -1114,14 +1123,14 @@ fun AppsDeckBanner(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "APPS DECK",
+                        text = stringResource(R.string.deck_apps_eyebrow),
                         style = MaterialTheme.typography.labelMedium,
                         color = accent
                     )
                     Text(
                         text = selectedApp?.let {
                             "${it.label} · ${it.deviceName}"
-                        } ?: "Quick-launch up to 4 pinned remote apps or open the full apps menu.",
+                        } ?: stringResource(R.string.deck_apps_desc),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = bannerFg,
@@ -1132,9 +1141,9 @@ fun AppsDeckBanner(
                 }
                 TelemetryPill(
                     label = when {
-                        pinnedApps.isEmpty() -> "EMPTY"
-                        isSelectedOnline -> "ONLINE"
-                        else -> "${pinnedApps.size} PINNED"
+                        pinnedApps.isEmpty() -> stringResource(R.string.deck_badge_empty)
+                        isSelectedOnline -> stringResource(R.string.deck_badge_online)
+                        else -> stringResource(R.string.deck_badge_pinned_count, pinnedApps.size)
                     },
                     dotColor = if (isSelectedOnline) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                 )
@@ -1171,7 +1180,7 @@ fun AppsDeckBanner(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "No pinned apps yet",
+                                    text = stringResource(R.string.deck_apps_empty),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = bannerFg,
@@ -1247,7 +1256,7 @@ fun AppsDeckBanner(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Launch",
+                            text = stringResource(R.string.deck_apps_action),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false

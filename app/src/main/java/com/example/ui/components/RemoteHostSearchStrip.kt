@@ -18,7 +18,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.network.DiscoveredRemoteHost
 import com.example.ui.icons.filled.Computer
 import com.example.ui.theme.MonoTextStyle
@@ -32,7 +34,7 @@ internal fun FindHostActionChip(
     isScanning: Boolean,
     onScan: () -> Unit,
     testTag: String,
-    label: String = "Find Host"
+    label: String = stringResource(R.string.action_find_host)
 ) {
     FilterChip(
         selected = isScanning,
@@ -47,14 +49,14 @@ internal fun FindHostActionChip(
             } else {
                 Icon(
                     imageVector = Icons.Filled.Search,
-                    contentDescription = "Search for host on network",
+                    contentDescription = stringResource(R.string.action_find_host),
                     modifier = Modifier.size(15.dp)
                 )
             }
         },
         label = {
             Text(
-                text = if (isScanning) "Scanning…" else label,
+                text = if (isScanning) stringResource(R.string.action_scanning) else label,
                 style = MonoTextStyle,
                 maxLines = 1,
                 softWrap = false

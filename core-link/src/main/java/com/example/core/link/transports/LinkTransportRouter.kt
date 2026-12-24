@@ -240,6 +240,7 @@ class LinkTransportRouter(
             playServicesAvailable = nearby.isPlayServicesAvailable(),
             nearbyPermissionsGranted = hasNearbyPermissions(),
             bluetoothPermissionsGranted = rfcomm.hasConnectPermission(),
+            localNetworkPermissionGranted = hasLocalNetworkPermission(),
             bluetoothEnabled = rfcomm.isBluetoothEnabled(),
             tailscaleActive = net.isTailscaleActive,
             localTailscaleIp = net.tailscaleIp,
@@ -549,6 +550,8 @@ class LinkTransportRouter(
                 TransportLinkStatus.UNAVAILABLE
             selected == LinkTransportType.NEARBY && !avail.nearbyPermissionsGranted ->
                 TransportLinkStatus.PERMISSION_REQUIRED
+            selected == LinkTransportType.WIFI_MDNS && !avail.localNetworkPermissionGranted ->
+                TransportLinkStatus.PERMISSION_REQUIRED
             selected == LinkTransportType.BT_RFCOMM && (!avail.bluetoothPermissionsGranted || !avail.bluetoothEnabled) ->
                 if (!avail.bluetoothPermissionsGranted) TransportLinkStatus.PERMISSION_REQUIRED else TransportLinkStatus.UNAVAILABLE
             else -> TransportLinkStatus.IDLE
@@ -559,6 +562,8 @@ class LinkTransportRouter(
             liveDirect != null && peer != null -> "${peer.transport.title} • ${peer.name}"
             adbConnected -> "Wireless ADB • ${adbClient.connectedEndpoint.value ?: "Connected"}"
             status == TransportLinkStatus.DISCOVERING -> "Searching for Link devices…"
+            status == TransportLinkStatus.PERMISSION_REQUIRED && selected == LinkTransportType.WIFI_MDNS ->
+                "Grant Local Network permission for Wi-Fi mDNS (Android 17+)"
             status == TransportLinkStatus.PERMISSION_REQUIRED -> "Grant Nearby/Bluetooth permissions in Link Settings"
             status == TransportLinkStatus.UNAVAILABLE && selected == LinkTransportType.NEARBY ->
                 "Google Play Services missing — use Wi-Fi mDNS or RFCOMM"
@@ -598,6 +603,14 @@ class LinkTransportRouter(
         }
     }
 
+    fun hasLocalNetworkPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < 37) return true
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.ACCESS_LOCAL_NETWORK
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     fun hasNearbyPermissions(): Boolean {
         return requiredNearbyPermissions().all { perm ->
             ContextCompat.checkSelfPermission(appContext, perm) == PackageManager.PERMISSION_GRANTED
@@ -605,6 +618,9 @@ class LinkTransportRouter(
     }
 
     fun requiredNearbyPermissions(): List<String> = buildList {
+        if (Build.VERSION.SDK_INT >= 37) {
+            add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             add(Manifest.permission.NEARBY_WIFI_DEVICES)
         }

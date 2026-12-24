@@ -394,7 +394,7 @@ fun ExpandedDockDeckOverlay(
             ExpandedDockDeck.LINK -> R.drawable.img_deck_link_bg
             ExpandedDockDeck.TERMINAL,
             ExpandedDockDeck.TERMINAL_CONSOLE -> R.drawable.img_deck_terminal_bg
-            ExpandedDockDeck.APPS -> R.drawable.img_dock_hero_banner_1797562393701
+            ExpandedDockDeck.APPS -> R.drawable.img_deck_apps_bg
             ExpandedDockDeck.NONE -> null
         }
         val backdropRes = when (heroBannerStyle) {
@@ -402,6 +402,7 @@ fun ExpandedDockDeckOverlay(
             DeckHeroBannerStyle.STUDIO_CONTROL -> R.drawable.img_deck_control_bg
             DeckHeroBannerStyle.STUDIO_STREAM -> R.drawable.img_dock_hero_banner_1797562393701
             DeckHeroBannerStyle.STUDIO_TERMINAL -> R.drawable.img_deck_terminal_bg
+            DeckHeroBannerStyle.STUDIO_APPS -> R.drawable.img_deck_apps_bg
             DeckHeroBannerStyle.STUDIO_DEFAULT -> defaultRes
             DeckHeroBannerStyle.CUSTOM_IMAGE -> if (customBackdropBitmap == null) defaultRes else null
             DeckHeroBannerStyle.THEME_GRADIENT,
@@ -711,7 +712,7 @@ private fun ExpandedStreamDeckView(
 
     Column(modifier = Modifier.fillMaxSize()) {
         ExpandedDeckHeader(
-            eyebrow = "STREAM DECK",
+            eyebrow = stringResource(R.string.deck_stream_eyebrow),
             title = activeCustom?.name ?: activeMode.title,
             accent = MaterialTheme.colorScheme.primary,
             trailing = {
@@ -757,7 +758,7 @@ private fun ExpandedStreamDeckView(
                             leadingIcon = {
                                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
-                            label = { Text("Remove Deck", maxLines = 1, softWrap = false) },
+                            label = { Text(stringResource(R.string.expanded_deck_remove), maxLines = 1, softWrap = false) },
                             modifier = Modifier.testTag("expanded_stream_hide_deck_btn")
                         )
                     }
@@ -793,7 +794,7 @@ private fun ExpandedStreamDeckView(
             if (androidModes.isNotEmpty()) {
                 item {
                     Text(
-                        text = "ADB MODES",
+                        text = stringResource(R.string.expanded_deck_adb_modes),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -814,7 +815,7 @@ private fun ExpandedStreamDeckView(
             if (pcModes.isNotEmpty()) {
                 item {
                     Text(
-                        text = "REMOTE DESKTOP MODES",
+                        text = stringResource(R.string.expanded_deck_remote_modes),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -839,7 +840,7 @@ private fun ExpandedStreamDeckView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "CUSTOM PRESETS",
+                        text = stringResource(R.string.expanded_deck_custom_presets),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.tertiary
                     )
@@ -852,7 +853,7 @@ private fun ExpandedStreamDeckView(
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("New Preset")
+                        Text(stringResource(R.string.expanded_deck_new_preset))
                     }
                 }
             }
@@ -905,7 +906,7 @@ private fun ExpandedStreamDeckView(
                                         contentPadding = PaddingValues(horizontal = 12.dp),
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Text("Edit")
+                                        Text(stringResource(R.string.expanded_deck_edit))
                                     }
                                 }
                             }
@@ -952,7 +953,7 @@ private fun ExpandedStreamDeckView(
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Open Stream", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.expanded_deck_open_stream), fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1010,7 +1011,7 @@ private fun ModeTileGrid(
                                 )
                                 if (selected) {
                                     Text(
-                                        text = "TAP TO RUN",
+                                        text = stringResource(R.string.expanded_deck_tap_to_run),
                                         style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold
@@ -1059,8 +1060,8 @@ private fun ExpandedAppsDeckView(
             .testTag("expanded_apps_deck_overlay")
     ) {
         ExpandedDeckHeader(
-            eyebrow = "APPS DECK",
-            title = "Pinned Apps",
+            eyebrow = stringResource(R.string.deck_apps_eyebrow),
+            title = stringResource(R.string.expanded_deck_pinned_apps),
             accent = MaterialTheme.colorScheme.secondary,
             trailing = {
                 if (onHideDeck != null) {
@@ -1097,7 +1098,7 @@ private fun TextButtonOrHideButton(onHideDeck: () -> Unit) {
             .heightIn(min = 48.dp)
             .testTag("expanded_apps_hide_btn")
     ) {
-        Text("Hide")
+        Text(stringResource(R.string.expanded_deck_hide))
     }
 }
 

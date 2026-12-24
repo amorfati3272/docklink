@@ -1272,12 +1272,23 @@ internal fun FullScreenKeyboardStage(
     onSendKey: (hidUsage: Byte?, hidMods: Byte, adbKeyCode: Int?) -> Unit,
     mechanicalMode: Boolean = false,
     onMechanicalModeChange: (Boolean) -> Unit = {},
+    t9Mode: Boolean = false,
+    numpadMode: Boolean = false,
+    onSelectKeyboardMode: ((com.example.ui.components.DockKeyboardMode) -> Unit)? = null,
+    t9Language: com.example.ui.components.T9Language = com.example.ui.components.T9Language.EN,
+    onT9LanguageChange: ((com.example.ui.components.T9Language) -> Unit)? = null,
     mechSwitchSound: com.example.ui.components.MechSwitchSound? = null,
     onMechSwitchSoundChange: ((com.example.ui.components.MechSwitchSound) -> Unit)? = null,
     mechKeycapTheme: com.example.ui.components.MechKeycapTheme? = null,
     onMechKeycapThemeChange: ((com.example.ui.components.MechKeycapTheme) -> Unit)? = null,
     onRequestLandscape: (() -> Unit)? = null
 ) {
+    val activeKbdMode = when {
+        !mechanicalMode -> com.example.ui.components.DockKeyboardMode.LIVE
+        t9Mode -> com.example.ui.components.DockKeyboardMode.T9
+        numpadMode -> com.example.ui.components.DockKeyboardMode.NUMPAD
+        else -> com.example.ui.components.DockKeyboardMode.MECHANICAL
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1293,7 +1304,15 @@ internal fun FullScreenKeyboardStage(
         ) {
             FilterChip(
                 selected = mechanicalMode,
-                onClick = { onMechanicalModeChange(!mechanicalMode) },
+                onClick = {
+                    if (onSelectKeyboardMode != null) {
+                        val entries = com.example.ui.components.DockKeyboardMode.entries
+                        val next = entries[(entries.indexOf(activeKbdMode) + 1) % entries.size]
+                        onSelectKeyboardMode(next)
+                    } else {
+                        onMechanicalModeChange(!mechanicalMode)
+                    }
+                },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.SwapHoriz,
@@ -1303,7 +1322,14 @@ internal fun FullScreenKeyboardStage(
                 },
                 label = {
                     Text(
-                        text = if (mechanicalMode) "Mechanical" else "Live",
+                        text = stringResource(
+                            when (activeKbdMode) {
+                                com.example.ui.components.DockKeyboardMode.LIVE -> R.string.control_mode_live
+                                com.example.ui.components.DockKeyboardMode.MECHANICAL -> R.string.control_mode_mechanical
+                                com.example.ui.components.DockKeyboardMode.NUMPAD -> R.string.control_mode_numpad
+                                com.example.ui.components.DockKeyboardMode.T9 -> R.string.control_mode_t9
+                            }
+                        ),
                         style = MonoTextStyle,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
@@ -1359,6 +1385,10 @@ internal fun FullScreenKeyboardStage(
                     onSendText = onSendText,
                     onRequestLandscape = onRequestLandscape,
                     onSwitchToLive = { onMechanicalModeChange(false) },
+                    initialT9Mode = t9Mode,
+                    initialNumpadMode = numpadMode,
+                    t9Language = t9Language,
+                    onT9LanguageChange = onT9LanguageChange,
                     switchSound = mechSwitchSound,
                     onSwitchSoundChange = onMechSwitchSoundChange,
                     keycapTheme = mechKeycapTheme,
@@ -1374,68 +1404,6 @@ internal fun FullScreenKeyboardStage(
                     onSendText = onSendText,
                     onSendKey = onSendKey,
                     modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ControlKeyboardPane(
-    isBluetoothHid: Boolean,
-    keyboardMechanicalMode: Boolean,
-    keyboardT9Mode: Boolean,
-    keyboardTuneExpanded: Boolean,
-    mechSwitchSound: com.example.ui.components.MechSwitchSound,
-    onSelectSound: (com.example.ui.components.MechSwitchSound) -> Unit,
-    mechKeycapTheme: com.example.ui.components.MechKeycapTheme,
-    onSelectTheme: (com.example.ui.components.MechKeycapTheme) -> Unit,
-    showModifiers: Boolean,
-    onToggleShowModifiers: (Boolean) -> Unit,
-    onSendKey: (hidUsage: Byte?, hidMods: Byte, adbKeyCode: Int?) -> Unit,
-    onSendText: (String) -> Unit,
-    onRequestLandscape: () -> Unit,
-    onSwitchToLive: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = keyboardMechanicalMode && keyboardTuneExpanded,
-            enter = com.example.ui.components.DockMotion.panelEnter,
-            exit = com.example.ui.components.DockMotion.panelExit
-        ) {
-            com.example.ui.components.MechanicalKeyboardTunePanel(
-                switchSound = mechSwitchSound,
-                onSelectSound = onSelectSound,
-                keycapTheme = mechKeycapTheme,
-                onSelectTheme = onSelectTheme,
-                showModifiers = showModifiers,
-                onToggleShowModifiers = onToggleShowModifiers
-            )
-        }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (keyboardMechanicalMode) {
-                com.example.ui.components.MechanicalKeyboardDeck(
-                    isBluetoothHid = isBluetoothHid,
-                    onSendKey = onSendKey,
-                    onSendText = onSendText,
-                    onRequestLandscape = onRequestLandscape,
-                    onSwitchToLive = onSwitchToLive,
-                    initialT9Mode = keyboardT9Mode,
-                    switchSound = mechSwitchSound,
-                    onSwitchSoundChange = onSelectSound,
-                    keycapTheme = mechKeycapTheme,
-                    onKeycapThemeChange = onSelectTheme,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                RemoteKeyboardDeck(
-                    isBluetoothHid = isBluetoothHid,
-                    showModifiers = showModifiers,
-                    onToggleShowModifiers = onToggleShowModifiers,
-                    stageMode = true,
-                    onSendText = onSendText,
-                    onSendKey = onSendKey
                 )
             }
         }

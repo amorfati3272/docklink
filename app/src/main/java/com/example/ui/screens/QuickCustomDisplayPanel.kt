@@ -615,41 +615,47 @@ fun QuickCustomDisplayPanel(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Preset",
+                                text = stringResource(R.string.pipeline_preset_label),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             val presets = listOf(
-                                Triple("Low Lat", 60, 12f),
-                                Triple("Balanced", 60, 20f),
-                                Triple("Sharp Text", 60, 40f),
-                                Triple("Battery", 30, 8f)
+                                Triple("low_lat", 60, 12f),
+                                Triple("balanced", 60, 20f),
+                                Triple("sharp_text", 60, 40f),
+                                Triple("battery", 30, 8f)
                             )
-                            presets.forEach { (label, fps, mbps) ->
+                            presets.forEach { (presetId, fps, mbps) ->
+                                val label = when (presetId) {
+                                    "low_lat" -> stringResource(R.string.pipeline_preset_low_lat)
+                                    "sharp_text" -> stringResource(R.string.pipeline_preset_sharp_text)
+                                    "battery" -> stringResource(R.string.pipeline_preset_battery)
+                                    else -> stringResource(R.string.pipeline_preset_balanced)
+                                }
                                 val selected = config.maxFps == fps && config.bitrateMbps == mbps
                                 FilterChip(
                                     selected = selected,
                                     onClick = {
                                         onSetMaxFps(fps)
                                         onSetBitrate(mbps)
-                                        if (label == "Low Lat" || label == "Battery") {
+                                        if (presetId == "low_lat" || presetId == "battery") {
                                             onUpdateConfig?.invoke { it.copy(lowLatencyDecoder = true) }
                                         }
                                         if (isMoonlight) {
                                             onUpdateMoonlightVPlusConfig?.invoke { cfg ->
-                                                when (label) {
-                                                    "Low Lat" -> cfg.copy(
+                                                when (presetId) {
+                                                    "low_lat" -> cfg.copy(
                                                         framePacing = MoonlightFramePacingMode.ULTRA_LOW_LATENCY,
                                                         chroma444 = false,
                                                         lowLatencyDecode = true,
                                                         adaptiveBitrate = true
                                                     )
-                                                    "Sharp Text" -> cfg.copy(
+                                                    "sharp_text" -> cfg.copy(
                                                         framePacing = MoonlightFramePacingMode.BALANCED,
                                                         chroma444 = true,
                                                         fullColorRange = true
                                                     )
-                                                    "Battery" -> cfg.copy(
+                                                    "battery" -> cfg.copy(
                                                         framePacing = MoonlightFramePacingMode.SMOOTHEST,
                                                         chroma444 = false,
                                                         hdrEnabled = false,
@@ -666,7 +672,7 @@ fun QuickCustomDisplayPanel(
                                         }
                                     },
                                     label = { Text(label, maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.testTag("tuning_preset_${label.lowercase().replace(' ', '_')}")
+                                    modifier = Modifier.testTag("tuning_preset_$presetId")
                                 )
                             }
                         }
@@ -682,7 +688,7 @@ fun QuickCustomDisplayPanel(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Video",
+                                text = stringResource(R.string.pipeline_video_label),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -701,13 +707,13 @@ fun QuickCustomDisplayPanel(
                             FilterChip(
                                 selected = moonlightVPlusConfig.fullColorRange,
                                 onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(fullColorRange = !it.fullColorRange) } },
-                                label = { Text("Full Range", maxLines = 1, softWrap = false) },
+                                label = { Text(stringResource(R.string.pipeline_full_range), maxLines = 1, softWrap = false) },
                                 modifier = Modifier.testTag("tuning_ml_full_range")
                             )
                             FilterChip(
                                 selected = moonlightVPlusConfig.lowLatencyDecode,
                                 onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(lowLatencyDecode = !it.lowLatencyDecode) } },
-                                label = { Text("Low-Lat Dec", maxLines = 1, softWrap = false) },
+                                label = { Text(stringResource(R.string.pipeline_low_lat_dec), maxLines = 1, softWrap = false) },
                                 modifier = Modifier.testTag("tuning_ml_lowlat_dec")
                             )
                             FilterChip(
@@ -727,15 +733,15 @@ fun QuickCustomDisplayPanel(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Pacing",
+                                text = stringResource(R.string.pipeline_pacing_label),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             MoonlightFramePacingMode.entries.forEach { pacing ->
                                 val shortLabel = when (pacing) {
-                                    MoonlightFramePacingMode.ULTRA_LOW_LATENCY -> "Low Latency"
-                                    MoonlightFramePacingMode.BALANCED -> "Balanced"
-                                    MoonlightFramePacingMode.SMOOTHEST -> "Smooth"
+                                    MoonlightFramePacingMode.ULTRA_LOW_LATENCY -> stringResource(R.string.pipeline_pacing_low)
+                                    MoonlightFramePacingMode.BALANCED -> stringResource(R.string.pipeline_pacing_balanced)
+                                    MoonlightFramePacingMode.SMOOTHEST -> stringResource(R.string.pipeline_pacing_smooth)
                                 }
                                 FilterChip(
                                     selected = moonlightVPlusConfig.framePacing == pacing,
@@ -755,7 +761,7 @@ fun QuickCustomDisplayPanel(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Audio",
+                                text = stringResource(R.string.pipeline_audio_label),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -768,23 +774,28 @@ fun QuickCustomDisplayPanel(
                                 )
                             }
                             MoonlightAudioLatency.entries.forEach { lat ->
+                                val latLabel = when (lat) {
+                                    MoonlightAudioLatency.LOW -> stringResource(R.string.pipeline_audio_buf_low)
+                                    MoonlightAudioLatency.BALANCED -> stringResource(R.string.pipeline_audio_buf_bal)
+                                    MoonlightAudioLatency.SAFE -> stringResource(R.string.pipeline_audio_buf_safe)
+                                }
                                 FilterChip(
                                     selected = moonlightVPlusConfig.audioLatency == lat,
                                     onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(audioLatency = lat) } },
-                                    label = { Text(lat.label, maxLines = 1, softWrap = false) },
+                                    label = { Text(latLabel, maxLines = 1, softWrap = false) },
                                     modifier = Modifier.testTag("tuning_ml_aud_lat_${lat.id}")
                                 )
                             }
                             FilterChip(
                                 selected = moonlightVPlusConfig.muteClientAudio,
                                 onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(muteClientAudio = !it.muteClientAudio) } },
-                                label = { Text("Mute Phone", maxLines = 1, softWrap = false) },
+                                label = { Text(stringResource(R.string.pipeline_mute_phone), maxLines = 1, softWrap = false) },
                                 modifier = Modifier.testTag("tuning_ml_mute_client")
                             )
                             FilterChip(
                                 selected = moonlightVPlusConfig.playAudioOnHost,
                                 onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(playAudioOnHost = !it.playAudioOnHost) } },
-                                label = { Text("Host Audio", maxLines = 1, softWrap = false) },
+                                label = { Text(stringResource(R.string.moonlight_feat_host_audio), maxLines = 1, softWrap = false) },
                                 modifier = Modifier.testTag("tuning_ml_host_audio")
                             )
                         }
@@ -798,15 +809,20 @@ fun QuickCustomDisplayPanel(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Input",
+                                text = stringResource(R.string.pipeline_input_label),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             MoonlightTouchMode.entries.forEach { mode ->
+                                val modeLabel = when (mode) {
+                                    MoonlightTouchMode.NATIVE_MULTITOUCH -> stringResource(R.string.pipeline_touch_multitouch)
+                                    MoonlightTouchMode.TRACKPAD -> stringResource(R.string.pipeline_touch_trackpad)
+                                    MoonlightTouchMode.DIRECT_MOUSE -> stringResource(R.string.pipeline_touch_mouse)
+                                }
                                 FilterChip(
                                     selected = moonlightVPlusConfig.touchMode == mode,
                                     onClick = { onUpdateMoonlightVPlusConfig?.invoke { it.copy(touchMode = mode) } },
-                                    label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                                    label = { Text(modeLabel, maxLines = 1, softWrap = false) },
                                     modifier = Modifier.testTag("tuning_ml_touch_${mode.id}")
                                 )
                             }
@@ -930,7 +946,7 @@ fun QuickCustomDisplayPanel(
                                 value = fpsInput,
                                 onValueChange = { raw -> fpsInput = raw.filter { it.isDigit() }.take(3) },
                                 label = { Text("FPS") },
-                                placeholder = { Text("Auto", style = MonoTextStyle) },
+                                placeholder = { Text(stringResource(R.string.label_auto), style = MonoTextStyle) },
                                 singleLine = true,
                                 textStyle = MonoTextStyle,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
@@ -944,7 +960,7 @@ fun QuickCustomDisplayPanel(
                                     bitrateInput = raw.filter { it.isDigit() || it == '.' || it == ',' }.take(5)
                                 },
                                 label = { Text("Mbps") },
-                                placeholder = { Text("Auto", style = MonoTextStyle) },
+                                placeholder = { Text(stringResource(R.string.label_auto), style = MonoTextStyle) },
                                 singleLine = true,
                                 textStyle = MonoTextStyle,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = if (supportsScrcpyPort) ImeAction.Next else ImeAction.Done),

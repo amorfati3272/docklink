@@ -218,7 +218,7 @@ fun MoonlightAppPickerDialog(
                 },
                 modifier = Modifier.testTag("moonlight_picker_auto_button")
             ) {
-                Text("Auto")
+                Text(stringResource(R.string.label_auto))
             }
         },
         dismissButton = {

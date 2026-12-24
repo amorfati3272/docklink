@@ -98,6 +98,8 @@ class FreeRdpSessionClient(private val context: Context) {
         }
     }
 
+    fun isNativeAvailable(): Boolean = LibFreeRDP.isNativeAvailable()
+
     fun connect(
         rawHost: String,
         config: FreeRdpConfig,
@@ -113,12 +115,29 @@ class FreeRdpSessionClient(private val context: Context) {
         probeGen.incrementAndGet()
         probeJob?.cancel()
         val endpoint = if (':' in host) "[$host]:$port" else "$host:$port"
+        if (!LibFreeRDP.isNativeAvailable()) {
+            val detail = "Built-in FreeRDP JNI library is not included in this build. Use Open App (Windows App / aFreeRDP) or Probe :$port."
+            _state.value = FreeRdpSessionState(
+                isNativeAvailable = false,
+                endpoint = endpoint,
+                routeLabel = routeLabel,
+                statusDetail = "External RDP App required",
+                error = detail
+            )
+            onLog("FREERDP: $detail")
+            return
+        }
         if (config.securityMode == RdpSecurityMode.RDP) {
             _state.value = FreeRdpSessionState(error = "Select NLA or TLS for embedded connections")
             return
         }
-        _state.value = FreeRdpSessionState(isConnecting = true, endpoint = endpoint,
-            routeLabel = routeLabel, statusDetail = "Waiting for sign-in")
+        _state.value = FreeRdpSessionState(
+            isConnecting = true,
+            isNativeAvailable = true,
+            endpoint = endpoint,
+            routeLabel = routeLabel,
+            statusDetail = "Waiting for sign-in"
+        )
         pending.value = Login(host, port, config.copy(password = ""))
         onLog("Requested embedded desktop at $endpoint")
     }

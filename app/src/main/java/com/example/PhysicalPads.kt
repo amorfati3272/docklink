@@ -11,6 +11,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.core.hid.PadFrame
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Tracks connected physical USB/Bluetooth gamepads by Android [InputDevice] ID and routes one
@@ -23,6 +26,9 @@ class PhysicalPads(context: Context) {
 
     var devices: List<Pair<Int, String>> by mutableStateOf(emptyList())
         private set
+
+    private val _deviceFlow = MutableStateFlow<List<Pair<Int, String>>>(emptyList())
+    val deviceFlow: StateFlow<List<Pair<Int, String>>> = _deviceFlow.asStateFlow()
 
     @Volatile private var routedDeviceId: Int? = null
     @Volatile private var sink: ((PadFrame) -> Unit)? = null
@@ -48,11 +54,13 @@ class PhysicalPads(context: Context) {
 
     fun refresh() {
         val ids = inputManager?.inputDeviceIds ?: InputDevice.getDeviceIds()
-        devices = ids.toList().mapNotNull { id ->
+        val updated = ids.toList().mapNotNull { id ->
             val dev = InputDevice.getDevice(id) ?: return@mapNotNull null
             if (!isGamepad(dev)) return@mapNotNull null
             id to (dev.name.ifBlank { "Gamepad #$id" })
         }.sortedBy { it.first }
+        devices = updated
+        _deviceFlow.value = updated
     }
 
     fun route(deviceId: Int?, onFrame: ((PadFrame) -> Unit)?) {

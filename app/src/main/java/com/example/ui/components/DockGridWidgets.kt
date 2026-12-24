@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,6 +47,7 @@ import com.example.ui.icons.filled.BatterySaver
 import com.example.ui.icons.filled.BatteryStd
 import com.example.ui.icons.filled.Bluetooth
 import com.example.ui.icons.filled.BrightnessAuto
+import com.example.ui.icons.filled.CenterFocusStrong
 import com.example.ui.icons.filled.DarkMode
 import com.example.ui.icons.filled.DoNotDisturbOn
 import com.example.ui.icons.filled.Memory
@@ -99,7 +101,7 @@ fun iconForLinkQuickToggle(
 }
 
 @Composable
-fun OneUiMediaControlsBar(
+fun DockMediaControlsBar(
     orientation: DockTileOrientation,
     isPlaying: Boolean,
     trackTitle: String,
@@ -128,7 +130,7 @@ fun OneUiMediaControlsBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OneUiTransportButton(
+            DockTransportButton(
                 icon = Icons.Filled.SkipPrevious,
                 label = null,
                 contentDescription = "Previous track",
@@ -138,7 +140,7 @@ fun OneUiMediaControlsBar(
                 testTag = "${testTagPrefix}_media_prev_btn",
                 modifier = Modifier.weight(1f)
             )
-            OneUiTransportButton(
+            DockTransportButton(
                 icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                 label = if (orientation == DockTileOrientation.HORIZONTAL) {
                     if (isPlaying) "Pause" else "Play"
@@ -150,7 +152,7 @@ fun OneUiMediaControlsBar(
                 testTag = "${testTagPrefix}_media_play_pause_btn",
                 modifier = Modifier.weight(if (orientation == DockTileOrientation.HORIZONTAL) 1.5f else 1.2f)
             )
-            OneUiTransportButton(
+            DockTransportButton(
                 icon = Icons.Filled.SkipNext,
                 label = null,
                 contentDescription = "Next track",
@@ -165,7 +167,7 @@ fun OneUiMediaControlsBar(
 }
 
 @Composable
-private fun OneUiTransportButton(
+private fun DockTransportButton(
     icon: ImageVector,
     label: String?,
     contentDescription: String,
@@ -214,7 +216,7 @@ private fun OneUiTransportButton(
 }
 
 @Composable
-fun OneUiQuickToggleMatrix(
+fun DockQuickToggleMatrix(
     toggles: List<LinkQuickToggleOption>,
     linkDeviceState: DeviceLinkState,
     orientation: DockTileOrientation,
@@ -318,7 +320,7 @@ fun OneUiQuickToggleMatrix(
 }
 
 @Composable
-fun OneUiHardwareMonitorPanel(
+fun DockHardwareMonitorPanel(
     linkDeviceState: DeviceLinkState,
     adbTelemetry: DeviceTelemetry,
     localTelemetry: PeerDeviceTelemetry?,
@@ -436,6 +438,105 @@ fun OneUiHardwareMonitorPanel(
             }
         }
     }
+}
+
+@Composable
+fun DockPowerDeviceWidget(
+    linkDeviceState: DeviceLinkState,
+    adbTelemetry: DeviceTelemetry,
+    localTelemetry: PeerDeviceTelemetry?,
+    orientation: DockTileOrientation,
+    accent: Color,
+    onToggleQuickSettingById: (String) -> Unit,
+    onExecuteDeviceAction: (String) -> Unit,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    val batPct = linkDeviceState.powerSystem.batteryPercent.takeIf { it in 0..100 }
+        ?: adbTelemetry.batteryLevel.takeIf { it in 0..100 }
+        ?: localTelemetry?.batteryPercent?.takeIf { it in 0..100 }
+    val saverActive = linkDeviceState.powerSystem.batterySaverEnabled
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_power_device_widget"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (batPct != null && orientation != DockTileOrientation.COMPACT) {
+            LinearProgressIndicator(
+                progress = { (batPct / 100f).coerceIn(0f, 1f) },
+                color = if (saverActive) MaterialTheme.colorScheme.tertiary else accent,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(99.dp))
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            DockTransportButton(
+                icon = Icons.Filled.BatterySaver,
+                label = if (saverActive) "Saver ON" else "Saver",
+                contentDescription = "Toggle battery saver",
+                selected = saverActive,
+                accent = MaterialTheme.colorScheme.tertiary,
+                onClick = { onToggleQuickSettingById(LinkQuickToggleOption.BATTERY_SAVER.id) },
+                testTag = "${testTagPrefix}_power_saver_btn",
+                modifier = Modifier.weight(1f)
+            )
+            DockTransportButton(
+                icon = Icons.Filled.CenterFocusStrong,
+                label = if (orientation == DockTileOrientation.HORIZONTAL) "Capture" else null,
+                contentDescription = "Take screenshot",
+                selected = false,
+                accent = accent,
+                onClick = { onExecuteDeviceAction("screenshot") },
+                testTag = "${testTagPrefix}_power_screenshot_btn",
+                modifier = Modifier.weight(1f)
+            )
+            if (orientation != DockTileOrientation.COMPACT) {
+                DockTransportButton(
+                    icon = Icons.Filled.Lock,
+                    label = if (orientation == DockTileOrientation.HORIZONTAL) "Lock" else null,
+                    contentDescription = "Lock screen",
+                    selected = false,
+                    accent = accent,
+                    onClick = { onExecuteDeviceAction("lock") },
+                    testTag = "${testTagPrefix}_power_lock_btn",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DockDisplayShortcutsWidget(
+    linkDeviceState: DeviceLinkState,
+    orientation: DockTileOrientation,
+    accent: Color,
+    onToggleQuickSettingById: (String) -> Unit,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    DockQuickToggleMatrix(
+        toggles = listOf(
+            LinkQuickToggleOption.DARK_MODE,
+            LinkQuickToggleOption.NIGHT_LIGHT,
+            LinkQuickToggleOption.AUTO_BRIGHTNESS,
+            LinkQuickToggleOption.AUTO_ROTATE
+        ),
+        linkDeviceState = linkDeviceState,
+        orientation = orientation,
+        accent = accent,
+        onToggleById = onToggleQuickSettingById,
+        testTagPrefix = "${testTagPrefix}_display",
+        modifier = modifier
+    )
 }
 
 @Composable

@@ -194,6 +194,9 @@ import com.example.core.remotedesktop.ExtraRemoteProtocol
 import com.example.core.remotedesktop.ExtraRemoteState
 import com.example.core.steam.SteamLinkSessionState
 import com.example.core.tailnet.EmbeddedTailnetState
+import com.example.core.vnc.VncConfig
+import com.example.core.vnc.VncHostRoute
+import com.example.core.vnc.VncSessionState
 import com.example.core.wireguard.EmbeddedWireGuardState
 import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Language
@@ -264,6 +267,11 @@ internal fun StreamViewportCard(
     onOpenChromeRemoteInBrowser: () -> Unit = {},
     onOpenChromeRemoteStore: () -> Unit = {},
     vncFramebuffer: Bitmap? = null,
+    vncConfig: VncConfig = VncConfig(),
+    vncSessionState: VncSessionState = VncSessionState(),
+    vncRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    onProbeVncHost: () -> Unit = {},
+    onUpdateVncConfig: ((VncConfig) -> VncConfig) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var quickOverlayOpen by remember { mutableStateOf(false) }
@@ -626,6 +634,26 @@ internal fun StreamViewportCard(
                             }
                             .testTag("stream_vnc_framebuffer")
                     )
+                } else if (uiState.streamConfig.mode == RemoteMode.VNC && telemetry.isStreaming && vncFramebuffer == null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = vncSessionState.statusDetail.ifBlank { "Receiving VNC desktop framebuffer…" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 } else if (isVideoMode && ((telemetry.isStreaming && !isDeskflowKvmStreaming) || isSteamLinkClientStreaming)) {
                     AndroidView(
                         factory = { ctx ->
@@ -781,7 +809,7 @@ internal fun StreamViewportCard(
                                 MoonlightHostRoute.TAILNET -> "Tailnet"
                                 MoonlightHostRoute.WIREGUARD -> "WireGuard"
                                 MoonlightHostRoute.LAN -> "LAN"
-                                MoonlightHostRoute.AUTO_DUAL -> "Auto"
+                                MoonlightHostRoute.AUTO_DUAL -> stringResource(R.string.label_auto)
                             }
                             val info = moonlightSessionState.hostInfo
                             val probeMatchesHost = info != null && (
@@ -985,27 +1013,139 @@ internal fun StreamViewportCard(
                                 )
                             }
                         } else if (uiState.streamConfig.mode == RemoteMode.VNC) {
-                            Text(
-                                text = "VNC (RFB)",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                textAlign = TextAlign.Center
-                            )
+                            val activeVncHost = vncConfig.resolveEndpoint(
+                                fallbackLan = sunshineHost,
+                                fallbackTailnet = moonlightVPlusConfig.tailnetHost,
+                                fallbackWg = fallbackWireGuardIp
+                            ).trim()
+                            val preferExternalVnc = vncRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
+                            var standbyPwOpen by remember(vncSessionState.needsPassword) {
+                                mutableStateOf(vncSessionState.needsPassword)
+                            }
+                            var standbyPwDraft by remember(vncSessionState.needsPassword) {
+                                mutableStateOf(vncConfig.password)
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = vncSessionState.desktopName.ifBlank { "VNC (RFB)" },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                TelemetryPill(
+                                    label = when {
+                                        preferExternalVnc -> "EXTERNAL"
+                                        vncSessionState.isConnecting -> "CONNECTING"
+                                        vncSessionState.needsPassword -> "AUTH"
+                                        vncSessionState.rfbVersion.isNotBlank() -> vncSessionState.rfbVersion
+                                        else -> "RFB"
+                                    },
+                                    dotColor = when {
+                                        vncSessionState.needsPassword -> MaterialTheme.colorScheme.tertiary
+                                        vncSessionState.isConnected -> MaterialTheme.colorScheme.secondary
+                                        vncSessionState.error != null -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            }
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = telemetry.statusDetail.ifBlank { "VNC (Built-in or App)" },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = if (!vncSessionState.error.isNullOrBlank()) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(8.dp))
-                            TelemetryPill(
-                                label = telemetry.transportLabel.ifBlank { "VNC" },
-                                dotColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                            )
+                            if (activeVncHost.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                val secSummary = if (vncSessionState.securityTypes.isNotEmpty()) {
+                                    " · ${vncSessionState.securityTypes.joinToString("/")}"
+                                } else ""
+                                TelemetryPill(
+                                    label = "${vncConfig.hostRoute.label}: $activeVncHost:${vncConfig.port}$secSummary",
+                                    dotColor = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (!preferExternalVnc && (standbyPwOpen || vncSessionState.needsPassword)) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(0.9f),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = standbyPwDraft,
+                                        onValueChange = { standbyPwDraft = it },
+                                        label = { Text("VNC Password", maxLines = 1) },
+                                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        textStyle = MonoTextStyle,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("stream_vnc_standby_password_input")
+                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val pw = standbyPwDraft
+                                            onUpdateVncConfig { it.copy(password = pw) }
+                                            standbyPwOpen = false
+                                            onStartStream()
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stream_vnc_standby_password_connect")
+                                    ) {
+                                        Text("Connect", maxLines = 1)
+                                    }
+                                }
+                            } else if (!preferExternalVnc && activeVncHost.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onProbeVncHost,
+                                        enabled = !vncSessionState.isProbing,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stream_vnc_standby_ping_btn")
+                                    ) {
+                                        Text(
+                                            text = if (vncSessionState.isProbing) "Pinging…" else "Ping :${vncConfig.port}",
+                                            style = MonoTextStyle,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            standbyPwDraft = vncConfig.password
+                                            standbyPwOpen = true
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stream_vnc_standby_password_btn")
+                                    ) {
+                                        Text(
+                                            text = if (vncConfig.password.isNotEmpty()) "Password ✓" else "Password",
+                                            style = MonoTextStyle,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                         } else if (uiState.streamConfig.mode == RemoteMode.CHROME_REMOTE) {
                             val chromeDisabled = RemoteMode.CHROME_REMOTE.id in extraRemoteConfig.disabledProtocols
                             Row(
@@ -1404,6 +1544,20 @@ internal fun StreamViewportCard(
                                                         } else {
                                                             "Steam Link"
                                                         },
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = { onPairSteamHost("") },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("stream_viewport_steam_pair_btn")
+                                                ) {
+                                                    Text(
+                                                        text = steamLinkState.activePairPin?.let { "PIN $it" } ?: "Pair PIN",
+                                                        style = MonoTextStyle,
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1
                                                     )

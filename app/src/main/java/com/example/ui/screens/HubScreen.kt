@@ -147,9 +147,9 @@ import com.example.ui.theme.MonoTextStyle
 
 /**
  * Unified Hub screen organized into 5 functional domains in priority order:
- * 1. Shortcuts & Services (Favorites, Self-Hosted Presets, Custom Shortcuts, Home Server Dashboard)
+ * 1. Shortcuts & Services (Unified Web Hub Bridge + Tailscale, Favorites, Self-Hosted Shortcuts, Custom Shortcuts, Home Server Dashboard)
  * 2. Remote Desktop (Moonlight, Embedded Host, Sunshine, Windows RD, VNC, Steam, etc.)
- * 3. Networking (Tailscale, WireGuard, Wake-on-LAN, Unified Web Hub Bridge)
+ * 3. Networking (WireGuard, Wake-on-LAN)
  * 4. Files & Transfer (Syncthing, SFTP/FTP/WebDAV, File & APK Transfer)
  * 5. Admin & Routines (SSH Remote Shell, Local ADB / Shizuku Bridge, Automation Routines)
  */
@@ -451,32 +451,342 @@ fun HubScreen(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-        // 1. SHORTCUTS & SERVICES: Favorites, Self-Hosted Presets, Custom Shortcuts & Home Server Dashboard
+        // 1. SHORTCUTS & SERVICES: Unified Web Hub Bridge (+ Tailscale), Favorites, Self-Hosted Shortcuts, Custom Shortcuts & Home Server Dashboard
         if (currentFilter == HubDomainFilter.ALL || currentFilter == HubDomainFilter.SERVICES) {
             item(key = "hub_section_services") {
+                val homeSnap = homeServerState.homeSnapshot
+                val pcOnline = homeSnap != null && homeServerState.homeError == null
+                val bridgeDetailsVisible = isRunning || showWebHubDetails
                 HubCollapsibleSection(
-                    title = "Shortcuts & Services",
-                    summary = if (custom.isNotEmpty()) "${custom.size} custom · Self-hosted · Home server" else "Self-hosted · Shortcuts · Home server",
+                    title = stringResource(R.string.hub_domain_services),
+                    summary = when {
+                        isRunning -> stringResource(R.string.hub_services_summary_running, activePort)
+                        custom.isNotEmpty() -> stringResource(R.string.hub_services_summary_custom, custom.size)
+                        else -> stringResource(R.string.hub_services_summary_default)
+                    },
                     icon = Icons.Filled.Dns,
                     expanded = servicesExpanded,
                     alwaysExpanded = currentFilter == HubDomainFilter.SERVICES,
                     onToggle = { servicesExpanded = !servicesExpanded },
                     testTag = "hub_section_toggle_services",
-                    trailing = if (currentFilter == HubDomainFilter.SERVICES || servicesExpanded) {
-                        {
-                            FilledTonalButton(
-                                onClick = { showAddShortcutDialog = true },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("add_custom_shortcut_button")
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.action_add_shortcut))
+                    trailing = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TelemetryPill(
+                                label = when {
+                                    pcOnline -> "PC LIVE"
+                                    settings.homeServerUrl.isNotBlank() -> "PC SET"
+                                    else -> "PC OFF"
+                                },
+                                dotColor = when {
+                                    pcOnline -> MaterialTheme.colorScheme.secondary
+                                    settings.homeServerUrl.isNotBlank() -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.outline
+                                }
+                            )
+                            TelemetryPill(
+                                label = if (isRunning) "$clientCount WEB" else "OFF",
+                                dotColor = if (isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            )
+                        }
+                    }
+                ) {
+                    // Unified Web Hub Bridge (first) with Tailscale inside it
+                    MachinedCard(
+                        borderColor = when {
+                            isRunning && pcOnline -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)
+                            isRunning -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                            else -> MaterialTheme.colorScheme.outlineVariant
+                        },
+                        modifier = Modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isRunning) stringResource(R.string.hub_webhub_title_live, activePort) else stringResource(R.string.hub_webhub_title_idle),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (isRunning) {
+                                        stringResource(R.string.hub_webhub_desc_live, clientCount)
+                                    } else {
+                                        stringResource(R.string.hub_webhub_desc_idle)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!isRunning) {
+                                IconButton(
+                                    onClick = { showWebHubDetails = !showWebHubDetails },
+                                    modifier = Modifier.testTag("hub_webhub_details_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showWebHubDetails) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = if (showWebHubDetails) "Hide Web Hub settings and PIN" else "Show Web Hub settings and PIN",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
-                    } else null
-                ) {
+
+                        if (!lastError.isNullOrBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(lastError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onToggleHub,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    contentColor = if (isRunning) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("toggle_web_hub_button")
+                            ) {
+                                Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isRunning) stringResource(R.string.action_stop_hub)
+                                    else stringResource(R.string.action_start_hub),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                            if (isRunning) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        val target = lanUrl ?: "http://127.0.0.1:$activePort"
+                                        onOpenBuiltInBrowser(target, "DockLink Web Hub")
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("open_web_hub_browser_button")
+                                ) {
+                                    Icon(Icons.Filled.Language, contentDescription = "Open Web Hub", modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(stringResource(R.string.hub_webhub_open_web), maxLines = 1)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onOpenWearPreview,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("hub_open_wear_preview_button")
+                            ) {
+                                Icon(Icons.Filled.Watch, contentDescription = "Preview Watch UI", modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.hub_webhub_watch), maxLines = 1)
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = bridgeDetailsVisible,
+                            enter = DockMotion.panelEnter,
+                            exit = DockMotion.panelExit
+                        ) {
+                            Column {
+                                Spacer(Modifier.height(10.dp))
+                                HubEndpointRow(
+                                    badge = "LAN HUB",
+                                    badgeColor = MaterialTheme.colorScheme.primary,
+                                    url = lanUrl ?: "Connect Wi-Fi to expose LAN Hub",
+                                    canCopy = lanUrl != null,
+                                    onCopy = { lanUrl?.let { clipboard.setText(AnnotatedString(it)) } },
+                                    testTag = "copy_lan_url_button"
+                                )
+                                if (tailscaleUrl != null) {
+                                    Spacer(Modifier.height(6.dp))
+                                    HubEndpointRow(
+                                        badge = "TAILSCALE HUB",
+                                        badgeColor = MaterialTheme.colorScheme.secondary,
+                                        url = tailscaleUrl,
+                                        canCopy = true,
+                                        onCopy = { clipboard.setText(AnnotatedString(tailscaleUrl)) },
+                                        testTag = "copy_tailscale_url_button"
+                                    )
+                                }
+                                if (settings.homeServerUrl.isNotBlank()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    HubEndpointRow(
+                                        badge = if (pcOnline) "HOME PC SYNCED (${homeSnap?.deviceName ?: resolvedHomeHost})" else "HOME PC LINK",
+                                        badgeColor = if (pcOnline) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+                                        url = settings.homeServerUrl,
+                                        canCopy = true,
+                                        onCopy = { clipboard.setText(AnnotatedString(settings.homeServerUrl)) },
+                                        testTag = "copy_hub_home_url_button"
+                                    )
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = MaterialTheme.shapes.medium,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(16.dp))
+                                            Text(
+                                                text = settings.webHubPin.ifBlank { "------" },
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 20.sp,
+                                                letterSpacing = 3.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.testTag("web_hub_pin_text")
+                                            )
+                                        }
+                                        Row {
+                                            IconButton(
+                                                onClick = { clipboard.setText(AnnotatedString(settings.webHubPin)) },
+                                                modifier = Modifier.testTag("copy_pin_button")
+                                            ) {
+                                                Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.cd_copy_token), tint = MaterialTheme.colorScheme.primary)
+                                            }
+                                            IconButton(
+                                                onClick = onRotatePin,
+                                                modifier = Modifier.testTag("rotate_pin_button")
+                                            ) {
+                                                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.cd_rotate_token), tint = MaterialTheme.colorScheme.tertiary)
+                                            }
+                                            if (lanUrl != null && settings.webHubPin.isNotBlank()) {
+                                                IconButton(
+                                                    onClick = { showQrCard = !showQrCard },
+                                                    modifier = Modifier.testTag("toggle_qr_card_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.QrCode2,
+                                                        contentDescription = "Toggle Auto-PIN QR code",
+                                                        tint = if (showQrCard) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                AnimatedVisibility(
+                                    visible = showQrCard && lanUrl != null && settings.webHubPin.isNotBlank(),
+                                    enter = DockMotion.panelEnter,
+                                    exit = DockMotion.panelExit
+                                ) {
+                                    Column {
+                                        Spacer(Modifier.height(8.dp))
+                                        if (lanUrl != null) {
+                                            QrCodeCard(
+                                                payload = "$lanUrl?pin=${settings.webHubPin}",
+                                                caption = "Scan from any browser on LAN"
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        val url = lanUrl ?: "http://127.0.0.1:$activePort"
+                                        clipboard.setText(AnnotatedString("$url?pin=${settings.webHubPin}"))
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("hub_copy_autologin_link_button")
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.hub_webhub_copy_autopin), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Spacer(Modifier.height(10.dp))
+
+                                Text(
+                                    text = stringResource(R.string.hub_webhub_settings_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = webHubPortDraft,
+                                        onValueChange = { webHubPortDraft = it.filter(Char::isDigit).take(5) },
+                                        label = { Text(stringResource(R.string.hub_webhub_port)) },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("hub_inline_webhub_port_input")
+                                    )
+                                    OutlinedButton(
+                                        onClick = { onUpdateWebHubPort(webHubPortDraft.toIntOrNull() ?: 8765) },
+                                        modifier = Modifier
+                                            .heightIn(min = 50.dp)
+                                            .testTag("hub_inline_webhub_port_save")
+                                    ) {
+                                        Text(stringResource(R.string.action_save))
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                SettingToggleChip(
+                                    label = stringResource(R.string.hub_webhub_allow_remote_adb),
+                                    selected = settings.allowRemoteAdbShell,
+                                    onToggle = onSetAllowRemoteAdbShell,
+                                    testTag = "hub_inline_allow_remote_adb_shell"
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(Modifier.height(10.dp))
+
+                        EmbeddedTailnetCard(
+                            tailscaleAppInstalled = uiState.installedStatus.tailscaleInstalled,
+                            systemTailscaleIp = uiState.networkSnapshot.tailscaleIp,
+                            routingPreference = settings.tailnetRoutingPreference,
+                            moduleState = featureModulesState.tailnet,
+                            tailnetConfig = settings.embeddedTailnetConfig,
+                            tailnetState = embeddedTailnetState,
+                            onSetRoutingPreference = onSetTailnetRoutingPreference,
+                            onInstallModule = { onInstallFeatureModule(DynamicModuleIds.FEATURE_TAILNET) },
+                            onSetModuleEnabled = { enabled -> onSetFeatureModuleEnabled(DynamicModuleIds.FEATURE_TAILNET, enabled) },
+                            onToggleEmbeddedConnect = onToggleEmbeddedTailnet,
+                            onOpenTailscaleApp = onLaunchInstalledTailscaleApp,
+                            onUpdateConfig = onUpdateEmbeddedTailnetConfig,
+                            onOpenBuiltInBrowser = { onOpenBuiltInBrowser(defaultBrowserUrl, "Built-in Browser") }
+                        )
+                    }
+
                     if (settings.homeServerFavorites.isNotEmpty()) {
                         HomeServerFavoritesCard(
                             favorites = settings.homeServerFavorites,
@@ -511,6 +821,7 @@ fun HubScreen(
                         onUpdateAltIps = onUpdateSelfHostedAltIps,
                         onOpenUrl = { url, title -> onOpenBuiltInBrowser(url, title) },
                         onPinShortcut = { name, url -> onAddCustomShortcut(name, url, "") },
+                        onAddShortcut = { showAddShortcutDialog = true },
                         hiddenPresetIds = hiddenSelfHostedPresets,
                         onNotify = onNotify
                     )
@@ -595,10 +906,10 @@ fun HubScreen(
                 val enabledRdModes = REMOTE_DESKTOP_SOLUTIONS.filter {
                     isRemoteDesktopModeEnabled(it, featureModulesState, settings.extraRemoteConfig)
                 }
-                val rdSummary = if (enabledRdModes.isEmpty()) "All solutions off"
+                val rdSummary = if (enabledRdModes.isEmpty()) stringResource(R.string.hub_rd_all_off)
                 else enabledRdModes.joinToString(" · ") { shortRemoteSolutionLabel(it) }
                 HubCollapsibleSection(
-                    title = "Remote Desktop",
+                    title = stringResource(R.string.hub_domain_remote_desktop),
                     summary = rdSummary,
                     icon = Icons.Filled.Monitor,
                     expanded = remoteDesktopExpanded,
@@ -849,59 +1160,18 @@ fun HubScreen(
             }
         }
 
-        // 3. NETWORKING: Tailscale, WireGuard, Wake-on-LAN & Web Hub Bridge
+        // 3. NETWORKING: WireGuard & Wake-on-LAN
         if (currentFilter == HubDomainFilter.ALL || currentFilter == HubDomainFilter.NETWORKING) {
             item(key = "hub_section_networking") {
-                val homeSnap = homeServerState.homeSnapshot
-                val pcOnline = homeSnap != null && homeServerState.homeError == null
-                val bridgeDetailsVisible = isRunning || showWebHubDetails
                 HubCollapsibleSection(
-                    title = "Networking",
-                    summary = if (isRunning) "Tailscale · WireGuard · WoL · Web Hub :$activePort" else "Tailscale · WireGuard · WoL · Web Hub",
+                    title = stringResource(R.string.hub_domain_networking),
+                    summary = stringResource(R.string.hub_networking_summary),
                     icon = Icons.Filled.Lan,
                     expanded = networkingExpanded,
                     alwaysExpanded = currentFilter == HubDomainFilter.NETWORKING,
                     onToggle = { networkingExpanded = !networkingExpanded },
-                    testTag = "hub_section_toggle_networking",
-                    trailing = {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TelemetryPill(
-                                label = when {
-                                    pcOnline -> "PC LIVE"
-                                    settings.homeServerUrl.isNotBlank() -> "PC SET"
-                                    else -> "PC OFF"
-                                },
-                                dotColor = when {
-                                    pcOnline -> MaterialTheme.colorScheme.secondary
-                                    settings.homeServerUrl.isNotBlank() -> MaterialTheme.colorScheme.tertiary
-                                    else -> MaterialTheme.colorScheme.outline
-                                }
-                            )
-                            TelemetryPill(
-                                label = if (isRunning) "$clientCount WEB" else "OFF",
-                                dotColor = if (isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                            )
-                        }
-                    }
+                    testTag = "hub_section_toggle_networking"
                 ) {
-                    EmbeddedTailnetCard(
-                        tailscaleAppInstalled = uiState.installedStatus.tailscaleInstalled,
-                        systemTailscaleIp = uiState.networkSnapshot.tailscaleIp,
-                        routingPreference = settings.tailnetRoutingPreference,
-                        moduleState = featureModulesState.tailnet,
-                        tailnetConfig = settings.embeddedTailnetConfig,
-                        tailnetState = embeddedTailnetState,
-                        onSetRoutingPreference = onSetTailnetRoutingPreference,
-                        onInstallModule = { onInstallFeatureModule(DynamicModuleIds.FEATURE_TAILNET) },
-                        onSetModuleEnabled = { enabled -> onSetFeatureModuleEnabled(DynamicModuleIds.FEATURE_TAILNET, enabled) },
-                        onToggleEmbeddedConnect = onToggleEmbeddedTailnet,
-                        onOpenTailscaleApp = onLaunchInstalledTailscaleApp,
-                        onUpdateConfig = onUpdateEmbeddedTailnetConfig,
-                        onOpenBuiltInBrowser = { onOpenBuiltInBrowser(defaultBrowserUrl, "Built-in Browser") }
-                    )
 
                     EmbeddedWireGuardCard(
                         wireguardAppInstalled = uiState.installedStatus.wireguardInstalled,
@@ -927,280 +1197,6 @@ fun HubScreen(
                         onWakeMac = onWakeMoonlightHost,
                         onConfigureHomeServer = { showHomeServerDialog = true }
                     )
-                    // Unified Web Hub Bridge (moved into Networking)
-                    MachinedCard(
-                        borderColor = when {
-                            isRunning && pcOnline -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)
-                            isRunning -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                            else -> MaterialTheme.colorScheme.outlineVariant
-                        },
-                        modifier = Modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isRunning) "Unified Web Hub Live · :$activePort" else "Unified Web Hub Bridge",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (isRunning) {
-                                        "$clientCount connected · LAN & Tailscale browser bridge"
-                                    } else {
-                                        "Browser mouse, stream modes & Wake-on-LAN bridge"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (!isRunning) {
-                                IconButton(
-                                    onClick = { showWebHubDetails = !showWebHubDetails },
-                                    modifier = Modifier.testTag("hub_webhub_details_toggle")
-                                ) {
-                                    Icon(
-                                        imageVector = if (showWebHubDetails) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                        contentDescription = if (showWebHubDetails) "Hide Web Hub settings and PIN" else "Show Web Hub settings and PIN",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-
-                        if (!lastError.isNullOrBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(lastError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        }
-
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = onToggleHub,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    contentColor = if (isRunning) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("toggle_web_hub_button")
-                            ) {
-                                Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (isRunning) stringResource(R.string.action_stop_hub)
-                                    else stringResource(R.string.action_start_hub),
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                            }
-                            if (isRunning) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        val target = lanUrl ?: "http://127.0.0.1:$activePort"
-                                        onOpenBuiltInBrowser(target, "DockLink Web Hub")
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("open_web_hub_browser_button")
-                                ) {
-                                    Icon(Icons.Filled.Language, contentDescription = "Open Web Hub", modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Open Web", maxLines = 1)
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = onOpenWearPreview,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("hub_open_wear_preview_button")
-                            ) {
-                                Icon(Icons.Filled.Watch, contentDescription = "Preview Watch UI", modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Watch", maxLines = 1)
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = bridgeDetailsVisible,
-                            enter = DockMotion.panelEnter,
-                            exit = DockMotion.panelExit
-                        ) {
-                            Column {
-                                Spacer(Modifier.height(10.dp))
-                                HubEndpointRow(
-                                    badge = "LAN HUB",
-                                    badgeColor = MaterialTheme.colorScheme.primary,
-                                    url = lanUrl ?: "Connect Wi-Fi to expose LAN Hub",
-                                    canCopy = lanUrl != null,
-                                    onCopy = { lanUrl?.let { clipboard.setText(AnnotatedString(it)) } },
-                                    testTag = "copy_lan_url_button"
-                                )
-                                if (tailscaleUrl != null) {
-                                    Spacer(Modifier.height(6.dp))
-                                    HubEndpointRow(
-                                        badge = "TAILSCALE HUB",
-                                        badgeColor = MaterialTheme.colorScheme.secondary,
-                                        url = tailscaleUrl,
-                                        canCopy = true,
-                                        onCopy = { clipboard.setText(AnnotatedString(tailscaleUrl)) },
-                                        testTag = "copy_tailscale_url_button"
-                                    )
-                                }
-                                if (settings.homeServerUrl.isNotBlank()) {
-                                    Spacer(Modifier.height(6.dp))
-                                    HubEndpointRow(
-                                        badge = if (pcOnline) "HOME PC SYNCED (${homeSnap?.deviceName ?: resolvedHomeHost})" else "HOME PC LINK",
-                                        badgeColor = if (pcOnline) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
-                                        url = settings.homeServerUrl,
-                                        canCopy = true,
-                                        onCopy = { clipboard.setText(AnnotatedString(settings.homeServerUrl)) },
-                                        testTag = "copy_hub_home_url_button"
-                                    )
-                                }
-
-                                Spacer(Modifier.height(10.dp))
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    shape = MaterialTheme.shapes.medium,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(16.dp))
-                                            Text(
-                                                text = settings.webHubPin.ifBlank { "------" },
-                                                fontFamily = JetBrainsMonoFontFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 20.sp,
-                                                letterSpacing = 3.sp,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.testTag("web_hub_pin_text")
-                                            )
-                                        }
-                                        Row {
-                                            IconButton(
-                                                onClick = { clipboard.setText(AnnotatedString(settings.webHubPin)) },
-                                                modifier = Modifier.testTag("copy_pin_button")
-                                            ) {
-                                                Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.cd_copy_token), tint = MaterialTheme.colorScheme.primary)
-                                            }
-                                            IconButton(
-                                                onClick = onRotatePin,
-                                                modifier = Modifier.testTag("rotate_pin_button")
-                                            ) {
-                                                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.cd_rotate_token), tint = MaterialTheme.colorScheme.tertiary)
-                                            }
-                                            if (lanUrl != null && settings.webHubPin.isNotBlank()) {
-                                                IconButton(
-                                                    onClick = { showQrCard = !showQrCard },
-                                                    modifier = Modifier.testTag("toggle_qr_card_button")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.QrCode2,
-                                                        contentDescription = "Toggle Auto-PIN QR code",
-                                                        tint = if (showQrCard) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                AnimatedVisibility(
-                                    visible = showQrCard && lanUrl != null && settings.webHubPin.isNotBlank(),
-                                    enter = DockMotion.panelEnter,
-                                    exit = DockMotion.panelExit
-                                ) {
-                                    Column {
-                                        Spacer(Modifier.height(8.dp))
-                                        if (lanUrl != null) {
-                                            QrCodeCard(
-                                                payload = "$lanUrl?pin=${settings.webHubPin}",
-                                                caption = "Scan from any browser on LAN"
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedButton(
-                                    onClick = {
-                                        val url = lanUrl ?: "http://127.0.0.1:$activePort"
-                                        clipboard.setText(AnnotatedString("$url?pin=${settings.webHubPin}"))
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("hub_copy_autologin_link_button")
-                                ) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Copy Auto-PIN Link", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-
-                                Spacer(Modifier.height(10.dp))
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                Spacer(Modifier.height(10.dp))
-
-                                Text(
-                                    text = "Web Hub Server Settings",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedTextField(
-                                        value = webHubPortDraft,
-                                        onValueChange = { webHubPortDraft = it.filter(Char::isDigit).take(5) },
-                                        label = { Text("Port") },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("hub_inline_webhub_port_input")
-                                    )
-                                    OutlinedButton(
-                                        onClick = { onUpdateWebHubPort(webHubPortDraft.toIntOrNull() ?: 8765) },
-                                        modifier = Modifier
-                                            .heightIn(min = 50.dp)
-                                            .testTag("hub_inline_webhub_port_save")
-                                    ) {
-                                        Text("Save")
-                                    }
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                SettingToggleChip(
-                                    label = "Allow Remote ADB Shell",
-                                    selected = settings.allowRemoteAdbShell,
-                                    onToggle = onSetAllowRemoteAdbShell,
-                                    testTag = "hub_inline_allow_remote_adb_shell"
-                                )
-                            }
-                        }
-                    }
-
                 }
             }
         }
@@ -1209,8 +1205,8 @@ fun HubScreen(
         if (currentFilter == HubDomainFilter.ALL || currentFilter == HubDomainFilter.FILES) {
             item(key = "hub_section_files") {
                 HubCollapsibleSection(
-                    title = "Files & Transfer",
-                    summary = "Syncthing · SFTP/FTP/WebDAV · APK Push",
+                    title = stringResource(R.string.hub_domain_files),
+                    summary = stringResource(R.string.hub_files_summary),
                     icon = Icons.Filled.FolderOpen,
                     expanded = filesExpanded,
                     alwaysExpanded = currentFilter == HubDomainFilter.FILES,
@@ -1281,8 +1277,8 @@ fun HubScreen(
         if (currentFilter == HubDomainFilter.ALL || currentFilter == HubDomainFilter.ADMINISTRATION) {
             item(key = "hub_section_administration") {
                 HubCollapsibleSection(
-                    title = "Admin & Routines",
-                    summary = "SSH · Local ADB · Routines",
+                    title = stringResource(R.string.hub_domain_admin),
+                    summary = stringResource(R.string.hub_admin_summary),
                     icon = Icons.Filled.Terminal,
                     expanded = adminExpanded,
                     alwaysExpanded = currentFilter == HubDomainFilter.ADMINISTRATION,

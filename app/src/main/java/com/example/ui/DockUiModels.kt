@@ -115,3 +115,17 @@ internal fun resolveFallbackHostIps(s: DockSettings): Triple<String, String, Str
     val wgIp = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
     return Triple(lanIp, tnIp, wgIp)
 }
+
+enum class ShareInputTarget(val label: String, val shortCode: String) {
+    ADB_UHID("ADB UHID", "UHID"),
+    BLUETOOTH_HID("Bluetooth HID", "BT"),
+    MOONLIGHT("Moonlight", "ML")
+}
+
+data class ShareInputSessionState(
+    val target: ShareInputTarget = ShareInputTarget.ADB_UHID,
+    val selectedPadId: Int? = null,
+    val availablePads: List<Pair<Int, String>> = emptyList(),
+    val isRoutingActive: Boolean = false
+)
+

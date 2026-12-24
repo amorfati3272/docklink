@@ -161,7 +161,7 @@ internal fun DevicesFleetControlsRow(
                 },
                 label = {
                     Text(
-                        text = if (isSearchingAny) "Stop Search" else "Search",
+                        text = stringResource(if (isSearchingAny) R.string.action_stop_search else R.string.action_search),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false
@@ -188,7 +188,7 @@ internal fun DevicesFleetControlsRow(
                 },
                 label = {
                     Text(
-                        text = "Direct IP",
+                        text = stringResource(R.string.action_direct_ip),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false
@@ -205,7 +205,7 @@ internal fun DevicesFleetControlsRow(
                 },
                 label = {
                     Text(
-                        text = "Pair ADB",
+                        text = stringResource(R.string.action_pair_adb),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false
@@ -222,7 +222,7 @@ internal fun DevicesFleetControlsRow(
                 },
                 label = {
                     Text(
-                        text = "Add IP",
+                        text = stringResource(R.string.action_add_ip),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false
@@ -443,7 +443,7 @@ internal fun DiscoveredLinkPeerRow(
                     }
                 }
                 TelemetryPill(
-                    label = if (isConnected) "LIVE" else peer.transport.badgeTag,
+                    label = if (isConnected) stringResource(R.string.label_live_upper) else peer.transport.badgeTag,
                     dotColor = accentColor
                 )
             }
@@ -512,7 +512,7 @@ internal fun FleetDeviceTelemetryRow(
     val badgeText = when {
         !telemetry.permissionAllowed -> "REVOKED"
         isLocal -> "THIS DEVICE"
-        telemetry.source == "http" && telemetry.isOnline -> "LIVE"
+        telemetry.source == "http" && telemetry.isOnline -> stringResource(R.string.label_live_upper)
         telemetry.source == "adb" && telemetry.isOnline -> "ADB"
         telemetry.source == "cached" -> "CACHED"
         else -> "OFFLINE"

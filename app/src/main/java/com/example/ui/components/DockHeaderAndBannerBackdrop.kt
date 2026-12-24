@@ -218,11 +218,13 @@ fun DockAmbientHeader(
     val onHeaderMuted = colorScheme.onSurfaceVariant
     val pillBg = colorScheme.surface.copy(alpha = if (colorScheme.background.luminance() > 0.5f) 0.72f else 0.48f)
 
+    val thisDeviceLabel = stringResource(R.string.this_device_label)
     val compactStatusLine = remember(
         spotlightDevice,
         subtitle,
         localTelemetry,
-        connectedHeaderDevices.size
+        connectedHeaderDevices.size,
+        thisDeviceLabel
     ) {
         buildList {
             if (spotlightDevice != null) {
@@ -231,7 +233,7 @@ fun DockAmbientHeader(
                     add("$it%${if (spotlightDevice.isCharging) "+" else ""}")
                 }
             } else if (localTelemetry != null) {
-                add("This Device")
+                add(thisDeviceLabel)
                 localTelemetry.takeIf { it.batteryPercent in 0..100 }?.let {
                     add(it.batteryLabel())
                 }
@@ -253,7 +255,6 @@ fun DockAmbientHeader(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(if (expanded) 10.dp else 0.dp)
         ) {
-            val thisDeviceLabel = stringResource(R.string.this_device_label)
             val headerDeviceName = spotlightDevice?.displayName?.ifBlank { "Connected Device" }
                 ?: if (localTelemetry != null) thisDeviceLabel else subtitle
             val headerBatteryText = when {
@@ -792,6 +793,7 @@ internal fun DeckBannerBackdrop(
         DeckHeroBannerStyle.STUDIO_CONTROL -> R.drawable.img_deck_control_bg
         DeckHeroBannerStyle.STUDIO_STREAM -> R.drawable.img_dock_hero_banner_1797562393701
         DeckHeroBannerStyle.STUDIO_TERMINAL -> R.drawable.img_deck_terminal_bg
+        DeckHeroBannerStyle.STUDIO_APPS -> R.drawable.img_deck_apps_bg
         DeckHeroBannerStyle.CUSTOM_IMAGE -> if (customBitmap == null) drawableRes else null
         DeckHeroBannerStyle.THEME_GRADIENT, DeckHeroBannerStyle.MINIMAL -> null
     }

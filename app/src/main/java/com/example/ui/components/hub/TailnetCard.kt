@@ -170,7 +170,7 @@ fun EmbeddedTailnetCard(
                 selected = routingPreference,
                 onSelect = onSetRoutingPreference,
                 testTagPrefix = "tailnet_routing",
-                autoLabel = if (tailscaleAppInstalled) "Auto (App)" else "Auto",
+                autoLabel = if (tailscaleAppInstalled) stringResource(R.string.label_auto_app) else stringResource(R.string.label_auto),
                 embeddedLabel = "Tailscale",
                 externalLabel = "Tailscale",
                 chipModifier = Modifier
@@ -346,7 +346,7 @@ fun EmbeddedTailnetCard(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.width(4.dp))
-                Text("Settings", maxLines = 1)
+                Text(stringResource(R.string.nav_settings), maxLines = 1)
             }
         }
 

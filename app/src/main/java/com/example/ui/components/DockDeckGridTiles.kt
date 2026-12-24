@@ -39,9 +39,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.link.DeviceLinkState
 import com.example.core.link.PeerDeviceTelemetry
@@ -156,6 +158,7 @@ internal fun TouchGridDeckPrimaryArea(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     tileTestTag: String,
+    isTv: Boolean = false,
     trailingBadge: (@Composable () -> Unit)? = null,
     summaryContent: (@Composable () -> Unit)? = null
 ) {
@@ -165,6 +168,7 @@ internal fun TouchGridDeckPrimaryArea(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (isTv) Modifier.tvFocusHighlight(RoundedCornerShape(14.dp), accent) else Modifier)
             .clip(RoundedCornerShape(14.dp))
             .combinedClickable(
                 onClick = onClick,
@@ -305,6 +309,7 @@ internal fun CustomWidgetOverlayForTile(
     onSetBrightness: (Int) -> Unit,
     onToggleAutoBrightness: () -> Unit,
     onToggleQuickSettingById: (String) -> Unit,
+    onExecuteDeviceAction: (String) -> Unit = {},
     testTagPrefix: String
 ) {
     val media = linkDeviceState.soundMedia.activeMedia
@@ -322,7 +327,7 @@ internal fun CustomWidgetOverlayForTile(
 
     when (style) {
         DockTileWidgetStyle.MEDIA_CONTROLS -> {
-            OneUiMediaControlsBar(
+            DockMediaControlsBar(
                 orientation = orientation,
                 isPlaying = media.isPlaying,
                 trackTitle = media.title,
@@ -348,7 +353,7 @@ internal fun CustomWidgetOverlayForTile(
             }
         }
         DockTileWidgetStyle.QUICK_TOGGLES -> {
-            OneUiQuickToggleMatrix(
+            DockQuickToggleMatrix(
                 toggles = tileConfig.resolvedQuickToggles(),
                 linkDeviceState = linkDeviceState,
                 orientation = orientation,
@@ -358,7 +363,7 @@ internal fun CustomWidgetOverlayForTile(
             )
         }
         DockTileWidgetStyle.HARDWARE_MONITOR -> {
-            OneUiHardwareMonitorPanel(
+            DockHardwareMonitorPanel(
                 linkDeviceState = linkDeviceState,
                 adbTelemetry = adbTelemetry,
                 localTelemetry = localTelemetry,
@@ -367,6 +372,27 @@ internal fun CustomWidgetOverlayForTile(
                 linkTransportState = linkTransportState,
                 orientation = orientation,
                 accent = accent,
+                testTagPrefix = testTagPrefix
+            )
+        }
+        DockTileWidgetStyle.POWER_DEVICE -> {
+            DockPowerDeviceWidget(
+                linkDeviceState = linkDeviceState,
+                adbTelemetry = adbTelemetry,
+                localTelemetry = localTelemetry,
+                orientation = orientation,
+                accent = accent,
+                onToggleQuickSettingById = onToggleQuickSettingById,
+                onExecuteDeviceAction = onExecuteDeviceAction,
+                testTagPrefix = testTagPrefix
+            )
+        }
+        DockTileWidgetStyle.DISPLAY_SHORTCUTS -> {
+            DockDisplayShortcutsWidget(
+                linkDeviceState = linkDeviceState,
+                orientation = orientation,
+                accent = accent,
+                onToggleQuickSettingById = onToggleQuickSettingById,
                 testTagPrefix = testTagPrefix
             )
         }
@@ -463,6 +489,8 @@ fun LinkGridDeckTile(
     onSetBrightness: (Int) -> Unit = {},
     onToggleAutoBrightness: () -> Unit = {},
     onToggleQuickSettingById: (String) -> Unit = {},
+    onExecuteDeviceAction: (String) -> Unit = {},
+    isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val orientation = tileConfig.orientation
@@ -490,8 +518,8 @@ fun LinkGridDeckTile(
     } else fallbackIsCharging
 
     val statusLabel = when {
-        linkTransportState.isControllingLocalDevice -> "This Device"
-        isLive -> activeDeviceName.ifBlank { linkTransportState.connectedPeer?.name ?: "Connected" }
+        linkTransportState.isControllingLocalDevice -> stringResource(R.string.this_device_label)
+        isLive -> activeDeviceName.ifBlank { linkTransportState.connectedPeer?.name ?: stringResource(R.string.deck_link_connected) }
         else -> linkTransportState.selectedTransport.shortLabel
     }
 
@@ -504,13 +532,16 @@ fun LinkGridDeckTile(
     ) {
         val primaryLine = when {
             media.title.isNotBlank() -> media.title
-            batteryPct != null -> "$batteryPct%${if (isCharging) " · Charging" else " battery"}"
-            isLive -> "Quick toggles, Sound & Display"
-            else -> "Tap to link device"
+            batteryPct != null -> stringResource(
+                if (isCharging) R.string.deck_link_battery_charging else R.string.deck_link_battery_level,
+                batteryPct
+            )
+            isLive -> stringResource(R.string.deck_link_quick_toggles)
+            else -> stringResource(R.string.deck_link_tap_to_link)
         }
 
         TouchGridDeckPrimaryArea(
-            title = "Link",
+            title = stringResource(R.string.deck_link_title),
             icon = Icons.Filled.Link,
             accent = accent,
             isLive = isLive,
@@ -519,6 +550,7 @@ fun LinkGridDeckTile(
             onClick = onOpenLink,
             onLongClick = onLongClick,
             tileTestTag = "link_deck_banner",
+            isTv = isTv,
             trailingBadge = if (batteryPct != null && (orientation != DockTileOrientation.COMPACT || media.title.isNotBlank())) {
                 {
                     Text(
@@ -577,10 +609,11 @@ fun LinkGridDeckTile(
                 onSetBrightness = onSetBrightness,
                 onToggleAutoBrightness = onToggleAutoBrightness,
                 onToggleQuickSettingById = onToggleQuickSettingById,
+                onExecuteDeviceAction = onExecuteDeviceAction,
                 testTagPrefix = "link_deck"
             )
             if (orientation == DockTileOrientation.HORIZONTAL && widgetStyle == DockTileWidgetStyle.MEDIA_CONTROLS) {
-                OneUiQuickToggleMatrix(
+                DockQuickToggleMatrix(
                     toggles = tileConfig.resolvedQuickToggles().take(4),
                     linkDeviceState = linkDeviceState,
                     orientation = orientation,
@@ -590,10 +623,10 @@ fun LinkGridDeckTile(
                 )
             }
         } else {
-            // Link Smart Default (One UI style): Prev/Play/Next + Vol/Brightness sliders + Quick Toggles
+            // Link Smart Default: Prev/Play/Next + Vol/Brightness sliders + Quick Toggles
             when (orientation) {
                 DockTileOrientation.HORIZONTAL -> {
-                    OneUiMediaControlsBar(
+                    DockMediaControlsBar(
                         orientation = orientation,
                         isPlaying = media.isPlaying,
                         trackTitle = media.title,
@@ -635,7 +668,7 @@ fun LinkGridDeckTile(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    OneUiQuickToggleMatrix(
+                    DockQuickToggleMatrix(
                         toggles = tileConfig.resolvedQuickToggles().take(4),
                         linkDeviceState = linkDeviceState,
                         orientation = orientation,
@@ -645,7 +678,7 @@ fun LinkGridDeckTile(
                     )
                 }
                 DockTileOrientation.VERTICAL -> {
-                    OneUiMediaControlsBar(
+                    DockMediaControlsBar(
                         orientation = orientation,
                         isPlaying = media.isPlaying,
                         trackTitle = media.title,
@@ -667,7 +700,7 @@ fun LinkGridDeckTile(
                         testTag = "link_deck_vertical_volume_pill",
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OneUiQuickToggleMatrix(
+                    DockQuickToggleMatrix(
                         toggles = tileConfig.resolvedQuickToggles().take(2),
                         linkDeviceState = linkDeviceState,
                         orientation = orientation,
@@ -677,7 +710,7 @@ fun LinkGridDeckTile(
                     )
                 }
                 DockTileOrientation.COMPACT -> {
-                    OneUiMediaControlsBar(
+                    DockMediaControlsBar(
                         orientation = orientation,
                         isPlaying = media.isPlaying,
                         trackTitle = media.title,
@@ -726,6 +759,8 @@ fun ControlGridDeckTile(
     onSetBrightness: (Int) -> Unit = {},
     onToggleAutoBrightness: () -> Unit = {},
     onToggleQuickSettingById: (String) -> Unit = {},
+    onExecuteDeviceAction: (String) -> Unit = {},
+    isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val orientation = tileConfig.orientation
@@ -750,15 +785,16 @@ fun ControlGridDeckTile(
         modifier = modifier
     ) {
         TouchGridDeckPrimaryArea(
-            title = "Control",
+            title = stringResource(R.string.deck_control_title),
             icon = Icons.Filled.TouchApp,
             accent = accent,
             isLive = isConnected,
-            statusLabel = activeOption.label,
+            statusLabel = stringResource(activeOption.labelRes),
             orientation = orientation,
             onClick = { onOpenControl(activeOption.id) },
             onLongClick = onLongClick,
-            tileTestTag = "control_deck_banner"
+            tileTestTag = "control_deck_banner",
+            isTv = isTv
         )
 
         if (widgetStyle != DockTileWidgetStyle.AUTO && widgetStyle != DockTileWidgetStyle.ACTIONS_PAD) {
@@ -779,10 +815,11 @@ fun ControlGridDeckTile(
                 onSetBrightness = onSetBrightness,
                 onToggleAutoBrightness = onToggleAutoBrightness,
                 onToggleQuickSettingById = onToggleQuickSettingById,
+                onExecuteDeviceAction = onExecuteDeviceAction,
                 testTagPrefix = "control_deck"
             )
             SwipeableGridStepPill(
-                label = activeOption.label,
+                label = stringResource(activeOption.labelRes),
                 icon = activeOption.icon,
                 accent = accent,
                 active = true,
@@ -798,7 +835,7 @@ fun ControlGridDeckTile(
             )
         } else {
             SwipeableGridStepPill(
-                label = activeOption.label,
+                label = stringResource(activeOption.labelRes),
                 icon = activeOption.icon,
                 accent = accent,
                 active = true,
@@ -823,7 +860,7 @@ fun ControlGridDeckTile(
                     ) {
                         visibleOptions.forEach { opt ->
                             TouchGridActionPill(
-                                label = opt.label,
+                                label = stringResource(opt.labelRes),
                                 selected = opt == activeOption,
                                 accent = accent,
                                 icon = opt.icon,
@@ -841,7 +878,7 @@ fun ControlGridDeckTile(
                         ) {
                             pair.forEach { opt ->
                                 TouchGridActionPill(
-                                    label = opt.label,
+                                    label = stringResource(opt.labelRes),
                                     selected = opt == activeOption,
                                     accent = accent,
                                     icon = opt.icon,
@@ -881,6 +918,8 @@ fun StreamGridDeckTile(
     onSetBrightness: (Int) -> Unit = {},
     onToggleAutoBrightness: () -> Unit = {},
     onToggleQuickSettingById: (String) -> Unit = {},
+    onExecuteDeviceAction: (String) -> Unit = {},
+    isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val orientation = tileConfig.orientation
@@ -927,7 +966,7 @@ fun StreamGridDeckTile(
         modifier = modifier
     ) {
         TouchGridDeckPrimaryArea(
-            title = "Stream",
+            title = stringResource(R.string.deck_stream_title),
             icon = Icons.Filled.Cast,
             accent = accent,
             isLive = isLive,
@@ -935,7 +974,8 @@ fun StreamGridDeckTile(
             orientation = orientation,
             onClick = onLaunchStream,
             onLongClick = onLongClick,
-            tileTestTag = "hero_open_stream_button"
+            tileTestTag = "hero_open_stream_button",
+            isTv = isTv
         ) {
             Text(
                 text = resSummary,
@@ -982,6 +1022,7 @@ fun StreamGridDeckTile(
                 onSetBrightness = onSetBrightness,
                 onToggleAutoBrightness = onToggleAutoBrightness,
                 onToggleQuickSettingById = onToggleQuickSettingById,
+                onExecuteDeviceAction = onExecuteDeviceAction,
                 testTagPrefix = "stream_deck"
             )
         } else {
@@ -1064,6 +1105,8 @@ fun TerminalGridDeckTile(
     onSetBrightness: (Int) -> Unit = {},
     onToggleAutoBrightness: () -> Unit = {},
     onToggleQuickSettingById: (String) -> Unit = {},
+    onExecuteDeviceAction: (String) -> Unit = {},
+    isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val orientation = tileConfig.orientation
@@ -1093,18 +1136,19 @@ fun TerminalGridDeckTile(
         modifier = modifier
     ) {
         TouchGridDeckPrimaryArea(
-            title = "Terminal",
+            title = stringResource(R.string.deck_terminal_title),
             icon = Icons.Filled.Terminal,
             accent = accent,
             isLive = isAdbLive,
-            statusLabel = if (isAdbLive) "ADB LIVE" else "CLI READY",
+            statusLabel = stringResource(if (isAdbLive) R.string.deck_badge_adb_live else R.string.deck_badge_cli_ready),
             orientation = orientation,
             onClick = {
                 if (activeOption.isEmbedded) onLaunchEmbeddedTerminal()
                 else onOpenTermuxPackage(activeOption.packageName)
             },
             onLongClick = onLongClick,
-            tileTestTag = "terminal_deck_banner"
+            tileTestTag = "terminal_deck_banner",
+            isTv = isTv
         ) {
             Text(
                 text = lastTerminalLine?.trim()?.takeIf { it.isNotBlank() } ?: "status · devices · shell",
@@ -1154,6 +1198,7 @@ fun TerminalGridDeckTile(
                 onSetBrightness = onSetBrightness,
                 onToggleAutoBrightness = onToggleAutoBrightness,
                 onToggleQuickSettingById = onToggleQuickSettingById,
+                onExecuteDeviceAction = onExecuteDeviceAction,
                 testTagPrefix = "terminal_deck"
             )
         } else {
@@ -1241,6 +1286,8 @@ fun AppsGridDeckTile(
     onSetBrightness: (Int) -> Unit = {},
     onToggleAutoBrightness: () -> Unit = {},
     onToggleQuickSettingById: (String) -> Unit = {},
+    onExecuteDeviceAction: (String) -> Unit = {},
+    isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val orientation = tileConfig.orientation
@@ -1259,22 +1306,23 @@ fun AppsGridDeckTile(
         modifier = modifier
     ) {
         TouchGridDeckPrimaryArea(
-            title = "Apps",
+            title = stringResource(R.string.deck_apps_title),
             icon = Icons.Filled.Apps,
             accent = accent,
             isLive = hasOnlineApp,
             statusLabel = when {
-                pinnedApps.isEmpty() -> "EMPTY"
-                hasOnlineApp -> "ONLINE"
-                else -> "${pinnedApps.size} PINNED"
+                pinnedApps.isEmpty() -> stringResource(R.string.deck_badge_empty)
+                hasOnlineApp -> stringResource(R.string.deck_badge_online)
+                else -> stringResource(R.string.deck_badge_pinned_count, pinnedApps.size)
             },
             orientation = orientation,
             onClick = onExpandApps,
             onLongClick = onLongClick,
-            tileTestTag = "apps_deck_banner"
+            tileTestTag = "apps_deck_banner",
+            isTv = isTv
         ) {
             Text(
-                text = if (quickApps.isEmpty()) "Open apps menu" else quickApps.joinToString(" · ") { it.label },
+                text = if (quickApps.isEmpty()) stringResource(R.string.deck_apps_open_menu) else quickApps.joinToString(" · ") { it.label },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1300,6 +1348,7 @@ fun AppsGridDeckTile(
                 onSetBrightness = onSetBrightness,
                 onToggleAutoBrightness = onToggleAutoBrightness,
                 onToggleQuickSettingById = onToggleQuickSettingById,
+                onExecuteDeviceAction = onExecuteDeviceAction,
                 testTagPrefix = "apps_deck"
             )
         } else if (quickApps.isNotEmpty()) {

@@ -249,7 +249,7 @@ internal fun ControlConnectionDrawer(
                                 ControlTransport.ALL -> "All"
                                 ControlTransport.SCRCPY -> "scrcpy"
                                 ControlTransport.BLUETOOTH_HID -> "Bluetooth"
-                                ControlTransport.REMOTE_DESKTOP -> "Remote"
+                                ControlTransport.REMOTE_DESKTOP -> stringResource(R.string.transport_remote)
                                 ControlTransport.SHARE_INPUT -> "Share"
                             }
                             FilterChip(

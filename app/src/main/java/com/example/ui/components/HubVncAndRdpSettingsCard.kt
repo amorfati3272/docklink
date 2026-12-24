@@ -208,10 +208,18 @@ fun HubWindowsRdpSettingsCard(
         HubRemoteDesktopSolutionHeader(
             icon = Icons.Filled.Computer,
             title = "Windows RD (FreeRDP)",
-            subtitle = if (moduleState.isReady) "Embedded FreeRDP X.224 ready · :${rdpConfig.port}" else "Disabled · external RDP app only",
+            subtitle = when {
+                moduleState.isReady && moduleState.hasNativeCore -> "Embedded FreeRDP native core ready · :${rdpConfig.port}"
+                moduleState.isReady -> "X.224 probe ready · External RDP App · :${rdpConfig.port}"
+                else -> "Disabled · external RDP app only"
+            },
             trailingPill = {
                 TelemetryPill(
-                    label = if (moduleState.isReady) "ON" else "OFF",
+                    label = when {
+                        moduleState.isReady && moduleState.hasNativeCore -> "NATIVE"
+                        moduleState.isReady -> "APP+X224"
+                        else -> "OFF"
+                    },
                     dotColor = if (moduleState.isReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
                 )
             }

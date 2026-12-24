@@ -56,9 +56,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
@@ -638,7 +640,7 @@ private fun ConnectedDeviceRouteCard(
                 ) {
                     Text(
                         text = when {
-                            isRoutingLive -> "LIVE"
+                            isRoutingLive -> stringResource(R.string.label_live_upper)
                             !routeSupported -> "INFO"
                             targetConnected -> "READY"
                             else -> "WAIT"

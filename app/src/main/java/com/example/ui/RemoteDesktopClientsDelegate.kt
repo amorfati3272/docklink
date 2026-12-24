@@ -199,7 +199,8 @@ internal class RemoteDesktopClientsDelegate(
     }
 
     fun startFreeRdpSession() {
-        if (!featureModuleManager.state.value.freerdp.isReady) {
+        val freerdpModule = featureModuleManager.state.value.freerdp
+        if (!freerdpModule.isReady) {
             showBanner("Enable Embedded FreeRDP in Hub → Add-ons first")
             return
         }
@@ -208,6 +209,27 @@ internal class RemoteDesktopClientsDelegate(
         if (host.isBlank()) {
             showBanner("Searching for RDP hosts on LAN…")
             scanRemoteHosts(RemoteDiscoveryService.RDP, autoSelectIfSingle = true)
+            return
+        }
+        if (!freerdpModule.hasNativeCore && !freeRdpSessionClient.isNativeAvailable()) {
+            val routing = settingsProvider().freeRdpRoutingPreference
+            val preferFreeRdp = ecosystemLauncher.isPackageInstalled(EcosystemLauncher.PKG_AFREERDP)
+            val externalInstalled = preferFreeRdp ||
+                ecosystemLauncher.isPackageInstalled(EcosystemLauncher.PKG_WINDOWS_APP) ||
+                ecosystemLauncher.isPackageInstalled(EcosystemLauncher.PKG_MICROSOFT_RD)
+            if (routing == ClientRoutingPreference.AUTO_PREFER_APP && externalInstalled) {
+                if (ecosystemLauncher.openRdpClient(host, preferFreeRdp = preferFreeRdp)) {
+                    logEvent("FREERDP", "Auto-routed $host to installed external RDP client (native FreeRDP JNI absent)")
+                    return
+                }
+            }
+            freeRdpSessionClient.connect(host, cfg, cfg.hostRoute.label) { msg ->
+                logEvent("FREERDP", msg)
+            }
+            freeRdpSessionClient.probeHost(host, cfg, cfg.hostRoute.label) { msg ->
+                logEvent("FREERDP", msg)
+            }
+            showBanner("Embedded FreeRDP native core (.so) isn't bundled — probing X.224 or use External App")
             return
         }
         freeRdpSessionClient.connect(host, cfg, cfg.hostRoute.label) { msg ->
@@ -407,6 +429,11 @@ internal class RemoteDesktopClientsDelegate(
         autoSelectIfSingle: Boolean = false
     ) {
         if (service.id in _scanningRemoteServices.value) return
+        if (!remoteHostDiscovery.hasLocalNetworkPermission()) {
+            showBanner("Android 17 requires Local Network permission — open Link > Permissions to scan LAN")
+            logEvent("DISCOVERY", "Blocked ${service.label} LAN scan: ACCESS_LOCAL_NETWORK not granted")
+            return
+        }
         _scanningRemoteServices.update { it + service.id }
         scope.launch(Dispatchers.IO) {
             try {
@@ -571,6 +598,11 @@ internal class RemoteDesktopClientsDelegate(
     }
 
     fun pairSteamLinkHost(hostOverride: String = "") {
+        if (steamLinkClient.state.value.isPairing) {
+            steamLinkClient.cancelPairing { logEvent("STEAM_LINK", it) }
+            showBanner("Steam Link pairing cancelled")
+            return
+        }
         val s = settingsProvider()
         val extra = s.extraRemoteConfig
         val host = hostOverride.trim().ifBlank {
@@ -578,10 +610,13 @@ internal class RemoteDesktopClientsDelegate(
                 fallbackLan = s.sunshineHost,
                 fallbackTailnet = s.moonlightVPlusConfig.tailnetHost,
                 fallbackWg = s.wireguardConfig.peerIp.ifBlank { s.selfHostedAltIps.wireguardIp }
-            )
+            ).ifBlank {
+                steamLinkClient.state.value.discoveredHosts.firstOrNull()?.host.orEmpty()
+            }
         }
         if (host.isBlank()) {
-            showBanner("Scan LAN or enter a Steam PC host IP first")
+            showBanner("Scanning LAN for Steam Remote Play hosts… enter host IP if needed")
+            discoverSteamLinkHosts()
             return
         }
         steamLinkClient.requestPairing(
@@ -971,7 +1006,8 @@ internal class RemoteDesktopClientsDelegate(
         val s = settingsProvider()
         val vPlus = s.moonlightVPlusConfig
         val clean = host.trim()
-        val httpPort = s.sunshinePort.takeIf { it in 1..65535 } ?: 47989
+        // GameStream pairing/serverinfo uses HTTP port 47989 (s.sunshinePort is the HTTPS Web UI port 47990).
+        val httpPort = 47989
         val (target, _) = resolveEffectivePcHost(clean)
         if (moonlightSessionClient.state.value.isPairing) {
             moonlightSessionClient.cancelPairing(rawHost = target.ifBlank { clean }, httpPort = httpPort)
@@ -988,7 +1024,7 @@ internal class RemoteDesktopClientsDelegate(
                 !clean.equals(wgFallback, ignoreCase = true) &&
                 clean != s.sunshineHost
             ) {
-                preferences.setSunshineEndpoint(clean, httpPort)
+                preferences.setSunshineEndpoint(clean, s.sunshinePort)
             }
             val res = moonlightSessionClient.startPairing(
                 rawHost = target,

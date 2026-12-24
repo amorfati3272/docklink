@@ -10,8 +10,8 @@ enum class DockTileOrientation(
     val description: String
 ) {
     COMPACT("compact", "Compact", "1x1", "Half-width compact tile paired 2-up"),
-    HORIZONTAL("horizontal", "Horizontal", "2x1", "Full-width horizontal One UI layout"),
-    VERTICAL("vertical", "Vertical", "1x2", "Tall vertical One UI card paired 2-up");
+    HORIZONTAL("horizontal", "Horizontal", "2x1", "Full-width horizontal Dock card"),
+    VERTICAL("vertical", "Vertical", "1x2", "Tall vertical Dock card paired 2-up");
 
     val isFullWidth: Boolean
         get() = this == HORIZONTAL
@@ -35,9 +35,11 @@ enum class DockTileWidgetStyle(
 ) {
     AUTO("auto", "Smart Default", "Adaptive controls tuned for this deck"),
     MEDIA_CONTROLS("media", "Media Controls", "Prev, Play/Pause, Next and track info"),
-    QUICK_TOGGLES("toggles", "Quick Toggles", "One UI multi-toggle grid"),
+    QUICK_TOGGLES("toggles", "Quick Toggles", "Dock multi-toggle quick strip"),
     HARDWARE_MONITOR("monitor", "Hardware Monitor", "Live battery, temp, RAM, network & FPS"),
     SLIDERS_MIX("sliders", "Sliders & Quick", "Volume & brightness swipe bars"),
+    POWER_DEVICE("power_device", "Power & Lock", "Battery, Saver toggle, Screenshot & Lock"),
+    DISPLAY_SHORTCUTS("display_shortcuts", "Display & Rotate", "Dark Mode, Night Light, Auto Bright & Rotate"),
     ACTIONS_PAD("actions", "Action Pad", "Direct mode, input or shell triggers");
 
     companion object {
@@ -243,10 +245,12 @@ data class FreeformDockDeck(
             }
             FreeformDeckFeature.HARDWARE_MONITOR -> listOf(
                 FreeformOptionChoice("refresh", "Refresh Telemetry"),
+                FreeformOptionChoice("home_status", "Home PC Status"),
                 FreeformOptionChoice("open_link", "Open Link Stats")
             )
             FreeformDeckFeature.CONTROL_SHORTCUT -> listOf(
                 FreeformOptionChoice("mouse", "Trackpad"),
+                FreeformOptionChoice("air_mouse", "Air Mouse"),
                 FreeformOptionChoice("gamepad", "Gamepad"),
                 FreeformOptionChoice("keyboard", "Keyboard"),
                 FreeformOptionChoice("media", "Media Remote"),
@@ -255,9 +259,13 @@ data class FreeformDockDeck(
             FreeformDeckFeature.STREAM_SHORTCUT -> listOf(
                 FreeformOptionChoice("virtual_display", "Dock Display"),
                 FreeformOptionChoice("mirror", "Screen Mirror"),
+                FreeformOptionChoice("game_mode", "Game Mode"),
                 FreeformOptionChoice("mic", "Audio Stream"),
                 FreeformOptionChoice("cam", "Camera Feed"),
-                FreeformOptionChoice("moonlight", "Moonlight PC")
+                FreeformOptionChoice("moonlight", "Moonlight PC"),
+                FreeformOptionChoice("vnc", "VNC Desktop"),
+                FreeformOptionChoice("rdp", "Windows RD"),
+                FreeformOptionChoice("steam_remote", "Steam Link")
             )
             FreeformDeckFeature.TERMINAL_ACTION -> listOf(
                 FreeformOptionChoice("status", "status"),
@@ -270,6 +278,8 @@ data class FreeformDockDeck(
                 FreeformOptionChoice("ring", "Ring Device"),
                 FreeformOptionChoice("screenshot", "Screenshot"),
                 FreeformOptionChoice("lock", "Lock Screen"),
+                FreeformOptionChoice("battery_saver", "Battery Saver"),
+                FreeformOptionChoice("wake_pc", "Wake PC (WoL)"),
                 FreeformOptionChoice("open_link", "Open Link")
             )
         }

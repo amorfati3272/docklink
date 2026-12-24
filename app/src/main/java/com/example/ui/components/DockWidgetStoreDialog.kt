@@ -54,6 +54,9 @@ import com.example.ui.icons.filled.MusicNote
 import com.example.ui.icons.filled.Terminal
 import com.example.ui.icons.filled.ToggleOn
 import com.example.ui.icons.filled.TouchApp
+import com.example.ui.icons.filled.BatterySaver
+import com.example.ui.icons.filled.BrightnessHigh
+import com.example.ui.icons.filled.PowerSettingsNew
 import com.example.ui.icons.filled.Tune
 
 private data class DockStoreTemplate(
@@ -64,7 +67,7 @@ private data class DockStoreTemplate(
     val buildDeck: (DockDeckLayoutStyle) -> FreeformDockDeck
 )
 
-private val ONE_UI_STORE_TEMPLATES = listOf(
+private val DOCK_WIDGET_TEMPLATES = listOf(
     DockStoreTemplate(
         id = "media_remote",
         title = "Media Remote Bar",
@@ -134,7 +137,7 @@ private val ONE_UI_STORE_TEMPLATES = listOf(
     DockStoreTemplate(
         id = "volume_brightness",
         title = "Volume & Brightness",
-        subtitle = "Live One UI sliders for Media volume & display brightness",
+        subtitle = "Level sliders for Media volume & display brightness",
         icon = Icons.Filled.Tune,
         buildDeck = {
             FreeformDockDeck(
@@ -146,6 +149,66 @@ private val ONE_UI_STORE_TEMPLATES = listOf(
                 tapToChangeEnabled = false,
                 orientation = DockTileOrientation.HORIZONTAL,
                 widgetStyle = DockTileWidgetStyle.SLIDERS_MIX,
+                accentKey = "secondary",
+                isVisible = true
+            )
+        }
+    ),
+    DockStoreTemplate(
+        id = "power_device",
+        title = "Power & Lock Deck",
+        subtitle = "Battery level, Battery Saver toggle, Screenshot & Screen Lock",
+        icon = Icons.Filled.BatterySaver,
+        buildDeck = {
+            FreeformDockDeck(
+                id = "ff_power_${System.currentTimeMillis()}",
+                title = "Power & Lock",
+                subtitle = "Battery Saver · Capture · Lock",
+                feature = FreeformDeckFeature.LINK_JUMP,
+                actionKey = "battery_saver",
+                tapToChangeEnabled = true,
+                orientation = DockTileOrientation.HORIZONTAL,
+                widgetStyle = DockTileWidgetStyle.POWER_DEVICE,
+                accentKey = "tertiary",
+                isVisible = true
+            )
+        }
+    ),
+    DockStoreTemplate(
+        id = "display_shortcuts",
+        title = "Display & Rotate",
+        subtitle = "Dark Mode, Night Light, Auto Brightness & Rotation",
+        icon = Icons.Filled.BrightnessHigh,
+        buildDeck = {
+            FreeformDockDeck(
+                id = "ff_display_${System.currentTimeMillis()}",
+                title = "Display Deck",
+                subtitle = "Dark · Night · Auto Bright · Rotate",
+                feature = FreeformDeckFeature.QUICK_TOGGLE,
+                actionKey = LinkQuickToggleOption.DARK_MODE.id,
+                tapToChangeEnabled = false,
+                orientation = DockTileOrientation.HORIZONTAL,
+                widgetStyle = DockTileWidgetStyle.DISPLAY_SHORTCUTS,
+                accentKey = "primary",
+                isVisible = true
+            )
+        }
+    ),
+    DockStoreTemplate(
+        id = "wake_status",
+        title = "Home PC & WoL",
+        subtitle = "Wake your desktop PC or check Home Server status",
+        icon = Icons.Filled.PowerSettingsNew,
+        buildDeck = {
+            FreeformDockDeck(
+                id = "ff_wake_${System.currentTimeMillis()}",
+                title = "Home PC",
+                subtitle = "Wake-on-LAN & Server Monitor",
+                feature = FreeformDeckFeature.LINK_JUMP,
+                actionKey = "wake_pc",
+                tapToChangeEnabled = true,
+                orientation = DockTileOrientation.COMPACT,
+                widgetStyle = DockTileWidgetStyle.ACTIONS_PAD,
                 accentKey = "secondary",
                 isVisible = true
             )
@@ -308,12 +371,12 @@ fun DockWidgetStoreDialog(
                 HorizontalDivider(color = scheme.outlineVariant)
 
                 Text(
-                    text = "One UI Widget Presets",
+                    text = "Widget Presets",
                     style = MaterialTheme.typography.labelLarge,
                     color = scheme.primary
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ONE_UI_STORE_TEMPLATES.forEach { template ->
+                    DOCK_WIDGET_TEMPLATES.forEach { template ->
                         StoreRowCard(
                             icon = template.icon,
                             title = template.title,

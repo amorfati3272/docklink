@@ -1179,11 +1179,17 @@ internal fun StreamTuningCard(
                             selected = steamLinkState.isPairing || steamLinkState.activePairPin != null,
                             onClick = { onPairSteamHost("") },
                             leadingIcon = {
-                                Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Icon(
+                                    imageVector = if (steamLinkState.isPairing) Icons.Filled.Close else Icons.Filled.Key,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
                             },
                             label = {
                                 Text(
-                                    text = steamLinkState.activePairPin?.let { "PIN $it" } ?: "Pair PIN",
+                                    text = steamLinkState.activePairPin?.let {
+                                        if (steamLinkState.isPairing) "PIN $it · Cancel" else "PIN $it"
+                                    } ?: "Pair PIN",
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false

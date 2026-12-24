@@ -82,6 +82,7 @@ fun StreamTransportHeader(
     onWakeHost: (() -> Unit)? = null,
     onCopyCommand: (() -> Unit)? = null,
     liveSnapshotText: String? = null,
+    isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var drawerExpanded by rememberSaveable { mutableStateOf(false) }
@@ -121,6 +122,7 @@ fun StreamTransportHeader(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
+                    .then(if (isTv) Modifier.tvFocusHighlight(RoundedCornerShape(14.dp), dotColor) else Modifier)
                     .testTag("stream_connection_drawer_toggle")
             ) {
                 Row(
@@ -170,6 +172,7 @@ fun StreamTransportHeader(
                 modifier = Modifier
                     .widthIn(min = 48.dp)
                     .heightIn(min = 48.dp)
+                    .then(if (isTv) Modifier.tvFocusHighlight(RoundedCornerShape(14.dp), MaterialTheme.colorScheme.primary) else Modifier)
                     .testTag("stream_header_quick_toggle_btn")
             ) {
                 Box(

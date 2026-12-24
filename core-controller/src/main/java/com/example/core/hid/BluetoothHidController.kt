@@ -17,6 +17,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +70,7 @@ class BluetoothHidController(private val context: Context) {
     private val bluetoothAdapter: BluetoothAdapter?
         get() = bluetoothManager?.adapter
 
-    @Volatile private var hidDevice: BluetoothHidDevice? = null
+    @Volatile private var api28Bridge: Any? = null
     @Volatile private var connectedDevice: BluetoothDevice? = null
     @Volatile private var activeMouseButtons: Int = 0
     @Volatile private var activeGamepadButtons: Int = 0
@@ -137,7 +138,7 @@ class BluetoothHidController(private val context: Context) {
     @Volatile private var isMonitoringBluetooth: Boolean = false
     @Volatile private var wasRegisteredBeforeBtOff: Boolean = false
     @Volatile private var onBluetoothTurnedOnCallback: (() -> Unit)? = null
-    @Volatile private var currentProtocol: Byte = BluetoothHidDevice.PROTOCOL_REPORT_MODE
+    @Volatile private var currentProtocol: Byte = PROTOCOL_REPORT_MODE_VALUE
     @Volatile private var lastSendErrorMs: Long = 0L
     @Volatile private var userInitiatedDisconnect: Boolean = false
     private val hidPrefs = context.getSharedPreferences("docklink_hid_prefs", Context.MODE_PRIVATE)
@@ -162,7 +163,7 @@ class BluetoothHidController(private val context: Context) {
                             }
                             clearAllInternalInputState()
                             pidEngine.reset()
-                            hidDevice = null
+                            clearBridgeProxy()
                             connectedDevice = null
                             resetMouseState()
                             _state.update {
@@ -354,26 +355,13 @@ class BluetoothHidController(private val context: Context) {
                 bondedHosts = hosts
             )
         }
-        syncConnectedDeviceFromProxy(hidDevice)
+        syncConnectedDeviceFromProxy()
     }
 
     @SuppressLint("MissingPermission")
-    private fun syncConnectedDeviceFromProxy(proxy: BluetoothHidDevice?) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || proxy == null || !hasConnectPermission()) return
-        if (connectedDevice != null) return
-        val existing = runCatching {
-            proxy.getDevicesMatchingConnectionStates(intArrayOf(BluetoothProfile.STATE_CONNECTED))
-        }.getOrDefault(emptyList()).firstOrNull() ?: return
-        connectedDevice = existing
-        val name = existing.name?.takeIf { it.isNotBlank() } ?: existing.address
-        Log.i(TAG, "Adopted already-connected HID host: $name (${existing.address})")
-        _state.update {
-            it.copy(
-                connectedHostName = name,
-                connectedHostAddress = existing.address,
-                statusDetail = "HID Connected to $name"
-            )
-        }
+    private fun syncConnectedDeviceFromProxy() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return
+        bridgeOrNull()?.syncConnectedDevice()
     }
 
     private fun noteSendResult(ok: Boolean, reportLabel: String, err: Throwable? = null) {
@@ -435,8 +423,8 @@ class BluetoothHidController(private val context: Context) {
         pidEngine.reset()
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return
-        val proxy = hidDevice ?: return
-        if (!_state.value.isRegistered) return
+        val bridge = bridgeOrNull()
+        if (bridge == null || !bridge.hasProxy() || !_state.value.isRegistered) return
 
         val reconnectAddr = connectedDevice?.address
         pendingReconnectAddressAfterProfileSwitch = reconnectAddr
@@ -449,35 +437,10 @@ class BluetoothHidController(private val context: Context) {
         switching = true
         userInitiatedDisconnect = true
         scope.launch {
-            runCatching { connectedDevice?.let { proxy.disconnect(it) } }
-            if (!runCatching { proxy.unregisterApp() }.getOrDefault(false)) {
+            if (!bridge.disconnectAndUnregisterForSwitch(connectedDevice)) {
                 switching = false
                 _state.update { it.copy(statusDetail = "HID unregister failed. Re-enable Bluetooth HID.") }
             }
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun registerActiveDescriptorOnProxy(hid: BluetoothHidDevice) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return
-        val profile = activeControllerProfile
-        val count = activeButtonBoxCount
-        val descriptor = HidProfileDescriptors.buildCompositeDescriptor(profile, count, simplePad)
-        val sdp = BluetoothHidDeviceAppSdpSettings(
-            profile.sdpName,
-            "Wireless Mouse, Keyboard, Media & ${profile.title}",
-            "DockLink",
-            if (simplePad) BluetoothHidDevice.SUBCLASS2_GAMEPAD else HidProfileDescriptors.sdpSubclassFor(profile),
-            descriptor
-        )
-        val registered = runCatching {
-            hid.registerApp(sdp, null, null, callbackExecutor, hidCallback)
-        }.onFailure { err ->
-            Log.w(TAG, "registerApp(${profile.id}) threw: ${err.message}", err)
-        }.getOrDefault(false)
-        Log.i(TAG, "BluetoothHidDevice.registerApp(${profile.id}, btns=$count) -> $registered")
-        if (!registered) {
-            _state.update { it.copy(isRegistered = false, statusDetail = "Failed to register HID SDP app.") }
         }
     }
 
@@ -501,13 +464,14 @@ class BluetoothHidController(private val context: Context) {
         }
 
         refreshBondedHosts()
-        if (hidDevice != null && _state.value.isRegistered) {
-            syncConnectedDeviceFromProxy(hidDevice)
+        val bridge = getOrCreateBridge()
+        if (bridge != null && bridge.hasProxy() && _state.value.isRegistered) {
+            syncConnectedDeviceFromProxy()
             return Result.success(Unit)
         }
 
         _state.update { it.copy(statusDetail = "Registering Bluetooth HID (${activeControllerProfile.title})...") }
-        val ok = adapter.getProfileProxy(context, serviceListener, BluetoothProfile.HID_DEVICE)
+        val ok = bridge?.requestProfileProxy(adapter) == true
         return if (ok) {
             Result.success(Unit)
         } else {
@@ -521,8 +485,8 @@ class BluetoothHidController(private val context: Context) {
     fun connectHost(address: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return
         val adapter = bluetoothAdapter ?: return
-        val proxy = hidDevice
-        if (proxy == null || !_state.value.isRegistered) {
+        val bridge = bridgeOrNull()
+        if (bridge == null || !bridge.hasProxy() || !_state.value.isRegistered) {
             registerHidProfile()
             return
         }
@@ -532,7 +496,7 @@ class BluetoothHidController(private val context: Context) {
             return
         }
         _state.update { it.copy(statusDetail = "Connecting HID to ${target.name ?: target.address}...") }
-        runCatching { proxy.connect(target) }.onFailure { err ->
+        bridge.connect(target).onFailure { err ->
             _state.update { it.copy(statusDetail = "HID connect failed: ${err.message}") }
         }
     }
@@ -547,15 +511,13 @@ class BluetoothHidController(private val context: Context) {
     fun autoReconnectLastHostIfIdle(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
         if (connectedDevice != null) return false
-        val proxy = hidDevice ?: return false
+        val bridge = bridgeOrNull()
+        if (bridge == null || !bridge.hasProxy()) return false
         if (!_state.value.isRegistered) return false
         val lastAddr = getLastConnectedHostAddress() ?: return false
         val target = bluetoothAdapter?.bondedDevices?.firstOrNull { it.address == lastAddr } ?: return false
         _state.update { it.copy(statusDetail = "Auto-reconnecting to ${target.name ?: target.address}...") }
-        return runCatching {
-            proxy.connect(target)
-            true
-        }.getOrDefault(false)
+        return bridge.connect(target).isSuccess
     }
 
     @SuppressLint("MissingPermission")
@@ -565,7 +527,7 @@ class BluetoothHidController(private val context: Context) {
         userInitiatedDisconnect = true
         releaseAllInputs()
         pidEngine.reset()
-        runCatching { hidDevice?.disconnect(dev) }
+        bridgeOrNull()?.disconnect(dev)
         connectedDevice = null
         clearAllInternalInputState()
         resetMouseState()
@@ -583,14 +545,9 @@ class BluetoothHidController(private val context: Context) {
         releaseAllInputs()
         pidEngine.reset()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            runCatching {
-                if (hasConnectPermission()) {
-                    hidDevice?.unregisterApp()
-                }
-                bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, hidDevice)
-            }
+            bridgeOrNull()?.unregisterAndClose(bluetoothAdapter, hasConnectPermission())
         }
-        hidDevice = null
+        clearBridgeProxy()
         connectedDevice = null
         clearAllInternalInputState()
         resetMouseState()
@@ -605,7 +562,7 @@ class BluetoothHidController(private val context: Context) {
     }
 
     fun isConnected(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-        hidDevice != null && connectedDevice != null
+        bridgeOrNull()?.hasProxy() == true && connectedDevice != null
 
     private fun clearAllInternalInputState() {
         specialistRetry?.cancel()
@@ -674,7 +631,7 @@ class BluetoothHidController(private val context: Context) {
     fun sendMouseReport(dx: Int, dy: Int, wheel: Int = 0, buttonsMask: Int = activeMouseButtons): Boolean {
         if (simplePad) return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
-        if (hidDevice == null || connectedDevice == null) return false
+        if (bridgeOrNull()?.hasProxy() != true || connectedDevice == null) return false
 
         val shouldSchedule: Boolean
         synchronized(mouseLock) {
@@ -707,9 +664,9 @@ class BluetoothHidController(private val context: Context) {
     @SuppressLint("MissingPermission")
     private fun flushPendingMouseReports() {
         while (true) {
-            val proxy = hidDevice
+            val bridge = bridgeOrNull()
             val dev = connectedDevice
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || proxy == null || dev == null || !hasConnectPermission()) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || bridge == null || !bridge.hasProxy() || dev == null || !hasConnectPermission()) {
                 synchronized(mouseLock) {
                     pendingMouseDx = 0
                     pendingMouseDy = 0
@@ -754,7 +711,7 @@ class BluetoothHidController(private val context: Context) {
                     mouseFlushScheduled = false
                 }
             }
-            val result = runCatching { proxy.sendReport(dev, REPORT_ID_MOUSE, mouseReportBuffer) }
+            val result = bridge.sendReport(dev, REPORT_ID_MOUSE, mouseReportBuffer)
             val ok = result.getOrDefault(false)
             noteSendResult(ok, "mouse", result.exceptionOrNull())
             if (!morePending || !ok) {
@@ -796,9 +753,10 @@ class BluetoothHidController(private val context: Context) {
             lastKeyboardReport = report.copyOf()
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
-        val proxy = hidDevice ?: return false
+        val bridge = bridgeOrNull() ?: return false
+        if (!bridge.hasProxy()) return false
         val dev = connectedDevice ?: return false
-        val result = runCatching { proxy.sendReport(dev, REPORT_ID_KEYBOARD, report) }
+        val result = bridge.sendReport(dev, REPORT_ID_KEYBOARD, report)
         val ok = result.getOrDefault(false)
         noteSendResult(ok, "keyboard", result.exceptionOrNull())
         return ok
@@ -846,17 +804,18 @@ class BluetoothHidController(private val context: Context) {
     fun sendConsumerKey(usage16: Int) {
         if (simplePad) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return
-        val proxy = hidDevice ?: return
+        val bridge = bridgeOrNull() ?: return
+        if (!bridge.hasProxy()) return
         val dev = connectedDevice ?: return
         scope.launch {
             val press = byteArrayOf((usage16 and 0xFF).toByte(), ((usage16 ushr 8) and 0xFF).toByte())
             val release = byteArrayOf(0, 0)
             synchronized(reportStateLock) { lastConsumerReport = press.copyOf() }
-            val r1 = runCatching { proxy.sendReport(dev, REPORT_ID_CONSUMER, press) }
+            val r1 = bridge.sendReport(dev, REPORT_ID_CONSUMER, press)
             noteSendResult(r1.getOrDefault(false), "media", r1.exceptionOrNull())
             delay(28L)
             synchronized(reportStateLock) { lastConsumerReport = release.copyOf() }
-            val r2 = runCatching { proxy.sendReport(dev, REPORT_ID_CONSUMER, release) }
+            val r2 = bridge.sendReport(dev, REPORT_ID_CONSUMER, release)
             noteSendResult(r2.getOrDefault(false), "media-release", r2.exceptionOrNull())
         }
     }
@@ -908,7 +867,7 @@ class BluetoothHidController(private val context: Context) {
             updateCachedGamepadReportLocked()
 
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
-            if (hidDevice == null || connectedDevice == null) return false
+            if (bridgeOrNull()?.hasProxy() != true || connectedDevice == null) return false
 
             val unchangedFromSent = pendingGamepadFlushJob == null &&
                 nextButtons == lastSentGamepadButtons &&
@@ -1049,10 +1008,11 @@ class BluetoothHidController(private val context: Context) {
             lastGamepadReport = report
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
-        val proxy = hidDevice ?: return false
+        val bridge = bridgeOrNull() ?: return false
+        if (!bridge.hasProxy()) return false
         val dev = connectedDevice ?: return false
 
-        val result = runCatching { proxy.sendReport(dev, REPORT_ID_GAMEPAD, report) }
+        val result = bridge.sendReport(dev, REPORT_ID_GAMEPAD, report)
         val sent = result.getOrDefault(false)
         noteSendResult(sent, "gamepad", result.exceptionOrNull())
         recordReport(sent)
@@ -1105,35 +1065,36 @@ class BluetoothHidController(private val context: Context) {
             if (activeControllerProfile != HidControllerProfile.ADVANCED_GAMEPAD) return false
             updateCachedGamepadReportLocked()
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
-            if (hidDevice == null || connectedDevice == null) return false
-            if (!priority && !buttonChanged && !axesChanged &&
-                pendingGamepadFlushJob == null &&
-                nextExtra == lastSentAdvExtraButtons &&
-                nextSlider == lastSentAdvSlider &&
-                nextDial == lastSentAdvDial
-            ) {
-                return true
-            }
-            val isNeutralZero = nextExtra == 0 && nextSlider == 0 && nextDial == 0
-            return dispatchGamepadLocked(isPriorityEvent = priority || buttonChanged || isNeutralZero)
+            if (bridgeOrNull()?.hasProxy() != true || connectedDevice == null) return false
+            if (!buttonChanged && !axesChanged && pendingGamepadFlushJob == null) return true
+            return dispatchGamepadLocked(priority || buttonChanged)
         }
     }
 
-    fun updateAdvancedAxesOnly(slider16: Int, dial16: Int, priority: Boolean = false): Boolean {
+    fun updateAdvancedAxesOnly(slider16: Int, dial16: Int): Boolean {
+        val nextSlider = slider16.coerceIn(0, 65535)
+        val nextDial = dial16.coerceIn(0, 65535)
         synchronized(gamepadLock) {
-            return updateAdvancedExtras(activeAdvExtraButtons, slider16, dial16, priority)
+            val axesChanged = nextSlider != activeAdvSlider || nextDial != activeAdvDial
+            activeAdvSlider = nextSlider
+            activeAdvDial = nextDial
+            if (activeControllerProfile != HidControllerProfile.ADVANCED_GAMEPAD) return false
+            updateCachedGamepadReportLocked()
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
+            if (bridgeOrNull()?.hasProxy() != true || connectedDevice == null) return false
+            if (!axesChanged && pendingGamepadFlushJob == null) return true
+            return dispatchGamepadLocked(false)
         }
     }
 
-    @SuppressLint("MissingPermission")
     private fun sendSpecialistReport(report: ByteArray, label: String, priority: Boolean = false): Boolean {
         val snapshot = report.copyOf()
-        synchronized(reportStateLock) {
-            lastGamepadReport = snapshot
-        }
         synchronized(gamepadLock) {
+            synchronized(reportStateLock) {
+                lastGamepadReport = snapshot.copyOf()
+            }
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
-            if (hidDevice == null || connectedDevice == null) return false
+            if (bridgeOrNull()?.hasProxy() != true || connectedDevice == null) return false
 
             val intervalMs = gamepadReportIntervalMs.coerceIn(4L, 16L)
             val now = SystemClock.elapsedRealtime()
@@ -1170,9 +1131,10 @@ class BluetoothHidController(private val context: Context) {
     private fun flushSpecialistReportLocked(report: ByteArray, label: String, attempt: Int = 0): Boolean {
         if (switching) return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return false
-        val proxy = hidDevice ?: return false
+        val bridge = bridgeOrNull() ?: return false
+        if (!bridge.hasProxy()) return false
         val dev = connectedDevice ?: return false
-        val result = runCatching { proxy.sendReport(dev, REPORT_ID_GAMEPAD, report) }
+        val result = bridge.sendReport(dev, REPORT_ID_GAMEPAD, report)
         val ok = result.getOrDefault(false)
         recordReport(ok)
         noteSendResult(ok, label, result.exceptionOrNull())
@@ -1380,7 +1342,7 @@ class BluetoothHidController(private val context: Context) {
             shouldSchedule = if (!mouseFlushScheduled &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                 hasConnectPermission() &&
-                hidDevice != null &&
+                bridgeOrNull()?.hasProxy() == true &&
                 connectedDevice != null
             ) {
                 mouseFlushScheduled = true
@@ -1396,211 +1358,328 @@ class BluetoothHidController(private val context: Context) {
         resetGamepad()
     }
 
-    private val serviceListener = object : BluetoothProfile.ServiceListener {
-        @SuppressLint("MissingPermission")
-        override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
-            if (profile != BluetoothProfile.HID_DEVICE || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
-            val hid = proxy as? BluetoothHidDevice ?: return
-            hidDevice = hid
-            if (!hasConnectPermission()) return
-            registerActiveDescriptorOnProxy(hid)
+    private fun bridgeOrNull(): Api28HidBridge? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) api28Bridge as? Api28HidBridge else null
+
+    private fun getOrCreateBridge(): Api28HidBridge? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        val existing = api28Bridge as? Api28HidBridge
+        if (existing != null) return existing
+        return Api28HidBridge().also { api28Bridge = it }
+    }
+
+    private fun clearBridgeProxy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            (api28Bridge as? Api28HidBridge)?.clearProxy()
+        }
+    }
+
+    /**
+     * Lazy API 28+ wrapper isolating all `BluetoothHidDevice` classes and callbacks so
+     * Android 7–8 (API 24–27) never loads or verifies `BluetoothHidDevice$Callback`.
+     */
+    @RequiresApi(Build.VERSION_CODES.P)
+    private inner class Api28HidBridge {
+        @Volatile var hidDevice: BluetoothHidDevice? = null
+
+        fun hasProxy(): Boolean = hidDevice != null
+
+        fun clearProxy() {
+            hidDevice = null
         }
 
-        override fun onServiceDisconnected(profile: Int) {
-            if (profile == BluetoothProfile.HID_DEVICE) {
-                hidDevice = null
-                connectedDevice = null
+        @SuppressLint("MissingPermission")
+        fun requestProfileProxy(adapter: BluetoothAdapter): Boolean =
+            adapter.getProfileProxy(context, serviceListener, BluetoothProfile.HID_DEVICE)
+
+        @SuppressLint("MissingPermission")
+        fun connect(target: BluetoothDevice): Result<Unit> = runCatching {
+            val unused = hidDevice?.connect(target)
+        }
+
+        @SuppressLint("MissingPermission")
+        fun disconnect(device: BluetoothDevice) {
+            runCatching { hidDevice?.disconnect(device) }
+        }
+
+        @SuppressLint("MissingPermission")
+        fun disconnectAndUnregisterForSwitch(device: BluetoothDevice?): Boolean {
+            val proxy = hidDevice ?: return false
+            runCatching { device?.let { proxy.disconnect(it) } }
+            return runCatching { proxy.unregisterApp() }.getOrDefault(false)
+        }
+
+        @SuppressLint("MissingPermission")
+        fun unregisterAndClose(adapter: BluetoothAdapter?, hasPerm: Boolean) {
+            val proxy = hidDevice
+            runCatching {
+                if (hasPerm) {
+                    proxy?.unregisterApp()
+                }
+                if (proxy != null) {
+                    adapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, proxy)
+                }
+            }
+            hidDevice = null
+        }
+
+        @SuppressLint("MissingPermission")
+        fun sendReport(device: BluetoothDevice, reportId: Int, data: ByteArray): Result<Boolean> {
+            val proxy = hidDevice ?: return Result.failure(IllegalStateException("HID proxy offline"))
+            return runCatching { proxy.sendReport(device, reportId, data) }
+        }
+
+        @SuppressLint("MissingPermission")
+        fun syncConnectedDevice() {
+            val proxy = hidDevice ?: return
+            if (!hasConnectPermission() || connectedDevice != null) return
+            val existing = runCatching {
+                proxy.getDevicesMatchingConnectionStates(intArrayOf(BluetoothProfile.STATE_CONNECTED))
+            }.getOrDefault(emptyList()).firstOrNull() ?: return
+            connectedDevice = existing
+            val name = existing.name?.takeIf { it.isNotBlank() } ?: existing.address
+            Log.i(TAG, "Adopted already-connected HID host: $name (${existing.address})")
+            _state.update {
+                it.copy(
+                    connectedHostName = name,
+                    connectedHostAddress = existing.address,
+                    statusDetail = "HID Connected to $name"
+                )
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        fun registerActiveDescriptor(proxyOverride: BluetoothHidDevice? = hidDevice) {
+            val hid = proxyOverride ?: return
+            if (!hasConnectPermission()) return
+            val profile = activeControllerProfile
+            val count = activeButtonBoxCount
+            val descriptor = HidProfileDescriptors.buildCompositeDescriptor(profile, count, simplePad)
+            val sdp = BluetoothHidDeviceAppSdpSettings(
+                profile.sdpName,
+                "Wireless Mouse, Keyboard, Media & ${profile.title}",
+                "DockLink",
+                if (simplePad) BluetoothHidDevice.SUBCLASS2_GAMEPAD else HidProfileDescriptors.sdpSubclassFor(profile),
+                descriptor
+            )
+            val registered = runCatching {
+                hid.registerApp(sdp, null, null, callbackExecutor, hidCallback)
+            }.onFailure { err ->
+                Log.w(TAG, "registerApp(${profile.id}) threw: ${err.message}", err)
+            }.getOrDefault(false)
+            Log.i(TAG, "BluetoothHidDevice.registerApp(${profile.id}, btns=$count) -> $registered")
+            if (!registered) {
+                _state.update { it.copy(isRegistered = false, statusDetail = "Failed to register HID SDP app.") }
+            }
+        }
+
+        private val serviceListener = object : BluetoothProfile.ServiceListener {
+            @SuppressLint("MissingPermission")
+            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
+                if (profile != BluetoothProfile.HID_DEVICE) return
+                val hid = proxy as? BluetoothHidDevice ?: return
+                hidDevice = hid
+                if (!hasConnectPermission()) return
+                registerActiveDescriptor(hid)
+            }
+
+            override fun onServiceDisconnected(profile: Int) {
+                if (profile == BluetoothProfile.HID_DEVICE) {
+                    hidDevice = null
+                    connectedDevice = null
+                    _state.update {
+                        it.copy(
+                            isRegistered = false,
+                            connectedHostName = null,
+                            connectedHostAddress = null,
+                            statusDetail = "Bluetooth HID service disconnected"
+                        )
+                    }
+                }
+            }
+        }
+
+        private val hidCallback = object : BluetoothHidDevice.Callback() {
+            override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
+                Log.i(TAG, "onAppStatusChanged registered=$registered plugged=${pluggedDevice?.address}")
                 _state.update {
                     it.copy(
-                        isRegistered = false,
+                        isRegistered = registered,
+                        statusDetail = if (registered) {
+                            "BT HID Ready — select a paired PC, TV, or phone to connect"
+                        } else {
+                            "BT HID unregistered"
+                        }
+                    )
+                }
+                if (!registered && switching) {
+                    switching = false
+                    registerActiveDescriptor()
+                }
+                if (registered) {
+                    refreshBondedHosts()
+                    syncConnectedDevice()
+                    val pendingReconnect = pendingReconnectAddressAfterProfileSwitch
+                    if (!pendingReconnect.isNullOrBlank()) {
+                        pendingReconnectAddressAfterProfileSwitch = null
+                        scope.launch {
+                            delay(200L)
+                            connectHost(pendingReconnect)
+                        }
+                    }
+                }
+            }
+
+            @SuppressLint("MissingPermission")
+            override fun onConnectionStateChanged(device: BluetoothDevice?, state: Int) {
+                Log.i(TAG, "onConnectionStateChanged device=${device?.address} state=$state")
+                when (state) {
+                    BluetoothProfile.STATE_CONNECTED -> {
+                        connectedDevice = device
+                        userInitiatedDisconnect = false
+                        currentProtocol = BluetoothHidDevice.PROTOCOL_REPORT_MODE
+                        device?.address?.let { addr ->
+                            hidPrefs.edit().putString("last_host_address", addr).apply()
+                            val v = hidPrefs.getString("tune.$addr", null)?.split(",")?.mapNotNull { it.toIntOrNull() }
+                            val t = if (v != null && v.size == 5) PadTuning(v[0], v[1], v[2], v[3], v[4]) else PadTuning()
+                            _state.update { it.copy(tuning = t, reportHz = 0, failedReports = 0) }
+                        }
+                        val name = if (hasConnectPermission()) device?.name else null
+                        _state.update {
+                            it.copy(
+                                connectedHostName = name ?: device?.address ?: "Bluetooth Host",
+                                connectedHostAddress = device?.address,
+                                statusDetail = "HID Connected to ${name ?: device?.address}"
+                            )
+                        }
+                    }
+                    BluetoothProfile.STATE_DISCONNECTED -> {
+                        val wasUnexpected = !userInitiatedDisconnect
+                        userInitiatedDisconnect = false
+                        if (connectedDevice?.address == device?.address) {
+                            connectedDevice = null
+                            clearAllInternalInputState()
+                            pidEngine.reset()
+                            resetMouseState()
+                            currentProtocol = BluetoothHidDevice.PROTOCOL_REPORT_MODE
+                        }
+                        _state.update {
+                            it.copy(
+                                connectedHostName = null,
+                                connectedHostAddress = null,
+                                statusDetail = if (wasUnexpected) {
+                                    "HID socket dropped — disable battery optimization or re-pair host"
+                                } else {
+                                    "HID Disconnected"
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            @SuppressLint("MissingPermission")
+            override fun onGetReport(device: BluetoothDevice?, type: Byte, id: Byte, bufferSize: Int) {
+                if (device == null || !hasConnectPermission()) return
+                val reportId = id.toInt() and 0xFF
+                val payload: ByteArray? = when (type) {
+                    BluetoothHidDevice.REPORT_TYPE_FEATURE -> {
+                        pidEngine.buildGetReportPayload(reportId)
+                    }
+                    else -> {
+                        when (reportId) {
+                            REPORT_ID_MOUSE -> synchronized(reportStateLock) { lastMouseReport.copyOf() }
+                            REPORT_ID_KEYBOARD -> synchronized(reportStateLock) { lastKeyboardReport.copyOf() }
+                            REPORT_ID_CONSUMER -> synchronized(reportStateLock) { lastConsumerReport.copyOf() }
+                            REPORT_ID_GAMEPAD -> synchronized(reportStateLock) { lastGamepadReport.copyOf() }
+                            HidPidForceFeedbackEngine.REPORT_ID_PID_STATE -> pidEngine.buildGetReportPayload(reportId)
+                            else -> pidEngine.buildGetReportPayload(reportId)
+                        }
+                    }
+                }
+                if (payload != null) {
+                    val response = if (bufferSize > 0 && payload.size > bufferSize) {
+                        payload.copyOf(bufferSize)
+                    } else {
+                        payload
+                    }
+                    runCatching { hidDevice?.replyReport(device, type, id, response) }
+                } else {
+                    runCatching { hidDevice?.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID) }
+                }
+            }
+
+            @SuppressLint("MissingPermission")
+            override fun onSetReport(device: BluetoothDevice?, type: Byte, id: Byte, data: ByteArray?) {
+                if (device == null || !hasConnectPermission()) return
+                val reportId = id.toInt() and 0xFF
+                val handled = when {
+                    type == BluetoothHidDevice.REPORT_TYPE_FEATURE ||
+                        HidPidForceFeedbackEngine.isPidFeatureReport(reportId) -> {
+                        pidEngine.handleFeatureSetReport(reportId, data)
+                    }
+                    HidPidForceFeedbackEngine.isPidOutputReport(reportId) -> {
+                        pidEngine.handleOutputReport(reportId, data)
+                    }
+                    reportId == REPORT_ID_GAMEPAD && data != null && data.isNotEmpty() -> {
+                        val strong = data[0].toInt() and 0xFF
+                        val weak = if (data.size >= 2) data[1].toInt() and 0xFF else strong
+                        onHostRumble?.invoke(strong, weak)
+                        true
+                    }
+                    reportId == REPORT_ID_KEYBOARD -> true
+                    else -> false
+                }
+                val rsp = if (handled || reportId == 0) {
+                    BluetoothHidDevice.ERROR_RSP_SUCCESS
+                } else {
+                    BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID
+                }
+                runCatching { hidDevice?.reportError(device, rsp) }
+            }
+
+            @SuppressLint("MissingPermission")
+            override fun onSetProtocol(device: BluetoothDevice?, protocol: Byte) {
+                if (device == null || !hasConnectPermission()) return
+                currentProtocol = protocol
+                Log.i(TAG, "onSetProtocol device=${device.address} protocol=$protocol")
+                runCatching { hidDevice?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS) }
+            }
+
+            override fun onInterruptData(device: BluetoothDevice?, reportId: Byte, data: ByteArray?) {
+                val idInt = reportId.toInt() and 0xFF
+                if (HidPidForceFeedbackEngine.isPidOutputReport(idInt)) {
+                    pidEngine.handleOutputReport(idInt, data)
+                } else if (idInt == REPORT_ID_GAMEPAD && data != null && data.isNotEmpty()) {
+                    val strong = data[0].toInt() and 0xFF
+                    val weak = if (data.size >= 2) data[1].toInt() and 0xFF else strong
+                    onHostRumble?.invoke(strong, weak)
+                }
+            }
+
+            @SuppressLint("MissingPermission")
+            override fun onVirtualCableUnplug(device: BluetoothDevice?) {
+                Log.i(TAG, "onVirtualCableUnplug device=${device?.address}")
+                if (connectedDevice?.address == device?.address) {
+                    connectedDevice = null
+                    clearAllInternalInputState()
+                    pidEngine.reset()
+                    resetMouseState()
+                }
+                _state.update {
+                    it.copy(
                         connectedHostName = null,
                         connectedHostAddress = null,
-                        statusDetail = "Bluetooth HID service disconnected"
+                        statusDetail = "HID unplugged by host"
                     )
                 }
             }
         }
     }
 
-    private val hidCallback = object : BluetoothHidDevice.Callback() {
-        override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
-            Log.i(TAG, "onAppStatusChanged registered=$registered plugged=${pluggedDevice?.address}")
-            _state.update {
-                it.copy(
-                    isRegistered = registered,
-                    statusDetail = if (registered) {
-                        "BT HID Ready — select a paired PC, TV, or phone to connect"
-                    } else {
-                        "BT HID unregistered"
-                    }
-                )
-            }
-            if (!registered && switching) {
-                switching = false
-                hidDevice?.let { registerActiveDescriptorOnProxy(it) }
-            }
-            if (registered) {
-                refreshBondedHosts()
-                syncConnectedDeviceFromProxy(hidDevice)
-                val pendingReconnect = pendingReconnectAddressAfterProfileSwitch
-                if (!pendingReconnect.isNullOrBlank()) {
-                    pendingReconnectAddressAfterProfileSwitch = null
-                    scope.launch {
-                        delay(200L)
-                        connectHost(pendingReconnect)
-                    }
-                }
-            }
-        }
-
-        @SuppressLint("MissingPermission")
-        override fun onConnectionStateChanged(device: BluetoothDevice?, state: Int) {
-            Log.i(TAG, "onConnectionStateChanged device=${device?.address} state=$state")
-            when (state) {
-                BluetoothProfile.STATE_CONNECTED -> {
-                    connectedDevice = device
-                    userInitiatedDisconnect = false
-                    currentProtocol = BluetoothHidDevice.PROTOCOL_REPORT_MODE
-                    device?.address?.let { addr ->
-                        hidPrefs.edit().putString("last_host_address", addr).apply()
-                        val v = hidPrefs.getString("tune.$addr", null)?.split(",")?.mapNotNull { it.toIntOrNull() }
-                        val t = if (v != null && v.size == 5) PadTuning(v[0], v[1], v[2], v[3], v[4]) else PadTuning()
-                        _state.update { it.copy(tuning = t, reportHz = 0, failedReports = 0) }
-                    }
-                    val name = if (hasConnectPermission()) device?.name else null
-                    _state.update {
-                        it.copy(
-                            connectedHostName = name ?: device?.address ?: "Bluetooth Host",
-                            connectedHostAddress = device?.address,
-                            statusDetail = "HID Connected to ${name ?: device?.address}"
-                        )
-                    }
-                }
-                BluetoothProfile.STATE_DISCONNECTED -> {
-                    val wasUnexpected = !userInitiatedDisconnect
-                    userInitiatedDisconnect = false
-                    if (connectedDevice?.address == device?.address) {
-                        connectedDevice = null
-                        clearAllInternalInputState()
-                        pidEngine.reset()
-                        resetMouseState()
-                        currentProtocol = BluetoothHidDevice.PROTOCOL_REPORT_MODE
-                    }
-                    _state.update {
-                        it.copy(
-                            connectedHostName = null,
-                            connectedHostAddress = null,
-                            statusDetail = if (wasUnexpected) {
-                                "HID socket dropped — disable battery optimization or re-pair host"
-                            } else {
-                                "HID Disconnected"
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        @SuppressLint("MissingPermission")
-        override fun onGetReport(device: BluetoothDevice?, type: Byte, id: Byte, bufferSize: Int) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || device == null || !hasConnectPermission()) return
-            val reportId = id.toInt() and 0xFF
-            val payload: ByteArray? = when (type) {
-                BluetoothHidDevice.REPORT_TYPE_FEATURE -> {
-                    pidEngine.buildGetReportPayload(reportId)
-                }
-                else -> {
-                    when (reportId) {
-                        REPORT_ID_MOUSE -> synchronized(reportStateLock) { lastMouseReport.copyOf() }
-                        REPORT_ID_KEYBOARD -> synchronized(reportStateLock) { lastKeyboardReport.copyOf() }
-                        REPORT_ID_CONSUMER -> synchronized(reportStateLock) { lastConsumerReport.copyOf() }
-                        REPORT_ID_GAMEPAD -> synchronized(reportStateLock) { lastGamepadReport.copyOf() }
-                        HidPidForceFeedbackEngine.REPORT_ID_PID_STATE -> pidEngine.buildGetReportPayload(reportId)
-                        else -> pidEngine.buildGetReportPayload(reportId)
-                    }
-                }
-            }
-            if (payload != null) {
-                val response = if (bufferSize > 0 && payload.size > bufferSize) {
-                    payload.copyOf(bufferSize)
-                } else {
-                    payload
-                }
-                runCatching { hidDevice?.replyReport(device, type, id, response) }
-            } else {
-                runCatching { hidDevice?.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID) }
-            }
-        }
-
-        @SuppressLint("MissingPermission")
-        override fun onSetReport(device: BluetoothDevice?, type: Byte, id: Byte, data: ByteArray?) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || device == null || !hasConnectPermission()) return
-            val reportId = id.toInt() and 0xFF
-            val handled = when {
-                type == BluetoothHidDevice.REPORT_TYPE_FEATURE ||
-                    HidPidForceFeedbackEngine.isPidFeatureReport(reportId) -> {
-                    pidEngine.handleFeatureSetReport(reportId, data)
-                }
-                HidPidForceFeedbackEngine.isPidOutputReport(reportId) -> {
-                    pidEngine.handleOutputReport(reportId, data)
-                }
-                reportId == REPORT_ID_GAMEPAD && data != null && data.isNotEmpty() -> {
-                    val strong = data[0].toInt() and 0xFF
-                    val weak = if (data.size >= 2) data[1].toInt() and 0xFF else strong
-                    onHostRumble?.invoke(strong, weak)
-                    true
-                }
-                reportId == REPORT_ID_KEYBOARD -> true // Keyboard LED Output report
-                else -> false
-            }
-            val rsp = if (handled || reportId == 0) {
-                BluetoothHidDevice.ERROR_RSP_SUCCESS
-            } else {
-                BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID
-            }
-            runCatching { hidDevice?.reportError(device, rsp) }
-        }
-
-        @SuppressLint("MissingPermission")
-        override fun onSetProtocol(device: BluetoothDevice?, protocol: Byte) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || device == null || !hasConnectPermission()) return
-            currentProtocol = protocol
-            Log.i(TAG, "onSetProtocol device=${device.address} protocol=$protocol")
-            runCatching { hidDevice?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS) }
-        }
-
-        override fun onInterruptData(device: BluetoothDevice?, reportId: Byte, data: ByteArray?) {
-            val idInt = reportId.toInt() and 0xFF
-            if (HidPidForceFeedbackEngine.isPidOutputReport(idInt)) {
-                pidEngine.handleOutputReport(idInt, data)
-            } else if (idInt == REPORT_ID_GAMEPAD && data != null && data.isNotEmpty()) {
-                val strong = data[0].toInt() and 0xFF
-                val weak = if (data.size >= 2) data[1].toInt() and 0xFF else strong
-                onHostRumble?.invoke(strong, weak)
-            }
-        }
-
-        @SuppressLint("MissingPermission")
-        override fun onVirtualCableUnplug(device: BluetoothDevice?) {
-            Log.i(TAG, "onVirtualCableUnplug device=${device?.address}")
-            if (connectedDevice?.address == device?.address) {
-                connectedDevice = null
-                clearAllInternalInputState()
-                pidEngine.reset()
-                resetMouseState()
-            }
-            _state.update {
-                it.copy(
-                    connectedHostName = null,
-                    connectedHostAddress = null,
-                    statusDetail = "HID unplugged by host"
-                )
-            }
-        }
-    }
-
     companion object {
         private const val TAG = "DockLinkHID"
+        private const val PROTOCOL_REPORT_MODE_VALUE: Byte = 1
         const val DEFAULT_GAMEPAD_REPORT_INTERVAL_MS = 8L
         val ALLOWED_REPORT_INTERVALS_MS = listOf(4, 8, 16)
 

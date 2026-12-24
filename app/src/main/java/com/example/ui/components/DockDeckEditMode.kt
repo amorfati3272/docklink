@@ -143,7 +143,7 @@ fun DockGridEditRestoreStrip(
 fun DockAddWidgetTileCard(
     compactTile: Boolean,
     title: String = "Add Widget",
-    subtitle: String = "Built-in decks, One UI tiles & freeform",
+    subtitle: String = "Built-in decks, custom widgets & freeform",
     onClick: () -> Unit,
     testTagName: String = "dock_grid_add_widget_tile",
     modifier: Modifier = Modifier
@@ -254,7 +254,7 @@ fun DockAddWidgetTileCard(
 }
 
 /**
- * Wraps any Dock Touch Grid tile or Classic Banner in smooth One UI edit chrome
+ * Wraps any Dock Touch Grid tile or Classic Banner in smooth Deck edit chrome
  * when [isEditing] is active: no jiggle, smooth height/fade bar transitions, Remove button,
  * Move arrows, optional Orientation cycle (`Compact` -> `Horizontal` -> `Vertical`), and Customize action.
  */

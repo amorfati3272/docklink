@@ -465,12 +465,12 @@ class DockAppRobolectricTest {
         composeRule.onNodeWithTag("control_input_chip_rd").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("control_input_chip_sh").performScrollTo().assertIsDisplayed()
 
-        // Under ALL, merged solutions cards are present
+        // Under ALL, merged solutions cards and Share Input header button are present
+        composeRule.onNodeWithTag("control_open_share_input_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("merged_solution_card_bt").assertIsDisplayed()
         composeRule.onNodeWithTag("merged_solution_card_scp").assertIsDisplayed()
         composeRule.onNodeWithTag("control_scrcpy_connect_chip").assertIsDisplayed()
         composeRule.onNodeWithTag("merged_solution_card_rd").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("merged_solution_card_sh").performScrollTo().assertIsDisplayed()
     }
 
     @Test

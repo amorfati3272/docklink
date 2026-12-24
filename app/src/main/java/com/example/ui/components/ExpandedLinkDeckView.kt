@@ -37,9 +37,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.link.DeviceLinkState
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.link.transports.LinkTransportType
@@ -92,18 +94,19 @@ internal fun ExpandedLinkDeckView(
             else -> linkDevices
         }
     }
+    val thisDeviceLabel = stringResource(R.string.this_device_label)
     val headerTitle = if (isLocalActive) {
-        "This Device"
+        thisDeviceLabel
     } else {
         activeDevice?.name
             ?: linkTransportState.connectedPeer?.name
             ?: connectedEndpoint?.takeIf { adbState == AdbConnectionState.CONNECTED }
-            ?: "Link Devices"
+            ?: stringResource(R.string.expanded_deck_link_devices)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         ExpandedDeckHeader(
-            eyebrow = "LINK DECK",
+            eyebrow = stringResource(R.string.deck_link_eyebrow),
             title = headerTitle,
             accent = MaterialTheme.colorScheme.primary,
             trailing = {
@@ -138,7 +141,7 @@ internal fun ExpandedLinkDeckView(
                     FilterChip(
                         selected = scopeFilter == "all",
                         onClick = { scopeFilter = "all" },
-                        label = { Text("All Modes", maxLines = 1, softWrap = false) },
+                        label = { Text(stringResource(R.string.expanded_deck_all_modes), maxLines = 1, softWrap = false) },
                         modifier = Modifier.testTag("expanded_link_scope_all")
                     )
                     LinkTransportType.cycleOrder.forEach { transport ->
@@ -165,7 +168,10 @@ internal fun ExpandedLinkDeckView(
                         },
                         label = {
                             Text(
-                                text = if (linkTransportState.isScanning) "Stop" else "Scan",
+                                text = stringResource(
+                                    if (linkTransportState.isScanning) R.string.expanded_deck_stop
+                                    else R.string.expanded_deck_scan
+                                ),
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -187,7 +193,7 @@ internal fun ExpandedLinkDeckView(
                             leadingIcon = {
                                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
-                            label = { Text("Remove Deck", maxLines = 1, softWrap = false) },
+                            label = { Text(stringResource(R.string.expanded_deck_remove), maxLines = 1, softWrap = false) },
                             modifier = Modifier.testTag("expanded_link_hide_deck_btn")
                         )
                     }
@@ -232,7 +238,7 @@ internal fun ExpandedLinkDeckView(
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
-                                text = "CONNECTED DEVICE",
+                                text = stringResource(R.string.expanded_deck_connected_device),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary,
                                 fontWeight = FontWeight.Bold
@@ -267,7 +273,7 @@ internal fun ExpandedLinkDeckView(
 
             item {
                 Text(
-                    text = "LINKED & DISCOVERED DEVICES",
+                    text = stringResource(R.string.expanded_deck_discovered_devices),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -318,7 +324,7 @@ internal fun ExpandedLinkDeckView(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Filled.PhoneAndroid,
-                                        contentDescription = "This Device",
+                                        contentDescription = thisDeviceLabel,
                                         tint = if (isLocalActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(22.dp)
                                     )
@@ -329,14 +335,14 @@ internal fun ExpandedLinkDeckView(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = "This Device",
+                                    text = thisDeviceLabel,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Local sound, display & power controls (${android.os.Build.MODEL})",
+                                    text = stringResource(R.string.expanded_deck_local_controls, android.os.Build.MODEL),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -344,7 +350,7 @@ internal fun ExpandedLinkDeckView(
                                 )
                             }
                             TelemetryPill(
-                                label = if (isLocalActive) "LIVE" else "LOCAL",
+                                label = stringResource(if (isLocalActive) R.string.deck_badge_live else R.string.deck_badge_local),
                                 dotColor = if (isLocalActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                             )
                         }
@@ -367,12 +373,12 @@ internal fun ExpandedLinkDeckView(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "No matching devices yet",
+                                text = stringResource(R.string.expanded_deck_no_devices),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Tap Scan above or pair a Wireless ADB target on Dock to switch phones, tablets, PCs, TVs, and watches here.",
+                                text = stringResource(R.string.expanded_deck_no_devices_hint),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -498,7 +504,7 @@ internal fun ExpandedLinkDeckView(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (isConnected) "Connected · ${linkTransportState.selectedTransport.shortLabel}" else "Open Link tab to control target device",
+                        text = if (isConnected) stringResource(R.string.expanded_deck_connected_short, linkTransportState.selectedTransport.shortLabel) else stringResource(R.string.expanded_deck_open_link_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -513,7 +519,7 @@ internal fun ExpandedLinkDeckView(
                 ) {
                     Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Open Link", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.expanded_deck_open_link), fontWeight = FontWeight.Bold)
                 }
             }
         }

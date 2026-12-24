@@ -82,5 +82,8 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
+          name: DockLink ${{ github.ref_name }}
           files: dist/*
           generate_release_notes: true
+          prerelease: false
+          make_latest: true

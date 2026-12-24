@@ -9,6 +9,7 @@ import android.view.WindowManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.DockLinkApplication
+import com.example.PhysicalPads
 import com.example.core.adb.ShizukuBridge
 import com.example.core.adb.ShizukuStatus
 import com.example.core.hid.BluetoothHidState
@@ -141,6 +142,12 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private var adbReconnectJob: Job? = null
     private var liveTelemetryJob: Job? = null
     private val sessionModeProfiles = ConcurrentHashMap<String, DeviceStreamProfile>()
+
+    private var physicalPads: PhysicalPads? = null
+    private var physicalPadsJob: Job? = null
+    private var shareInputObserverJob: Job? = null
+    private val _shareInputState = MutableStateFlow(ShareInputSessionState())
+    val shareInputState: StateFlow<ShareInputSessionState> = _shareInputState.asStateFlow()
 
     val savedDevices: StateFlow<List<TargetDeviceEntity>> = repository.devices
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -617,6 +624,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             settings.collect { s ->
                 powerBudgetManager.setUserPowerMode(s.batteryPowerMode)
                 powerBudgetManager.setPausePollingInBackground(s.pausePollingInBackground)
+                powerBudgetManager.setSubsystemOverrides(s.powerSubsystemOverrides)
             }
         }
 
@@ -704,6 +712,23 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             preferences.setPausePollingInBackground(enabled)
         }
+    }
+
+    fun setPowerSubsystemOverrides(overrides: com.example.core.power.PowerSubsystemOverrides) {
+        val sanitized = overrides.sanitized()
+        powerBudgetManager.setSubsystemOverrides(sanitized)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setPowerSubsystemOverrides(sanitized)
+        }
+    }
+
+    fun resetPowerSubsystemOverrides() {
+        val defaults = com.example.core.power.PowerSubsystemOverrides()
+        powerBudgetManager.setSubsystemOverrides(defaults)
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setPowerSubsystemOverrides(defaults)
+        }
+        showBanner("Subsystem polling intervals reset to Automatic")
     }
 
     // --- Wireless ADB Connection & Reconnect ---
@@ -1298,6 +1323,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         userRequestedAdbDisconnect = true
         adbReconnectJob?.cancel()
         adbReconnectJob = null
+        if (_shareInputState.value.target == ShareInputTarget.ADB_UHID && _shareInputState.value.selectedPadId != null) {
+            _shareInputState.update { it.copy(selectedPadId = null, isRoutingActive = false) }
+            physicalPads?.route(null, null)
+        }
         scrcpyClient.stopSession()
         viewModelScope.launch(Dispatchers.IO) {
             val shouldRestore = settings.value.restoreOnIntentionalDisconnect &&
@@ -1506,12 +1535,14 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (cfg.mode == RemoteMode.RDP) {
             val s = settings.value
-            val preferExternal = s.freeRdpRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
+            val freerdpModule = featureModuleManager.state.value.freerdp
+            val preferExternal = s.freeRdpRoutingPreference == ClientRoutingPreference.EXTERNAL_APP ||
+                (s.freeRdpRoutingPreference == ClientRoutingPreference.AUTO_PREFER_APP && !freerdpModule.hasNativeCore)
             if (preferExternal) {
                 launchRdpClient(remoteDesktopClients.resolveFreeRdpTargetHost())
                 return
             }
-            if (!featureModuleManager.state.value.freerdp.isReady) {
+            if (!freerdpModule.isReady) {
                 installFeatureModule(DynamicModuleIds.FEATURE_FREERDP)
                 return
             }
@@ -2472,51 +2503,189 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCustomHeroBannerFromUri(uri: android.net.Uri) {
+        setCustomHeroBannersFromUris(listOf(uri))
+    }
+
+    fun setCustomHeroBannersFromUris(uris: List<android.net.Uri>) {
+        val limitedUris = uris.take(5)
+        if (limitedUris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             val app = getApplication<DockLinkApplication>()
-            runCatching {
-                val resolver = app.contentResolver
-                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                resolver.openInputStream(uri)?.use { stream ->
-                    android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
-                }
-                val maxDim = 1600
-                var sampleSize = 1
-                while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
-                    sampleSize *= 2
-                }
-                val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                val bmp = resolver.openInputStream(uri)?.use { stream ->
-                    android.graphics.BitmapFactory.decodeStream(stream, null, decodeOpts)
-                } ?: error("Could not read selected image")
-                val oldPath = settings.value.customHeroBannerPath
-                val destFile = java.io.File(app.filesDir, "custom_hero_banner_${System.currentTimeMillis()}.jpg")
-                java.io.FileOutputStream(destFile).use { out ->
-                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
-                }
-                bmp.recycle()
-                if (oldPath.isNotBlank() && oldPath != destFile.absolutePath) {
-                    runCatching { java.io.File(oldPath).delete() }
-                }
-                preferences.setCustomHeroBannerPath(destFile.absolutePath)
-                preferences.setDeckHeroBannerStyle(com.example.data.DeckHeroBannerStyle.CUSTOM_IMAGE)
-                showBanner("Custom hero banner applied")
-            }.onFailure { err ->
-                showBanner("Could not load banner image: ${err.message ?: "unsupported format"}")
+            val resolver = app.contentResolver
+            val savedPaths = mutableListOf<String>()
+            val stamp = System.currentTimeMillis()
+            var failures = 0
+            limitedUris.forEachIndexed { idx, uri ->
+                runCatching {
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    resolver.openInputStream(uri)?.use { stream ->
+                        android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
+                    }
+                    val maxDim = 1600
+                    var sampleSize = 1
+                    while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+                        sampleSize *= 2
+                    }
+                    val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                    val bmp = resolver.openInputStream(uri)?.use { stream ->
+                        android.graphics.BitmapFactory.decodeStream(stream, null, decodeOpts)
+                    } ?: error("Could not read image ${idx + 1}")
+                    val destFile = java.io.File(app.filesDir, "custom_hero_banner_${idx}_${stamp}.jpg")
+                    java.io.FileOutputStream(destFile).use { out ->
+                        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+                    }
+                    bmp.recycle()
+                    savedPaths += destFile.absolutePath
+                }.onFailure { failures += 1 }
             }
+            if (savedPaths.isEmpty()) {
+                showBanner("Could not load selected banner photos")
+                return@launch
+            }
+            val oldPaths = settings.value.resolvedCustomHeroBannerPaths().toSet()
+            oldPaths.filter { it !in savedPaths }.forEach { oldPath ->
+                runCatching { java.io.File(oldPath).delete() }
+            }
+            preferences.setCustomHeroBannerPaths(savedPaths)
+            preferences.setDeckHeroBannerStyle(com.example.data.DeckHeroBannerStyle.CUSTOM_IMAGE)
+            val msg = if (failures > 0) {
+                "Applied ${savedPaths.size} deck banner photo(s) ($failures skipped)"
+            } else {
+                "Applied ${savedPaths.size} custom deck banner photo(s)"
+            }
+            showBanner(msg)
         }
     }
 
     fun clearCustomHeroBanner() {
         viewModelScope.launch(Dispatchers.IO) {
-            val oldPath = settings.value.customHeroBannerPath
-            if (oldPath.isNotBlank()) {
+            settings.value.resolvedCustomHeroBannerPaths().forEach { oldPath ->
                 runCatching { java.io.File(oldPath).delete() }
             }
-            preferences.setCustomHeroBannerPath("")
+            preferences.setCustomHeroBannerPaths(emptyList())
             if (settings.value.deckHeroBannerStyle == com.example.data.DeckHeroBannerStyle.CUSTOM_IMAGE) {
                 preferences.setDeckHeroBannerStyle(com.example.data.DeckHeroBannerStyle.STUDIO_DEFAULT)
             }
+            showBanner("Custom deck photos removed")
+        }
+    }
+
+    fun applyStartupGuideAutomation(
+        selectedDevices: Set<String>,
+        selectedServices: Set<String>,
+        onResult: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setStartupGuideSelections(selectedDevices, selectedServices)
+            val desktopDeviceIds = setOf("windows_pc", "linux_pc", "mac_steamos")
+            val desktopRemoteServiceIds = setOf(
+                "home_pc_wol",
+                "moonlight",
+                "steam_link",
+                "windows_rdp",
+                "vnc_desktop",
+                "rustdesk_extra"
+            )
+            val usesDesktop = selectedDevices.any { it in desktopDeviceIds } ||
+                selectedServices.any { it in desktopRemoteServiceIds }
+
+            val cur = settings.value
+            val pcRemoteModeIds = RemoteMode.entries.filter { it.isPcRemote }.map { it.id }.toSet()
+
+            if (!usesDesktop) {
+                preferences.setGloballyHiddenModeIds(cur.globallyHiddenModeIds + pcRemoteModeIds)
+                preferences.setStreamDeckModeScope(com.example.data.StreamDeckModeScope.ADB_MODES)
+                remoteDesktopClients.updateExtraRemoteConfig { cfg ->
+                    cfg.copy(
+                        disabledProtocols = cfg.disabledProtocols +
+                            com.example.core.remotedesktop.ExtraRemoteProtocol.entries.map { it.id }
+                    )
+                }
+                setModuleEnabledQuietly(DynamicModuleIds.FEATURE_MOONLIGHT, false)
+                setModuleEnabledQuietly(DynamicModuleIds.FEATURE_FREERDP, false)
+                setModuleEnabledQuietly(DynamicModuleIds.FEATURE_VNC, false)
+                setModuleEnabledQuietly(DynamicModuleIds.FEATURE_EXTRA_REMOTE, false)
+            } else {
+                preferences.setGloballyHiddenModeIds(cur.globallyHiddenModeIds - pcRemoteModeIds)
+                preferences.setStreamDeckModeScope(com.example.data.StreamDeckModeScope.ALL)
+                val enableMoonlight = "moonlight" in selectedServices ||
+                    selectedServices.none { it in desktopRemoteServiceIds }
+                val enableRdp = "windows_rdp" in selectedServices
+                val enableVnc = "vnc_desktop" in selectedServices
+                val enableSteam = "steam_link" in selectedServices
+                val enableRustDesk = "rustdesk_extra" in selectedServices
+                val enableExtraRemote = enableSteam || enableRustDesk
+
+                setModuleEnabledQuietly(DynamicModuleIds.FEATURE_MOONLIGHT, enableMoonlight)
+                setModuleEnabledQuietly(DynamicModuleIds.FEATURE_FREERDP, enableRdp)
+                setModuleEnabledQuietly(DynamicModuleIds.FEATURE_VNC, enableVnc)
+                setModuleEnabledQuietly(DynamicModuleIds.FEATURE_EXTRA_REMOTE, enableExtraRemote)
+
+                remoteDesktopClients.updateExtraRemoteConfig { cfg ->
+                    val nextDisabled = cfg.disabledProtocols.toMutableSet()
+                    if (enableSteam) nextDisabled.remove(com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE.id)
+                    if (enableRustDesk) nextDisabled.remove(com.example.core.remotedesktop.ExtraRemoteProtocol.RUSTDESK.id)
+                    cfg.copy(disabledProtocols = nextDisabled)
+                }
+            }
+
+            setModuleEnabledQuietly(DynamicModuleIds.FEATURE_TAILNET, "tailscale_wg" in selectedServices)
+            setModuleEnabledQuietly(DynamicModuleIds.FEATURE_WIREGUARD, "tailscale_wg" in selectedServices)
+            setModuleEnabledQuietly(DynamicModuleIds.FEATURE_SYNCTHING, "syncthing" in selectedServices)
+            setModuleEnabledQuietly(
+                DynamicModuleIds.FEATURE_REMOTE_TOOLS,
+                "terminal_ssh" in selectedServices || usesDesktop
+            )
+
+            val summary = if (!usesDesktop) {
+                "Configured for mobile & wear workflow — desktop apps & modes disabled (re-enable anytime)"
+            } else {
+                "Configured ${selectedDevices.size} device profile(s) & ${selectedServices.size} service(s)"
+            }
+            logEvent("GUIDE", summary)
+            showBanner(summary)
+            onResult(summary)
+        }
+    }
+
+    private fun setModuleEnabledQuietly(moduleId: String, enabled: Boolean) {
+        if (!enabled) {
+            when (moduleId) {
+                DynamicModuleIds.FEATURE_TAILNET -> {
+                    if (embeddedTailnetManager.state.value.isConnected || embeddedTailnetManager.state.value.isConnecting) {
+                        embeddedTailnetManager.disconnect { logEvent("TAILNET", it) }
+                    }
+                }
+                DynamicModuleIds.FEATURE_WIREGUARD -> {
+                    if (embeddedWireGuardManager.state.value.isConnected || embeddedWireGuardManager.state.value.isConnecting) {
+                        embeddedWireGuardManager.disconnect { logEvent("WIREGUARD", it) }
+                    }
+                }
+                DynamicModuleIds.FEATURE_MOONLIGHT -> {
+                    if (moonlightSessionClient.state.value.isStreaming) {
+                        moonlightSessionClient.stopStream(quitRemoteApp = false) { logEvent("MOONLIGHT", it) }
+                    }
+                }
+                DynamicModuleIds.FEATURE_VNC -> {
+                    if (vncSessionClient.state.value.isConnected || vncSessionClient.state.value.isConnecting) {
+                        vncSessionClient.disconnect { logEvent("VNC", it) }
+                    }
+                }
+                DynamicModuleIds.FEATURE_FREERDP -> {
+                    if (freeRdpSessionClient.state.value.isConnected || freeRdpSessionClient.state.value.isConnecting) {
+                        freeRdpSessionClient.disconnect { logEvent("FREERDP", it) }
+                    }
+                }
+                DynamicModuleIds.FEATURE_EXTRA_REMOTE -> {
+                    _embeddedStreamWebSession.value = null
+                    if (extraRemoteClient.state.value.isKvmConnected) {
+                        extraRemoteClient.disconnectKvm { logEvent("EXTRA_REMOTE", it) }
+                    }
+                }
+            }
+        }
+        featureModuleManager.setModuleEnabled(moduleId, enabled) { _, message ->
+            logEvent("MODULE", message)
         }
     }
 
@@ -3319,8 +3488,175 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- Independent Share Input Session Management ---
+
+    fun attachPhysicalPads(pads: PhysicalPads?) {
+        if (physicalPads === pads && physicalPadsJob?.isActive == true) return
+        physicalPadsJob?.cancel()
+        physicalPads = pads
+        if (pads != null) {
+            physicalPadsJob = viewModelScope.launch {
+                pads.deviceFlow.collect { list ->
+                    _shareInputState.update { it.copy(availablePads = list) }
+                    refreshShareInputRouting()
+                }
+            }
+            if (shareInputObserverJob?.isActive != true) {
+                shareInputObserverJob = viewModelScope.launch {
+                    combine(
+                        adbClient.connectionState,
+                        gamepadHid.hidState,
+                        moonlightSessionClient.state,
+                        scrcpyClient.telemetry
+                    ) { _, _, _, _ -> Unit }.collect {
+                        refreshShareInputRouting()
+                    }
+                }
+            }
+            refreshShareInputRouting()
+        }
+    }
+
+    fun detachPhysicalPads(pads: PhysicalPads?) {
+        if (physicalPads === pads) {
+            physicalPadsJob?.cancel()
+            physicalPadsJob = null
+            physicalPads = null
+        }
+    }
+
+    fun selectShareInputTarget(target: ShareInputTarget) {
+        _shareInputState.update { it.copy(target = target) }
+        refreshShareInputRouting()
+    }
+
+    fun toggleShareInputPad(deviceId: Int) {
+        _shareInputState.update { cur ->
+            val nextId = if (cur.selectedPadId == deviceId) null else deviceId
+            cur.copy(selectedPadId = nextId)
+        }
+        refreshShareInputRouting()
+    }
+
+    fun stopShareInputSession() {
+        _shareInputState.update { it.copy(selectedPadId = null, isRoutingActive = false) }
+        physicalPads?.route(null, null)
+        if (scrcpyClient.isInputPassthroughActive()) {
+            scrcpyClient.stopSession()
+        }
+    }
+
+    private fun refreshShareInputRouting() {
+        val pads = physicalPads
+        val state = _shareInputState.value
+        val availableIds = pads?.devices?.map { it.first } ?: state.availablePads.map { it.first }
+        var selectedPadId = state.selectedPadId
+        if (selectedPadId != null && availableIds.isNotEmpty() && selectedPadId !in availableIds) {
+            selectedPadId = null
+        } else if (selectedPadId != null && pads != null && availableIds.isEmpty()) {
+            selectedPadId = null
+        }
+        val targetReady = when (state.target) {
+            ShareInputTarget.BLUETOOTH_HID -> bluetoothHidController.state.value.connectedHostAddress != null
+            ShareInputTarget.MOONLIGHT -> moonlightSessionClient.state.value.enetConnected
+            ShareInputTarget.ADB_UHID -> adbClient.isConnected() &&
+                scrcpyClient.telemetry.value.isStreaming &&
+                scrcpyClient.telemetry.value.transportLabel.startsWith("UHID") &&
+                scrcpyClient.gamepadReady()
+        }
+        val active = pads != null && selectedPadId != null && targetReady
+        if (active) {
+            val activeTarget = state.target
+            pads?.route(selectedPadId) { p ->
+                val lx8 = ((p.lx.coerceIn(-32767, 32767) / 32767f) * 127f).toInt().coerceIn(-127, 127)
+                val ly8 = ((p.ly.coerceIn(-32767, 32767) / 32767f) * 127f).toInt().coerceIn(-127, 127)
+                val rx8 = ((p.rx.coerceIn(-32767, 32767) / 32767f) * 127f).toInt().coerceIn(-127, 127)
+                val ry8 = ((p.ry.coerceIn(-32767, 32767) / 32767f) * 127f).toInt().coerceIn(-127, 127)
+                val lt8 = ((p.lt.coerceIn(0, 65535) / 65535f) * 255f).toInt().coerceIn(0, 255)
+                val rt8 = ((p.rt.coerceIn(0, 65535) / 65535f) * 255f).toInt().coerceIn(0, 255)
+                gamepadHid.updateDsuGamepadState(p.buttons, p.hat, lx8, ly8, rx8, ry8, lt8, rt8)
+                when (activeTarget) {
+                    ShareInputTarget.BLUETOOTH_HID -> {
+                        if (bluetoothHidController.state.value.connectedHostAddress != null) {
+                            p.emit(bluetoothHidController::sendGamepadReport16)
+                        }
+                    }
+                    ShareInputTarget.MOONLIGHT -> {
+                        if (moonlightSessionClient.state.value.enetConnected) {
+                            moonlightSessionClient.sendPad(p)
+                        }
+                    }
+                    ShareInputTarget.ADB_UHID -> {
+                        scrcpyClient.forwardHardwareGamepadReport(p.buttons, p.hat, lx8, ly8, rx8, ry8, lt8, rt8)
+                    }
+                }
+            }
+        } else {
+            pads?.route(null, null)
+        }
+        _shareInputState.update {
+            it.copy(
+                selectedPadId = selectedPadId,
+                availablePads = pads?.devices ?: it.availablePads,
+                isRoutingActive = active
+            )
+        }
+    }
+
+    // --- Profile Backup & Migration (Secrets Redacted) ---
+
+    fun exportProfileBackupJson(): String = com.example.data.ProfileBackupCodec.encode(settings.value)
+
+    fun exportProfileBackupToUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val json = com.example.data.ProfileBackupCodec.encode(settings.value)
+                app.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("Unable to open backup destination")
+            }.onSuccess {
+                logEvent("BACKUP", "Exported DockLink profile & layout backup (credentials redacted)")
+                showBanner("Backup exported (PINs & private keys excluded)")
+            }.onFailure { err ->
+                val msg = err.message ?: "Export failed"
+                logEvent("BACKUP", "Backup export failed: $msg")
+                showBanner("Backup export failed: $msg")
+            }
+        }
+    }
+
+    fun importProfileBackupFromUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val raw = app.contentResolver.openInputStream(uri)?.use { input ->
+                    input.readBytes().toString(Charsets.UTF_8)
+                } ?: error("Unable to read backup file")
+                val payload = com.example.data.ProfileBackupCodec.decode(raw).getOrThrow()
+                preferences.importProfileBackup(payload)
+                payload
+            }.onSuccess { payload ->
+                logEvent(
+                    "BACKUP",
+                    "Restored backup v${payload.schemaVersion}: ${payload.savedDeviceProfiles.size} profiles, " +
+                        "${payload.customDockModes.size} modes, ${payload.freeformDockDecks.size} freeform decks"
+                )
+                showBanner(
+                    "Restored ${payload.savedDeviceProfiles.size} profiles & ${payload.customDockModes.size} custom modes"
+                )
+            }.onFailure { err ->
+                val msg = err.message ?: "Invalid backup file"
+                logEvent("BACKUP", "Backup restore failed: $msg")
+                showBanner("Restore failed: $msg")
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        physicalPadsJob?.cancel()
+        shareInputObserverJob?.cancel()
+        physicalPads?.route(null, null)
+        physicalPads = null
         stopLiveTelemetryPolling()
         homeServer.stopHomeServerPerformancePolling()
         deviceLink.release()

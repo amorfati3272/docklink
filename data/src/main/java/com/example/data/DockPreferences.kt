@@ -26,10 +26,12 @@ import com.example.core.model.SavedDeviceProfileCodec
 import com.example.core.modules.ClientRoutingPreference
 import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.power.BatteryPowerMode
+import com.example.core.power.PowerSubsystemOverrides
 import com.example.core.tailnet.EmbeddedTailnetConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
 import java.security.SecureRandom
 
 private val Context.dockDataStore: DataStore<Preferences> by preferencesDataStore(name = "docklink_prefs")
@@ -200,7 +202,27 @@ class DockPreferences(private val context: Context) {
             freeformDockDecks = FreeformDockDeck.decodeList(prefs[KEY_FREEFORM_DOCK_DECKS]),
             gridProfile = DockLayoutProfileConfig.decode(prefs[KEY_GRID_LAYOUT_PROFILE_V1]),
             deckHeroBannerStyle = DeckHeroBannerStyle.fromId(prefs[KEY_DECK_HERO_BANNER_STYLE]),
-            customHeroBannerPath = prefs[KEY_CUSTOM_HERO_BANNER_PATH] ?: "",
+            customHeroBannerPath = run {
+                val multi = decodeHeroBannerPaths(prefs[KEY_CUSTOM_HERO_BANNER_PATHS])
+                val legacy = prefs[KEY_CUSTOM_HERO_BANNER_PATH] ?: ""
+                multi.firstOrNull() ?: legacy
+            },
+            customHeroBannerPaths = run {
+                val multi = decodeHeroBannerPaths(prefs[KEY_CUSTOM_HERO_BANNER_PATHS])
+                if (multi.isNotEmpty()) multi
+                else listOfNotNull((prefs[KEY_CUSTOM_HERO_BANNER_PATH] ?: "").takeIf { it.isNotBlank() })
+            },
+            powerSubsystemOverrides = PowerSubsystemOverrides.decode(prefs[KEY_POWER_SUBSYSTEM_OVERRIDES]),
+            startupGuideDevices = (prefs[KEY_STARTUP_GUIDE_DEVICES] ?: "")
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toSet(),
+            startupGuideServices = (prefs[KEY_STARTUP_GUIDE_SERVICES] ?: "")
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toSet(),
             shareTelemetryWithPeers = prefs[KEY_SHARE_TELEMETRY_WITH_PEERS] ?: true,
             backgroundTelemetryEnabled = prefs[KEY_BACKGROUND_TELEMETRY_ENABLED] ?: true,
             backgroundTelemetryIntervalMinutes = (prefs[KEY_BACKGROUND_TELEMETRY_INTERVAL_MIN] ?: 5).coerceIn(1, 60),
@@ -1009,7 +1031,86 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_GRID_LAYOUT_PROFILE_V1] = ""
             prefs[KEY_DECK_HERO_BANNER_STYLE] = DeckHeroBannerStyle.STUDIO_DEFAULT.id
             prefs[KEY_CUSTOM_HERO_BANNER_PATH] = ""
+            prefs[KEY_CUSTOM_HERO_BANNER_PATHS] = ""
+            prefs[KEY_BATTERY_POWER_MODE] = BatteryPowerMode.BALANCED.id
+            prefs[KEY_PAUSE_POLLING_IN_BG] = true
+            prefs[KEY_POWER_SUBSYSTEM_OVERRIDES] = ""
             prefs[KEY_BACKGROUND_TELEMETRY_INTERVAL_MIN] = 5
+        }
+    }
+
+    suspend fun importProfileBackup(payload: ProfileBackupCodec.RestoredPayload) {
+        context.dockDataStore.edit { prefs ->
+            prefs[KEY_SAVED_DEVICE_PROFILES] = SavedDeviceProfileCodec.encodeList(payload.savedDeviceProfiles)
+            prefs[KEY_DEVICE_STREAM_PROFILES] = DeviceStreamProfileCodec.encodeMap(payload.deviceStreamProfiles)
+            prefs[KEY_MODE_STREAM_PROFILES] = DeviceStreamProfileCodec.encodeMap(payload.modeStreamProfiles)
+            prefs[KEY_CUSTOM_DOCK_MODES] = CustomDockMode.serializeList(payload.customDockModes)
+            prefs[KEY_GLOBALLY_HIDDEN_MODE_IDS] = payload.globallyHiddenModeIds.joinToString(",")
+            prefs[KEY_CUSTOM_STREAM_PRESETS] = StreamPreset.serializeList(payload.customStreamPresets)
+            prefs[KEY_GAMEPAD_MACROS] = GamepadComboMacro.serializeList(payload.gamepadMacros)
+            prefs[KEY_MEDIA_MACROS] = MediaRemoteMacro.serializeList(payload.mediaMacros)
+            prefs[KEY_PINNED_REMOTE_APPS] = PinnedRemoteApp.serializeList(payload.pinnedRemoteApps)
+            prefs[KEY_AUTOMATION_ROUTINES] =
+                com.example.core.automation.AutomationRoutineCodec.serializeCustomRoutines(payload.automationRoutines)
+            prefs[KEY_SYNCED_WATCH_SHORTCUTS] = SyncedWatchShortcut.serializeList(payload.syncedWatchShortcuts)
+            prefs[KEY_SHOW_STREAM_DECK] = payload.showStreamDeck
+            prefs[KEY_SHOW_CONTROL_DECK] = payload.showControlDeck
+            prefs[KEY_SHOW_LINK_DECK] = payload.showLinkDeck
+            prefs[KEY_SHOW_TERMINAL_DECK] = payload.showTerminalDeck
+            prefs[KEY_SHOW_APPS_DECK] = payload.showAppsDeck
+            prefs[KEY_DOCK_DECK_ORDER] = DockDeckId.serializeOrder(payload.dockDeckOrder)
+            prefs[KEY_DOCK_DECK_LAYOUT_STYLE] = payload.dockDeckLayoutStyle.id
+            prefs[KEY_DOCK_EXPANDED_DECK_IDS] =
+                if (payload.dockExpandedDeckIds.isEmpty()) "__none__"
+                else payload.dockExpandedDeckIds.sorted().joinToString(",")
+            prefs[KEY_DOCK_TILE_CONFIGS] = DockTileCustomConfig.encodeMap(payload.dockTileConfigs)
+            prefs[KEY_FREEFORM_DOCK_DECKS] = FreeformDockDeck.encodeList(payload.freeformDockDecks)
+            prefs[KEY_GRID_LAYOUT_PROFILE_V1] = DockLayoutProfileConfig.encode(payload.gridProfile)
+            prefs[KEY_THEME_MODE] = payload.themeMode.id
+            prefs[KEY_ACCENT_PRESET] = payload.accentPreset.id
+            prefs[KEY_USE_DYNAMIC_COLOR] = payload.useDynamicColor
+            prefs[KEY_DEFAULT_RES_TIER] = payload.defaultResolutionTierId
+            prefs[KEY_DEFAULT_MAX_FPS] = payload.defaultMaxFps
+            prefs[KEY_DEFAULT_SCRCPY_PORT] = payload.defaultScrcpyPort
+            prefs[KEY_LOW_LATENCY] = payload.lowLatencyDecoder
+            prefs[KEY_KEEP_SCREEN_ON] = payload.keepScreenOn
+            prefs[KEY_AUTO_RESTORE_DISPLAY] = payload.autoRestoreDisplayOnEnd
+            prefs[KEY_AUTO_RESTORE_ON_RECONNECT] = payload.autoRestoreOnReconnect
+            prefs[KEY_RESTORE_ON_INTENTIONAL_DISCONNECT] = payload.restoreOnIntentionalDisconnect
+            prefs[KEY_RESTORE_ORIGINAL_POWER_STATE] = payload.restoreOriginalPowerState
+            prefs[KEY_AUTO_RECONNECT_ADB] = payload.autoReconnectAdbOnLaunch
+            prefs[KEY_AUTO_RECONNECT_HID] = payload.autoReconnectHidOnResume
+            prefs[KEY_RESOLUTION_LABEL_STYLE] = payload.resolutionLabelStyle.id
+            prefs[KEY_SUNSHINE_HOST] = payload.sunshineHost
+            prefs[KEY_SUNSHINE_PORT] = payload.sunshinePort
+            prefs[KEY_HOME_SERVER_URL] = payload.homeServerUrl
+            prefs[KEY_SELF_HOSTED_ALT_IPS] = encodeSelfHostedAltIps(payload.selfHostedAltIps)
+            prefs[KEY_GAMEPAD_SCALE] = payload.gamepadScale
+            prefs[KEY_GAMEPAD_OPACITY] = payload.gamepadOpacity
+            prefs[KEY_GAMEPAD_HAPTICS] = payload.gamepadHapticsEnabled
+            prefs[KEY_GAMEPAD_VIBRATION_INTENSITY] = payload.gamepadVibrationIntensity
+            prefs[KEY_GAMEPAD_STYLE] = payload.gamepadStyle.id
+            prefs[KEY_GAMEPAD_LAYOUT_MODE] = payload.gamepadLayoutMode.id
+            prefs[KEY_GAMEPAD_TOUCHPAD_VIS] = payload.gamepadTouchpadVisibility.id
+            prefs[KEY_GAMEPAD_SHOW_L3_R3] = payload.gamepadShowL3R3
+            prefs[KEY_GAMEPAD_GYRO_ENABLED] = payload.gamepadGyroEnabled
+            prefs[KEY_GAMEPAD_GYRO_SENSITIVITY] = payload.gamepadGyroSensitivity
+            prefs[KEY_GAMEPAD_GYRO_TARGET] = payload.gamepadGyroTarget.id
+            prefs[KEY_GAMEPAD_ANALOG_TRIGGERS] = payload.gamepadAnalogTriggersEnabled
+            prefs[KEY_GAMEPAD_DIGITAL_TRIGGER_BUTTONS] = payload.gamepadDigitalTriggerButtonsEnabled
+            prefs[KEY_GAMEPAD_REPORT_INTERVAL_MS] =
+                com.example.core.hid.BluetoothHidController.sanitizeReportIntervalMs(payload.gamepadReportIntervalMs)
+            prefs[KEY_GAMEPAD_FREE_STICKS] = payload.gamepadFreeSticksEnabled
+            prefs[KEY_GAMEPAD_ABXY_HOLD_LOCK] = payload.gamepadAbxyHoldLockEnabled
+            prefs[KEY_GAMEPAD_STICK_CLICK_L3R3] = payload.gamepadStickClickL3R3Enabled
+            prefs[KEY_GAMEPAD_HID_PROFILE] = payload.gamepadHidProfile.id
+            prefs[KEY_GAMEPAD_GEOMETRY_LAYOUT] = payload.gamepadGeometryLayout.id
+            prefs[KEY_TRACKPAD_SENSITIVITY] = payload.trackpadSensitivity
+            prefs[KEY_AIR_MOUSE_SENSITIVITY] = payload.airMouseSensitivity
+            prefs[KEY_NATURAL_SCROLL] = payload.naturalScroll
+            prefs[KEY_SHOW_TRACKPAD_BUTTONS] = payload.showTrackpadButtons
+            prefs[KEY_SHOW_KEYBOARD_MODIFIERS] = payload.showKeyboardModifiers
+            prefs[KEY_POWER_SUBSYSTEM_OVERRIDES] = PowerSubsystemOverrides.encode(payload.powerSubsystemOverrides)
         }
     }
 
@@ -1191,7 +1292,51 @@ class DockPreferences(private val context: Context) {
     }
 
     suspend fun setCustomHeroBannerPath(path: String) {
-        context.dockDataStore.edit { it[KEY_CUSTOM_HERO_BANNER_PATH] = path.trim() }
+        val clean = path.trim()
+        setCustomHeroBannerPaths(if (clean.isBlank()) emptyList() else listOf(clean))
+    }
+
+    suspend fun setCustomHeroBannerPaths(paths: List<String>) {
+        val cleaned = paths.map { it.trim() }.filter { it.isNotBlank() }.take(5)
+        context.dockDataStore.edit {
+            it[KEY_CUSTOM_HERO_BANNER_PATH] = cleaned.firstOrNull().orEmpty()
+            it[KEY_CUSTOM_HERO_BANNER_PATHS] = encodeHeroBannerPaths(cleaned)
+        }
+    }
+
+    suspend fun setPowerSubsystemOverrides(overrides: PowerSubsystemOverrides) {
+        context.dockDataStore.edit {
+            it[KEY_POWER_SUBSYSTEM_OVERRIDES] = PowerSubsystemOverrides.encode(overrides)
+        }
+    }
+
+    suspend fun setStartupGuideSelections(devices: Set<String>, services: Set<String>) {
+        val cleanDevices = devices.map { it.trim() }.filter { it.isNotBlank() }.sorted()
+        val cleanServices = services.map { it.trim() }.filter { it.isNotBlank() }.sorted()
+        context.dockDataStore.edit {
+            it[KEY_STARTUP_GUIDE_DEVICES] = cleanDevices.joinToString(",")
+            it[KEY_STARTUP_GUIDE_SERVICES] = cleanServices.joinToString(",")
+        }
+    }
+
+    private fun encodeHeroBannerPaths(paths: List<String>): String {
+        if (paths.isEmpty()) return ""
+        val arr = JSONArray()
+        paths.take(5).forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun decodeHeroBannerPaths(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }.take(5)
+        }.getOrDefault(emptyList())
     }
 
     suspend fun setShareTelemetryWithPeers(enabled: Boolean) {
@@ -1355,6 +1500,10 @@ class DockPreferences(private val context: Context) {
         private val KEY_GRID_LAYOUT_PROFILE_V1 = stringPreferencesKey("grid_layout_profile_v1")
         private val KEY_DECK_HERO_BANNER_STYLE = stringPreferencesKey("deck_hero_banner_style")
         private val KEY_CUSTOM_HERO_BANNER_PATH = stringPreferencesKey("custom_hero_banner_path")
+        private val KEY_CUSTOM_HERO_BANNER_PATHS = stringPreferencesKey("custom_hero_banner_paths_v1")
+        private val KEY_POWER_SUBSYSTEM_OVERRIDES = stringPreferencesKey("power_subsystem_overrides_v1")
+        private val KEY_STARTUP_GUIDE_DEVICES = stringPreferencesKey("startup_guide_devices_v1")
+        private val KEY_STARTUP_GUIDE_SERVICES = stringPreferencesKey("startup_guide_services_v1")
         private val KEY_SHARE_TELEMETRY_WITH_PEERS = booleanPreferencesKey("share_telemetry_with_peers")
         private val KEY_BACKGROUND_TELEMETRY_ENABLED = booleanPreferencesKey("background_telemetry_enabled")
         private val KEY_BACKGROUND_TELEMETRY_INTERVAL_MIN = intPreferencesKey("background_telemetry_interval_min")

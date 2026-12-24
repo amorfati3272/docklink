@@ -47,6 +47,8 @@ import com.example.core.remotedesktop.ExtraRemoteRoute
 import com.example.core.remotedesktop.ExtraRemoteState
 import com.example.core.remotedesktop.SteamAudioChannels
 import com.example.core.remotedesktop.SteamStreamQuality
+import com.example.core.steam.SteamLinkSessionState
+import com.example.ui.icons.filled.Key
 import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.automirrored.filled.VolumeUp
 import com.example.ui.icons.filled.Computer
@@ -97,6 +99,8 @@ fun ExtraRemoteSetupSection(
     isScanningHosts: Boolean = false,
     onScanHosts: () -> Unit = {},
     onSelectDiscoveredHost: (com.example.core.network.DiscoveredRemoteHost) -> Unit = {},
+    steamLinkState: SteamLinkSessionState = SteamLinkSessionState(),
+    onPairSteamHost: (String) -> Unit = {},
     showRoutingChips: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -342,6 +346,16 @@ fun ExtraRemoteSetupSection(
                             }
                         }
                         ExtraRemoteProtocol.STEAM_REMOTE -> {
+                            PipelineActionChip(
+                                label = steamLinkState.activePairPin?.let {
+                                    if (steamLinkState.isPairing) "PIN $it · Cancel" else "PIN $it"
+                                } ?: "Pair PIN",
+                                icon = if (steamLinkState.isPairing) Icons.Filled.Close else Icons.Filled.Key,
+                                emphasized = steamLinkState.activePairPin != null || steamLinkState.isPairing,
+                                destructive = steamLinkState.isPairing,
+                                onClick = { onPairSteamHost(resolvedHost) },
+                                testTag = "extra_remote_stream_steam_pair_btn"
+                            )
                             if (showRoutingChips) {
                                 if (config.routingPreference != ClientRoutingPreference.EXTERNAL_APP) {
                                     PipelineActionChip(
@@ -433,6 +447,23 @@ fun ExtraRemoteSetupSection(
                     destructive = true,
                     onClick = { onRemoveFromList(protocol) },
                     testTag = "extra_remote_stream_remove_btn"
+                )
+            }
+        }
+
+        if (protocol == ExtraRemoteProtocol.STEAM_REMOTE && steamLinkState.activePairPin != null) {
+            androidx.compose.material3.Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("extra_remote_steam_pin_banner")
+            ) {
+                Text(
+                    text = "Steam Link PIN: ${steamLinkState.activePairPin}  •  Enter in Steam → Settings → Remote Play",
+                    style = MonoTextStyle,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
         }

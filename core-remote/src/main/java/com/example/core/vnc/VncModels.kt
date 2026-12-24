@@ -102,10 +102,31 @@ data class VncConfig(
         )
 
     fun buildVncUri(fallbackLan: String = "", fallbackTailnet: String = "", fallbackWg: String = ""): String {
-        val h = resolveEndpoint(fallbackLan, fallbackTailnet, fallbackWg).ifBlank { "192.168.1.100" }
-        val cleanHost = h.substringBefore(':')
-        val parsedPort = h.substringAfter(':', "").toIntOrNull() ?: port.coerceIn(1, 65535)
+        val raw = resolveEndpoint(fallbackLan, fallbackTailnet, fallbackWg).ifBlank { "192.168.1.100" }
+        val (cleanHost, parsedPort) = parseHostPort(raw, port)
         return "vnc://$cleanHost:$parsedPort"
+    }
+
+    companion object {
+        /**
+         * Parses `host`, `host:port`, `[ipv6]:port`, or TightVNC display notation (`host:0` -> `5900`,
+         * `host:1` -> `5901`, `host:N` for `0..99` -> `5900 + N`).
+         */
+        fun parseHostPort(rawHost: String, defaultPort: Int = 5900): Pair<String, Int> {
+            val safeDefault = defaultPort.coerceIn(1, 65535)
+            val (parsedHost, parsedPort) = com.example.core.network.NetworkEndpointUtils.parseHostPort(
+                rawHost = rawHost,
+                defaultPort = safeDefault
+            )
+            val hasExplicitSuffix = rawHost.trim().substringAfterLast(':', "")
+                .substringBefore('/').substringBefore('?').toIntOrNull()
+            val resolvedPort = when {
+                hasExplicitSuffix != null && hasExplicitSuffix in 0..99 -> 5900 + hasExplicitSuffix
+                hasExplicitSuffix != null -> parsedPort
+                else -> safeDefault
+            }
+            return parsedHost to resolvedPort.coerceIn(1, 65535)
+        }
     }
 }
 
@@ -116,9 +137,11 @@ data class VncSessionState(
     val endpoint: String = "",
     val routeLabel: String = "",
     val rfbVersion: String = "",
+    val desktopName: String = "",
     val securityTypes: List<String> = emptyList(),
     val latencyMs: Long? = null,
     val inputReady: Boolean = false,
+    val needsPassword: Boolean = false,
     val framebufferWidth: Int = 0,
     val framebufferHeight: Int = 0,
     val framesRendered: Long = 0L,

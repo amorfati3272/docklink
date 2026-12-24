@@ -167,58 +167,64 @@ class VncSessionClient {
                     val banner = String(bannerBytes, Charsets.ISO_8859_1).trim()
                     if (!banner.startsWith("RFB ")) throw IllegalStateException("Unexpected banner: $banner")
                     val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                    val secTypes = readAdvertisedSecurityTypes(banner, inp, socket)
-                    val negotiated = tryCompleteAuthHandshake(
+                    val secEntries = readAdvertisedSecurityTypes(banner, inp, socket)
+                    val secLabels = secEntries.map { it.second }.distinct()
+                    val handshake = completeAuthHandshake(
                         banner = banner,
-                        secTypes = secTypes,
+                        secEntries = secEntries,
                         password = config.password,
                         sharedSession = config.sharedSession,
                         inp = inp,
                         socket = socket
                     )
-                    inputReady = negotiated
-                    if (negotiated) {
-                        configureFramebufferSession(config)
-                        startFramebufferLoop(gen, socket, inp, config)
-                    }
-                    Triple(banner, latency, secTypes)
+                    inputReady = true
+                    configureFramebufferSession(config)
+                    startFramebufferLoop(gen, socket, inp, config, onLog)
+                    AuthConnectInfo(
+                        banner = banner,
+                        latencyMs = latency,
+                        securityTypes = secLabels,
+                        desktopName = handshake.desktopName
+                    )
                 }
                 val failure = res.exceptionOrNull()
                 if (failure is CancellationException) throw failure
                 if (gen != connectGen.get()) return@launch
-                res.onSuccess { (banner, latency, secTypes) ->
-                    val secText = if (secTypes.isNotEmpty()) secTypes.joinToString("/") else "Negotiated"
-                    val inputHint = when {
-                        inputReady -> " · RFB Live (${desktopWidth}x${desktopHeight})"
-                        secTypes.contains("VNC Auth") && config.password.isBlank() -> " · Enter VNC password for RFB framebuffer & input"
-                        else -> " · Unsupported auth for direct RFB framebuffer"
-                    }
+                res.onSuccess { info ->
+                    val secText = if (info.securityTypes.isNotEmpty()) info.securityTypes.joinToString("/") else "Negotiated"
+                    val desktopSuffix = if (info.desktopName.isNotBlank()) " · ${info.desktopName}" else ""
                     _state.value = VncSessionState(
                         isConnecting = false,
                         isConnected = true,
                         endpoint = "$host:$port",
                         routeLabel = routeLabel,
-                        rfbVersion = banner,
-                        securityTypes = secTypes,
-                        latencyMs = latency,
-                        inputReady = inputReady,
-                        framebufferWidth = if (inputReady) desktopWidth else 0,
-                        framebufferHeight = if (inputReady) desktopHeight else 0,
-                        statusDetail = "Connected · $banner · ${config.encoding.label} · ${config.colorDepth.label} · $secText$inputHint",
+                        rfbVersion = info.banner,
+                        desktopName = info.desktopName,
+                        securityTypes = info.securityTypes,
+                        latencyMs = info.latencyMs,
+                        inputReady = true,
+                        needsPassword = false,
+                        framebufferWidth = desktopWidth,
+                        framebufferHeight = desktopHeight,
+                        statusDetail = "Connected$desktopSuffix · ${info.banner} · ${desktopWidth}x${desktopHeight} · $secText",
                         error = null
                     )
-                    onLog("VNC connected to $host:$port ($banner, ${latency}ms, ${config.encoding.label}$inputHint)")
+                    onLog("VNC connected to $host:$port (${info.banner}, ${info.latencyMs}ms, ${desktopWidth}x${desktopHeight}, $secText)")
                 }.onFailure { err ->
                     closeActiveSocket()
+                    val vncAuthErr = err as? VncAuthException
+                    val detail = err.message?.takeIf { it.isNotBlank() } ?: "Failed to connect (VNC)"
                     _state.value = VncSessionState(
                         isConnecting = false,
                         isConnected = false,
                         endpoint = "$host:$port",
                         routeLabel = routeLabel,
-                        statusDetail = "Failed to connect (VNC)",
-                        error = "Failed to connect (VNC)"
+                        securityTypes = vncAuthErr?.securityTypes ?: _state.value.securityTypes,
+                        needsPassword = vncAuthErr?.needsPassword == true,
+                        statusDetail = detail,
+                        error = detail
                     )
-                    onLog("VNC connect failed: $host:$port (${err.message})")
+                    onLog("VNC connect failed: $host:$port ($detail)")
                 }
             } catch (ce: CancellationException) {
                 closeActiveSocket()
@@ -451,11 +457,20 @@ class VncSessionClient {
                     "Enter" -> sendKeyTap(0xFF0D)
                     "Tab" -> sendKeyTap(0xFF09)
                     "Win", "Super" -> sendKeyTap(0xFFEB)
+                    "Refresh Frame" -> writeRfbFrame(
+                        VncRfbFramebufferDecoder.buildFramebufferUpdateRequest(
+                            incremental = false,
+                            x = 0,
+                            y = 0,
+                            width = desktopWidth,
+                            height = desktopHeight
+                        )
+                    )
                 }
             }
             onLog("VNC RFB action sent: $action")
         } else {
-            onLog("VNC action skipped (connect with None or VNC Auth password, or use BT HID): $action")
+            onLog("VNC action skipped (connect to VNC first, or use BT HID): $action")
         }
     }
 
@@ -485,48 +500,105 @@ class VncSessionClient {
         }
     }
 
-    private fun tryCompleteAuthHandshake(
+    private class VncAuthException(
+        message: String,
+        val needsPassword: Boolean = false,
+        val securityTypes: List<String> = emptyList()
+    ) : IllegalStateException(message)
+
+    private data class AuthConnectInfo(
+        val banner: String,
+        val latencyMs: Long,
+        val securityTypes: List<String>,
+        val desktopName: String
+    )
+
+    private data class AuthHandshakeOutcome(
+        val desktopName: String
+    )
+
+    private fun completeAuthHandshake(
         banner: String,
-        secTypes: List<String>,
+        secEntries: List<Pair<Int, String>>,
         password: String,
         sharedSession: Boolean,
         inp: BufferedInputStream,
         socket: Socket
-    ): Boolean = runCatching {
+    ): AuthHandshakeOutcome {
         val out = socket.getOutputStream()
+        val secLabels = secEntries.map { it.second }.distinct()
+        val codes = secEntries.map { it.first }
+        if (codes.isEmpty()) {
+            throw VncAuthException("Server offered no VNC security types", securityTypes = secLabels)
+        }
         val isRfb33 = banner.contains("003.003")
         val isRfb38 = banner.contains("003.008")
-        val useNone = secTypes.any { it == "None" }
-        val useVncAuth = !useNone && secTypes.any { it == "VNC Auth" } && password.isNotEmpty()
-        if (!useNone && !useVncAuth) return@runCatching false
 
-        if (!isRfb33) {
-            out.write(byteArrayOf(if (useNone) 1 else 2))
-            out.flush()
-        }
+        val hasNone = 1 in codes
+        val hasVncAuth = 2 in codes
+        val hasTight = 16 in codes
 
-        if (useVncAuth) {
-            val challenge = ByteArray(16)
-            if (readExact(inp, challenge) < 16) return@runCatching false
-            val response = encryptVncChallenge(challenge, password)
-            out.write(response)
-            out.flush()
-            val status = readUInt32Be(inp) ?: return@runCatching false
-            if (status != 0) return@runCatching false
-        } else if (isRfb38) {
-            val status = readUInt32Be(inp) ?: return@runCatching false
-            if (status != 0) return@runCatching false
+        when {
+            hasNone && (password.isEmpty() || !hasVncAuth) -> {
+                if (!isRfb33) {
+                    out.write(byteArrayOf(1))
+                    out.flush()
+                }
+                if (isRfb38) {
+                    readAndVerifySecurityResult(inp, usedPassword = false, secLabels = secLabels)
+                }
+            }
+            hasVncAuth -> {
+                if (password.isEmpty()) {
+                    throw VncAuthException(
+                        message = "VNC password required by server ($banner)",
+                        needsPassword = true,
+                        securityTypes = secLabels
+                    )
+                }
+                if (!isRfb33) {
+                    out.write(byteArrayOf(2))
+                    out.flush()
+                }
+                performDesVncAuth(inp, socket, password, secLabels)
+            }
+            hasTight -> {
+                if (isRfb33) {
+                    throw VncAuthException(
+                        message = "RFB 3.3 server returned Tight security without RFB 3.7/3.8",
+                        securityTypes = secLabels
+                    )
+                }
+                out.write(byteArrayOf(16))
+                out.flush()
+                performTightSecurityNegotiation(
+                    isRfb38 = isRfb38,
+                    password = password,
+                    secLabels = secLabels,
+                    inp = inp,
+                    socket = socket
+                )
+            }
+            else -> {
+                throw VncAuthException(
+                    message = "Unsupported VNC security (${secLabels.joinToString("/")}) — use external VNC viewer (AVNC/bVNC)",
+                    securityTypes = secLabels
+                )
+            }
         }
 
         // ClientInit (shared flag)
         out.write(byteArrayOf(if (sharedSession) 1 else 0))
         out.flush()
+
         // ServerInit header is 24 bytes + desktop name length
         val serverInit = ByteArray(24)
-        if (readExact(inp, serverInit) < 24) return@runCatching false
+        if (readExact(inp, serverInit) < 24) {
+            throw IllegalStateException("VNC server closed connection during ServerInit")
+        }
         val w = ((serverInit[0].toInt() and 0xFF) shl 8) or (serverInit[1].toInt() and 0xFF)
         val h = ((serverInit[2].toInt() and 0xFF) shl 8) or (serverInit[3].toInt() and 0xFF)
-        if (w in 160..4096 && h in 120..4096) {
+        if (w in 64..8192 && h in 64..8192) {
             desktopWidth = w
             desktopHeight = h
             cursorX = w / 2
@@ -536,11 +608,137 @@ class VncSessionClient {
             ((serverInit[21].toInt() and 0xFF) shl 16) or
             ((serverInit[22].toInt() and 0xFF) shl 8) or
             (serverInit[23].toInt() and 0xFF)
-        if (nameLen in 1..256) {
-            readExact(inp, ByteArray(nameLen))
+        val desktopName = if (nameLen > 0) {
+            val clamped = nameLen.coerceAtMost(65_536)
+            val nameBuf = ByteArray(clamped)
+            if (readExact(inp, nameBuf) < clamped) {
+                throw IllegalStateException("Truncated VNC desktop name in ServerInit")
+            }
+            if (nameLen > clamped) {
+                skipExact(inp, nameLen - clamped)
+            }
+            String(nameBuf, Charsets.UTF_8).trim('\u0000', ' ', '\n', '\r')
+        } else {
+            ""
         }
-        true
-    }.getOrDefault(false)
+        return AuthHandshakeOutcome(desktopName = desktopName)
+    }
+
+    private fun performDesVncAuth(
+        inp: BufferedInputStream,
+        socket: Socket,
+        password: String,
+        secLabels: List<String>
+    ) {
+        val out = socket.getOutputStream()
+        val challenge = ByteArray(16)
+        if (readExact(inp, challenge) < 16) {
+            throw IllegalStateException("Truncated VNC Auth challenge")
+        }
+        val response = encryptVncChallenge(challenge, password)
+        out.write(response)
+        out.flush()
+        readAndVerifySecurityResult(inp, usedPassword = true, secLabels = secLabels)
+    }
+
+    private fun performTightSecurityNegotiation(
+        isRfb38: Boolean,
+        password: String,
+        secLabels: List<String>,
+        inp: BufferedInputStream,
+        socket: Socket
+    ) {
+        val out = socket.getOutputStream()
+        val nTunnels = readUInt32Be(inp)
+            ?: throw IllegalStateException("Truncated TightVNC tunnel count")
+        if (nTunnels > 0) {
+            if (nTunnels > 1024) throw IllegalStateException("Invalid TightVNC tunnel count: $nTunnels")
+            val tunnelBuf = ByteArray(nTunnels * 16)
+            if (readExact(inp, tunnelBuf) < tunnelBuf.size) {
+                throw IllegalStateException("Truncated TightVNC tunnel capabilities")
+            }
+            // Request no tunnel (0)
+            out.write(byteArrayOf(0, 0, 0, 0))
+            out.flush()
+        }
+
+        val nAuth = readUInt32Be(inp)
+            ?: throw IllegalStateException("Truncated TightVNC auth capability count")
+        if (nAuth == 0) {
+            if (isRfb38) {
+                readAndVerifySecurityResult(inp, usedPassword = false, secLabels = secLabels)
+            }
+            return
+        }
+        if (nAuth > 1024) throw IllegalStateException("Invalid TightVNC auth count: $nAuth")
+        val authBuf = ByteArray(nAuth * 16)
+        if (readExact(inp, authBuf) < authBuf.size) {
+            throw IllegalStateException("Truncated TightVNC auth capabilities")
+        }
+        val authCodes = (0 until nAuth).map { idx ->
+            val off = idx * 16
+            ((authBuf[off].toInt() and 0xFF) shl 24) or
+                ((authBuf[off + 1].toInt() and 0xFF) shl 16) or
+                ((authBuf[off + 2].toInt() and 0xFF) shl 8) or
+                (authBuf[off + 3].toInt() and 0xFF)
+        }
+        when {
+            1 in authCodes && (password.isEmpty() || 2 !in authCodes) -> {
+                out.write(byteArrayOf(0, 0, 0, 1))
+                out.flush()
+                if (isRfb38) {
+                    readAndVerifySecurityResult(inp, usedPassword = false, secLabels = secLabels)
+                }
+            }
+            2 in authCodes -> {
+                if (password.isEmpty()) {
+                    throw VncAuthException(
+                        message = "TightVNC password required by server",
+                        needsPassword = true,
+                        securityTypes = secLabels
+                    )
+                }
+                out.write(byteArrayOf(0, 0, 0, 2))
+                out.flush()
+                performDesVncAuth(inp, socket, password, secLabels)
+            }
+            else -> {
+                throw VncAuthException(
+                    message = "Unsupported TightVNC auth capabilities: ${authCodes.joinToString()}",
+                    securityTypes = secLabels
+                )
+            }
+        }
+    }
+
+    private fun readAndVerifySecurityResult(
+        inp: BufferedInputStream,
+        usedPassword: Boolean,
+        secLabels: List<String>
+    ) {
+        val status = readUInt32Be(inp)
+            ?: throw IllegalStateException("VNC server closed connection during SecurityResult")
+        if (status == 0) return
+        val reason = readReasonString(inp)
+        val msg = when {
+            !reason.isNullOrBlank() -> reason
+            usedPassword -> "VNC authentication failed (check password)"
+            else -> "VNC security handshake rejected (status=$status)"
+        }
+        throw VncAuthException(
+            message = msg,
+            needsPassword = usedPassword,
+            securityTypes = secLabels
+        )
+    }
+
+    private fun readReasonString(inp: BufferedInputStream): String? = runCatching {
+        val reasonLen = readUInt32Be(inp) ?: return@runCatching null
+        if (reasonLen !in 1..4096) return@runCatching null
+        val buf = ByteArray(reasonLen)
+        if (readExact(inp, buf) < reasonLen) return@runCatching null
+        String(buf, Charsets.UTF_8).trim('\u0000', ' ', '\n', '\r')
+    }.getOrNull()
 
     private fun configureFramebufferSession(config: VncConfig) {
         writeRfbFrame(VncRfbFramebufferDecoder.buildSetPixelFormat32Bpp())
@@ -584,7 +782,8 @@ class VncSessionClient {
         gen: Long,
         socket: Socket,
         inp: BufferedInputStream,
-        config: VncConfig
+        config: VncConfig,
+        onLog: (String) -> Unit
     ) {
         drainJob?.cancel()
         drainJob = scope.launch {
@@ -663,7 +862,8 @@ class VncSessionClient {
                             data.readUnsignedShort() // first-colour
                             val count = data.readUnsignedShort()
                             if (count > 0) {
-                                data.skipBytes(count * 6)
+                                val discard = ByteArray(count * 6)
+                                data.readFully(discard)
                             }
                         }
                         2 -> { // Bell
@@ -673,21 +873,31 @@ class VncSessionClient {
                         }
                         3 -> { // ServerCutText
                             data.skipBytes(3)
-                            val len = data.readInt().coerceIn(0, 65_536)
-                            if (len > 0) {
-                                val bytes = ByteArray(len)
+                            val rawLen = data.readInt()
+                            // ExtendedClipboard / TightVNC uses negative length values; drain full payload cleanly.
+                            val actualLen = if (rawLen < 0) -rawLen else rawLen
+                            if (actualLen > 0) {
+                                val readSize = actualLen.coerceAtMost(65_536)
+                                val bytes = ByteArray(readSize)
                                 data.readFully(bytes)
-                                if (config.clipboardSync) {
+                                if (actualLen > readSize) {
+                                    skipExact(data, actualLen - readSize)
+                                }
+                                if (rawLen > 0 && config.clipboardSync) {
                                     val text = String(bytes, Charsets.ISO_8859_1)
                                     _state.update { it.copy(remoteClipboard = text) }
                                 }
                             }
                         }
-                        else -> break
+                        else -> throw IllegalStateException("Unsupported RFB server message type: $msgType")
                     }
                 }
-            } catch (_: Exception) {
-                // Socket closed or protocol desync; update state below
+            } catch (e: Exception) {
+                if (gen == connectGen.get() && e !is CancellationException) {
+                    val msg = e.message?.takeIf { it.isNotBlank() } ?: "VNC stream closed"
+                    onLog("VNC stream ended: $msg")
+                    _state.update { it.copy(error = msg, statusDetail = msg) }
+                }
             } finally {
                 decoder.release()
                 if (gen == connectGen.get()) {
@@ -697,7 +907,7 @@ class VncSessionClient {
                             isConnected = false,
                             inputReady = false,
                             measuredFps = 0f,
-                            statusDetail = "Disconnected"
+                            statusDetail = it.error ?: "Disconnected"
                         )
                     }
                 }
@@ -794,7 +1004,7 @@ class VncSessionClient {
             val banner = String(bannerBytes, Charsets.ISO_8859_1).trim()
             if (!banner.startsWith("RFB ")) throw IllegalStateException("Not an RFB server: $banner")
             val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-            val secTypes = readAdvertisedSecurityTypes(banner, inp, socket)
+            val secTypes = readAdvertisedSecurityTypes(banner, inp, socket).map { it.second }.distinct()
             RfbProbeInfo(banner, latency, secTypes)
         }
     }
@@ -803,7 +1013,7 @@ class VncSessionClient {
         banner: String,
         inp: BufferedInputStream,
         socket: Socket
-    ): List<String> = runCatching {
+    ): List<Pair<Int, String>> {
         val out = socket.getOutputStream()
         val replyVer = when {
             banner.contains("003.008") -> "RFB 003.008\n"
@@ -820,17 +1030,32 @@ class VncSessionClient {
                     ((buf[1].toInt() and 0xFF) shl 16) or
                     ((buf[2].toInt() and 0xFF) shl 8) or
                     (buf[3].toInt() and 0xFF)
-                return@runCatching listOf(securityName(sec))
+                if (sec == 0) {
+                    val reason = readReasonString(inp)
+                    throw VncAuthException(reason ?: "VNC server rejected connection")
+                }
+                return listOf(sec to securityName(sec))
             }
-            return@runCatching emptyList()
+            return emptyList()
         }
 
         val count = inp.read()
-        if (count <= 0) return@runCatching emptyList()
+        if (count < 0) {
+            throw IllegalStateException("VNC server closed connection before listing security types")
+        }
+        if (count == 0) {
+            val reason = readReasonString(inp)
+            throw VncAuthException(reason ?: "VNC server rejected connection")
+        }
         val types = ByteArray(count)
-        readExact(inp, types)
-        types.map { securityName(it.toInt() and 0xFF) }.distinct()
-    }.getOrDefault(emptyList())
+        if (readExact(inp, types) < count) {
+            throw IllegalStateException("Truncated VNC security type list")
+        }
+        return types.map {
+            val code = it.toInt() and 0xFF
+            code to securityName(code)
+        }
+    }
 
     private fun securityName(code: Int): String = when (code) {
         0 -> "Invalid"
@@ -846,7 +1071,7 @@ class VncSessionClient {
         else -> "Type #$code"
     }
 
-    private fun readExact(inp: BufferedInputStream, target: ByteArray): Int {
+    private fun readExact(inp: java.io.InputStream, target: ByteArray): Int {
         var offset = 0
         while (offset < target.size) {
             val n = inp.read(target, offset, target.size - offset)
@@ -856,6 +1081,17 @@ class VncSessionClient {
         return offset
     }
 
+    private fun skipExact(inp: java.io.InputStream, count: Int) {
+        var remaining = count
+        val scratch = ByteArray(minOf(4096, count.coerceAtLeast(1)))
+        while (remaining > 0) {
+            val toRead = minOf(remaining, scratch.size)
+            val n = inp.read(scratch, 0, toRead)
+            if (n <= 0) break
+            remaining -= n
+        }
+    }
+
     private fun parseHostPort(rawHost: String, defaultPort: Int): Pair<String, Int> =
-        NetworkEndpointUtils.parseHostPort(rawHost, defaultPort)
+        VncConfig.parseHostPort(rawHost, defaultPort)
 }

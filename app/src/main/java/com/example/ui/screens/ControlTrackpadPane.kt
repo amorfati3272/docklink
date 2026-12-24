@@ -61,6 +61,7 @@ import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.model.RemoteMode
 import com.example.data.DockSettings
+import com.example.data.TrackpadAccelCurve
 import com.example.data.VolumeKeyClickMode
 import com.example.ui.components.SettingOptionChipStrip
 import com.example.ui.components.SettingToggleChip
@@ -93,6 +94,8 @@ internal fun ControlTrackpadPane(
     onTogglePhysicalButtons: () -> Unit,
     settings: DockSettings,
     onSetNaturalScroll: (Boolean) -> Unit,
+    onSetVolumeKeyClickMode: (VolumeKeyClickMode) -> Unit = {},
+    onSetTrackpadAccelCurve: (TrackpadAccelCurve) -> Unit = {},
     onRecenterAirMouse: () -> Unit,
     dragLocked: Boolean,
     onUnlockDrag: () -> Unit,
@@ -299,6 +302,22 @@ internal fun ControlTrackpadPane(
                             }
                         },
                         testTagPrefix = "control_sensitivity"
+                    )
+                    SettingOptionChipStrip(
+                        title = "Trackpad Acceleration Curve",
+                        options = TrackpadAccelCurve.entries,
+                        selected = settings.trackpadAccelCurve,
+                        labelOf = { it.label },
+                        onSelect = onSetTrackpadAccelCurve,
+                        testTagPrefix = "control_tune_accel"
+                    )
+                    SettingOptionChipStrip(
+                        title = "Volume Button Mouse Clicks",
+                        options = VolumeKeyClickMode.entries,
+                        selected = settings.volumeKeyClickMode,
+                        labelOf = { it.label },
+                        onSelect = onSetVolumeKeyClickMode,
+                        testTagPrefix = "control_tune_vol_click"
                     )
                     Row(
                         modifier = Modifier

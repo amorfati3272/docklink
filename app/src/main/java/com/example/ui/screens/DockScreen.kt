@@ -295,8 +295,11 @@ fun DockScreen(
     onLinkToggleQuickSettingById: (String) -> Unit = {},
     onLinkRemoteScreenshot: () -> Unit = {},
     onLinkLockScreen: () -> Unit = {},
+    onWakeHomePc: () -> Unit = {},
+    onRefreshHomeServer: () -> Unit = {},
     heroBannerStyle: DeckHeroBannerStyle = DeckHeroBannerStyle.STUDIO_DEFAULT,
     customHeroBannerPath: String = "",
+    heroBannerPathForDeck: (Int) -> String = { customHeroBannerPath },
     pinnedHeaderDeviceKey: String = "",
     onPinHeaderDevice: (String) -> Unit = {},
     shareTelemetryEnabled: Boolean = true,
@@ -541,6 +544,15 @@ fun DockScreen(
         return DockTileCustomConfig(orientation = fallbackOrientation)
     }
 
+    fun executeDeviceAction(action: String) {
+        when (action) {
+            "screenshot" -> onLinkRemoteScreenshot()
+            "lock" -> onLinkLockScreen()
+            "battery_saver" -> onLinkToggleQuickSettingById(LinkQuickToggleOption.BATTERY_SAVER.id)
+            "wake_pc" -> onWakeHomePc()
+        }
+    }
+
     fun executeFreeformAction(deck: FreeformDockDeck) {
         when (deck.feature) {
             FreeformDeckFeature.MEDIA_DECK -> when (deck.actionKey) {
@@ -551,9 +563,10 @@ fun DockScreen(
             FreeformDeckFeature.QUICK_TOGGLE -> {
                 onLinkToggleQuickSettingById(deck.actionKey)
             }
-            FreeformDeckFeature.HARDWARE_MONITOR -> {
-                if (deck.actionKey == "open_link") onOpenLink()
-                else onRefreshFleetTelemetry()
+            FreeformDeckFeature.HARDWARE_MONITOR -> when (deck.actionKey) {
+                "open_link" -> onOpenLink()
+                "home_status" -> onRefreshHomeServer()
+                else -> onRefreshFleetTelemetry()
             }
             FreeformDeckFeature.CONTROL_SHORTCUT -> {
                 onOpenControlMode(deck.actionKey.ifBlank { "mouse" })
@@ -573,6 +586,8 @@ fun DockScreen(
                 "ring" -> onLinkToggleQuickSettingById(LinkQuickToggleOption.FIND_DEVICE.id)
                 "screenshot" -> onLinkRemoteScreenshot()
                 "lock" -> onLinkLockScreen()
+                "battery_saver" -> onLinkToggleQuickSettingById(LinkQuickToggleOption.BATTERY_SAVER.id)
+                "wake_pc" -> onWakeHomePc()
                 else -> onOpenLink()
             }
         }
@@ -969,7 +984,8 @@ fun DockScreen(
                                 activeDeviceSubtitle = activeLinkDevice?.subtitle.orEmpty(),
                                 deviceCount = linkDevices.size,
                                 heroBannerStyle = heroBannerStyle,
-                                customHeroBannerPath = customHeroBannerPath,
+                                customHeroBannerPath = heroBannerPathForDeck(0),
+                                isTv = isTv,
                                 onCycleTransport = {
                                     if (linkDevices.size > 1) {
                                         val curIdx = linkDevices.indexOfFirst { it.id == activeLinkDevice?.id }.coerceAtLeast(0)
@@ -990,7 +1006,8 @@ fun DockScreen(
                                 onCycleInputMode = onSelectControlInputMode,
                                 onOpenControl = onOpenControlMode,
                                 heroBannerStyle = heroBannerStyle,
-                                customHeroBannerPath = customHeroBannerPath,
+                                customHeroBannerPath = heroBannerPathForDeck(1),
+                                isTv = isTv,
                                 onExpandDeck = { openDeckConfig(DockDeckId.CONTROL) },
                                 onLongClick = null
                             )
@@ -1005,7 +1022,7 @@ fun DockScreen(
                                 allCustomModes = scopedCustomModes,
                                 streamDeckModeScope = streamDeckModeScope,
                                 heroBannerStyle = heroBannerStyle,
-                                customHeroBannerPath = customHeroBannerPath,
+                                customHeroBannerPath = heroBannerPathForDeck(2),
                                 onCycleMode = {
                                     val mIdx = visibleStreamModes.indexOf(uiState.streamConfig.mode)
                                     val next = visibleStreamModes[(if (mIdx < 0) 0 else mIdx + 1) % visibleStreamModes.size]
@@ -1044,7 +1061,8 @@ fun DockScreen(
                                 onOpenTermux = onOpenTermux,
                                 onOpenTermuxPackage = onOpenTermuxPackage,
                                 heroBannerStyle = heroBannerStyle,
-                                customHeroBannerPath = customHeroBannerPath,
+                                customHeroBannerPath = heroBannerPathForDeck(3),
+                                isTv = isTv,
                                 onLongClick = null
                             )
 
@@ -1052,7 +1070,8 @@ fun DockScreen(
                                 pinnedApps = pinnedRemoteApps,
                                 connectedEndpoint = connectedEndpoint,
                                 heroBannerStyle = heroBannerStyle,
-                                customHeroBannerPath = customHeroBannerPath,
+                                customHeroBannerPath = heroBannerPathForDeck(4),
+                                isTv = isTv,
                                 onLaunchApp = onLaunchPinnedApp,
                                 onExpandDeck = { openDeckConfig(DockDeckId.APPS) },
                                 onLongClick = null
@@ -1062,7 +1081,7 @@ fun DockScreen(
                 }
             }
 
-            visibleFreeformDecks.forEach { ffDeck ->
+            visibleFreeformDecks.forEachIndexed { ffIndex, ffDeck ->
                 item(key = "dock_freeform_banner_${ffDeck.id}") {
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         FreeformDeckBanner(
@@ -1073,7 +1092,8 @@ fun DockScreen(
                             streamTelemetry = streamTelemetry,
                             adbState = adbState,
                             heroBannerStyle = heroBannerStyle,
-                            customHeroBannerPath = customHeroBannerPath,
+                            customHeroBannerPath = heroBannerPathForDeck(ffIndex % 5),
+                            isTv = isTv,
                             onExecuteAction = { executeFreeformAction(ffDeck) },
                             onCycleOption = { onCycleFreeformDeckOption(ffDeck.id) },
                             onEditDeck = {
@@ -1178,6 +1198,8 @@ fun DockScreen(
                                                 onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
                                                 onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
                                                 onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
+                                                onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                                isTv = isTv,
                                                 modifier = tileFillMod
                                             )
 
@@ -1201,6 +1223,8 @@ fun DockScreen(
                                                 onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
                                                 onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
                                                 onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
+                                                onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                                isTv = isTv,
                                                 modifier = tileFillMod
                                             )
 
@@ -1231,6 +1255,8 @@ fun DockScreen(
                                                 onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
                                                 onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
                                                 onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
+                                                onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                                isTv = isTv,
                                                 modifier = tileFillMod
                                             )
 
@@ -1267,6 +1293,8 @@ fun DockScreen(
                                                 onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
                                                 onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
                                                 onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
+                                                onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                                isTv = isTv,
                                                 modifier = tileFillMod
                                             )
 
@@ -1289,6 +1317,8 @@ fun DockScreen(
                                                 onSetBrightness = { b -> if (!isEditingDecks) onLinkSetBrightness(b) },
                                                 onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
                                                 onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
+                                                onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                                isTv = isTv,
                                                 modifier = tileFillMod
                                             )
                                         }
@@ -1338,6 +1368,8 @@ fun DockScreen(
                                                     executeFreeformAction(updated)
                                                 }
                                             },
+                                            onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                            isTv = isTv,
                                             modifier = tileFillMod
                                         )
                                     }
@@ -1430,7 +1462,7 @@ fun DockScreen(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (devicesPanelExpanded) "Close Form" else "Pair / Add IP",
+                            text = stringResource(if (devicesPanelExpanded) R.string.action_close_form else R.string.action_pair_add_ip),
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
@@ -1466,7 +1498,7 @@ fun DockScreen(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isSearchingAny) "Stop Search" else "Search",
+                            text = stringResource(if (isSearchingAny) R.string.action_stop_search else R.string.action_search),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false,
@@ -1532,7 +1564,7 @@ fun DockScreen(
                                     leadingIcon = {
                                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     },
-                                    label = { Text("Add IP", maxLines = 1, softWrap = false) },
+                                    label = { Text(stringResource(R.string.action_add_ip), maxLines = 1, softWrap = false) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
@@ -1544,7 +1576,7 @@ fun DockScreen(
                                     leadingIcon = {
                                         Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
                                     },
-                                    label = { Text("Pair Code", maxLines = 1, softWrap = false) },
+                                    label = { Text(stringResource(R.string.action_pair_code), maxLines = 1, softWrap = false) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
@@ -2000,7 +2032,7 @@ fun DockScreen(
                                                     .heightIn(min = 48.dp)
                                                     .testTag("pair_mdns_${svc.port}")
                                             ) {
-                                                Text("Pair", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                Text(stringResource(R.string.action_pair), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                             }
                                         } else {
                                             FilledTonalButton(
@@ -2180,7 +2212,14 @@ fun DockScreen(
             onUnpinRemoteApp = onUnpinRemoteApp,
             onOpenSettings = onOpenSettings,
             heroBannerStyle = heroBannerStyle,
-            customHeroBannerPath = customHeroBannerPath,
+            customHeroBannerPath = when (expandedDeck) {
+                ExpandedDockDeck.LINK -> heroBannerPathForDeck(0)
+                ExpandedDockDeck.CONTROL -> heroBannerPathForDeck(1)
+                ExpandedDockDeck.STREAM -> heroBannerPathForDeck(2)
+                ExpandedDockDeck.TERMINAL, ExpandedDockDeck.TERMINAL_CONSOLE -> heroBannerPathForDeck(3)
+                ExpandedDockDeck.APPS -> heroBannerPathForDeck(4)
+                ExpandedDockDeck.NONE -> customHeroBannerPath
+            },
             onClose = { expandedDeckName = ExpandedDockDeck.NONE.name }
         )
     }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,10 +39,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.integrations.SelfHostedAltIpsConfig
 import com.example.core.integrations.SelfHostedCategory
 import com.example.core.integrations.SelfHostedPresets
@@ -66,6 +69,7 @@ fun HubSelfHostedShortcutsCard(
     onUpdateAltIps: ((SelfHostedAltIpsConfig) -> SelfHostedAltIpsConfig) -> Unit,
     onOpenUrl: (url: String, title: String) -> Unit,
     onPinShortcut: (name: String, url: String) -> Unit,
+    onAddShortcut: (() -> Unit)? = null,
     hiddenPresetIds: Set<String> = emptySet(),
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -106,9 +110,9 @@ fun HubSelfHostedShortcutsCard(
             ) {
                 Icon(Icons.Filled.Language, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
                 Column {
-                    Text("Self-Hosted Shortcuts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.hub_selfhosted_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "${altIps.route.label}: $resolvedHost · ${visibleCatalog.size} presets",
+                        stringResource(R.string.hub_selfhosted_subtitle, altIps.route.label, resolvedHost, visibleCatalog.size),
                         style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -116,11 +120,28 @@ fun HubSelfHostedShortcutsCard(
                     )
                 }
             }
-            Icon(
-                imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                contentDescription = if (expanded) "Collapse self-hosted shortcuts" else "Expand self-hosted shortcuts",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (onAddShortcut != null) {
+                    FilledTonalButton(
+                        onClick = onAddShortcut,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("add_custom_shortcut_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.action_add_shortcut), maxLines = 1, softWrap = false)
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (expanded) "Collapse self-hosted shortcuts" else "Expand self-hosted shortcuts",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -146,7 +167,7 @@ fun HubSelfHostedShortcutsCard(
                     ) {
                         SelfHostedRoute.entries.forEach { route ->
                             val ipLabel = when (route) {
-                                SelfHostedRoute.AUTO -> "Auto"
+                                SelfHostedRoute.AUTO -> stringResource(R.string.label_auto)
                                 SelfHostedRoute.LAN -> "LAN"
                                 SelfHostedRoute.TAILNET -> "Tailnet"
                                 SelfHostedRoute.WIREGUARD -> "WireGuard"

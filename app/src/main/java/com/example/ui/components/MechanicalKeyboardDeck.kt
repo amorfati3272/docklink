@@ -52,10 +52,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.HidKeyMap
 import com.example.ui.icons.filled.OrientationSwitch
@@ -64,9 +66,29 @@ import kotlinx.coroutines.delay
 import kotlin.math.exp
 import kotlin.math.sin
 
+enum class DockKeyboardMode {
+    LIVE,
+    MECHANICAL,
+    NUMPAD,
+    T9
+}
+
 private enum class PortraitPadMode(val label: String) {
     NUMPAD("Numpad"),
     T9("T9")
+}
+
+enum class T9Language(
+    val code: String,
+    val nativeLabel: String,
+    val usesCaseToggle: Boolean = true
+) {
+    EN("EN", "English"),
+    TR("TR", "Türkçe"),
+    DE("DE", "Deutsch"),
+    ES("ES", "Español"),
+    FR("FR", "Français"),
+    JA("JA", "日本語", usesCaseToggle = false)
 }
 
 internal enum class MechLayout(val label: String) {
@@ -214,6 +236,9 @@ fun MechanicalKeyboardDeck(
     onRequestLandscape: (() -> Unit)? = null,
     onSwitchToLive: (() -> Unit)? = null,
     initialT9Mode: Boolean = false,
+    initialNumpadMode: Boolean = false,
+    t9Language: T9Language = T9Language.EN,
+    onT9LanguageChange: ((T9Language) -> Unit)? = null,
     switchSound: MechSwitchSound? = null,
     onSwitchSoundChange: ((MechSwitchSound) -> Unit)? = null,
     keycapTheme: MechKeycapTheme? = null,
@@ -224,9 +249,16 @@ fun MechanicalKeyboardDeck(
     val audioPlayer = remember { MechSwitchAudioPlayer() }
     DisposableEffect(Unit) { onDispose { audioPlayer.release() } }
 
-    var portraitPadMode by remember(initialT9Mode) {
-        mutableStateOf(if (initialT9Mode) PortraitPadMode.T9 else PortraitPadMode.NUMPAD)
+    var portraitPadMode by remember(initialT9Mode, initialNumpadMode) {
+        mutableStateOf(
+            when {
+                initialT9Mode -> PortraitPadMode.T9
+                else -> PortraitPadMode.NUMPAD
+            }
+        )
     }
+    var localT9Language by remember { mutableStateOf(t9Language) }
+    val activeT9Language = if (onT9LanguageChange != null) t9Language else localT9Language
     var layout by remember { mutableStateOf(MechLayout.COMPACT_75) }
     var localSwitchSound by remember { mutableStateOf(MechSwitchSound.MX_BROWN) }
     var localTheme by remember { mutableStateOf(MechKeycapTheme.BLUSH) }
@@ -345,7 +377,10 @@ fun MechanicalKeyboardDeck(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (portraitPadMode == PortraitPadMode.T9) "T9 Keypad" else "Mechanical Numpad",
+                            text = stringResource(
+                                if (portraitPadMode == PortraitPadMode.T9) R.string.kbd_t9_keypad_title
+                                else R.string.kbd_numpad_title
+                            ),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -364,6 +399,13 @@ fun MechanicalKeyboardDeck(
                 if (portraitPadMode == PortraitPadMode.T9) {
                     MechT9Keypad(
                         theme = activeTheme,
+                        language = activeT9Language,
+                        onCycleLanguage = {
+                            val entries = T9Language.entries
+                            val next = entries[(entries.indexOf(activeT9Language) + 1) % entries.size]
+                            localT9Language = next
+                            onT9LanguageChange?.invoke(next)
+                        },
                         capsOn = capsOn,
                         onToggleCaps = {
                             capsOn = !capsOn
@@ -579,6 +621,10 @@ fun MechanicalKeyboardTunePanel(
     onSelectTheme: (MechKeycapTheme) -> Unit,
     showModifiers: Boolean,
     onToggleShowModifiers: (Boolean) -> Unit,
+    activeKeyboardMode: DockKeyboardMode = DockKeyboardMode.MECHANICAL,
+    onSelectKeyboardMode: ((DockKeyboardMode) -> Unit)? = null,
+    t9Language: T9Language = T9Language.EN,
+    onSelectT9Language: ((T9Language) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val audioPlayer = remember { MechSwitchAudioPlayer() }
@@ -605,7 +651,7 @@ fun MechanicalKeyboardTunePanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "SOUND & THEME",
+                    text = stringResource(R.string.kbd_sound_and_theme),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -615,13 +661,85 @@ fun MechanicalKeyboardTunePanel(
                     onClick = { onToggleShowModifiers(!showModifiers) },
                     label = {
                         Text(
-                            text = if (showModifiers) "Modifiers On" else "Modifiers",
+                            text = stringResource(
+                                if (showModifiers) R.string.kbd_modifiers_on else R.string.kbd_modifiers
+                            ),
                             style = MonoTextStyle.copy(fontSize = 11.sp),
                             maxLines = 1
                         )
                     },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("mech_tune_modifiers_chip")
                 )
+            }
+            if (onSelectKeyboardMode != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.kbd_label),
+                        style = MonoTextStyle.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(42.dp)
+                    )
+                    DockKeyboardMode.entries.forEach { mode ->
+                        val modeLabel = when (mode) {
+                            DockKeyboardMode.LIVE -> stringResource(R.string.control_mode_live)
+                            DockKeyboardMode.MECHANICAL -> stringResource(R.string.control_mode_mechanical)
+                            DockKeyboardMode.NUMPAD -> stringResource(R.string.control_mode_numpad)
+                            DockKeyboardMode.T9 -> stringResource(R.string.control_mode_t9)
+                        }
+                        androidx.compose.material3.FilterChip(
+                            selected = activeKeyboardMode == mode,
+                            onClick = { onSelectKeyboardMode(mode) },
+                            label = {
+                                Text(
+                                    text = modeLabel,
+                                    style = MonoTextStyle.copy(fontSize = 11.sp),
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("mech_tune_kbd_${mode.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+            if (activeKeyboardMode == DockKeyboardMode.T9 && onSelectT9Language != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "T9",
+                        style = MonoTextStyle.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(42.dp)
+                    )
+                    T9Language.entries.forEach { lang ->
+                        androidx.compose.material3.FilterChip(
+                            selected = t9Language == lang,
+                            onClick = { onSelectT9Language(lang) },
+                            label = {
+                                Text(
+                                    text = "${lang.code} · ${lang.nativeLabel}",
+                                    style = MonoTextStyle.copy(fontSize = 11.sp),
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("mech_tune_t9_lang_${lang.code.lowercase()}")
+                        )
+                    }
+                }
             }
             Row(
                 modifier = Modifier
@@ -631,7 +749,7 @@ fun MechanicalKeyboardTunePanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Sound",
+                    text = stringResource(R.string.kbd_sound),
                     style = MonoTextStyle.copy(fontSize = 10.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.width(42.dp)
@@ -669,7 +787,7 @@ fun MechanicalKeyboardTunePanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Theme",
+                    text = stringResource(R.string.kbd_theme),
                     style = MonoTextStyle.copy(fontSize = 10.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.width(42.dp)
@@ -713,27 +831,118 @@ private data class T9KeySpec(
     val tag: String
 )
 
-private val T9_KEY_ROWS = listOf(
-    listOf(
-        T9KeySpec("1", ".,?!", ".,?!1@", "t9_key_1"),
-        T9KeySpec("2", "ABC", "abc2", "t9_key_2"),
-        T9KeySpec("3", "DEF", "def3", "t9_key_3")
-    ),
-    listOf(
-        T9KeySpec("4", "GHI", "ghi4", "t9_key_4"),
-        T9KeySpec("5", "JKL", "jkl5", "t9_key_5"),
-        T9KeySpec("6", "MNO", "mno6", "t9_key_6")
-    ),
-    listOf(
-        T9KeySpec("7", "PQRS", "pqrs7", "t9_key_7"),
-        T9KeySpec("8", "TUV", "tuv8", "t9_key_8"),
-        T9KeySpec("9", "WXYZ", "wxyz9", "t9_key_9")
+private fun t9RowsForLanguage(language: T9Language): List<List<T9KeySpec>> = when (language) {
+    T9Language.EN -> listOf(
+        listOf(
+            T9KeySpec("1", ".,?!", ".,?!1@", "t9_key_1"),
+            T9KeySpec("2", "ABC", "abc2", "t9_key_2"),
+            T9KeySpec("3", "DEF", "def3", "t9_key_3")
+        ),
+        listOf(
+            T9KeySpec("4", "GHI", "ghi4", "t9_key_4"),
+            T9KeySpec("5", "JKL", "jkl5", "t9_key_5"),
+            T9KeySpec("6", "MNO", "mno6", "t9_key_6")
+        ),
+        listOf(
+            T9KeySpec("7", "PQRS", "pqrs7", "t9_key_7"),
+            T9KeySpec("8", "TUV", "tuv8", "t9_key_8"),
+            T9KeySpec("9", "WXYZ", "wxyz9", "t9_key_9")
+        )
     )
-)
+    T9Language.TR -> listOf(
+        listOf(
+            T9KeySpec("1", ".,?!", ".,?!1@", "t9_key_1"),
+            T9KeySpec("2", "ABCÇ", "abcç2", "t9_key_2"),
+            T9KeySpec("3", "DEF", "def3", "t9_key_3")
+        ),
+        listOf(
+            T9KeySpec("4", "GĞHIİ", "gğhıi4", "t9_key_4"),
+            T9KeySpec("5", "JKL", "jkl5", "t9_key_5"),
+            T9KeySpec("6", "MNOÖ", "mnoö6", "t9_key_6")
+        ),
+        listOf(
+            T9KeySpec("7", "PQRSŞ", "pqrsş7", "t9_key_7"),
+            T9KeySpec("8", "TUÜV", "tuüv8", "t9_key_8"),
+            T9KeySpec("9", "WXYZ", "wxyz9", "t9_key_9")
+        )
+    )
+    T9Language.DE -> listOf(
+        listOf(
+            T9KeySpec("1", ".,?!", ".,?!1@", "t9_key_1"),
+            T9KeySpec("2", "AÄBC", "aäbc2", "t9_key_2"),
+            T9KeySpec("3", "DEF", "def3", "t9_key_3")
+        ),
+        listOf(
+            T9KeySpec("4", "GHI", "ghi4", "t9_key_4"),
+            T9KeySpec("5", "JKL", "jkl5", "t9_key_5"),
+            T9KeySpec("6", "MNOÖ", "mnoö6", "t9_key_6")
+        ),
+        listOf(
+            T9KeySpec("7", "PQRSß", "pqrsß7", "t9_key_7"),
+            T9KeySpec("8", "TUÜV", "tuüv8", "t9_key_8"),
+            T9KeySpec("9", "WXYZ", "wxyz9", "t9_key_9")
+        )
+    )
+    T9Language.ES -> listOf(
+        listOf(
+            T9KeySpec("1", "¿¡.,", ".,?!¿¡1", "t9_key_1"),
+            T9KeySpec("2", "AÁBC", "aábc2", "t9_key_2"),
+            T9KeySpec("3", "DEÉF", "deéf3", "t9_key_3")
+        ),
+        listOf(
+            T9KeySpec("4", "GHIÍ", "ghií4", "t9_key_4"),
+            T9KeySpec("5", "JKL", "jkl5", "t9_key_5"),
+            T9KeySpec("6", "MNÑOÓ", "mnñoó6", "t9_key_6")
+        ),
+        listOf(
+            T9KeySpec("7", "PQRS", "pqrs7", "t9_key_7"),
+            T9KeySpec("8", "TUÚÜV", "tuúüv8", "t9_key_8"),
+            T9KeySpec("9", "WXYZ", "wxyz9", "t9_key_9")
+        )
+    )
+    T9Language.FR -> listOf(
+        listOf(
+            T9KeySpec("1", ".,?!", ".,?!1@", "t9_key_1"),
+            T9KeySpec("2", "AÀÂBCÇ", "aàâbcç2", "t9_key_2"),
+            T9KeySpec("3", "DEÉÈÊF", "deéèêf3", "t9_key_3")
+        ),
+        listOf(
+            T9KeySpec("4", "GHIÎ", "ghiî4", "t9_key_4"),
+            T9KeySpec("5", "JKL", "jkl5", "t9_key_5"),
+            T9KeySpec("6", "MNOÔ", "mnoô6", "t9_key_6")
+        ),
+        listOf(
+            T9KeySpec("7", "PQRS", "pqrs7", "t9_key_7"),
+            T9KeySpec("8", "TUÙÛV", "tuùûv8", "t9_key_8"),
+            T9KeySpec("9", "WXYZ", "wxyz9", "t9_key_9")
+        )
+    )
+    T9Language.JA -> listOf(
+        listOf(
+            T9KeySpec("1", "あいう", "あいうえお1", "t9_key_1"),
+            T9KeySpec("2", "かきく", "かきくけこ2", "t9_key_2"),
+            T9KeySpec("3", "さしす", "さしすせそ3", "t9_key_3")
+        ),
+        listOf(
+            T9KeySpec("4", "たちつ", "たちつてと4", "t9_key_4"),
+            T9KeySpec("5", "なにぬ", "なにぬねの5", "t9_key_5"),
+            T9KeySpec("6", "はひふ", "はひふへほ6", "t9_key_6")
+        ),
+        listOf(
+            T9KeySpec("7", "まみむ", "まみむめも7", "t9_key_7"),
+            T9KeySpec("8", "やゆよ", "やゆよ8", "t9_key_8"),
+            T9KeySpec("9", "らりる", "らりるれろ9", "t9_key_9")
+        )
+    )
+}
+
+private val T9_KEY_ROWS = t9RowsForLanguage(T9Language.EN)
 
 @Composable
 private fun MechT9Keypad(
     theme: MechKeycapTheme,
+    language: T9Language,
+    onCycleLanguage: () -> Unit,
     capsOn: Boolean,
     onToggleCaps: () -> Unit,
     onKeyClickFeedback: () -> Unit,
@@ -745,13 +954,17 @@ private fun MechT9Keypad(
     var cycleIdx by remember { mutableIntStateOf(0) }
     var commitNonce by remember { mutableIntStateOf(0) }
 
-    val activeSpec = remember(pendingDigit) {
-        T9_KEY_ROWS.flatten().firstOrNull { it.digit == pendingDigit }
+    val keyRows = remember(language) { t9RowsForLanguage(language) }
+    val activeSpec = remember(pendingDigit, keyRows) {
+        keyRows.flatten().firstOrNull { it.digit == pendingDigit }
+            ?: if (pendingDigit == "0" && language == T9Language.JA) {
+                T9KeySpec("0", "わをん", "わをんー、。", "t9_key_0")
+            } else null
     }
     val activeIdx = activeSpec?.let { cycleIdx % it.cycleChars.length } ?: 0
     val pendingChar: Char? = activeSpec?.let { spec ->
         val raw = spec.cycleChars[activeIdx]
-        if (capsOn && raw.isLetter()) raw.uppercaseChar() else raw
+        if (language.usesCaseToggle && capsOn && raw.isLetter()) raw.uppercaseChar() else raw
     }
 
     fun flushPending() {
@@ -832,7 +1045,7 @@ private fun MechT9Keypad(
                     }
                 } else {
                     Text(
-                        text = "Tap repeatedly to cycle letters",
+                        text = stringResource(R.string.kbd_t9_hint),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -840,31 +1053,55 @@ private fun MechT9Keypad(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (capsOn) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (capsOn) "ABC" else "abc",
-                        style = MonoTextStyle.copy(fontSize = 11.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (capsOn) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                    Surface(
+                        onClick = {
+                            flushPending()
+                            onCycleLanguage()
                         },
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.testTag("t9_lang_cycle_chip")
+                    ) {
+                        Text(
+                            text = language.code,
+                            style = MonoTextStyle.copy(fontSize = 11.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (language.usesCaseToggle) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (capsOn) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            }
+                        ) {
+                            Text(
+                                text = if (capsOn) "ABC" else "abc",
+                                style = MonoTextStyle.copy(fontSize = 11.sp),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (capsOn) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
 
         // Main 3x3 phone-style dialpad grid
-        T9_KEY_ROWS.forEach { row ->
+        keyRows.forEach { row ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -873,7 +1110,7 @@ private fun MechT9Keypad(
             ) {
                 row.forEach { spec ->
                     val isCycling = pendingDigit == spec.digit
-                    val lettersText = if (capsOn) spec.letters else spec.letters.lowercase()
+                    val lettersText = if (language.usesCaseToggle && !capsOn) spec.letters.lowercase() else spec.letters
                     T9DialKey(
                         primary = spec.digit,
                         secondary = lettersText,
@@ -899,7 +1136,7 @@ private fun MechT9Keypad(
             }
         }
 
-        // * Caps · 0 Space · # Enter
+        // * Caps (or Lang cycle in JA) · 0 Space/Wa · # Enter
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -908,12 +1145,16 @@ private fun MechT9Keypad(
         ) {
             T9DialKey(
                 primary = "*",
-                secondary = if (capsOn) "CAPS ON" else "Caps",
-                active = capsOn,
+                secondary = if (language.usesCaseToggle) {
+                    stringResource(if (capsOn) R.string.kbd_t9_caps_on else R.string.kbd_t9_caps)
+                } else {
+                    language.code
+                },
+                active = language.usesCaseToggle && capsOn,
                 accent = false,
                 onClick = {
                     flushPending()
-                    onToggleCaps()
+                    if (language.usesCaseToggle) onToggleCaps() else onCycleLanguage()
                 },
                 modifier = Modifier
                     .weight(1f)
@@ -922,12 +1163,25 @@ private fun MechT9Keypad(
             )
             T9DialKey(
                 primary = "0",
-                secondary = if (pendingChar != null) "Next" else "Space",
-                active = false,
+                secondary = when {
+                    language == T9Language.JA -> "わをん"
+                    pendingChar != null -> stringResource(R.string.kbd_t9_next)
+                    else -> stringResource(R.string.kbd_t9_space)
+                },
+                active = language == T9Language.JA && pendingDigit == "0",
                 accent = false,
                 onClick = {
                     onKeyClickFeedback()
-                    if (pendingChar != null) {
+                    if (language == T9Language.JA) {
+                        if (pendingDigit == "0") {
+                            cycleIdx = (cycleIdx + 1) % 6
+                        } else {
+                            flushPending()
+                            pendingDigit = "0"
+                            cycleIdx = 0
+                        }
+                        commitNonce += 1
+                    } else if (pendingChar != null) {
                         flushPending()
                     } else {
                         onSendKey(HidKeyMap.KEY_SPACE, 0, 62)
@@ -940,7 +1194,7 @@ private fun MechT9Keypad(
             )
             T9DialKey(
                 primary = "#",
-                secondary = "Enter",
+                secondary = stringResource(R.string.kbd_t9_enter),
                 active = false,
                 accent = true,
                 onClick = {
@@ -955,7 +1209,7 @@ private fun MechT9Keypad(
             )
         }
 
-        // Clean utility row: Backspace · literal 0 · Commit pending char
+        // Clean utility row: Backspace · literal 0 (or Space in JA) · Commit pending char
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -963,7 +1217,7 @@ private fun MechT9Keypad(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             T9ActionPill(
-                label = if (pendingDigit != null) "Clear" else "Bksp",
+                label = stringResource(if (pendingDigit != null) R.string.kbd_t9_clear else R.string.kbd_t9_bksp),
                 highlighted = false,
                 onClick = {
                     onKeyClickFeedback()
@@ -980,12 +1234,13 @@ private fun MechT9Keypad(
                     .testTag("t9_bksp")
             )
             T9ActionPill(
-                label = "0",
+                label = if (language == T9Language.JA) stringResource(R.string.kbd_t9_space) else "0",
                 highlighted = false,
                 onClick = {
                     onKeyClickFeedback()
                     flushPending()
-                    onCommitChar('0')
+                    if (language == T9Language.JA) onSendKey(HidKeyMap.KEY_SPACE, 0, 62)
+                    else onCommitChar('0')
                 },
                 modifier = Modifier
                     .weight(0.7f)
@@ -993,7 +1248,11 @@ private fun MechT9Keypad(
                     .testTag("t9_digit_0")
             )
             T9ActionPill(
-                label = if (pendingChar != null) "Send '$pendingChar'" else "Send",
+                label = if (pendingChar != null) {
+                    stringResource(R.string.kbd_t9_send_char, pendingChar.toString())
+                } else {
+                    stringResource(R.string.kbd_t9_send)
+                },
                 highlighted = pendingChar != null,
                 onClick = {
                     onKeyClickFeedback()

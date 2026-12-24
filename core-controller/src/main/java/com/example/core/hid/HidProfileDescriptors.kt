@@ -1,7 +1,5 @@
 package com.example.core.hid
 
-import android.bluetooth.BluetoothHidDevice
-
 /**
  * Hardware-level Bluetooth HID controller profiles supported by DockLink.
  * Each profile exposes a tailored USB HID Report Descriptor on Report ID 4
@@ -143,8 +141,10 @@ object HidProfileDescriptors {
         HidControllerProfile.FLIGHT_STICK,
         HidControllerProfile.MOTION_CONTROLLER,
         HidControllerProfile.BUTTON_BOX,
-        HidControllerProfile.ADVANCED_GAMEPAD -> BluetoothHidDevice.SUBCLASS1_COMBO
+        HidControllerProfile.ADVANCED_GAMEPAD -> SDP_SUBCLASS1_COMBO
     }
+
+    private const val SDP_SUBCLASS1_COMBO: Byte = (-64).toByte() // BluetoothHidDevice.SUBCLASS1_COMBO
 
     /**
      * Remaps DockLink's internal button bitmask into Android's Generic.kl HID button indices

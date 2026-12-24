@@ -44,12 +44,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.model.RemoteMode
 import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.FeatureModulesState
@@ -117,11 +119,11 @@ fun shortRemoteSolutionLabel(mode: RemoteMode): String = when (mode) {
     else -> mode.title
 }
 
-private enum class SolutionCardTab(val label: String) {
-    VIDEO("Video"),
-    INPUT("Input"),
-    AUDIO("Audio"),
-    HOST("Host")
+private enum class SolutionCardTab(val labelRes: Int) {
+    VIDEO(R.string.hub_tab_video),
+    INPUT(R.string.hub_tab_input),
+    AUDIO(R.string.hub_tab_audio),
+    HOST(R.string.hub_tab_host)
 }
 
 @Composable
@@ -129,7 +131,7 @@ fun HubSettingsToggleButton(
     expanded: Boolean,
     onClick: () -> Unit,
     testTag: String,
-    label: String = "Settings",
+    label: String = stringResource(R.string.nav_settings),
     modifier: Modifier = Modifier
 ) {
     OutlinedButton(
@@ -480,7 +482,7 @@ fun HubSteamLinkSettingsCard(
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("steam_hub_pin_banner")
             ) {
                 Text(
                     text = "PIN ${steamLinkState.activePairPin} — Enter in Steam -> Settings -> Remote Play",
@@ -490,6 +492,12 @@ fun HubSteamLinkSettingsCard(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
+        } else if (!steamLinkState.error.isNullOrBlank() && !expanded) {
+            Text(
+                text = steamLinkState.error.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
         }
 
         Row(
@@ -519,6 +527,21 @@ fun HubSteamLinkSettingsCard(
                         maxLines = 1
                     )
                 }
+            }
+            FilledTonalButton(
+                onClick = { onPairSteamHost(resolvedHost) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("steam_client_quick_pair_btn")
+            ) {
+                if (steamLinkState.isPairing) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Filled.Check, null, modifier = Modifier.size(16.dp))
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = steamLinkState.activePairPin?.let { "PIN $it" } ?: "Pair PIN",
+                    maxLines = 1
+                )
             }
             FilledTonalButton(
                 onClick = onDiscoverSteamHosts,
@@ -677,13 +700,15 @@ fun HubSteamLinkSettingsCard(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { onPairSteamHost(resolvedHost) },
-                        enabled = !steamLinkState.isPairing && resolvedHost.isNotBlank(),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("steam_client_pair_btn")
                     ) {
                         if (steamLinkState.isPairing) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                         else Icon(Icons.Filled.Check, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Pair PIN", maxLines = 1)
+                        Text(
+                            text = if (steamLinkState.isPairing) "Cancel PIN" else "Pair PIN",
+                            maxLines = 1
+                        )
                     }
                     OutlinedButton(onClick = onProbe, enabled = !state.isBusy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                         if (state.isBusy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -993,7 +1018,7 @@ private fun SolutionTabRow(
             FilterChip(
                 selected = activeTab == tab,
                 onClick = { onSelect(tab) },
-                label = { Text(tab.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                label = { Text(stringResource(tab.labelRes), style = MonoTextStyle, maxLines = 1, softWrap = false) },
                 modifier = Modifier.testTag("${testTagPrefix}_${tab.name.lowercase()}")
             )
         }

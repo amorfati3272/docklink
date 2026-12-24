@@ -38,9 +38,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.model.AdbConnectionState
 import com.example.core.terminal.DockTerminalContext
 import com.example.data.ControlDeckTransportScope
@@ -57,18 +59,18 @@ import com.example.ui.theme.MonoTextStyle
 
 private data class ExpandedControlTile(
     val id: String,
-    val title: String,
-    val subtitle: String,
+    val titleRes: Int,
+    val subtitleRes: Int,
     val badge: String,
     val icon: ImageVector
 )
 
 private val CONTROL_DECK_TILES = listOf(
-    ExpandedControlTile("mouse", "Mouse & Air Pointer", "Multi-touch trackpad, pinch zoom, scroll & tilt air mouse", "BT / ADB / RS", Icons.Filled.Mouse),
-    ExpandedControlTile("gamepad", "Virtual Controller", "Xbox / PlayStation / Switch gamepad, gyro aim & combo macros", "BT / RS / DSU", Icons.Filled.SportsEsports),
-    ExpandedControlTile("keyboard", "Wireless Keyboard", "Live typing, OS modifier bar & clipboard paste deck", "BT / ADB / RS", Icons.Filled.Keyboard),
-    ExpandedControlTile("media", "Media & TV D-Pad", "Play/pause, volume, track skip & Android TV D-pad", "HID / ADB / RS", Icons.Filled.PlayCircle),
-    ExpandedControlTile("passthrough", "Share Input Transport", "Forward physical USB or Bluetooth controllers/peripherals across all Control panes", "SH / UHID", Icons.Filled.Usb)
+    ExpandedControlTile("mouse", R.string.control_tile_mouse_title, R.string.control_tile_mouse_desc, "BT / ADB / RS", Icons.Filled.Mouse),
+    ExpandedControlTile("gamepad", R.string.control_tile_gamepad_title, R.string.control_tile_gamepad_desc, "BT / RS / DSU", Icons.Filled.SportsEsports),
+    ExpandedControlTile("keyboard", R.string.control_tile_keyboard_title, R.string.control_tile_keyboard_desc, "BT / ADB / RS", Icons.Filled.Keyboard),
+    ExpandedControlTile("media", R.string.control_tile_media_title, R.string.control_tile_media_desc, "HID / ADB / RS", Icons.Filled.PlayCircle),
+    ExpandedControlTile("passthrough", R.string.control_tile_passthrough_title, R.string.control_tile_passthrough_desc, "SH / UHID", Icons.Filled.Usb)
 )
 
 @Composable
@@ -104,8 +106,8 @@ internal fun ExpandedControlDeckView(
 
     Column(modifier = Modifier.fillMaxSize()) {
         ExpandedDeckHeader(
-            eyebrow = "CONTROL DECK",
-            title = "Choose Input Surface",
+            eyebrow = stringResource(R.string.deck_control_eyebrow),
+            title = stringResource(R.string.expanded_deck_choose_input),
             accent = MaterialTheme.colorScheme.secondary,
             trailing = {
                 TelemetryPill(
@@ -146,7 +148,7 @@ internal fun ExpandedControlDeckView(
                             leadingIcon = {
                                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
-                            label = { Text("Remove Deck", maxLines = 1, softWrap = false) },
+                            label = { Text(stringResource(R.string.expanded_deck_remove), maxLines = 1, softWrap = false) },
                             modifier = Modifier.testTag("expanded_control_hide_deck_btn")
                         )
                     }
@@ -216,7 +218,7 @@ internal fun ExpandedControlDeckView(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = tile.title,
+                                        text = stringResource(tile.titleRes),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -229,7 +231,7 @@ internal fun ExpandedControlDeckView(
                                     )
                                 }
                                 Text(
-                                    text = tile.subtitle,
+                                    text = stringResource(tile.subtitleRes),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
@@ -238,7 +240,7 @@ internal fun ExpandedControlDeckView(
                             }
                             Icon(
                                 imageVector = Icons.Filled.TouchApp,
-                                contentDescription = "Open ${tile.title}",
+                                contentDescription = stringResource(tile.titleRes),
                                 tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -273,37 +275,47 @@ internal fun ExpandedTerminalDeckView(
     val isAdbLive = adbState == AdbConnectionState.CONNECTED
     var scopeContextFilter by rememberSaveable { mutableStateOf("all") }
 
-    val allOptions = remember(isAdbLive, connectedEndpoint) {
+    val dockTitle = stringResource(R.string.terminal_opt_dock_title)
+    val dockDesc = if (isAdbLive && !connectedEndpoint.isNullOrBlank()) {
+        stringResource(R.string.terminal_opt_dock_desc_live, connectedEndpoint)
+    } else {
+        stringResource(R.string.terminal_opt_dock_desc)
+    }
+    val linkTitle = stringResource(R.string.terminal_opt_link_title)
+    val linkDesc = stringResource(R.string.terminal_opt_link_desc)
+    val controlTitle = stringResource(R.string.terminal_opt_control_title)
+    val controlDesc = stringResource(R.string.terminal_opt_control_desc)
+    val streamTitle = stringResource(R.string.terminal_opt_stream_title)
+    val streamDesc = stringResource(R.string.terminal_opt_stream_desc)
+    val adbLiveBadge = stringResource(R.string.deck_badge_adb_live)
+
+    val allOptions = remember(isAdbLive, dockDesc, dockTitle, linkTitle, linkDesc, controlTitle, controlDesc, streamTitle, streamDesc, adbLiveBadge) {
         listOf(
             ExpandedTerminalContextOption(
                 context = DockTerminalContext.DOCK,
-                title = "Terminal",
-                subtitle = if (isAdbLive && !connectedEndpoint.isNullOrBlank()) {
-                    "Dock, packages & live wireless ADB shell ($connectedEndpoint)"
-                } else {
-                    "Dock, mode packages & wireless ADB shell"
-                },
-                badge = if (isAdbLive) "ADB LIVE" else "DOCK",
+                title = dockTitle,
+                subtitle = dockDesc,
+                badge = if (isAdbLive) adbLiveBadge else "DOCK",
                 icon = Icons.Filled.Terminal
             ),
             ExpandedTerminalContextOption(
                 context = DockTerminalContext.LINK,
-                title = "Link Terminal",
-                subtitle = "Device Link status, remote audio, display & target diagnostics",
+                title = linkTitle,
+                subtitle = linkDesc,
                 badge = "LINK",
                 icon = Icons.Filled.Link
             ),
             ExpandedTerminalContextOption(
                 context = DockTerminalContext.CONTROL,
-                title = "Control Terminal",
-                subtitle = "BT HID controller status, media keys & remote input commands",
+                title = controlTitle,
+                subtitle = controlDesc,
                 badge = "CONTROL",
                 icon = Icons.Filled.SportsEsports
             ),
             ExpandedTerminalContextOption(
                 context = DockTerminalContext.STREAM,
-                title = "Stream Terminal",
-                subtitle = "Stream pipeline, codecs, frame rate & remote desktop CLI",
+                title = streamTitle,
+                subtitle = streamDesc,
                 badge = "STREAM",
                 icon = Icons.Filled.Cast
             )
@@ -326,7 +338,7 @@ internal fun ExpandedTerminalDeckView(
 
     Column(modifier = Modifier.fillMaxSize()) {
         ExpandedDeckHeader(
-            eyebrow = "TERMINAL DECK",
+            eyebrow = stringResource(R.string.deck_terminal_eyebrow),
             title = activeOption.title,
             accent = MaterialTheme.colorScheme.tertiary,
             trailing = {
@@ -361,7 +373,7 @@ internal fun ExpandedTerminalDeckView(
                     FilterChip(
                         selected = scopeContextFilter == "all",
                         onClick = { scopeContextFilter = "all" },
-                        label = { Text("All Modes", maxLines = 1, softWrap = false) },
+                        label = { Text(stringResource(R.string.expanded_deck_all_modes), maxLines = 1, softWrap = false) },
                         modifier = Modifier.testTag("expanded_terminal_scope_all")
                     )
                     allOptions.forEach { opt ->
@@ -381,7 +393,7 @@ internal fun ExpandedTerminalDeckView(
                             leadingIcon = {
                                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
-                            label = { Text("Remove Deck", maxLines = 1, softWrap = false) },
+                            label = { Text(stringResource(R.string.expanded_deck_remove), maxLines = 1, softWrap = false) },
                             modifier = Modifier.testTag("expanded_terminal_hide_deck_btn")
                         )
                     }
@@ -390,7 +402,7 @@ internal fun ExpandedTerminalDeckView(
 
             item {
                 Text(
-                    text = "CHOOSE TERMINAL",
+                    text = stringResource(R.string.expanded_deck_choose_terminal),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.tertiary
                 )
@@ -460,7 +472,7 @@ internal fun ExpandedTerminalDeckView(
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     Text(
-                                        text = if (selected) "TAP TO OPEN" else option.badge,
+                                        text = if (selected) stringResource(R.string.expanded_deck_tap_to_open) else option.badge,
                                         style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
                                         color = MaterialTheme.colorScheme.tertiary,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
@@ -524,7 +536,7 @@ internal fun ExpandedTerminalDeckView(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("Open ${activeOption.title}", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text(stringResource(R.string.expanded_deck_open_terminal_named, activeOption.title), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         }

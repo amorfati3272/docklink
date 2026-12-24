@@ -242,6 +242,7 @@ fun RdpPipelinePanel(
                         )
                     }
                 } else {
+                    val hasNative = moduleState.hasNativeCore && rdpState.isNativeAvailable
                     if (rdpState.isConnected) {
                         PipelineActionChip(
                             label = "Disconnect",
@@ -253,18 +254,23 @@ fun RdpPipelinePanel(
                         )
                     } else if (showRoutingChips) {
                         PipelineActionChip(
-                            label = if (rdpState.isConnecting) "Negotiating…" else "RDP",
+                            label = when {
+                                rdpState.isConnecting -> "Negotiating…"
+                                hasNative -> "RDP"
+                                else -> "Probe X.224"
+                            },
                             icon = Icons.Filled.PlayArrow,
-                            emphasized = true,
+                            emphasized = hasNative && !rdpState.isConnecting,
                             enabled = !rdpState.isConnecting,
-                            onClick = onConnectEmbedded,
+                            onClick = if (hasNative) onConnectEmbedded else onProbeHost,
                             testTag = "rdp_connect_freerdp_btn"
                         )
                     }
                     if (showRoutingChips) {
                         PipelineActionChip(
-                            label = "RDP",
+                            label = if (freeRdpAppInstalled) "aFreeRDP" else if (rdpInstalled) "Windows App" else "RDP App",
                             icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            emphasized = !hasNative,
                             onClick = { onOpenExternalRdp(resolvedHost) },
                             testTag = "rdp_open_external_btn"
                         )
