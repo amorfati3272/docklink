@@ -24,3 +24,12 @@ targets:
         NSLocalNetworkUsageDescription: Connect to the DockLink Web Hub you choose on your local network.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+schemes:
+  DockLink:
+    build:
+      targets:
+        DockLink: all
+    run:
+      config: Debug
+    archive:
+      config: Release
