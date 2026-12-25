@@ -115,8 +115,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     private val extraRemoteClient = app.extraRemoteClient
     private val steamLinkClient = app.steamLinkClient
     private val powerBudgetManager = app.powerBudgetManager
+    private val wifiAudioBridge = app.wifiAudioBridge
     val powerBudgetState: StateFlow<PowerBudgetState> = powerBudgetManager.state
     val moonlightHostState: StateFlow<com.example.core.moonlight.MoonlightHostState> = moonlightHostServer.state
+    val wifiAudioState: StateFlow<com.example.core.link.WifiAudioState> = wifiAudioBridge.state
 
     private val _uiState = MutableStateFlow(DockUiState())
     val uiState: StateFlow<DockUiState> = _uiState.asStateFlow()
@@ -973,6 +975,41 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         showBanner("Moonlight Host stopped")
     }
 
+    fun startWifiAudioReceiver(config: com.example.core.link.WifiAudioConfig) {
+        wifiAudioBridge.startReceiver(config)
+        logEvent("WIFI_AUDIO", "Listening on UDP :${config.port}")
+        showBanner("Wi-Fi Audio receiver listening on :${config.port}")
+    }
+
+    fun startWifiAudioMicSender(config: com.example.core.link.WifiAudioConfig) {
+        wifiAudioBridge.startMicSender(config)
+        logEvent("WIFI_AUDIO", "Sending microphone → ${config.targetHost}:${config.port}")
+    }
+
+    fun startWifiAudioSystemSender(
+        resultCode: Int,
+        data: android.content.Intent,
+        config: com.example.core.link.WifiAudioConfig
+    ) {
+        com.example.core.link.WifiAudioForegroundService.start(app, resultCode, data, config)
+        logEvent("WIFI_AUDIO", "Sending system audio → ${config.targetHost}:${config.port}")
+        showBanner("Wi-Fi Audio streaming to ${config.targetHost}:${config.port}")
+    }
+
+    fun stopWifiAudio() {
+        com.example.core.link.WifiAudioForegroundService.stop(app)
+        wifiAudioBridge.stop()
+        logEvent("WIFI_AUDIO", "Wi-Fi Audio stopped")
+    }
+
+    fun setWifiAudioMuted(muted: Boolean) = wifiAudioBridge.setMuted(muted)
+
+    fun setWifiAudioGain(gainPct: Int) = wifiAudioBridge.setGainPct(gainPct)
+
+    fun setWifiAudioDelay(delayMs: Int) = wifiAudioBridge.setDelayMs(delayMs)
+
+    fun refreshWifiAudioIp() = wifiAudioBridge.refreshLocalIp()
+
     private fun currentActiveDeviceKey(): String? =
         adbClient.connectedEndpoint.value
             ?: _uiState.value.selectedDevice?.let { "${it.host}:${it.adbPort}" }
@@ -1282,6 +1319,16 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 appendShellOutput("connected to $endpoint ($banner)")
                 val telemetry = adbClient.fetchDeviceTelemetry()
                 _uiState.update { it.copy(deviceTelemetry = telemetry) }
+                val summary = telemetry.deviceSummary()
+                val scrcpyStatus = if (telemetry.hasScrcpyServer) {
+                    "scrcpy-server ready (${telemetry.scrcpyServerPath})"
+                } else {
+                    "scrcpy-server not found (using screenrecord fallback)"
+                }
+                if (summary.isNotBlank()) {
+                    logEvent("ADB", "Detected: $summary • $scrcpyStatus")
+                    appendShellOutput("device: $summary | $scrcpyStatus")
+                }
 
                 val (recognizedProfile, restoredFromIdentity) = profileCoordinator.onAdbDeviceConnected(
                     device = resolvedDevice,
@@ -1301,7 +1348,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                         state.copy(streamConfig = effectiveConfig)
                     }
                     logEvent("SCRCPY", "Applied remembered stream profile for ${recognizedProfile.displayName} ($endpoint)")
-                    showBanner("Loaded profile for ${recognizedProfile.displayName}")
+                    val detail = summary.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                    showBanner("Connected: ${recognizedProfile.displayName}$detail")
+                } else if (summary.isNotBlank()) {
+                    showBanner("Connected: $summary")
                 }
                 if (!bluetoothHidController.isConnected() && recognizedProfile.hasControllerProfile) {
                     gamepadHid.applyControllerProfileToSettings(recognizedProfile)
@@ -1616,7 +1666,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        val targetHost = _uiState.value.selectedDevice?.host
+        val selectedDevice = _uiState.value.selectedDevice
+        val targetHost = selectedDevice?.host
             ?: adbClient.connectedEndpoint.value?.substringBefore(":")
             ?: ""
         if (targetHost.isBlank()) {
@@ -1625,6 +1676,42 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
         val modifiesDisplay = cfg.turnScreenOff || cfg.mode != RemoteMode.MIRROR
         viewModelScope.launch(Dispatchers.IO) {
+            // Auto-connect Wireless ADB when a saved/selected target (e.g. Android TV) is not connected yet
+            if (!adbClient.isConnected()) {
+                val candidate = selectedDevice ?: savedDevices.value.firstOrNull {
+                    it.host.equals(targetHost, ignoreCase = true)
+                } ?: TargetDeviceEntity(
+                    name = targetHost,
+                    host = targetHost,
+                    adbPort = 5555,
+                    scrcpyPort = cfg.scrcpyPort
+                )
+                logEvent("ADB", "Auto-connecting ADB to ${candidate.host}:${candidate.adbPort} before starting ${cfg.mode.shortLabel}...")
+                showBanner("Connecting ADB to ${candidate.host}:${candidate.adbPort}...")
+                val (resolvedDevice, connectRes) = connectWithDynamicPortRecovery(candidate)
+                connectRes.onSuccess {
+                    val endpoint = "${resolvedDevice.host}:${resolvedDevice.adbPort}"
+                    val telemetry = adbClient.fetchDeviceTelemetry()
+                    _uiState.update { it.copy(selectedDevice = resolvedDevice, deviceTelemetry = telemetry) }
+                    val summary = telemetry.deviceSummary()
+                    val scrcpyStatus = if (telemetry.hasScrcpyServer) {
+                        "scrcpy-server ready (${telemetry.scrcpyServerPath})"
+                    } else {
+                        "scrcpy-server not found (using screenrecord fallback)"
+                    }
+                    logEvent("ADB", "Auto-connected $endpoint${if (summary.isNotBlank()) " · $summary" else ""} • $scrcpyStatus")
+                    runCatching {
+                        profileCoordinator.onAdbDeviceConnected(
+                            device = resolvedDevice,
+                            telemetry = telemetry,
+                            currentConfig = _uiState.value.streamConfig
+                        )
+                    }
+                    startLiveTelemetryPolling()
+                }.onFailure { err ->
+                    logEvent("ADB", "Auto-connect failed (${err.message ?: "unreachable"}); trying direct scrcpy TCP...")
+                }
+            }
             if (modifiesDisplay) {
                 displayRecovery.markDisplayDirtyBeforeModification(adbClient.connectedEndpoint.value)
             }

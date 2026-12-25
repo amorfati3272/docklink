@@ -902,9 +902,17 @@ class FreeRdpSessionClient(@Suppress("UNUSED_PARAMETER") private val context: Co
         return digest.joinToString(":") { b -> "%02X".format(b.toInt() and 0xFF) }
     }
 
-    private data class HandshakeResult(val protocolLabel: String, val latencyMs: Long)
+    private fun performX224Handshake(host: String, port: Int, requestedProtocols: Int): Result<RdpX224Probe.HandshakeResult> =
+        RdpX224Probe.probe(host, port, requestedProtocols)
 
-    private fun performX224Handshake(host: String, port: Int, requestedProtocols: Int): Result<HandshakeResult> =
+    private fun parseHostPort(rawHost: String, defaultPort: Int): Pair<String, Int> =
+        NetworkEndpointUtils.parseHostPort(rawHost, defaultPort)
+}
+
+internal object RdpX224Probe {
+    data class HandshakeResult(val protocolLabel: String, val latencyMs: Long)
+
+    fun probe(host: String, port: Int, requestedProtocols: Int): Result<HandshakeResult> =
         runCatching {
             val start = System.currentTimeMillis()
             Socket().use { socket ->
@@ -926,7 +934,4 @@ class FreeRdpSessionClient(@Suppress("UNUSED_PARAMETER") private val context: Co
                 HandshakeResult(label, latency)
             }
         }
-
-    private fun parseHostPort(rawHost: String, defaultPort: Int): Pair<String, Int> =
-        NetworkEndpointUtils.parseHostPort(rawHost, defaultPort)
 }

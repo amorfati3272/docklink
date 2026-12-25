@@ -121,7 +121,10 @@ class DeviceProfileCoordinator(
         val inferredRole = DeviceRole.infer(
             name = resolvedName,
             model = cleanModel,
-            isWear = false
+            isWear = telemetry.isWatch,
+            isTvFeature = telemetry.isTv,
+            isWatchFeature = telemetry.isWatch,
+            isTabletFeature = telemetry.isTablet
         )
         val resolvedRole = if (matched != null && matched.role != DeviceRole.OTHER) {
             matched.role

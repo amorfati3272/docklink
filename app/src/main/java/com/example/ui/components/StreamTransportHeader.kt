@@ -34,10 +34,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.annotation.StringRes
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.model.RemoteMode
 import com.example.core.moonlight.MoonlightHostRoute
 import com.example.ui.icons.filled.ContentCopy
@@ -52,10 +55,14 @@ import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.Terminal
 import com.example.ui.theme.MonoTextStyle
 
-enum class StreamTransportFamily(val label: String, val shortCode: String) {
-    ALL("All Transports", "ALL"),
-    SCRCPY("Screen Copy", "SCRCPY"),
-    REMOTE_DESKTOP("Remote Desktop", "RD")
+enum class StreamTransportFamily(
+    val label: String,
+    val shortCode: String,
+    @StringRes val labelRes: Int
+) {
+    ALL("All Transports", "ALL", R.string.stream_family_all),
+    SCRCPY("Screen Copy", "SCRCPY", R.string.stream_family_scrcpy),
+    REMOTE_DESKTOP("Remote Desktop", "RD", R.string.stream_family_rd)
 }
 
 /**
@@ -225,7 +232,7 @@ fun StreamTransportHeader(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "TRANSPORT",
+                        text = stringResource(R.string.stream_drawer_transport_header),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -256,7 +263,7 @@ fun StreamTransportHeader(
                                 },
                                 label = {
                                     Text(
-                                        text = "${family.label} (${family.shortCode})",
+                                        text = "${stringResource(family.labelRes)} (${family.shortCode})",
                                         style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1,
                                         softWrap = false
@@ -270,7 +277,7 @@ fun StreamTransportHeader(
                     if (isMoonlight) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                         Text(
-                            text = "ROUTE",
+                            text = stringResource(R.string.stream_drawer_route_header),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -294,7 +301,11 @@ fun StreamTransportHeader(
                                     label = {
                                         Text(
                                             text = if (route == MoonlightHostRoute.AUTO_DUAL) {
-                                                if (activeHostRoute == MoonlightHostRoute.LAN) "Auto (LAN)" else "Auto"
+                                                if (activeHostRoute == MoonlightHostRoute.LAN) {
+                                                    stringResource(R.string.moonlight_auto_lan_route)
+                                                } else {
+                                                    stringResource(R.string.label_auto)
+                                                }
                                             } else route.label,
                                             style = MonoTextStyle,
                                             maxLines = 1,
@@ -315,7 +326,7 @@ fun StreamTransportHeader(
                                     },
                                     label = {
                                         Text(
-                                            text = "LAN Only",
+                                            text = stringResource(R.string.moonlight_lan_only),
                                             style = MonoTextStyle,
                                             maxLines = 1,
                                             softWrap = false
@@ -329,7 +340,7 @@ fun StreamTransportHeader(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     Text(
-                        text = "QUICK ACTIONS",
+                        text = stringResource(R.string.stream_drawer_quick_actions_header),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -349,7 +360,7 @@ fun StreamTransportHeader(
                             leadingIcon = {
                                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
                             },
-                            label = { Text("Reconnect", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                            label = { Text(stringResource(R.string.stream_drawer_reconnect), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
                             modifier = Modifier.testTag("stream_drawer_reconnect_btn")
                         )
                         if (onEnterFullScreen != null && activeMode != RemoteMode.MIC_AUDIO) {
@@ -362,7 +373,7 @@ fun StreamTransportHeader(
                                 leadingIcon = {
                                     Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(15.dp))
                                 },
-                                label = { Text("Fullscreen", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                                label = { Text(stringResource(R.string.stream_drawer_fullscreen), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
                                 modifier = Modifier.testTag("stream_drawer_fullscreen_btn")
                             )
                         }
@@ -376,7 +387,7 @@ fun StreamTransportHeader(
                                 leadingIcon = {
                                     Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(15.dp))
                                 },
-                                label = { Text("Wake PC", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                                label = { Text(stringResource(R.string.stream_drawer_wake_pc), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
                                 modifier = Modifier.testTag("stream_drawer_wol_btn")
                             )
                         }
@@ -390,7 +401,7 @@ fun StreamTransportHeader(
                                 leadingIcon = {
                                     Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                                 },
-                                label = { Text("Copy Cmd", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                                label = { Text(stringResource(R.string.stream_drawer_copy_cmd), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
                                 modifier = Modifier.testTag("stream_drawer_copy_cmd_btn")
                             )
                         }
@@ -403,7 +414,7 @@ fun StreamTransportHeader(
                             leadingIcon = {
                                 Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(15.dp))
                             },
-                            label = { Text("Terminal", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                            label = { Text(stringResource(R.string.stream_drawer_terminal), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
                             modifier = Modifier.testTag("stream_header_terminal_btn")
                         )
                     }
@@ -435,9 +446,13 @@ fun StreamTransportHeader(
                     } else {
                         Text(
                             text = when (activeFamily) {
-                                StreamTransportFamily.ALL -> "Active: ${activeMode.title} · Showing all transports"
-                                StreamTransportFamily.REMOTE_DESKTOP -> "Active: ${activeMode.title} · Remote Desktop"
-                                StreamTransportFamily.SCRCPY -> "Active: ${activeMode.title} · Screen Copy"
+                                StreamTransportFamily.ALL -> stringResource(R.string.stream_drawer_active_all, activeMode.title)
+                                StreamTransportFamily.REMOTE_DESKTOP,
+                                StreamTransportFamily.SCRCPY -> stringResource(
+                                    R.string.stream_drawer_active_family,
+                                    activeMode.title,
+                                    stringResource(activeFamily.labelRes)
+                                )
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

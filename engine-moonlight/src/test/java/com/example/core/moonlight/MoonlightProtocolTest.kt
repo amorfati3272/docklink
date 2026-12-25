@@ -1,5 +1,6 @@
 package com.example.core.moonlight
 
+import com.example.core.model.VideoCodecType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -181,6 +182,96 @@ class MoonlightProtocolTest {
             runCatching { videoUdpServer.close() }
             rtspThread.join(1_000)
             udpThread.join(1_000)
+        }
+    }
+
+    @Test
+    fun unescapeXmlAndLaunchPermissionFormatting_decodeApolloEntitiesCleanly() {
+        val raw = "Permission denied: this device lacks the &quot;Launch applications&quot; permission &amp; &apos;Control&apos; &#34;ok&#x22;"
+        val decoded = unescapeXml(raw)
+        assertEquals(
+            "Permission denied: this device lacks the \"Launch applications\" permission & 'Control' \"ok\"",
+            decoded
+        )
+
+        val formatted = formatLaunchFailureMessage(
+            action = "launch",
+            activeRoute = "LAN",
+            rawDetail = "Permission denied: this device lacks the &quot;Launch applications&quot; permission",
+            statusCode = 403
+        )
+        assertTrue(!formatted.contains("&quot;"))
+        assertTrue(formatted.contains("\"Launch applications\""))
+        assertTrue(formatted.contains("Clients/PIN"))
+        assertTrue(isLaunchPermissionErrorMessage(formatted))
+    }
+
+    @Test
+    fun moonlightMediaReceiver_announcesHevcBitstreamFormatAndStereoOpusInSdp() {
+        val rtspServer = ServerSocket(0).apply { soTimeout = 5_000 }
+        val rtspPort = rtspServer.localPort
+        val announceBody = AtomicReference<String>("")
+        val playLatch = CountDownLatch(1)
+
+        val rtspThread = thread(isDaemon = true) {
+            rtspServer.accept().use { sock ->
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                val writer = BufferedWriter(OutputStreamWriter(sock.getOutputStream()))
+                while (true) {
+                    val reqLine = reader.readLine() ?: break
+                    if (reqLine.isBlank()) continue
+                    val method = reqLine.split(" ")[0]
+                    var cseq = "1"
+                    var contentLen = 0
+                    while (true) {
+                        val hdr = reader.readLine() ?: break
+                        if (hdr.isEmpty()) break
+                        if (hdr.startsWith("CSeq:", ignoreCase = true)) cseq = hdr.substringAfter(':').trim()
+                        if (hdr.startsWith("Content-Length:", ignoreCase = true)) {
+                            contentLen = hdr.substringAfter(':').trim().toIntOrNull() ?: 0
+                        }
+                    }
+                    if (contentLen > 0) {
+                        val body = CharArray(contentLen)
+                        var read = 0
+                        while (read < contentLen) {
+                            val r = reader.read(body, read, contentLen - read)
+                            if (r <= 0) break
+                            read += r
+                        }
+                        if (method == "ANNOUNCE") {
+                            announceBody.set(String(body, 0, read))
+                        }
+                    }
+                    writer.write("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\nSession: HEVCTEST;timeout=90\r\n\r\n")
+                    writer.flush()
+                    if (method == "PLAY") {
+                        playLatch.countDown()
+                        break
+                    }
+                }
+            }
+        }
+
+        val receiver = MoonlightMediaReceiver()
+        try {
+            receiver.start(
+                host = "127.0.0.1",
+                rtspPort = rtspPort,
+                codec = VideoCodecType.HEVC,
+                receiveAudio = true,
+                rikeyHex = "00112233445566778899aabbccddeeff",
+                rikeyId = 1234
+            )
+            assertTrue("RTSP PLAY did not finish", playLatch.await(5, TimeUnit.SECONDS))
+            val sdp = announceBody.get()
+            assertTrue(sdp.contains("a=x-nv-clientSupportHevc:1"))
+            assertTrue(sdp.contains("a=x-nv-vqos[0].bitStreamFormat:1"))
+            assertTrue(sdp.contains("a=x-nv-audio.surround.numChannels:2"))
+        } finally {
+            receiver.release()
+            runCatching { rtspServer.close() }
+            rtspThread.join(1_000)
         }
     }
 }

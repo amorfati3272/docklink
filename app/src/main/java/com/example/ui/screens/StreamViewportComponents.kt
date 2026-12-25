@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -170,6 +171,7 @@ import com.example.core.moonlight.MoonlightHostRoute
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.moonlight.MoonlightVideoStretchMode
+import com.example.core.moonlight.isLaunchPermissionErrorMessage
 import com.example.data.GamepadControlOffset
 import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
@@ -245,6 +247,7 @@ internal fun StreamViewportCard(
     moonlightRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
     onProbeMoonlightHost: (String) -> Unit = {},
     onPairMoonlightHost: (String) -> Unit = {},
+    onOpenSunshineWebUi: () -> Unit = {},
     onSelectMoonlightApp: (MoonlightAppEntry) -> Unit = {},
     extraRemoteConfig: ExtraRemoteConfig = ExtraRemoteConfig(),
     extraRemoteState: ExtraRemoteState = ExtraRemoteState(),
@@ -473,7 +476,8 @@ internal fun StreamViewportCard(
                                 }
                                 TelemetryPill(
                                     label = moonlightPill,
-                                    dotColor = MaterialTheme.colorScheme.primary
+                                    dotColor = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.widthIn(max = 172.dp)
                                 )
                             }
                         }
@@ -1017,11 +1021,41 @@ internal fun StreamViewportCard(
                                         )
                                     }
                                 }
+                                if (!moonlightSessionState.error.isNullOrBlank()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = moonlightSessionState.error.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("preview_moonlight_error_text")
+                                    )
+                                    if (isLaunchPermissionErrorMessage(moonlightSessionState.error)) {
+                                        Spacer(Modifier.height(4.dp))
+                                        FilledTonalButton(
+                                            onClick = onOpenSunshineWebUi,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("preview_moonlight_open_webui_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Language,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(stringResource(R.string.moonlight_host_permissions_btn), maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
                             } else {
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = moonlightSessionState.error ?: telemetry.statusDetail.ifBlank {
-                                        "Ready to stream from Sunshine / Apollo"
+                                        stringResource(R.string.moonlight_ready_sunshine)
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (moonlightSessionState.error != null) {
@@ -1032,9 +1066,28 @@ internal fun StreamViewportCard(
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    maxLines = if (moonlightSessionState.error != null) 4 else 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("preview_moonlight_error_text")
                                 )
+                                if (isLaunchPermissionErrorMessage(moonlightSessionState.error)) {
+                                    Spacer(Modifier.height(4.dp))
+                                    FilledTonalButton(
+                                        onClick = onOpenSunshineWebUi,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("preview_moonlight_open_webui_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Language,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(R.string.moonlight_host_permissions_btn), maxLines = 1, softWrap = false)
+                                    }
+                                }
                                 if (info != null && probeMatchesHost) {
                                     Spacer(Modifier.height(6.dp))
                                     Row(
@@ -1926,7 +1979,7 @@ internal fun StreamViewportCard(
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = "Cancel Pair",
+                                            text = stringResource(R.string.moonlight_cancel_pair),
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -1954,7 +2007,7 @@ internal fun StreamViewportCard(
                                         }
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = "Ping",
+                                            text = stringResource(R.string.moonlight_ping_short),
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -1981,15 +2034,19 @@ internal fun StreamViewportCard(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
+                                    val pairPin = moonlightSessionState.activePairPin
                                     Text(
                                         text = when {
-                                            preferExternalApp -> "Open Moonlight"
-                                            moonlightSessionState.activePairPin != null ->
-                                                "Copy PIN ${moonlightSessionState.activePairPin} & Open Host"
+                                            preferExternalApp -> stringResource(R.string.moonlight_open_app_btn)
+                                            pairPin != null ->
+                                                stringResource(
+                                                    R.string.moonlight_copy_pin_code_open_host,
+                                                    pairPin
+                                                )
                                             needsPairingFlow && activeHost.isNotBlank() ->
-                                                "Copy PIN & Open Host"
+                                                stringResource(R.string.moonlight_copy_pin_open_host)
                                             moonlightSessionState.apps.isNotEmpty() || moonlightVPlusConfig.isSteamSelected() ->
-                                                "Launch $appLabel"
+                                                stringResource(R.string.moonlight_launch_app_fmt, appLabel)
                                             else -> stringResource(R.string.action_start_stream)
                                         },
                                         fontWeight = FontWeight.Bold,

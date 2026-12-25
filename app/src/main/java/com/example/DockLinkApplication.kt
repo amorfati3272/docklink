@@ -8,6 +8,7 @@ import com.example.core.adb.MdnsDeviceDiscovery
 import com.example.core.adb.ShizukuBridge
 import com.example.core.hid.BluetoothHidController
 import com.example.core.integrations.EcosystemLauncher
+import com.example.core.link.WifiAudioBridge
 import com.example.core.link.transports.LinkTransportHost
 import com.example.core.link.transports.LinkTransportRouter
 import com.example.core.modules.FeatureModuleManager
@@ -84,6 +85,8 @@ class DockLinkApplication : Application(), LinkTransportHost {
         private set
     lateinit var moonlightHostServer: MoonlightHostServer
         private set
+    lateinit var wifiAudioBridge: WifiAudioBridge
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -122,5 +125,6 @@ class DockLinkApplication : Application(), LinkTransportHost {
         extraRemoteClient = ExtraRemoteClient()
         steamLinkClient = SteamLinkClient()
         moonlightHostServer = MoonlightHostServer(this, shizukuBridge)
+        wifiAudioBridge = WifiAudioBridge(this)
     }
 }

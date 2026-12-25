@@ -67,6 +67,8 @@ import com.example.core.link.ForcedOrientation
 import com.example.core.link.LinkCategory
 import com.example.core.link.RingerMode
 import com.example.core.link.VolumeStreamType
+import com.example.core.link.WifiAudioConfig
+import com.example.core.link.WifiAudioState
 import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.link.transports.LinkTransportType
@@ -82,6 +84,7 @@ import com.example.ui.components.link.LinkPowerSystemSection
 import com.example.ui.components.link.LinkQuickToolsSection
 import com.example.ui.components.link.LinkSoundMediaSection
 import com.example.ui.components.link.LinkTransportHeaderCard
+import com.example.ui.components.link.WifiAudioCard
 import androidx.compose.material3.CircularProgressIndicator
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -138,6 +141,14 @@ fun LinkScreen(
     onSelectAudioOutput: (AudioOutputRoute) -> Unit,
     onOpenAudioOutputSwitcher: () -> Unit,
     onToggleFindDevice: () -> Unit,
+    wifiAudioState: WifiAudioState = WifiAudioState(),
+    onStartWifiAudioReceiver: (WifiAudioConfig) -> Unit = {},
+    onStartWifiAudioSender: (WifiAudioConfig) -> Unit = {},
+    onStopWifiAudio: () -> Unit = {},
+    onSetWifiAudioMuted: (Boolean) -> Unit = {},
+    onSetWifiAudioGain: (Int) -> Unit = {},
+    onSetWifiAudioDelay: (Int) -> Unit = {},
+    onRefreshWifiAudioIp: () -> Unit = {},
     // Display
     onSetBrightness: (Int) -> Unit,
     onSetAutoBrightness: (Boolean) -> Unit,
@@ -196,6 +207,12 @@ fun LinkScreen(
     val isConnected = transportState.isControllingLocalDevice ||
         transportState.isDirectPeerConnected ||
         adbState == AdbConnectionState.CONNECTED
+    val suggestedWifiAudioPeerIp = remember(transportState.connectedPeer?.address, connectedEndpoint) {
+        val raw = transportState.connectedPeer?.address?.takeIf { it.isNotBlank() }
+            ?: connectedEndpoint?.substringBefore(':')?.takeIf { it.isNotBlank() }
+            ?: ""
+        if (raw.contains(":")) raw.substringBefore(':') else raw
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -365,6 +382,20 @@ fun LinkScreen(
                             }
                         )
                     }
+                    item {
+                        WifiAudioCard(
+                            state = wifiAudioState,
+                            suggestedPeerIp = suggestedWifiAudioPeerIp,
+                            initiallyExpanded = wifiAudioState.isActive || wifiAudioState.isStarting,
+                            onStartReceiver = onStartWifiAudioReceiver,
+                            onStartSender = onStartWifiAudioSender,
+                            onStop = onStopWifiAudio,
+                            onSetMuted = onSetWifiAudioMuted,
+                            onSetGainPct = onSetWifiAudioGain,
+                            onSetDelayMs = onSetWifiAudioDelay,
+                            onRefreshIp = onRefreshWifiAudioIp
+                        )
+                    }
                 } else {
                     item {
                         AnimatedContent(
@@ -392,7 +423,16 @@ fun LinkScreen(
                                     onToggleAppMute = onToggleAppMute,
                                     onSelectAudioOutput = onSelectAudioOutput,
                                     onOpenAudioOutputSwitcher = onOpenAudioOutputSwitcher,
-                                    onToggleFindDevice = onToggleFindDevice
+                                    onToggleFindDevice = onToggleFindDevice,
+                                    wifiAudioState = wifiAudioState,
+                                    wifiAudioPeerIp = suggestedWifiAudioPeerIp,
+                                    onStartWifiAudioReceiver = onStartWifiAudioReceiver,
+                                    onStartWifiAudioSender = onStartWifiAudioSender,
+                                    onStopWifiAudio = onStopWifiAudio,
+                                    onSetWifiAudioMuted = onSetWifiAudioMuted,
+                                    onSetWifiAudioGain = onSetWifiAudioGain,
+                                    onSetWifiAudioDelay = onSetWifiAudioDelay,
+                                    onRefreshWifiAudioIp = onRefreshWifiAudioIp
                                 )
 
                                 LinkCategory.DISPLAY -> LinkDisplaySection(

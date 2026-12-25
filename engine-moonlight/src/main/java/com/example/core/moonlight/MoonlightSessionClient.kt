@@ -62,6 +62,49 @@ import javax.net.ssl.X509TrustManager
  * Sunshine/GameStream XML APIs, V+ Adaptive Bitrate control loop, Background Play keepalive,
  * Virtual Display negotiation, and optional `:feature_moonlight` native runtime binding.
  */
+fun unescapeXml(raw: String): String {
+    if (!raw.contains('&')) return raw
+    val numericDecoded = raw
+        .replace(Regex("&#x([0-9a-fA-F]+);")) { match ->
+            val code = match.groupValues[1].toIntOrNull(16)
+            if (code != null && code in 1..0x10FFFF) String(Character.toChars(code)) else match.value
+        }
+        .replace(Regex("&#(\\d+);")) { match ->
+            val code = match.groupValues[1].toIntOrNull()
+            if (code != null && code in 1..0x10FFFF) String(Character.toChars(code)) else match.value
+        }
+    return numericDecoded
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+fun isLaunchPermissionErrorMessage(message: String?): Boolean {
+    if (message.isNullOrBlank()) return false
+    val lower = message.lowercase()
+    return lower.contains("permission denied") ||
+        lower.contains("lacks the") ||
+        lower.contains("launch applications") ||
+        lower.contains("clients/pin")
+}
+
+fun formatLaunchFailureMessage(
+    action: String,
+    activeRoute: String,
+    rawDetail: String,
+    statusCode: Int = 0
+): String {
+    val cleanDetail = unescapeXml(rawDetail).trim()
+    val isPermDenied = statusCode == 403 || isLaunchPermissionErrorMessage(cleanDetail)
+    return if (isPermDenied) {
+        "Apollo/Sunshine $action denied [$activeRoute]: $cleanDetail — Open Host Web UI → Clients/PIN & grant \"Launch applications\" to DockLink."
+    } else {
+        "Sunshine $action failed [$activeRoute]: $cleanDetail"
+    }
+}
+
 class MoonlightSessionClient(
     private val context: Context,
     private val featureModuleManager: FeatureModuleManager
@@ -531,7 +574,7 @@ class MoonlightSessionClient(
             enteredStep1 = true
             val getCertUrl =
                 "http://$cleanHost:$gameStreamHttpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
-                    "&devicename=roth&updateState=1&phrase=getservercert&salt=${saltBytes.toHexString()}&clientcert=$certPemHex"
+                    "&devicename=DockLink&updateState=1&phrase=getservercert&salt=${saltBytes.toHexString()}&clientcert=$certPemHex"
             val step1Xml = executeGet(pairingHttpClient, getCertUrl, trackPairingCall = true)
             if (extractXmlTag(step1Xml, "paired") != "1") {
                 throw IllegalStateException(
@@ -555,7 +598,7 @@ class MoonlightSessionClient(
             val encChallenge = aes128EcbNoPadding(Cipher.ENCRYPT_MODE, aesKey, randomChallenge)
             val challengeUrl =
                 "http://$cleanHost:$gameStreamHttpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
-                    "&devicename=roth&updateState=1&clientchallenge=${encChallenge.toHexString()}"
+                    "&devicename=DockLink&updateState=1&clientchallenge=${encChallenge.toHexString()}"
             val step2Xml = executeGet(pairingHttpClient, challengeUrl, trackPairingCall = true)
             if (extractXmlTag(step2Xml, "paired") != "1") {
                 throw IllegalStateException(
@@ -586,7 +629,7 @@ class MoonlightSessionClient(
             val challengeRespEnc = aes128EcbNoPadding(Cipher.ENCRYPT_MODE, aesKey, challengeRespHash)
             val serverRespUrl =
                 "http://$cleanHost:$gameStreamHttpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
-                    "&devicename=roth&updateState=1&serverchallengeresp=${challengeRespEnc.toHexString()}"
+                    "&devicename=DockLink&updateState=1&serverchallengeresp=${challengeRespEnc.toHexString()}"
             val step3Xml = executeGet(pairingHttpClient, serverRespUrl, trackPairingCall = true)
             if (extractXmlTag(step3Xml, "paired") != "1") {
                 throw IllegalStateException(
@@ -623,7 +666,7 @@ class MoonlightSessionClient(
             val clientPairingSecret = clientSecret + clientSignature
             val clientSecretUrl =
                 "http://$cleanHost:$gameStreamHttpPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
-                    "&devicename=roth&updateState=1&clientpairingsecret=${clientPairingSecret.toHexString()}"
+                    "&devicename=DockLink&updateState=1&clientpairingsecret=${clientPairingSecret.toHexString()}"
             val step4Xml = executeGet(pairingHttpClient, clientSecretUrl, trackPairingCall = true)
             if (extractXmlTag(step4Xml, "paired") != "1") {
                 throw IllegalStateException(
@@ -635,7 +678,7 @@ class MoonlightSessionClient(
             _state.update { it.copy(statusMessage = "Finalizing encrypted pairing (5/5)…") }
             val pairChallengeUrl =
                 "https://$cleanHost:$httpsPort/pair?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}" +
-                    "&devicename=roth&updateState=1&phrase=pairchallenge"
+                    "&devicename=DockLink&updateState=1&phrase=pairchallenge"
             val step5Xml = executeGet(sunshineHttpsClient, pairChallengeUrl, trackPairingCall = true)
             if (extractXmlTag(step5Xml, "paired") != "1") {
                 throw IllegalStateException(
@@ -938,6 +981,7 @@ class MoonlightSessionClient(
                         isConnecting = false,
                         isConnected = false,
                         isStreaming = false,
+                        isBackgroundPlayActive = false,
                         error = failMsg,
                         statusMessage = failMsg
                     )
@@ -947,10 +991,14 @@ class MoonlightSessionClient(
 
             // Attempt Sunshine/Apollo /launch or /resume over HTTPS when paired
             var launchSucceeded = false
+            var sessionRikey = ""
+            var sessionRikeyId = 0
             val launchNote = if (hostInfo?.isPaired == true && appId > 0) {
                 val action = if (hostInfo.currentGameId == appId) "resume" else "launch"
                 val rikey = ByteArray(16).also { SecureRandom().nextBytes(it) }.toHexString()
                 val rikeyId = SecureRandom().nextInt(Int.MAX_VALUE)
+                sessionRikey = rikey
+                sessionRikeyId = rikeyId
                 val modeStr = "${streamConfig.width}x${streamConfig.height}x$targetFps"
                 val virtualDisplayArg = if (vPlusConfig.virtualDisplayOnHost) "&virtualDisplay=1" else ""
                 val sopsArg = if (vPlusConfig.sopsEnabled) "1" else "0"
@@ -996,6 +1044,8 @@ class MoonlightSessionClient(
                         codec = videoCodecType,
                         lowLatency = vPlusConfig.lowLatencyDecode,
                         receiveAudio = !vPlusConfig.playAudioOnHost,
+                        rikeyHex = rikey,
+                        rikeyId = rikeyId,
                         onControlNegotiated = { ctrlPort, connectData, pingPayload ->
                             enetClient.connect(activeHost, ctrlPort, connectData, pingPayload)
                         },
@@ -1004,16 +1054,22 @@ class MoonlightSessionClient(
                     if (steamUri.isNotBlank()) "Sunshine $action Steam OK [$activeRoute] ($steamUri • $codecLabel)"
                     else "Sunshine $action OK [$activeRoute] ($modeStr • $codecLabel)"
                 } else {
-                    val detail = xmlStatusMsg.ifBlank {
+                    val rawDetail = xmlStatusMsg.ifBlank {
                         launchRes.exceptionOrNull()?.message ?: "host returned status $xmlStatusCode"
                     }
-                    val failMsg = "Sunshine $action failed [$activeRoute]: $detail"
+                    val failMsg = formatLaunchFailureMessage(
+                        action = action,
+                        activeRoute = activeRoute,
+                        rawDetail = rawDetail,
+                        statusCode = xmlStatusCode
+                    )
                     onLog("MOONLIGHT: $failMsg")
                     _state.update {
                         it.copy(
                             isConnecting = false,
                             isConnected = false,
                             isStreaming = false,
+                            isBackgroundPlayActive = false,
                             fps = 0f,
                             effectiveBitrateMbps = 0f,
                             error = failMsg,
@@ -1034,6 +1090,7 @@ class MoonlightSessionClient(
                         isConnecting = false,
                         isConnected = false,
                         isStreaming = false,
+                        isBackgroundPlayActive = false,
                         fps = 0f,
                         effectiveBitrateMbps = 0f,
                         error = failMsg,
@@ -1110,6 +1167,8 @@ class MoonlightSessionClient(
                                 codec = videoCodecType,
                                 lowLatency = vPlusConfig.lowLatencyDecode,
                                 receiveAudio = !vPlusConfig.playAudioOnHost,
+                                rikeyHex = sessionRikey,
+                                rikeyId = sessionRikeyId,
                                 onControlNegotiated = { ctrlPort, connectData, pingPayload ->
                                     enetClient.connect(newIp, ctrlPort, connectData, pingPayload)
                                 },
@@ -1445,12 +1504,12 @@ class MoonlightSessionClient(
 
     private fun extractXmlTag(xml: String, tag: String): String? {
         val regex = Regex("<$tag>(.*?)</$tag>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-        return regex.find(xml)?.groupValues?.getOrNull(1)?.trim()
+        return regex.find(xml)?.groupValues?.getOrNull(1)?.trim()?.let(::unescapeXml)
     }
 
     private fun extractXmlAttr(xml: String, attr: String): String? {
         val regex = Regex("$attr=\"([^\"]*)\"", RegexOption.IGNORE_CASE)
-        return regex.find(xml)?.groupValues?.getOrNull(1)?.trim()
+        return regex.find(xml)?.groupValues?.getOrNull(1)?.trim()?.let(::unescapeXml)
     }
 
     private fun formatPairingError(xml: String, fallback: String): String {

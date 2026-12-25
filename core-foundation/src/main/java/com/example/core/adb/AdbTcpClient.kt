@@ -29,10 +29,13 @@ import kotlinx.coroutines.withTimeout
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import java.io.OutputStream
+import kotlinx.coroutines.runBlocking
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -80,7 +83,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
-    private class AdbStreamChannel(val localId: Int) {
+    internal class AdbStreamChannel(val localId: Int) {
         @Volatile var remoteId: Int = 0
         val openReady = Channel<Boolean>(1)
         val writeReady = Channel<Unit>(Channel.UNLIMITED)
@@ -275,6 +278,118 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
             if (stream.remoteId != 0 && isConnected()) {
                 runCatching { sendPacket(A_CLSE, localId, stream.remoteId, EMPTY_BYTES) }
             }
+        }
+    }
+
+    /**
+     * Bidirectional stream over the authenticated ADB TCP/TLS connection (e.g.
+     * `localabstract:scrcpy`), allowing Scrcpy video/audio/control without an external
+     * `adb forward` binary or extra open TCP ports on the target TV/phone.
+     */
+    inner class AdbBidirectionalStream internal constructor(
+        private val localId: Int,
+        private val stream: AdbStreamChannel
+    ) : Closeable {
+        @Volatile var isClosed: Boolean = false
+            private set
+
+        val inputStream: InputStream = object : InputStream() {
+            private var current: ByteArray = EMPTY_BYTES
+            private var pos: Int = 0
+
+            override fun read(): Int {
+                val single = ByteArray(1)
+                val n = read(single, 0, 1)
+                return if (n < 0) -1 else (single[0].toInt() and 0xFF)
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (len <= 0) return 0
+                if (isClosed) return -1
+                while (pos >= current.size) {
+                    val next = runBlocking { stream.dataChannel.receiveCatching().getOrNull() }
+                        ?: return -1
+                    current = next
+                    pos = 0
+                }
+                val toCopy = minOf(len, current.size - pos)
+                System.arraycopy(current, pos, b, off, toCopy)
+                pos += toCopy
+                return toCopy
+            }
+
+            override fun close() {
+                this@AdbBidirectionalStream.close()
+            }
+        }
+
+        val outputStream: OutputStream = object : OutputStream() {
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (isClosed || stream.closed) throw EOFException("ADB stream closed")
+                if (len <= 0) return
+                var cursor = off
+                val end = off + len
+                val chunkMax = maxPayload.coerceIn(4096, 32 * 1024)
+                while (cursor < end) {
+                    val chunkLen = minOf(chunkMax, end - cursor)
+                    val chunk = b.copyOfRange(cursor, cursor + chunkLen)
+                    runBlocking {
+                        sendPacket(A_WRTE, localId, stream.remoteId, chunk)
+                        withTimeout(8_000L) { stream.writeReady.receive() }
+                    }
+                    cursor += chunkLen
+                }
+            }
+
+            override fun flush() {
+                // ADB packets are flushed immediately inside sendPacketRaw.
+            }
+
+            override fun close() {
+                this@AdbBidirectionalStream.close()
+            }
+        }
+
+        override fun close() {
+            if (isClosed) return
+            isClosed = true
+            streams.remove(localId)
+            stream.closed = true
+            stream.openReady.trySend(false)
+            stream.writeReady.close()
+            stream.dataChannel.close()
+            if (stream.remoteId != 0 && isConnected()) {
+                scope.launch {
+                    runCatching { sendPacket(A_CLSE, localId, stream.remoteId, EMPTY_BYTES) }
+                }
+            }
+        }
+    }
+
+    suspend fun openBidirectionalStream(
+        destination: String,
+        timeoutMs: Long = 5_000L
+    ): Result<AdbBidirectionalStream> = withContext(Dispatchers.IO) {
+        if (!isConnected()) return@withContext Result.failure(IllegalStateException("ADB not connected"))
+        val localId = nextLocalId.getAndIncrement()
+        val stream = AdbStreamChannel(localId)
+        streams[localId] = stream
+        try {
+            sendPacket(A_OPEN, localId, 0, "$destination\u0000".toByteArray(Charsets.UTF_8))
+            val opened = withTimeout(timeoutMs) { stream.openReady.receive() }
+            if (!opened || stream.remoteId == 0) {
+                streams.remove(localId)
+                return@withContext Result.failure(IllegalStateException("ADB refused stream '$destination'"))
+            }
+            Result.success(AdbBidirectionalStream(localId, stream))
+        } catch (e: Exception) {
+            streams.remove(localId)
+            if (stream.remoteId != 0 && isConnected()) {
+                runCatching { sendPacket(A_CLSE, localId, stream.remoteId, EMPTY_BYTES) }
+            }
+            Result.failure(e)
         }
     }
 
@@ -984,6 +1099,8 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
     override suspend fun fetchDeviceTelemetry(): DeviceTelemetry {
         if (!isConnected()) return DeviceTelemetry()
         val manufacturer = shell("getprop ro.product.manufacturer", 2_500L).getOrDefault("").trim()
+        val brand = shell("getprop ro.product.brand", 2_500L).getOrDefault("").trim()
+        val deviceCode = shell("getprop ro.product.device", 2_500L).getOrDefault("").trim()
         val model = shell("getprop ro.product.model", 3_000L).getOrDefault("Android Device").ifBlank { "Android Device" }
         val rawSerial = shell("getprop ro.serialno", 2_000L).getOrDefault("").trim()
             .takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
@@ -993,6 +1110,36 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
                 .takeIf { it.isNotBlank() && it != "null" }
             ?: ""
         val ver = shell("getprop ro.build.version.release", 3_000L).getOrDefault("-")
+        val sdkInt = shell("getprop ro.build.version.sdk", 2_000L).getOrDefault("").trim().toIntOrNull() ?: 0
+        val probe = shell(
+            "echo CHAR=$(getprop ro.build.characteristics); " +
+                "pm list features 2>/dev/null | grep -E 'leanback|television|type\\.watch' | tr '\\n' ' '; echo; " +
+                "for p in /data/local/tmp/scrcpy-server.jar /data/local/tmp/scrcpy-server; do [ -f \"\$p\" ] && echo \"SCRCPY=\$p\" && break; done",
+            3_500L
+        ).getOrDefault("")
+        val characteristics = Regex("CHAR=([^\\r\\n]*)").find(probe)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val lowerProbe = "$characteristics $probe $model $deviceCode".lowercase()
+        val isWatch = probe.contains("android.hardware.type.watch", ignoreCase = true) ||
+            characteristics.contains("watch", ignoreCase = true)
+        val isTv = !isWatch && (
+            probe.contains("android.software.leanback", ignoreCase = true) ||
+                probe.contains("android.hardware.type.television", ignoreCase = true) ||
+                characteristics.contains("tv", ignoreCase = true) ||
+                lowerProbe.contains("mibox") || lowerProbe.contains("mi box") ||
+                lowerProbe.contains("bravia") || lowerProbe.contains("shield") ||
+                lowerProbe.contains("chromecast") || lowerProbe.contains("android tv") ||
+                lowerProbe.contains("google tv") || lowerProbe.contains("fire tv") ||
+                Regex("\\baft[a-z0-9]{2,4}\\b").containsMatchIn(lowerProbe)
+            )
+        val isTablet = !isWatch && !isTv && characteristics.contains("tablet", ignoreCase = true)
+        val scrcpyServerPath = Regex("SCRCPY=([^\\r\\n]*)").find(probe)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val detectedRoleLabel = when {
+            isTv -> "TV"
+            isWatch -> "Watch"
+            isTablet -> "Tablet"
+            else -> "Phone"
+        }
+
         val wm = shell("wm size", 3_000L).getOrDefault("")
         val res = wm.substringAfter("Override size:", wm.substringAfter("Physical size:", "-")).trim()
         val battOut = shell("dumpsys battery", 3_000L).getOrDefault("")
@@ -1013,8 +1160,18 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
         return DeviceTelemetry(
             model = model,
             manufacturer = manufacturer,
+            brand = brand,
+            deviceCode = deviceCode,
             hardwareId = rawSerial,
             androidVersion = "Android $ver",
+            sdkInt = sdkInt,
+            characteristics = characteristics,
+            isTv = isTv,
+            isWatch = isWatch,
+            isTablet = isTablet,
+            detectedRoleLabel = detectedRoleLabel,
+            scrcpyServerPath = scrcpyServerPath,
+            hasScrcpyServer = scrcpyServerPath.isNotBlank(),
             batteryLevel = batt.level,
             isCharging = batt.isCharging,
             resolution = res.ifBlank { "-" },

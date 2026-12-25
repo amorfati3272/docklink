@@ -450,7 +450,8 @@ data class StreamConfig(
     val turnScreenOff: Boolean = true,
     val stayAwake: Boolean = true,
     val lowLatencyDecoder: Boolean = true,
-    val scrcpyPort: Int = 27183
+    val scrcpyPort: Int = 27183,
+    val audioBufferMs: Int = 50
 ) {
     fun withDisplayGeometry(
         tier: ResolutionTier = this.resolutionTier,
@@ -558,6 +559,11 @@ data class StreamConfig(
 
         val FPS_PRESETS: List<Int> = listOf(0, 30, 60, 90, 120)
 
+        val AUDIO_BUFFER_PRESETS_MS: List<Int> = listOf(10, 50, 100, 200, 300)
+
+        const val MIN_AUDIO_BUFFER_MS: Int = 5
+        const val MAX_AUDIO_BUFFER_MS: Int = 500
+
         fun formatFpsLabel(maxFps: Int): String = if (maxFps <= 0) "Auto" else "${maxFps}fps"
 
         fun formatFpsChipLabel(maxFps: Int): String = if (maxFps <= 0) "Auto" else "${maxFps} FPS"
@@ -620,7 +626,7 @@ data class StreamConfig(
                 parts += "--no-video"
                 parts += "--audio-source=${audioSource.scrcpyArg}"
                 parts += "--audio-codec=${audioCodec.scrcpyArg}"
-                parts += "--audio-buffer=20"
+                parts += "--audio-buffer=${audioBufferMs.coerceIn(MIN_AUDIO_BUFFER_MS, MAX_AUDIO_BUFFER_MS)}"
                 if (turnScreenOff) parts += "--turn-screen-off"
             }
             RemoteMode.REMOTE_CAM -> {
@@ -713,8 +719,18 @@ enum class AdbConnectionState {
 data class DeviceTelemetry(
     val model: String = "Unknown",
     val manufacturer: String = "",
+    val brand: String = "",
+    val deviceCode: String = "",
     val hardwareId: String = "",
     val androidVersion: String = "-",
+    val sdkInt: Int = 0,
+    val characteristics: String = "",
+    val isTv: Boolean = false,
+    val isWatch: Boolean = false,
+    val isTablet: Boolean = false,
+    val detectedRoleLabel: String = "",
+    val scrcpyServerPath: String = "",
+    val hasScrcpyServer: Boolean = false,
     val batteryLevel: Int = -1,
     val isCharging: Boolean = false,
     val resolution: String = "-",
@@ -724,7 +740,31 @@ data class DeviceTelemetry(
     val ramUsedMb: Int? = null,
     val ramTotalMb: Int? = null,
     val uptimeLabel: String = "-"
-)
+) {
+    fun deviceSummary(): String {
+        val role = detectedRoleLabel.ifBlank {
+            when {
+                isTv -> "TV"
+                isWatch -> "Watch"
+                isTablet -> "Tablet"
+                else -> ""
+            }
+        }
+        val name = listOf(manufacturer, model)
+            .filter { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+            .distinctBy { it.lowercase() }
+            .joinToString(" ")
+            .trim()
+        val os = buildString {
+            if (androidVersion.isNotBlank() && androidVersion != "-") append(androidVersion)
+            if (sdkInt > 0) {
+                if (isNotEmpty()) append(" ")
+                append("(API $sdkInt)")
+            }
+        }
+        return listOf(role, name, os).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+}
 
 /**
  * Snapshot of a target device's screen & display settings captured before DockLink applies

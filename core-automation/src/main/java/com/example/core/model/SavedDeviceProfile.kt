@@ -27,9 +27,13 @@ enum class DeviceRole(
             name: String = "",
             model: String = "",
             isWear: Boolean = false,
-            hidProfileId: String? = null
+            hidProfileId: String? = null,
+            isTvFeature: Boolean = false,
+            isWatchFeature: Boolean = false,
+            isTabletFeature: Boolean = false
         ): DeviceRole {
-            if (isWear) return WATCH
+            if (isWear || isWatchFeature) return WATCH
+            if (isTvFeature) return TV
             val combined = "${name.lowercase(Locale.US)} ${model.lowercase(Locale.US)}".trim()
             return when {
                 combined.contains("watch") ||
@@ -41,13 +45,20 @@ enum class DeviceRole(
                     Regex("\\bgw[4-9]\\b").containsMatchIn(combined) -> WATCH
                 combined.contains("bravia") || combined.contains("shield") || combined.contains("chromecast") ||
                     combined.contains("android tv") || combined.contains("google tv") ||
-                    combined.contains("fire tv") || combined.contains("projector") ||
+                    combined.contains("fire tv") || combined.contains("firetv") ||
+                    combined.contains("mibox") || combined.contains("mi box") ||
+                    combined.contains("tv box") || combined.contains("tv stick") ||
+                    combined.contains("smart tv") || combined.contains("smarttv") ||
+                    combined.contains("nexus player") || combined.contains("onn.") ||
+                    combined.contains("projector") || combined.contains("vestel") ||
+                    Regex("\\baft[a-z0-9]{2,4}\\b").containsMatchIn(combined) ||
                     Regex("\\btv\\b").containsMatchIn(combined) -> TV
                 combined.contains("steam deck") || combined.contains("ally") || combined.contains("legion go") ||
                     combined.contains("switch") || combined.contains("retroid") || combined.contains("odin") ||
                     combined.contains("ayn") || combined.contains("console") -> CONSOLE
-                combined.contains("ipad") || combined.contains("galaxy tab") || combined.contains("tablet") ||
-                    combined.contains("pixel tablet") || combined.contains("pad ") -> TABLET
+                isTabletFeature || combined.contains("ipad") || combined.contains("galaxy tab") ||
+                    combined.contains("tablet") || combined.contains("pixel tablet") ||
+                    combined.contains("pad ") -> TABLET
                 combined.contains("macbook") || combined.contains("imac") || combined.contains("mac mini") ||
                     combined.contains("ubuntu") || combined.contains("linux") || combined.contains("arch") -> PC_LINUX_MAC
                 combined.contains("windows") || combined.contains("desktop") || combined.contains("laptop") ||

@@ -3,6 +3,8 @@ package com.example.core.moonlight
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaFormat
 import android.os.Build
 import android.view.Surface
 import com.example.core.model.VideoCodecType
@@ -29,6 +31,9 @@ import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 data class DecodedRtpAccessUnit(
     val data: ByteArray,
@@ -351,14 +356,282 @@ class RtpH264Packetizer(
 }
 
 /**
- * RTSP + RTP/UDP H.264 hardware decoder & low-latency PCM audio receiver for Moonlight sessions.
- * Decodes live RTP H.264/HEVC frames directly onto the attached [Surface] via [LowLatencyVideoDecoder]
- * and reports real measured FPS, decode latency, and bitrate (never simulated).
+ * Combined Sunshine/Apollo `NV_VIDEO_PACKET` (+ Reed-Solomon FEC parity filter) and
+ * RFC 6184 H.264 / Annex-B RTP depacketizer supporting H.264, HEVC, and AV1 access units.
+ */
+class MoonlightVideoDepacketizer(
+    @Volatile var codec: VideoCodecType = VideoCodecType.H264
+) {
+    private val rfcH264 = RtpH264Depacketizer()
+    private val frameBuffer = ByteArrayOutputStream(131072)
+    private var activeFrameIndex: Long = -1L
+    private var assemblingNvFrame = false
+    private var droppedFrames = 0
+
+    fun droppedCount(): Int = rfcH264.droppedCount() + droppedFrames
+
+    fun reset() {
+        rfcH264.reset()
+        frameBuffer.reset()
+        activeFrameIndex = -1L
+        assemblingNvFrame = false
+        droppedFrames = 0
+    }
+
+    fun feedRtpPacket(packet: ByteArray, length: Int): List<DecodedRtpAccessUnit> {
+        if (length < 13) return emptyList()
+        val vpxcc = packet[0].toInt() and 0xFF
+        val version = (vpxcc ushr 6) and 0x03
+        if (version != 2) return emptyList()
+
+        val pt = packet[1].toInt() and 0x7F
+        val csrcCount = vpxcc and 0x0F
+        val hasExtension = (vpxcc and 0x10) != 0
+        val hasPadding = (vpxcc and 0x20) != 0
+
+        var rtpHeaderEnd = 12 + csrcCount * 4
+        if (hasExtension) {
+            if (rtpHeaderEnd + 4 > length) return emptyList()
+            val extLenWords = ((packet[rtpHeaderEnd + 2].toInt() and 0xFF) shl 8) or
+                (packet[rtpHeaderEnd + 3].toInt() and 0xFF)
+            rtpHeaderEnd += 4 + extLenWords * 4
+        }
+        var payloadEnd = length
+        if (hasPadding && length > rtpHeaderEnd) {
+            val padLen = packet[length - 1].toInt() and 0xFF
+            if (padLen in 1..(length - rtpHeaderEnd)) {
+                payloadEnd -= padLen
+            }
+        }
+        if (rtpHeaderEnd >= payloadEnd) return emptyList()
+
+        // RFC 6184 H.264 / raw Annex-B (e.g., self-hosted MoonlightHostServer PT 96)
+        if (pt != 0) {
+            return rfcH264.feedRtpPacket(packet, length)
+        }
+
+        // Sunshine / Apollo NV_VIDEO_PACKET framing (16-byte LE header after RTP header)
+        if (payloadEnd - rtpHeaderEnd < 16) {
+            return rfcH264.feedRtpPacket(packet, length)
+        }
+
+        val frameIndex = readLeUInt32(packet, rtpHeaderEnd + 4)
+        val flags = readLeUInt32(packet, rtpHeaderEnd + 8).toInt()
+        val fecInfo = readLeUInt32(packet, rtpHeaderEnd + 12).toInt()
+
+        // Skip Reed-Solomon FEC parity shards (fecShardIndex >= fecDataShards when FEC is active)
+        val fecShardIndex = (fecInfo ushr 12) and 0x3FF
+        val fecDataShards = (fecInfo ushr 22) and 0x3FF
+        if (fecDataShards > 0 && fecShardIndex >= fecDataShards) {
+            return emptyList()
+        }
+
+        val containsPicData = (flags and FLAG_CONTAINS_PIC_DATA) != 0
+        if (!containsPicData) return emptyList()
+
+        val isSof = (flags and FLAG_SOF) != 0
+        val isEof = (flags and FLAG_EOF) != 0
+        var dataOffset = rtpHeaderEnd + 16
+        val rtpTs = readBeUInt32(packet, 4)
+
+        // Legacy GameStream hosts may prepend an 8-byte NV_FRAME_HEADER before Annex-B start code on SOF
+        if (isSof && payloadEnd - dataOffset > 8 &&
+            !startsWithAnnexB(packet, dataOffset, payloadEnd) &&
+            startsWithAnnexB(packet, dataOffset + 8, payloadEnd)
+        ) {
+            dataOffset += 8
+        }
+        val dataLen = payloadEnd - dataOffset
+        if (dataLen <= 0) return emptyList()
+
+        if (isSof) {
+            if (assemblingNvFrame && frameIndex != activeFrameIndex) {
+                droppedFrames++
+            }
+            frameBuffer.reset()
+            activeFrameIndex = frameIndex
+            assemblingNvFrame = true
+        } else if (!assemblingNvFrame || frameIndex != activeFrameIndex) {
+            if (assemblingNvFrame && frameIndex != activeFrameIndex) {
+                droppedFrames++
+                frameBuffer.reset()
+                assemblingNvFrame = false
+            }
+            // Wait for next SOF unless this single packet is marked EOF for a small frame
+            if (!isEof) return emptyList()
+            activeFrameIndex = frameIndex
+            assemblingNvFrame = true
+        }
+
+        frameBuffer.write(packet, dataOffset, dataLen)
+
+        if (!isEof) return emptyList()
+
+        val assembled = frameBuffer.toByteArray()
+        frameBuffer.reset()
+        assemblingNvFrame = false
+        if (assembled.isEmpty()) return emptyList()
+
+        val (isConfig, isKeyFrame) = classifyAccessUnit(assembled, codec)
+        return listOf(
+            DecodedRtpAccessUnit(
+                data = assembled,
+                isConfig = isConfig,
+                isKeyFrame = isKeyFrame,
+                rtpTimestamp = rtpTs
+            )
+        )
+    }
+
+    companion object {
+        private const val FLAG_CONTAINS_PIC_DATA = 0x01
+        private const val FLAG_EOF = 0x02
+        private const val FLAG_SOF = 0x04
+
+        private fun readLeUInt32(buf: ByteArray, off: Int): Long =
+            (buf[off].toLong() and 0xFFL) or
+                ((buf[off + 1].toLong() and 0xFFL) shl 8) or
+                ((buf[off + 2].toLong() and 0xFFL) shl 16) or
+                ((buf[off + 3].toLong() and 0xFFL) shl 24)
+
+        private fun readBeUInt32(buf: ByteArray, off: Int): Long =
+            ((buf[off].toLong() and 0xFFL) shl 24) or
+                ((buf[off + 1].toLong() and 0xFFL) shl 16) or
+                ((buf[off + 2].toLong() and 0xFFL) shl 8) or
+                (buf[off + 3].toLong() and 0xFFL)
+
+        private fun startsWithAnnexB(buf: ByteArray, off: Int, end: Int): Boolean {
+            if (off + 3 >= end) return false
+            if (buf[off] != 0.toByte() || buf[off + 1] != 0.toByte()) return false
+            return buf[off + 2] == 1.toByte() ||
+                (off + 4 <= end && buf[off + 2] == 0.toByte() && buf[off + 3] == 1.toByte())
+        }
+
+        internal fun classifyAccessUnit(data: ByteArray, codec: VideoCodecType): Pair<Boolean, Boolean> {
+            if (codec == VideoCodecType.AV1) {
+                var pos = 0
+                var hasSeq = false
+                var hasKey = false
+                while (pos < data.size) {
+                    val hdr = data[pos].toInt() and 0xFF
+                    val obuType = (hdr ushr 3) and 0x0F
+                    if (obuType == 1) hasSeq = true
+                    if (obuType == 6 || obuType == 3) hasKey = true
+                    val hasExtension = (hdr and 0x04) != 0
+                    val hasSizeField = (hdr and 0x02) != 0
+                    pos += if (hasExtension) 2 else 1
+                    if (!hasSizeField || pos >= data.size) break
+                    var obuSize = 0L
+                    var shift = 0
+                    while (pos < data.size && shift < 56) {
+                        val b = data[pos++].toInt() and 0xFF
+                        obuSize = obuSize or ((b and 0x7F).toLong() shl shift)
+                        if ((b and 0x80) == 0) break
+                        shift += 7
+                    }
+                    if (obuSize <= 0 || obuSize > data.size - pos) break
+                    pos += obuSize.toInt()
+                }
+                return hasSeq to hasKey
+            }
+
+            val nalus = RtpH264Packetizer.splitAnnexBNalus(data)
+            var isConfigOnly = false
+            var hasSlice = false
+            var hasKey = false
+            for (nalu in nalus) {
+                if (nalu.isEmpty()) continue
+                if (codec == VideoCodecType.HEVC) {
+                    val t = (nalu[0].toInt() ushr 1) and 0x3F
+                    when (t) {
+                        32, 33, 34 -> isConfigOnly = true
+                        19, 20, 21 -> {
+                            hasKey = true
+                            hasSlice = true
+                        }
+                        in 0..9 -> hasSlice = true
+                    }
+                } else {
+                    val t = nalu[0].toInt() and 0x1F
+                    when (t) {
+                        7, 8 -> isConfigOnly = true
+                        5 -> {
+                            hasKey = true
+                            hasSlice = true
+                        }
+                        1, 2, 3, 4 -> hasSlice = true
+                    }
+                }
+            }
+            return (isConfigOnly && !hasSlice) to hasKey
+        }
+    }
+}
+
+/**
+ * Sunshine/GameStream audio encryption/decryption helpers (AES-128-CBC with per-sequence IV).
+ */
+object MoonlightAudioCrypto {
+    fun buildAudioIv(rikeyId: Int, rtpSeq: Int): ByteArray {
+        val iv = ByteArray(16)
+        val combined = rikeyId + rtpSeq
+        iv[0] = ((combined ushr 24) and 0xFF).toByte()
+        iv[1] = ((combined ushr 16) and 0xFF).toByte()
+        iv[2] = ((combined ushr 8) and 0xFF).toByte()
+        iv[3] = (combined and 0xFF).toByte()
+        return iv
+    }
+
+    fun encryptSunshineAudioPayload(
+        plain: ByteArray,
+        rikey: ByteArray,
+        rikeyId: Int,
+        rtpSeq: Int
+    ): ByteArray {
+        if (rikey.size != 16) return plain
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(rikey, "AES"), IvParameterSpec(buildAudioIv(rikeyId, rtpSeq)))
+        return cipher.doFinal(plain)
+    }
+
+    fun decryptSunshineAudioPayload(
+        data: ByteArray,
+        offset: Int,
+        length: Int,
+        rikey: ByteArray?,
+        rikeyId: Int,
+        rtpSeq: Int
+    ): ByteArray {
+        if (length <= 0) return ByteArray(0)
+        val slice = data.copyOfRange(offset, offset + length)
+        if (rikey == null || rikey.size != 16 || length % 16 != 0) {
+            return slice
+        }
+        return runCatching {
+            val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(rikey, "AES"), IvParameterSpec(buildAudioIv(rikeyId, rtpSeq)))
+            cipher.doFinal(slice)
+        }.getOrElse { slice }
+    }
+
+    fun parseHexKey16(hex: String): ByteArray? {
+        val clean = hex.trim().filter { !it.isWhitespace() }
+        if (clean.length != 32) return null
+        return runCatching {
+            ByteArray(16) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+        }.getOrNull()
+    }
+}
+
+/**
+ * RTSP + RTP/UDP H.264 / HEVC / AV1 hardware decoder & low-latency Opus/PCM audio receiver for
+ * Moonlight sessions (supporting both Sunshine/Apollo `NV_VIDEO_PACKET` + encrypted Opus and
+ * self-hosted RFC 6184 H.264 + PCM).
  */
 class MoonlightMediaReceiver {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val decoder = LowLatencyVideoDecoder()
-    private val depacketizer = RtpH264Depacketizer()
+    private val depacketizer = MoonlightVideoDepacketizer()
     private val audioLock = Any()
 
     @Volatile private var attachedSurface: Surface? = null
@@ -400,11 +673,15 @@ class MoonlightMediaReceiver {
         codec: VideoCodecType = VideoCodecType.H264,
         lowLatency: Boolean = true,
         receiveAudio: Boolean = true,
+        rikeyHex: String = "",
+        rikeyId: Int = 0,
         onControlNegotiated: (controlPort: Int, connectData: Int, pingPayloadHex: String?) -> Unit = { _, _, _ -> },
         onLog: (String) -> Unit = {}
     ) {
         if (closed) return
         stop()
+        val effectiveCodec = if (codec == VideoCodecType.AUTO) VideoCodecType.H264 else codec
+        depacketizer.codec = effectiveCodec
         depacketizer.reset()
         videoPacketCount.set(0L)
         audioPacketCount.set(0L)
@@ -412,6 +689,7 @@ class MoonlightMediaReceiver {
         activeRtspHost = host
         activeRtspPort = rtspPort
         statusDetail = "Negotiating RTSP $host:$rtspPort…"
+        val rikeyBytes = MoonlightAudioCrypto.parseHexKey16(rikeyHex)
 
         videoJob = scope.launch {
             try {
@@ -443,6 +721,7 @@ class MoonlightMediaReceiver {
                     height = height,
                     fps = fps,
                     bitrateKbps = bitrateKbps,
+                    codec = effectiveCodec,
                     onLog = onLog
                 )
                 val rtspOk = rtspResult.success
@@ -463,7 +742,6 @@ class MoonlightMediaReceiver {
 
                 // Wait briefly for Compose TextureView surface to become available
                 val surface = waitForValidSurface(timeoutMs = 2_000L)
-                val effectiveCodec = if (codec == VideoCodecType.AUTO) VideoCodecType.H264 else codec
                 if (surface != null) {
                     val startRes = decoder.start(surface, effectiveCodec, width, height, lowLatency)
                     activeCodecName = startRes.getOrElse { "MediaCodec error: ${it.message}" }
@@ -474,7 +752,7 @@ class MoonlightMediaReceiver {
                 }
 
                 if (aSock != null) {
-                    startAudioReceiveLoop(aSock)
+                    startAudioReceiveLoop(aSock, rikeyBytes, rikeyId)
                 }
 
                 statusDetail = if (rtspOk) {
@@ -607,6 +885,7 @@ class MoonlightMediaReceiver {
         height: Int,
         fps: Int,
         bitrateKbps: Int,
+        codec: VideoCodecType,
         onLog: (String) -> Unit
     ): RtspHandshakeResult {
         return runCatching {
@@ -709,6 +988,11 @@ class MoonlightMediaReceiver {
             val connectData = ctrlHeaders["x-ss-connect-data"]?.trim()?.toLongOrNull()?.toInt() ?: 0
             val controlPing = ctrlHeaders["x-ss-ping-payload"]
 
+            val bitStreamFormat = when (codec) {
+                VideoCodecType.HEVC -> 1
+                VideoCodecType.AV1 -> 2
+                else -> 0
+            }
             val sdp = buildString {
                 append("v=0\r\no=android 0 14 IN IPv4 0.0.0.0\r\ns=NVIDIA Streaming Client\r\n")
                 append("a=x-nv-general.featureFlags:167\r\n")
@@ -716,14 +1000,20 @@ class MoonlightMediaReceiver {
                 append("a=x-nv-video[0].clientViewportHt:$height\r\n")
                 append("a=x-nv-video[0].maxFPS:$fps\r\n")
                 append("a=x-nv-video[0].packetSize:1392\r\n")
+                append("a=x-nv-video[0].videoEncoderSlicesPerFrame:1\r\n")
+                append("a=x-nv-clientSupportHevc:${if (bitStreamFormat >= 1) 1 else 0}\r\n")
+                append("a=x-nv-vqos[0].bitStreamFormat:$bitStreamFormat\r\n")
                 append("a=x-nv-vqos[0].bw.maximumBitrateKbps:$bitrateKbps\r\n")
+                append("a=x-nv-audio.surround.numChannels:2\r\n")
+                append("a=x-nv-audio.surround.channelMask:3\r\n")
+                append("a=x-nv-audio.surround.AudioQuality:1\r\n")
             }
             sendReq("ANNOUNCE", "streamid=control/13/0", mapOf("Content-Type" to "application/sdp"), body = sdp)
             val (playCode, _) = sendReq("PLAY", "/")
             rtspSessionId = session
             onLog(
                 "MOONLIGHT: RTSP handshake complete (video=$setupVideoCode->$videoServerPort, " +
-                    "ctrl=$setupCtrlCode->$controlServerPort, play=$playCode, session=${session ?: "none"})"
+                    "ctrl=$setupCtrlCode->$controlServerPort, play=$playCode, codec=${codec.label}, session=${session ?: "none"})"
             )
             RtspHandshakeResult(
                 success = playCode in 200..299,
@@ -741,7 +1031,7 @@ class MoonlightMediaReceiver {
         }
     }
 
-    private fun startAudioReceiveLoop(aSock: DatagramSocket) {
+    private fun startAudioReceiveLoop(aSock: DatagramSocket, rikeyBytes: ByteArray?, rikeyId: Int) {
         audioJob?.cancel()
         audioJob = scope.launch {
             val sampleRate = 48_000
@@ -773,6 +1063,10 @@ class MoonlightMediaReceiver {
                 builder.build().also { it.play() }
             }.getOrNull() ?: return@launch
 
+            var opusDecoder: MediaCodec? = createOpusMediaCodecDecoder(sampleRate, 2)
+            val opusOutInfo = MediaCodec.BufferInfo()
+            var audioPtsUs = 0L
+
             synchronized(audioLock) { audioTrack = track }
             try {
                 val buf = ByteArray(8192)
@@ -781,16 +1075,85 @@ class MoonlightMediaReceiver {
                     val ok = runCatching { aSock.receive(pkt); true }.getOrDefault(false)
                     if (!ok || pkt.length <= 12) continue
                     val pt = pkt.data[1].toInt() and 0x7F
-                    if (pt == 97 || pt == 10 || pt == 11) {
-                        audioPacketCount.incrementAndGet()
-                        track.write(pkt.data, 12, pkt.length - 12)
+                    val seq = ((pkt.data[2].toInt() and 0xFF) shl 8) or (pkt.data[3].toInt() and 0xFF)
+                    when (pt) {
+                        10, 11 -> {
+                            // Uncompressed 16-bit PCM (self-hosted MoonlightHostServer fallback)
+                            audioPacketCount.incrementAndGet()
+                            track.write(pkt.data, 12, pkt.length - 12)
+                        }
+                        97 -> {
+                            // Sunshine / Apollo AES-128-CBC encrypted Opus audio
+                            audioPacketCount.incrementAndGet()
+                            val opusPayload = MoonlightAudioCrypto.decryptSunshineAudioPayload(
+                                data = pkt.data,
+                                offset = 12,
+                                length = pkt.length - 12,
+                                rikey = rikeyBytes,
+                                rikeyId = rikeyId,
+                                rtpSeq = seq
+                            )
+                            val dec = opusDecoder
+                            if (dec != null && opusPayload.isNotEmpty()) {
+                                val inIdx = runCatching { dec.dequeueInputBuffer(2_000L) }.getOrDefault(-1)
+                                if (inIdx >= 0) {
+                                    dec.getInputBuffer(inIdx)?.apply {
+                                        clear()
+                                        put(opusPayload, 0, opusPayload.size.coerceAtMost(remaining()))
+                                    }
+                                    runCatching {
+                                        dec.queueInputBuffer(inIdx, 0, opusPayload.size, audioPtsUs, 0)
+                                    }
+                                    audioPtsUs += 5_000L
+                                }
+                                while (true) {
+                                    val outIdx = runCatching { dec.dequeueOutputBuffer(opusOutInfo, 0L) }.getOrDefault(-1)
+                                    if (outIdx < 0) break
+                                    val outBuf = dec.getOutputBuffer(outIdx)
+                                    if (outBuf != null && opusOutInfo.size > 0) {
+                                        val pcm = ByteArray(opusOutInfo.size)
+                                        outBuf.position(opusOutInfo.offset)
+                                        outBuf.get(pcm)
+                                        track.write(pcm, 0, pcm.size)
+                                    }
+                                    runCatching { dec.releaseOutputBuffer(outIdx, false) }
+                                }
+                            }
+                        }
                     }
                 }
             } finally {
+                runCatching {
+                    opusDecoder?.stop()
+                    opusDecoder?.release()
+                }
+                opusDecoder = null
                 releaseAudioTrack()
             }
         }
     }
+
+    private fun createOpusMediaCodecDecoder(sampleRate: Int, channels: Int): MediaCodec? = runCatching {
+        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, sampleRate, channels)
+        val opusHead = ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("OpusHead".toByteArray(Charsets.US_ASCII))
+            put(1.toByte()) // version
+            put(channels.toByte())
+            putShort(0) // pre-skip
+            putInt(sampleRate)
+            putShort(0) // output gain
+            put(0.toByte()) // channel mapping family 0 (mono/stereo)
+        }.array()
+        val preSkipNs = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(6_500_000L).array()
+        val seekPreRollNs = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(80_000_000L).array()
+        format.setByteBuffer("csd-0", ByteBuffer.wrap(opusHead))
+        format.setByteBuffer("csd-1", ByteBuffer.wrap(preSkipNs))
+        format.setByteBuffer("csd-2", ByteBuffer.wrap(seekPreRollNs))
+        MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS).apply {
+            configure(format, null, null, 0)
+            start()
+        }
+    }.getOrNull()
 
     private fun releaseAudioTrack() {
         synchronized(audioLock) {

@@ -45,6 +45,7 @@ import com.example.core.moonlight.MoonlightHostRoute
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.moonlight.SunshineHostProfile
+import com.example.core.moonlight.isLaunchPermissionErrorMessage
 import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Computer
 import com.example.ui.icons.filled.Download
@@ -360,7 +361,11 @@ fun MoonlightSetupSection(
                         },
                         label = {
                             Text(
-                                text = if (hostDraft.isNotBlank()) "LAN IP · $hostDraft" else "Set LAN IP",
+                                text = if (hostDraft.isNotBlank()) {
+                                    stringResource(R.string.moonlight_lan_ip_fmt, hostDraft)
+                                } else {
+                                    stringResource(R.string.moonlight_set_lan_ip)
+                                },
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
@@ -385,7 +390,11 @@ fun MoonlightSetupSection(
                         },
                         label = {
                             Text(
-                                text = if (vPlusConfig.hostRoute == MoonlightHostRoute.LAN) "LAN Only · On" else "LAN Only",
+                                text = if (vPlusConfig.hostRoute == MoonlightHostRoute.LAN) {
+                                    stringResource(R.string.moonlight_lan_only_on)
+                                } else {
+                                    stringResource(R.string.moonlight_lan_only)
+                                },
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
@@ -404,7 +413,11 @@ fun MoonlightSetupSection(
                             },
                             label = {
                                 Text(
-                                    text = if (tailnetDraft.isNotBlank()) "Tailnet · $tailnetDraft" else "Tailnet IP",
+                                    text = if (tailnetDraft.isNotBlank()) {
+                                        stringResource(R.string.moonlight_tailnet_ip_fmt, tailnetDraft)
+                                    } else {
+                                        stringResource(R.string.moonlight_tailnet_ip_label)
+                                    },
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false
@@ -422,7 +435,11 @@ fun MoonlightSetupSection(
                             },
                             label = {
                                 Text(
-                                    text = if (effectiveWireGuardDraft.isNotBlank()) "WG · $effectiveWireGuardDraft" else "WireGuard IP",
+                                    text = if (effectiveWireGuardDraft.isNotBlank()) {
+                                        stringResource(R.string.moonlight_wg_ip_fmt, effectiveWireGuardDraft)
+                                    } else {
+                                        stringResource(R.string.moonlight_wg_ip_label)
+                                    },
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false
@@ -451,7 +468,7 @@ fun MoonlightSetupSection(
                         },
                         label = {
                             Text(
-                                text = "Ping Host",
+                                text = stringResource(R.string.moonlight_ping_host),
                                 style = MonoTextStyle,
                                 maxLines = 1,
                                 softWrap = false
@@ -550,9 +567,13 @@ fun MoonlightSetupSection(
                 if (hasPairPinChip || sessionState.isPairing) {
                     PipelineActionChip(
                         label = sessionState.activePairPin?.let {
-                            if (sessionState.isPairing) "PIN $it · Cancel" else "PIN $it"
+                            if (sessionState.isPairing) {
+                                stringResource(R.string.moonlight_pin_cancel_fmt, it)
+                            } else {
+                                "PIN $it"
+                            }
                         } ?: if (sessionState.isPairing) {
-                            "Cancel Pair"
+                            stringResource(R.string.moonlight_cancel_pair)
                         } else {
                             stringResource(R.string.moonlight_pair_pin)
                         },
@@ -663,7 +684,7 @@ fun MoonlightSetupSection(
                             },
                             label = {
                                 Text(
-                                    text = "Ping",
+                                    text = stringResource(R.string.moonlight_ping_short),
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false
@@ -677,14 +698,14 @@ fun MoonlightSetupSection(
                 ChipGroupSeparator()
                 if (moduleState.isReady) {
                     PipelineActionChip(
-                        label = "Disable",
+                        label = stringResource(R.string.action_disable),
                         icon = Icons.Filled.PowerSettingsNew,
                         onClick = onDisableModule,
                         testTag = "moonlight_disable_module_btn"
                     )
                 }
                 PipelineActionChip(
-                    label = "Remove",
+                    label = stringResource(R.string.action_remove),
                     icon = Icons.Filled.Close,
                     destructive = true,
                     onClick = onRemoveFromList,
@@ -840,7 +861,7 @@ fun MoonlightSetupSection(
                     OutlinedTextField(
                         value = newHostNameDraft,
                         onValueChange = { newHostNameDraft = it.take(24) },
-                        label = { Text("Name (optional)", maxLines = 1) },
+                        label = { Text(stringResource(R.string.moonlight_name_optional), maxLines = 1) },
                         placeholder = { Text("Living Room PC") },
                         singleLine = true,
                         textStyle = MonoTextStyle,
@@ -851,7 +872,7 @@ fun MoonlightSetupSection(
                     OutlinedTextField(
                         value = newHostLanDraft,
                         onValueChange = { newHostLanDraft = it },
-                        label = { Text("LAN IP", maxLines = 1) },
+                        label = { Text(stringResource(R.string.moonlight_lan_ip_label), maxLines = 1) },
                         placeholder = { Text("192.168.1.50") },
                         singleLine = true,
                         textStyle = MonoTextStyle,
@@ -868,7 +889,7 @@ fun MoonlightSetupSection(
                     OutlinedTextField(
                         value = newHostTailnetDraft,
                         onValueChange = { newHostTailnetDraft = it },
-                        label = { Text("Tailnet IP", maxLines = 1) },
+                        label = { Text(stringResource(R.string.moonlight_tailnet_ip_label), maxLines = 1) },
                         placeholder = { Text("100.x.y.z or *.ts.net") },
                         singleLine = true,
                         textStyle = MonoTextStyle,
@@ -879,7 +900,7 @@ fun MoonlightSetupSection(
                     OutlinedTextField(
                         value = newHostWireGuardDraft,
                         onValueChange = { newHostWireGuardDraft = it },
-                        label = { Text("WireGuard IP", maxLines = 1) },
+                        label = { Text(stringResource(R.string.moonlight_wg_ip_label), maxLines = 1) },
                         placeholder = { Text(fallbackWireGuardIp.ifBlank { "10.66.66.2" }) },
                         singleLine = true,
                         textStyle = MonoTextStyle,
@@ -971,14 +992,30 @@ fun MoonlightSetupSection(
             enter = DockMotion.rowEnter,
             exit = DockMotion.rowExit
         ) {
-            Text(
-                text = sessionState.error ?: sessionState.statusMessage,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (sessionState.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(bottom = 2.dp)
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = sessionState.error ?: sessionState.statusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (sessionState.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (sessionState.error != null) 5 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("moonlight_pipeline_status_text")
+                )
+                if (isLaunchPermissionErrorMessage(sessionState.error)) {
+                    PipelineActionChip(
+                        label = stringResource(R.string.moonlight_open_clients_permissions_btn),
+                        icon = Icons.Filled.Language,
+                        emphasized = true,
+                        onClick = onOpenSunshineWebUi,
+                        testTag = "moonlight_permission_webui_btn"
+                    )
+                }
+            }
         }
     }
 }

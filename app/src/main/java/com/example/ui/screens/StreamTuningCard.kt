@@ -1516,6 +1516,37 @@ internal fun StreamTuningCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.audio_delay_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(2.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StreamConfig.AUDIO_BUFFER_PRESETS_MS.forEach { ms ->
+                    FilterChip(
+                        selected = config.audioBufferMs == ms,
+                        onClick = { onUpdateConfig { it.copy(audioBufferMs = ms) } },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.audio_delay_ms_fmt, ms),
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("scrcpy_audio_delay_chip_$ms")
+                    )
+                }
+            }
         } else {
             // Display geometry chip stack (tight 8dp visual rhythm)
             Column(

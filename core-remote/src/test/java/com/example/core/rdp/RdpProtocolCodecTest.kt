@@ -91,4 +91,62 @@ class RdpProtocolCodecTest {
         assertEquals(0xFFFF0000.toInt(), decoded!![0])
         assertEquals(0xFFFF0000.toInt(), decoded[1])
     }
+
+    @Test
+    fun rdpX224Probe_completesLocalTcpLoopbackHandshake() {
+        val server = java.net.ServerSocket(0).apply { soTimeout = 4_000 }
+        val port = server.localPort
+        val reqReceived = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val t = kotlin.concurrent.thread(isDaemon = true) {
+            server.accept().use { sock ->
+                val inp = java.io.BufferedInputStream(sock.getInputStream())
+                val pdu = RdpWireCodec.readNextPdu(inp) as RdpWireCodec.IncomingPdu.Tpkt
+                reqReceived.set(pdu.payload[1].toInt() and 0xFF) // X.224 CR = 0xE0
+                val confirm = byteArrayOf(
+                    0x03, 0x00, 0x00, 0x13, // TPKT len 19
+                    0x0E, 0xD0.toByte(), 0x00, 0x00, 0x12, 0x34, 0x00, // X.224 CC
+                    0x02, 0x00, 0x08, 0x00, 0x02, 0x00, 0x00, 0x00 // TYPE_RDP_NEG_RSP -> PROTO_HYBRID
+                )
+                sock.getOutputStream().write(confirm)
+                sock.getOutputStream().flush()
+            }
+        }
+
+        try {
+            val res = RdpX224Probe.probe("127.0.0.1", port, RdpSecurityMode.AUTO.requestedProtocols)
+            assertTrue("X.224 probe failed: ${res.exceptionOrNull()?.message}", res.isSuccess)
+            assertEquals(0xE0, reqReceived.get())
+            val info = res.getOrThrow()
+            assertEquals("NLA (CredSSP)", info.protocolLabel)
+            assertTrue(info.latencyMs >= 1L)
+        } finally {
+            runCatching { server.close() }
+            t.join(1_000)
+        }
+    }
+
+    @Test
+    fun ntlmCredSspSecurityContext_sealsAndVerifiesTokenRoundTrip() {
+        val signKey = ByteArray(16) { (it + 1).toByte() }
+        val sealKey = ByteArray(16) { (it + 33).toByte() }
+        val sender = RdpNtlmCredSsp.NtlmSecurityContext(
+            clientSigningKey = signKey,
+            serverSigningKey = signKey,
+            clientSealingKey = sealKey,
+            serverSealingKey = sealKey
+        )
+        val verifier = RdpNtlmCredSsp.NtlmSecurityContext(
+            clientSigningKey = signKey,
+            serverSigningKey = signKey,
+            clientSealingKey = sealKey,
+            serverSealingKey = sealKey
+        )
+
+        val binding = ByteArray(32) { (it * 5).toByte() }
+        val sealed = sender.seal(binding)
+        assertEquals(binding.size + 16, sealed.size)
+        val unsealed = verifier.unsealAndVerify(sealed)
+        assertArrayEquals(binding, unsealed)
+    }
 }

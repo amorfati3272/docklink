@@ -104,6 +104,8 @@ import com.example.core.link.MediaSessionInfo
 import com.example.core.link.RingerMode
 import com.example.core.link.SoundMediaState
 import com.example.core.link.VolumeStreamType
+import com.example.core.link.WifiAudioConfig
+import com.example.core.link.WifiAudioState
 import com.example.core.network.DockHttpClients
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
@@ -159,6 +161,15 @@ fun LinkSoundMediaSection(
     onSelectAudioOutput: (AudioOutputRoute) -> Unit,
     onOpenAudioOutputSwitcher: () -> Unit,
     onToggleFindDevice: () -> Unit,
+    wifiAudioState: WifiAudioState = WifiAudioState(),
+    wifiAudioPeerIp: String = "",
+    onStartWifiAudioReceiver: (WifiAudioConfig) -> Unit = {},
+    onStartWifiAudioSender: (WifiAudioConfig) -> Unit = {},
+    onStopWifiAudio: () -> Unit = {},
+    onSetWifiAudioMuted: (Boolean) -> Unit = {},
+    onSetWifiAudioGain: (Int) -> Unit = {},
+    onSetWifiAudioDelay: (Int) -> Unit = {},
+    onRefreshWifiAudioIp: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -350,6 +361,20 @@ fun LinkSoundMediaSection(
                 }
             }
         }
+
+        // 4b. Android-to-Android Wi-Fi Audio Bridge
+        WifiAudioCard(
+            state = wifiAudioState,
+            suggestedPeerIp = wifiAudioPeerIp,
+            initiallyExpanded = wifiAudioState.isActive || wifiAudioState.isStarting,
+            onStartReceiver = onStartWifiAudioReceiver,
+            onStartSender = onStartWifiAudioSender,
+            onStop = onStopWifiAudio,
+            onSetMuted = onSetWifiAudioMuted,
+            onSetGainPct = onSetWifiAudioGain,
+            onSetDelayMs = onSetWifiAudioDelay,
+            onRefreshIp = onRefreshWifiAudioIp
+        )
 
         // 5. Find Device (Audible Ringing)
         FindDeviceCard(

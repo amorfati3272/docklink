@@ -22,6 +22,7 @@ import androidx.navigation.compose.composable
 import com.example.core.hid.BluetoothHidState
 import com.example.core.link.DeviceLinkState
 import com.example.core.link.VolumeStreamType
+import com.example.core.link.WifiAudioConfig
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceProfileMatcher
@@ -105,11 +106,11 @@ internal fun computeEffectiveStreamTelemetry(
             isStreaming = activeStreaming,
             activeMode = RemoteMode.MOONLIGHT,
             transportLabel = when {
-                moonlightSessionState.isBackgroundPlayActive -> "Moonlight • BG"
+                activeStreaming && moonlightSessionState.isBackgroundPlayActive -> "Moonlight • BG"
                 activeStreaming -> hostLabel?.let { "Moonlight • $it" } ?: "Moonlight"
                 moonlightSessionState.isConnected -> hostLabel?.let { "Moonlight • $it (Ctrl)" } ?: "Moonlight • Ctrl"
                 moonlightSessionState.isConnecting -> hostLabel?.let { "Moonlight • $it…" } ?: "Moonlight…"
-                else -> hostLabel?.let { "Moonlight • $it" } ?: "Moonlight"
+                else -> "Moonlight"
             },
             fps = if (activeStreaming) moonlightSessionState.fps else 0f,
             decodeLatencyMs = if (activeStreaming) moonlightSessionState.decodeMs else 0f,
@@ -312,6 +313,7 @@ internal fun DockLinkNavHost(
     notifPermissionLauncher: ActivityResultLauncher<String>,
     linkPermissionLauncher: ActivityResultLauncher<Array<String>>,
     moonlightHostProjectionLauncher: ActivityResultLauncher<Intent>,
+    onRequestStartWifiAudioSend: (WifiAudioConfig) -> Unit = {},
     onRequestEnableBluetoothHid: () -> Unit,
     onRequestBluetoothDiscoverable: () -> Unit,
     onNavigateTo: (String) -> Unit,
@@ -330,6 +332,7 @@ internal fun DockLinkNavHost(
     val featureModulesState by viewModel.featureModulesState.collectAsStateWithLifecycle()
     val moonlightSessionState by viewModel.moonlightSessionState.collectAsStateWithLifecycle()
     val moonlightHostState by viewModel.moonlightHostState.collectAsStateWithLifecycle()
+    val wifiAudioState by viewModel.wifiAudioState.collectAsStateWithLifecycle()
     val hostVolumeState by viewModel.hostVolumeState.collectAsStateWithLifecycle()
     val vncSessionState by viewModel.vncSessionState.collectAsStateWithLifecycle()
     val vncFramebuffer by viewModel.vncFramebuffer.collectAsStateWithLifecycle()
@@ -742,6 +745,14 @@ internal fun DockLinkNavHost(
                 onSelectAudioOutput = viewModel.deviceLink::selectAudioOutput,
                 onOpenAudioOutputSwitcher = viewModel.deviceLink::openAudioOutputSwitcher,
                 onToggleFindDevice = viewModel.deviceLink::toggleFindDeviceRinging,
+                wifiAudioState = wifiAudioState,
+                onStartWifiAudioReceiver = viewModel::startWifiAudioReceiver,
+                onStartWifiAudioSender = onRequestStartWifiAudioSend,
+                onStopWifiAudio = viewModel::stopWifiAudio,
+                onSetWifiAudioMuted = viewModel::setWifiAudioMuted,
+                onSetWifiAudioGain = viewModel::setWifiAudioGain,
+                onSetWifiAudioDelay = viewModel::setWifiAudioDelay,
+                onRefreshWifiAudioIp = viewModel::refreshWifiAudioIp,
                 onSetBrightness = viewModel.deviceLink::setBrightness,
                 onSetAutoBrightness = viewModel.deviceLink::setAutoBrightness,
                 onSetScreenTimeout = viewModel.deviceLink::setScreenTimeout,

@@ -95,4 +95,29 @@ class TailnetAndWireGuardConfigTest {
         assertEquals("fd7a:115c:a1e0::1" to 1055, NetworkEndpointUtils.parseHostPort("[fd7a:115c:a1e0::1]:1055", 1080))
         assertEquals("100.64.0.10", NetworkEndpointUtils.sanitizeHost("https://100.64.0.10:8443/ui"))
     }
+
+    @Test
+    fun tailnetAndWireGuard_smokeChecksHeadscaleFlagKeyDerivationAndVpnProxyState() {
+        // Default controlplane (with or without trailing slash) is Tailscale, custom controlUrl is Headscale
+        assertFalse(EmbeddedTailnetConfig(controlUrl = "https://controlplane.tailscale.com/").isHeadscale)
+        assertTrue(EmbeddedTailnetConfig(controlUrl = "https://hs.docklink.internal:8443").isHeadscale)
+
+        // VPN tunnel active flag exposes localProxyRule and active transport cleanly
+        val vpnState = EmbeddedTailnetState(
+            isConnected = true,
+            localBridgePort = 41890,
+            vpnTunnelActive = true,
+            isHeadscaleControl = true
+        )
+        assertTrue(vpnState.hasActiveTailnetTransport)
+        assertEquals("127.0.0.1:41890", vpnState.localProxyRule)
+
+        // WireGuard key generation & validation smoke check
+        val (priv, pub) = com.example.core.vpn.WireGuardKeyUtils.generateKeyPair()
+        assertTrue(com.example.core.vpn.WireGuardKeyUtils.isValidKey(priv))
+        assertTrue(com.example.core.vpn.WireGuardKeyUtils.isValidKey(pub))
+        assertFalse(com.example.core.vpn.WireGuardKeyUtils.isValidKey("not-a-valid-wg-key"))
+        val wgCfg = EmbeddedWireGuardConfig(privateKey = priv, peerPublicKey = pub, endpoint = "198.51.100.10:51820")
+        assertEquals(pub, wgCfg.derivedPublicKey())
+    }
 }

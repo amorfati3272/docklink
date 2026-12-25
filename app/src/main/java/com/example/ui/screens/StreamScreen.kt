@@ -635,6 +635,7 @@ fun StreamScreen(
                 moonlightRoutingPreference = moonlightRoutingPreference,
                 onProbeMoonlightHost = onProbeMoonlightHost,
                 onPairMoonlightHost = onPairMoonlightHost,
+                onOpenSunshineWebUi = onOpenSunshineWebUi,
                 onSelectMoonlightApp = { app ->
                     onUpdateMoonlightVPlusConfig { cfg ->
                         cfg.copy(selectedAppId = app.id, selectedAppTitle = app.title)
@@ -1112,19 +1113,35 @@ fun StreamScreen(
         activeDeviceName ?: uiState.streamConfig.mode.title
     }
     val liveUpperLabel = stringResource(R.string.label_live_upper)
+    val allTransportsLabel = stringResource(R.string.stream_family_all)
+    val remoteDesktopLabel = stringResource(R.string.stream_family_rd)
+    val readyLabel = stringResource(R.string.stream_ready)
     val headerSubtitle = buildString {
         append(uiState.streamConfig.mode.shortLabel)
         append(" · ")
         if (isConnectedStreaming) {
             append(streamTelemetry.transportLabel.ifBlank { liveUpperLabel })
         } else if (activeStreamFamily == StreamTransportFamily.ALL) {
-            append("All Transports")
+            append(allTransportsLabel)
         } else if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
-            append("Tap to switch SCRCPY / RD / ALL")
+            val activeEndpoint = when (uiState.streamConfig.mode) {
+                RemoteMode.MOONLIGHT -> moonlightSessionState.activeHostRouteLabel.ifBlank {
+                    moonlightVPlusConfig.hostRoute.label
+                }
+                else -> remoteDesktopLabel
+            }
+            append(activeEndpoint)
         } else if (!connectedEndpoint.isNullOrBlank()) {
-            append(connectedEndpoint)
+            val role = uiState.deviceTelemetry.detectedRoleLabel
+            val os = uiState.deviceTelemetry.androidVersion.takeIf { it.isNotBlank() && it != "-" }
+            val detail = listOfNotNull(role.takeIf { it.isNotBlank() }, os).joinToString(" · ")
+            if (detail.isNotBlank()) {
+                append(detail)
+            } else {
+                append(connectedEndpoint)
+            }
         } else {
-            append("Ready")
+            append(if (!uiState.streamConfig.mode.isPcRemote) stringResource(R.string.stream_adb_offline) else readyLabel)
         }
     }
 
@@ -1252,6 +1269,7 @@ fun StreamScreen(
                             moonlightRoutingPreference = moonlightRoutingPreference,
                             onProbeMoonlightHost = onProbeMoonlightHost,
                             onPairMoonlightHost = onPairMoonlightHost,
+                            onOpenSunshineWebUi = onOpenSunshineWebUi,
                             onSelectMoonlightApp = { app ->
                                 onUpdateMoonlightVPlusConfig { cfg ->
                                     cfg.copy(selectedAppId = app.id, selectedAppTitle = app.title)
@@ -1645,6 +1663,7 @@ fun StreamScreen(
                             fallbackWireGuardIp = fallbackWireGuardIp,
                             moonlightVPlusConfig = moonlightVPlusConfig,
                             moonlightSessionState = moonlightSessionState,
+                            onOpenSunshineWebUi = onOpenSunshineWebUi,
                             extraRemoteConfig = extraRemoteConfig,
                             extraRemoteState = extraRemoteState,
                             rustdeskInstalled = uiState.installedStatus.rustdeskInstalled,
@@ -1833,6 +1852,7 @@ fun StreamScreen(
                             onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
                             onProbeMoonlightHost = onProbeMoonlightHost,
                             onPairMoonlightHost = onPairMoonlightHost,
+                            onOpenSunshineWebUi = onOpenSunshineWebUi,
                             onSelectMoonlightApp = { app ->
                                 onUpdateMoonlightVPlusConfig { cfg ->
                                     cfg.copy(selectedAppId = app.id, selectedAppTitle = app.title)

@@ -6,6 +6,9 @@ import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import androidx.core.content.ContextCompat
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -72,6 +75,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.core.link.WifiAudioConfig
+import com.example.core.link.WifiAudioSource
 import com.example.core.model.RemoteMode
 import com.example.data.AppThemeMode
 import com.example.ui.DockViewModel
@@ -439,6 +444,57 @@ private fun DockLinkApp(
             viewModel.startMoonlightHost(result.resultCode, data)
         } else {
             viewModel.showBanner("Screen capture permission cancelled — Moonlight Host not started")
+        }
+    }
+
+    // Android-to-Android Wi-Fi Audio runtime RECORD_AUDIO & MediaProjection launchers
+    var pendingWifiAudioConfig by remember { mutableStateOf<WifiAudioConfig?>(null) }
+    val wifiAudioProjectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        val cfg = pendingWifiAudioConfig
+        pendingWifiAudioConfig = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && data != null && cfg != null) {
+            viewModel.startWifiAudioSystemSender(result.resultCode, data, cfg)
+        } else {
+            viewModel.showBanner("Audio capture permission cancelled — Wi-Fi Audio not started")
+        }
+    }
+    val launchWifiAudioCapture: (WifiAudioConfig) -> Unit = { cfg ->
+        if (cfg.source == WifiAudioSource.SYSTEM_AUDIO && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+            if (mpm != null) {
+                pendingWifiAudioConfig = cfg
+                wifiAudioProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+            } else {
+                viewModel.showBanner("MediaProjection unavailable on this device")
+            }
+        } else {
+            viewModel.startWifiAudioMicSender(cfg)
+        }
+    }
+    val wifiAudioMicPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val cfg = pendingWifiAudioConfig
+        pendingWifiAudioConfig = null
+        if (granted && cfg != null) {
+            launchWifiAudioCapture(cfg)
+        } else if (!granted) {
+            viewModel.showBanner("Microphone permission required to stream Wi-Fi Audio")
+        }
+    }
+    val requestStartWifiAudioSend: (WifiAudioConfig) -> Unit = { cfg ->
+        val hasAudioPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasAudioPerm) {
+            launchWifiAudioCapture(cfg)
+        } else {
+            pendingWifiAudioConfig = cfg
+            wifiAudioMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -934,6 +990,7 @@ private fun DockLinkApp(
                                 notifPermissionLauncher = notifPermissionLauncher,
                                 linkPermissionLauncher = linkPermissionLauncher,
                                 moonlightHostProjectionLauncher = moonlightHostProjectionLauncher,
+                                onRequestStartWifiAudioSend = requestStartWifiAudioSend,
                                 onRequestEnableBluetoothHid = ::requestEnableBluetoothHid,
                                 onRequestBluetoothDiscoverable = ::requestBluetoothDiscoverable,
                                 onNavigateTo = ::navigateTo,
