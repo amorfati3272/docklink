@@ -11,9 +11,14 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.core.webhub.WebHubServer
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
 
@@ -195,10 +200,37 @@ fun DockLinkTheme(
         if (useDark) buildDarkColorScheme(accent, amoledBlack) else buildLightColorScheme(accent)
     }
 
+    val webHubCss = remember(colorScheme) { colorScheme.toWebHubCss() }
+    SideEffect { WebHubServer.updateThemeCss(webHubCss) }
+
     MaterialTheme(
         colorScheme = colorScheme,
         typography = DockTypography,
         shapes = DockShapes,
         content = content
     )
+}
+
+private fun Color.toWebHex(): String =
+    "#" + (toArgb() and 0xFFFFFF).toString(16).padStart(6, '0')
+
+private fun ColorScheme.toWebHubCss(): String {
+    val isDark = background.luminance() < 0.5f
+    return buildString {
+        append(if (isDark) "color-scheme:dark;" else "color-scheme:light;")
+        append("--bg:").append(background.toWebHex()).append(';')
+        append("--surface:").append(surface.toWebHex()).append(';')
+        append("--surface2:").append(surfaceContainer.toWebHex()).append(';')
+        append("--border:").append(outline.toWebHex()).append(';')
+        append("--primary:").append(primary.toWebHex()).append(';')
+        append("--on-primary:").append(onPrimary.toWebHex()).append(';')
+        append("--selected:").append(primaryContainer.toWebHex()).append(';')
+        append("--on-selected:").append(onPrimaryContainer.toWebHex()).append(';')
+        append("--secondary:").append(secondary.toWebHex()).append(';')
+        append("--on-secondary:").append(onSecondary.toWebHex()).append(';')
+        append("--tertiary:").append(tertiary.toWebHex()).append(';')
+        append("--error:").append(error.toWebHex()).append(';')
+        append("--text:").append(onSurface.toWebHex()).append(';')
+        append("--muted:").append(onSurfaceVariant.toWebHex()).append(';')
+    }
 }

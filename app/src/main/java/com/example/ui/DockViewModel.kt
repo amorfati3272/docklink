@@ -344,6 +344,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val webHubActivePort: StateFlow<Int> = webHubBridge.webHubActivePort
     val webHubClientCount: StateFlow<Int> = webHubBridge.webHubClientCount
     val webHubLastError: StateFlow<String?> = webHubBridge.webHubLastError
+    val webHubShareCoordinator = webHubBridge.webHubShareCoordinator
     val activeAdbProfileId: StateFlow<String?> = profileCoordinator.activeAdbProfileId
     val activeHidProfileId: StateFlow<String?> = profileCoordinator.activeHidProfileId
     val activeLinkProfileId: StateFlow<String?> = profileCoordinator.activeLinkProfileId
@@ -354,6 +355,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val vncSessionState: StateFlow<com.example.core.vnc.VncSessionState> = vncSessionClient.state
     val vncFramebuffer: StateFlow<android.graphics.Bitmap?> = vncSessionClient.framebuffer
     val freeRdpSessionState: StateFlow<com.example.core.rdp.FreeRdpSessionState> = freeRdpSessionClient.state
+    val freeRdpFramebuffer: StateFlow<android.graphics.Bitmap?> = freeRdpSessionClient.framebuffer
     val syncthingState: StateFlow<com.example.core.syncthing.SyncthingState> = syncthingClient.state
     val remoteToolsState: StateFlow<com.example.core.remotetools.RemoteToolsState> = remoteToolsClient.state
     val extraRemoteState: StateFlow<com.example.core.remotedesktop.ExtraRemoteState> = extraRemoteClient.state
@@ -1530,14 +1532,19 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 installFeatureModule(DynamicModuleIds.FEATURE_MOONLIGHT)
                 return
             }
+            if (!remoteDesktopClients.isCurrentMoonlightHostPaired() ||
+                moonlightSessionClient.state.value.activePairPin != null
+            ) {
+                remoteDesktopClients.pairOrOpenSunshineHost()
+                return
+            }
             startMoonlightEmbeddedStream()
             return
         }
         if (cfg.mode == RemoteMode.RDP) {
             val s = settings.value
             val freerdpModule = featureModuleManager.state.value.freerdp
-            val preferExternal = s.freeRdpRoutingPreference == ClientRoutingPreference.EXTERNAL_APP ||
-                (s.freeRdpRoutingPreference == ClientRoutingPreference.AUTO_PREFER_APP && !freerdpModule.hasNativeCore)
+            val preferExternal = s.freeRdpRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
             if (preferExternal) {
                 launchRdpClient(remoteDesktopClients.resolveFreeRdpTargetHost())
                 return
@@ -1701,6 +1708,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             vncSessionClient.sendNormalizedTouch(action, normX, normY)
             return
         }
+        if (uiState.value.streamConfig.mode == RemoteMode.RDP && freeRdpSessionClient.isInputReady()) {
+            freeRdpSessionClient.sendNormalizedTouch(action, normX, normY)
+            return
+        }
         scrcpyClient.sendTouchNormalized(action, normX, normY)
     }
 
@@ -1724,6 +1735,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             logEvent("VNC", "Sent keyevent $keyCode")
             return
         }
+        if (uiState.value.streamConfig.mode == RemoteMode.RDP && freeRdpSessionClient.isInputReady()) {
+            freeRdpSessionClient.sendAdbKey(keyCode)
+            logEvent("FREERDP", "Sent keyevent $keyCode")
+            return
+        }
         scrcpyClient.sendKeyEvent(keyCode)
         logEvent("SCRCPY", "Sent keyevent $keyCode")
     }
@@ -1735,6 +1751,11 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         if (uiState.value.streamConfig.mode == RemoteMode.VNC && vncSessionClient.isInputReady()) {
             vncSessionClient.sendText(text)
             logEvent("VNC", "Sent text input")
+            return
+        }
+        if (uiState.value.streamConfig.mode == RemoteMode.RDP && freeRdpSessionClient.isInputReady()) {
+            freeRdpSessionClient.sendText(text)
+            logEvent("FREERDP", "Sent text input")
             return
         }
         scrcpyClient.sendText(text)
@@ -3384,6 +3405,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         remoteDesktopClients.updateMoonlightVPlusConfig(transform)
     fun probeMoonlightHost(host: String) = remoteDesktopClients.probeMoonlightHost(host)
     fun pairMoonlightHost(host: String) = remoteDesktopClients.pairMoonlightHost(host)
+    fun openSunshineWebUiInBrowser(host: String = "") = remoteDesktopClients.openSunshineWebUiInBrowser(host)
     fun wakeMoonlightHost(macOverride: String = "") = remoteDesktopClients.wakeMoonlightHost(macOverride)
 
     fun applyTargetDisplayResolution(width: Int?, height: Int?, dpi: Int?) {

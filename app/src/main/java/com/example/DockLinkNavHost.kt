@@ -127,12 +127,20 @@ internal fun computeEffectiveStreamTelemetry(
         streamTelemetry.copy(
             isStreaming = freeRdpSessionState.isConnected,
             activeMode = RemoteMode.RDP,
-            transportLabel = if (freeRdpSessionState.isConnected) "Windows RD • FreeRDP" else "Windows RD",
+            transportLabel = if (freeRdpSessionState.isConnected) {
+                "RDP • ${freeRdpSessionState.negotiatedProtocol.ifBlank { "Live" }}"
+            } else {
+                "Windows RD"
+            },
+            fps = freeRdpSessionState.measuredFps,
+            videoWidth = freeRdpSessionState.framebufferWidth,
+            videoHeight = freeRdpSessionState.framebufferHeight,
             decodeLatencyMs = freeRdpSessionState.latencyMs?.toFloat() ?: streamTelemetry.decodeLatencyMs,
             statusDetail = when {
                 !rdpErr.isNullOrBlank() -> rdpErr
                 freeRdpSessionState.isConnected -> freeRdpSessionState.statusDetail
-                activeHost.isNotBlank() -> "Ready for FreeRDP / Windows App ($activeHost)"
+                freeRdpSessionState.isConnecting -> freeRdpSessionState.statusDetail
+                activeHost.isNotBlank() -> "Ready for Built-in RDP ($activeHost:${settings.freeRdpConfig.port})"
                 else -> "Set a LAN, Tailnet, or WireGuard host below"
             }
         )
@@ -326,6 +334,7 @@ internal fun DockLinkNavHost(
     val vncSessionState by viewModel.vncSessionState.collectAsStateWithLifecycle()
     val vncFramebuffer by viewModel.vncFramebuffer.collectAsStateWithLifecycle()
     val freeRdpSessionState by viewModel.freeRdpSessionState.collectAsStateWithLifecycle()
+    val freeRdpFramebuffer by viewModel.freeRdpFramebuffer.collectAsStateWithLifecycle()
     val syncthingState by viewModel.syncthingState.collectAsStateWithLifecycle()
     val remoteToolsState by viewModel.remoteToolsState.collectAsStateWithLifecycle()
     val automationRunState by viewModel.automationRunState.collectAsStateWithLifecycle()
@@ -985,6 +994,7 @@ internal fun DockLinkNavHost(
                 uiState = uiState,
                 streamTelemetry = effectiveStreamTelemetry,
                 vncFramebuffer = vncFramebuffer,
+                freeRdpFramebuffer = freeRdpFramebuffer,
                 connectedEndpoint = connectedEndpoint,
                 resolutionLabelStyle = settings.resolutionLabelStyle,
                 activeDeviceName = activeDeviceName,
@@ -1097,10 +1107,7 @@ internal fun DockLinkNavHost(
                 onUpdateSunshineHost = { h -> viewModel.updateSunshineEndpoint(h, settings.sunshinePort) },
                 onProbeMoonlightHost = viewModel::probeMoonlightHost,
                 onPairMoonlightHost = viewModel::pairMoonlightHost,
-                onOpenSunshineWebUi = {
-                    val h = settings.sunshineHost.ifBlank { viewModel.resolveHomeServerHost() }
-                    viewModel.openInBuiltInBrowser("https://$h:${settings.sunshinePort}", "Sunshine Web UI")
-                },
+                onOpenSunshineWebUi = { viewModel.openSunshineWebUiInBrowser() },
                 onUpdateMoonlightVPlusConfig = viewModel::updateMoonlightVPlusConfig,
                 onStartMoonlightEmbeddedStream = viewModel::startMoonlightEmbeddedStream,
                 onStopMoonlightEmbeddedStream = viewModel::stopMoonlightEmbeddedStream,
@@ -1382,6 +1389,7 @@ internal fun DockLinkNavHost(
                 onSendClipboardToTarget = viewModel::sendRemoteText,
                 onUpdateWebHubPort = viewModel::updateWebHubPort,
                 onSetAllowRemoteAdbShell = viewModel::setAllowRemoteAdbShell,
+                webHubShareCoordinator = viewModel.webHubShareCoordinator,
                 onOpenSettings = {
                     navController.navigate(ROUTE_SETTINGS) {
                         launchSingleTop = true

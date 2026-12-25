@@ -180,7 +180,7 @@ class FeatureModuleManager(private val context: Context) {
         }
         val status = when {
             enabled && hasNative -> "Built-in + native core"
-            enabled && moduleId == DynamicModuleIds.FEATURE_FREERDP -> "X.224 probe · External RDP App"
+            enabled && moduleId == DynamicModuleIds.FEATURE_FREERDP -> "Built-in RDP · Ready"
             enabled -> "Built-in · Ready"
             else -> "Disabled (tap Enable)"
         }

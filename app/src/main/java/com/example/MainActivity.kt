@@ -843,7 +843,7 @@ private fun DockLinkApp(
                         onResolve = viewModel::resolveTelemetryPermissionPrompt
                     )
 
-                    Column(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize()
@@ -852,31 +852,34 @@ private fun DockLinkApp(
                                 vertical = if (isTv) 12.dp else 0.dp
                             )
                     ) {
-                        AnimatedVisibility(
-                            visible = showStartupGuide && !hideChrome,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            StartupGuideDeckBanner(
-                                heroBannerStyle = settings.deckHeroBannerStyle,
-                                customHeroBannerPath = settings.heroBannerPathForDeck(2),
-                                initialSelectedDevices = settings.startupGuideDevices,
-                                initialSelectedServices = settings.startupGuideServices,
-                                onApplySetup = viewModel::applyStartupGuideAutomation,
-                                onDismiss = {
-                                    onboardingPrefs.edit().putBoolean("completed_v1", true).apply()
-                                    showStartupGuide = false
-                                },
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
-                            )
-                        }
+                        val adaptiveGuideHeight = (maxHeight * 0.34f).coerceIn(130.dp, 260.dp)
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            AnimatedVisibility(
+                                visible = showStartupGuide && !hideChrome,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                StartupGuideDeckBanner(
+                                    heroBannerStyle = settings.deckHeroBannerStyle,
+                                    customHeroBannerPath = settings.heroBannerPathForDeck(2),
+                                    initialSelectedDevices = settings.startupGuideDevices,
+                                    initialSelectedServices = settings.startupGuideServices,
+                                    onApplySetup = viewModel::applyStartupGuideAutomation,
+                                    maxExpandedContentHeight = adaptiveGuideHeight,
+                                    onDismiss = {
+                                        onboardingPrefs.edit().putBoolean("completed_v1", true).apply()
+                                        showStartupGuide = false
+                                    },
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+                                )
+                            }
 
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                        ) {
-                            DockLinkNavHost(
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            ) {
+                                DockLinkNavHost(
                                 navController = navController,
                                 viewModel = viewModel,
                                 physicalPads = physicalPads,
@@ -938,6 +941,7 @@ private fun DockLinkApp(
                                 onOpenStartupGuide = { showStartupGuide = true }
                             )
                         }
+                    }
                     }
                 }
             }

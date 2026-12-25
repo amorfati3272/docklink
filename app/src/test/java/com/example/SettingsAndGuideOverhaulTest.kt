@@ -184,17 +184,20 @@ class SettingsAndGuideOverhaulTest {
     @Test
     fun startupGuide_hasSixStepsAndAppliesMobileOnlyAutomation() {
         assertEquals(6, STARTUP_GUIDE_STEPS.size)
+        assertTrue(STARTUP_GUIDE_STEPS.last().isInteractiveSetup)
+        assertEquals("setup", STARTUP_GUIDE_STEPS.last().id)
         assertFalse(hasDesktopSelection(setOf("phone", "wear_watch"), setOf("scrcpy_mirror", "wear_sync")))
         assertTrue(hasDesktopSelection(setOf("windows_pc"), emptySet()))
         assertTrue(hasDesktopSelection(setOf("phone"), setOf("moonlight")))
 
         var appliedDevices: Set<String>? = null
         var appliedServices: Set<String>? = null
+        var dismissed = false
 
         composeRule.setContent {
             MaterialTheme {
                 StartupGuideDeckBanner(
-                    onDismiss = {},
+                    onDismiss = { dismissed = true },
                     onApplySetup = { devices, services, onResult ->
                         appliedDevices = devices
                         appliedServices = services
@@ -204,13 +207,22 @@ class SettingsAndGuideOverhaulTest {
             }
         }
 
+        composeRule.onNodeWithText("STEP 1/6").assertIsDisplayed()
+        composeRule.onNodeWithTag("startup_guide_scroll_body").assertIsDisplayed()
+
+        // Advance through Steps 1 -> 6 (Setup is now the final step)
+        repeat(5) {
+            composeRule.onNodeWithTag("startup_guide_next_btn").performClick()
+        }
+        composeRule.onNodeWithText("STEP 6/6").assertIsDisplayed()
+
         composeRule.onNodeWithTag("startup_guide_device_phone").performClick()
         composeRule.onNodeWithTag("startup_guide_service_wear_sync").performClick()
-        composeRule.onNodeWithTag("startup_guide_next_btn").performClick()
+        composeRule.onNodeWithTag("startup_guide_done_btn").performClick()
 
         assertEquals(setOf("phone"), appliedDevices)
         assertEquals(setOf("wear_sync"), appliedServices)
-        composeRule.onNodeWithText("STEP 2/6").assertIsDisplayed()
+        assertTrue(dismissed)
     }
 
     @Test

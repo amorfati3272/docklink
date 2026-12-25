@@ -466,7 +466,8 @@ fun LinkScreen(
                                     onSetAutoBrightness = onSetAutoBrightness,
                                     onSetKeepScreenAwake = onSetKeepScreenAwake,
                                     onTakeRemoteScreenshot = onTakeRemoteScreenshot,
-                                    onLockRemoteScreen = onLockRemoteScreen
+                                    onLockRemoteScreen = onLockRemoteScreen,
+                                    isPrivilegedShellActive = isPrivilegedShellActive
                                 )
                             }
                         }

@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.DeckHeroBannerStyle
@@ -53,8 +56,8 @@ import com.example.ui.theme.ObsidianBg
 
 /**
  * Top notification card styled to match Dock Deck banners with 6 detailed steps:
- * Step 1: Interactive device & service personalization (auto-disables desktop apps when no PC is selected)
- * Steps 2–6: Comprehensive walkthroughs of Dock, Link, Control, Stream, and Hub & Settings.
+ * Steps 1–5: Walkthroughs of Dock, Link, Control, Stream, and Hub & Settings.
+ * Step 6: Interactive device & service personalization (auto-disables desktop apps when no PC is selected).
  */
 @Composable
 fun StartupGuideDeckBanner(
@@ -64,6 +67,7 @@ fun StartupGuideDeckBanner(
     initialSelectedDevices: Set<String> = emptySet(),
     initialSelectedServices: Set<String> = emptySet(),
     onApplySetup: ((devices: Set<String>, services: Set<String>, onResult: (String) -> Unit) -> Unit)? = null,
+    maxExpandedContentHeight: Dp = 250.dp,
     modifier: Modifier = Modifier
 ) {
     var stepIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -72,6 +76,11 @@ fun StartupGuideDeckBanner(
     var selectedServices by remember { mutableStateOf(initialSelectedServices) }
     var setupDirty by remember { mutableStateOf(false) }
     var appliedMessage by remember { mutableStateOf<String?>(null) }
+    val bodyScrollState = rememberScrollState()
+
+    LaunchedEffect(stepIndex) {
+        bodyScrollState.scrollTo(0)
+    }
 
     LaunchedEffect(initialSelectedDevices, initialSelectedServices) {
         if (!setupDirty) {
@@ -99,7 +108,6 @@ fun StartupGuideDeckBanner(
     }
 
     Surface(
-        onClick = { expanded = !expanded },
         shape = MaterialTheme.shapes.extraLarge,
         color = if (lightTextSurface) MaterialTheme.colorScheme.surfaceContainer else ObsidianBg,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
@@ -185,53 +193,61 @@ fun StartupGuideDeckBanner(
                             overflow = TextOverflow.Ellipsis
                         )
                         AnimatedVisibility(visible = expanded) {
-                            if (current.isInteractiveSetup) {
-                                StartupGuideSetupStepContent(
-                                    selectedDevices = selectedDevices,
-                                    selectedServices = selectedServices,
-                                    appliedMessage = appliedMessage,
-                                    onToggleDevice = { id ->
-                                        selectedDevices = if (id in selectedDevices) selectedDevices - id else selectedDevices + id
-                                        setupDirty = true
-                                        appliedMessage = null
-                                    },
-                                    onToggleService = { id ->
-                                        selectedServices = if (id in selectedServices) selectedServices - id else selectedServices + id
-                                        setupDirty = true
-                                        appliedMessage = null
-                                    },
-                                    onApplyNow = {
-                                        onApplySetup?.invoke(selectedDevices, selectedServices) { msg ->
-                                            appliedMessage = msg
-                                        }
-                                        setupDirty = false
-                                    },
-                                    fgColor = bannerFg,
-                                    mutedFgColor = bannerMutedFg,
-                                    surfaceBg = bannerPillBg
-                                )
-                            } else {
-                                Column(
-                                    modifier = Modifier.padding(top = 4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    current.bullets.forEach { line ->
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.Top
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .padding(top = 6.dp)
-                                                    .size(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primary)
-                                            )
-                                            Text(
-                                                text = line,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = bannerMutedFg
-                                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = maxExpandedContentHeight)
+                                    .verticalScroll(bodyScrollState)
+                                    .testTag("startup_guide_scroll_body")
+                            ) {
+                                if (current.isInteractiveSetup) {
+                                    StartupGuideSetupStepContent(
+                                        selectedDevices = selectedDevices,
+                                        selectedServices = selectedServices,
+                                        appliedMessage = appliedMessage,
+                                        onToggleDevice = { id ->
+                                            selectedDevices = if (id in selectedDevices) selectedDevices - id else selectedDevices + id
+                                            setupDirty = true
+                                            appliedMessage = null
+                                        },
+                                        onToggleService = { id ->
+                                            selectedServices = if (id in selectedServices) selectedServices - id else selectedServices + id
+                                            setupDirty = true
+                                            appliedMessage = null
+                                        },
+                                        onApplyNow = {
+                                            onApplySetup?.invoke(selectedDevices, selectedServices) { msg ->
+                                                appliedMessage = msg
+                                            }
+                                            setupDirty = false
+                                        },
+                                        fgColor = bannerFg,
+                                        mutedFgColor = bannerMutedFg,
+                                        surfaceBg = bannerPillBg
+                                    )
+                                } else {
+                                    Column(
+                                        modifier = Modifier.padding(top = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        current.bullets.forEach { line ->
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(top = 6.dp)
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary)
+                                                )
+                                                Text(
+                                                    text = line,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = bannerMutedFg
+                                                )
+                                            }
                                         }
                                     }
                                 }

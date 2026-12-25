@@ -129,6 +129,12 @@ data class FreeRdpSessionState(
     val routeLabel: String = "",
     val negotiatedProtocol: String = "",
     val latencyMs: Long? = null,
+    val needsCredentials: Boolean = false,
+    val framebufferWidth: Int = 0,
+    val framebufferHeight: Int = 0,
+    val measuredFps: Float = 0f,
+    val framesRendered: Long = 0L,
+    val pendingFingerprint: String? = null,
     val statusDetail: String = "Idle",
     val error: String? = null
 )

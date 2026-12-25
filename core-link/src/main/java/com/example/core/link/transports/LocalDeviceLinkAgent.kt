@@ -840,12 +840,17 @@ class LocalDeviceLinkAgent(
             RingerMode.VIBRATE -> AudioManager.RINGER_MODE_VIBRATE
             RingerMode.NORMAL -> AudioManager.RINGER_MODE_NORMAL
         }
-        if (am != null && notificationManager?.isNotificationPolicyAccessGranted == true) {
+        val dndGranted = notificationManager?.isNotificationPolicyAccessGranted == true
+        // Android 7+ allows VIBRATE/NORMAL directly; SILENT requires Notification Policy access.
+        if (am != null && (dndGranted || mode != RingerMode.SILENT)) {
             val ok = runCatching { am.ringerMode = target; true }.getOrDefault(false)
             if (ok) return
         }
         if (hasPrivilegedShell()) {
             execPrivileged("cmd audio set-ringer-mode ${mode.cmdArg} 2>/dev/null || settings put global mode_ringer ${mode.value}")
+        } else if (mode == RingerMode.SILENT && !dndGranted) {
+            openSettingsIntentDelayed(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            error("Silent mode requires Do Not Disturb access on Android 7+ (or Shizuku/ADB)")
         } else {
             runCatching { am?.ringerMode = target }
         }
@@ -902,19 +907,24 @@ class LocalDeviceLinkAgent(
     }
 
     private fun openAudioSwitcher() {
-        val started = runCatching {
-            val intent = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            appContext.startActivity(intent)
-            true
-        }.getOrDefault(false)
-        if (!started) {
+        val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching {
-                appContext.startActivity(
-                    Intent(Settings.ACTION_SOUND_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }
+                val intent = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        if (!started) {
+            val fallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Intent(Settings.Panel.ACTION_VOLUME)
+            } else {
+                Intent(Settings.ACTION_SOUND_SETTINGS)
+            }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { appContext.startActivity(fallback) }
         }
     }
 
@@ -1510,6 +1520,9 @@ class LocalDeviceLinkAgent(
                             openSettingsIntentDelayed(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                             "Could not toggle Bluetooth — opening Settings"
                         }
+                    } else if (Build.VERSION.SDK_INT in Build.VERSION_CODES.S..Build.VERSION_CODES.S_V2 && !hasConnect) {
+                        openSettingsIntentDelayed(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                        "Android 12 needs Nearby Devices permission for direct Bluetooth toggle — opening Settings"
                     } else {
                         openSettingsIntentDelayed(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                         "Android 13+ blocks direct Bluetooth toggle — opening Settings (use Shizuku/ADB)"
@@ -1543,23 +1556,28 @@ class LocalDeviceLinkAgent(
                 if (enabled) "Flashlight ON" else "Flashlight OFF"
             }
             "tether" -> {
-                if (hasPrivilegedShell()) {
+                if (hasPrivilegedShell() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     val pass = securityPolicy.getOrCreateHotspotPassphrase()
                     val cmd = if (enabled) {
-                        "cmd wifi start-softap DockLink wpa2 $pass 2>/dev/null || settings put global tether_dun_required 0"
+                        "cmd wifi start-softap DockLink wpa2 $pass"
                     } else {
-                        "cmd wifi stop-softap 2>/dev/null || true"
+                        "cmd wifi stop-softap"
                     }
                     val res = runPrivilegedShell(cmd)
-                    if (res.isSuccess && (cmd.contains("softap"))) {
+                    val out = res.getOrNull().orEmpty().lowercase()
+                    if (res.isSuccess && !out.contains("error") && !out.contains("failed") && !out.contains("unknown")) {
                         if (enabled) "Hotspot ON" else "Hotspot OFF"
                     } else {
                         openTetherSettingsDelayed()
-                        "Could not toggle Hotspot — opening Tether settings"
+                        "OEM SoftAP shell blocked — opening Tether settings"
                     }
                 } else {
                     openTetherSettingsDelayed()
-                    "Android blocks direct Hotspot toggle — opening Settings (use Shizuku/ADB)"
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                        "Android < 11 requires Hotspot Settings — opening Tether settings"
+                    } else {
+                        "Android blocks direct Hotspot toggle — opening Settings (use Shizuku/ADB)"
+                    }
                 }
             }
             else -> error("Unsupported quick toggle: $key")
@@ -1634,6 +1652,6 @@ class LocalDeviceLinkAgent(
     companion object {
         private val PACKAGE_REGEX = Regex("^[a-zA-Z0-9._]+$")
         private val SAFE_SIZE_REGEX = Regex("^\\d{3,4}x\\d{3,4}$")
-        private const val SETTINGS_FALLBACK_DELAY_MS = 1_650L
+        private const val SETTINGS_FALLBACK_DELAY_MS = 280L
     }
 }

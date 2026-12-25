@@ -31,7 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
- * Interactive Step 1 content inside the Startup Guide:
+ * Interactive Step 6 content inside the Startup Guide:
  * Lets users pick the other devices and apps/services they use so DockLink can automatically
  * tailor enabled desktop modules and remote modes (with full manual re-enable anytime).
  */
@@ -149,7 +149,7 @@ internal fun StartupGuideSetupStepContent(
             ) {
                 val previewText = when {
                     !hasAnySelection ->
-                        "Select your devices and services above, or tap Next to keep all defaults."
+                        "Select your devices and services above, or tap Got it to keep all defaults."
                     !usesDesktop ->
                         "No desktop PC selected — desktop-bound apps & modes (Moonlight, Steam Link, RDP, VNC, RustDesk) will be automatically disabled to keep DockLink streamlined. You can re-enable any of them anytime in Hub or Settings."
                     else ->

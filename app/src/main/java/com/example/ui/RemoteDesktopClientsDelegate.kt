@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.integrations.WakeOnLanClient
 import com.example.core.model.RemoteMode
@@ -211,26 +214,12 @@ internal class RemoteDesktopClientsDelegate(
             scanRemoteHosts(RemoteDiscoveryService.RDP, autoSelectIfSingle = true)
             return
         }
-        if (!freerdpModule.hasNativeCore && !freeRdpSessionClient.isNativeAvailable()) {
-            val routing = settingsProvider().freeRdpRoutingPreference
+        if (settingsProvider().freeRdpRoutingPreference == ClientRoutingPreference.EXTERNAL_APP) {
             val preferFreeRdp = ecosystemLauncher.isPackageInstalled(EcosystemLauncher.PKG_AFREERDP)
-            val externalInstalled = preferFreeRdp ||
-                ecosystemLauncher.isPackageInstalled(EcosystemLauncher.PKG_WINDOWS_APP) ||
-                ecosystemLauncher.isPackageInstalled(EcosystemLauncher.PKG_MICROSOFT_RD)
-            if (routing == ClientRoutingPreference.AUTO_PREFER_APP && externalInstalled) {
-                if (ecosystemLauncher.openRdpClient(host, preferFreeRdp = preferFreeRdp)) {
-                    logEvent("FREERDP", "Auto-routed $host to installed external RDP client (native FreeRDP JNI absent)")
-                    return
-                }
+            if (ecosystemLauncher.openRdpClient(host, preferFreeRdp = preferFreeRdp)) {
+                logEvent("FREERDP", "Routed $host to external RDP client")
+                return
             }
-            freeRdpSessionClient.connect(host, cfg, cfg.hostRoute.label) { msg ->
-                logEvent("FREERDP", msg)
-            }
-            freeRdpSessionClient.probeHost(host, cfg, cfg.hostRoute.label) { msg ->
-                logEvent("FREERDP", msg)
-            }
-            showBanner("Embedded FreeRDP native core (.so) isn't bundled — probing X.224 or use External App")
-            return
         }
         freeRdpSessionClient.connect(host, cfg, cfg.hostRoute.label) { msg ->
             logEvent("FREERDP", msg)
@@ -507,9 +496,9 @@ internal class RemoteDesktopClientsDelegate(
                                 it
                             }
                         }
-                        preferences.setMoonlightVPlusConfig(cur.copy(hostRoute = MoonlightHostRoute.LAN, savedHosts = updated))
+                        preferences.setMoonlightVPlusConfig(cur.copy(hostRoute = MoonlightHostRoute.AUTO_DUAL, savedHosts = updated))
                     } else {
-                        preferences.setMoonlightVPlusConfig(cur.copy(hostRoute = MoonlightHostRoute.LAN))
+                        preferences.setMoonlightVPlusConfig(cur.copy(hostRoute = MoonlightHostRoute.AUTO_DUAL))
                     }
                     probeMoonlightHost(cleanIp)
                 }
@@ -1002,7 +991,75 @@ internal class RemoteDesktopClientsDelegate(
         }
     }
 
-    fun pairMoonlightHost(host: String) {
+    private fun copyTextToClipboard(label: String, value: String) {
+        scope.launch(Dispatchers.Main) {
+            runCatching {
+                val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText(label, value))
+            }
+        }
+    }
+
+    fun openSunshineWebUiInBrowser(hostOverride: String = "") {
+        val s = settingsProvider()
+        val (resolved, _) = resolveEffectivePcHost(hostOverride)
+        val target = resolved.ifBlank { hostOverride.trim() }
+            .ifBlank { s.sunshineHost.trim() }
+            .ifBlank { resolveHomeServerHost().trim() }
+        if (target.isBlank()) {
+            showBanner("Enter or scan a Sunshine / Apollo host first")
+            return
+        }
+        onOpenBuiltInBrowser("https://$target:${s.sunshinePort}", "Sunshine Web UI")
+    }
+
+    fun isCurrentMoonlightHostPaired(): Boolean {
+        val s = settingsProvider()
+        val vPlus = s.moonlightVPlusConfig
+        val activeSavedHost = vPlus.activeSavedHost()
+        val resolvedLan = s.sunshineHost.ifBlank { activeSavedHost?.lanHost.orEmpty() }
+        val resolvedTailnet = vPlus.tailnetHost.ifBlank { activeSavedHost?.tailnetHost.orEmpty() }
+        val resolvedWg = vPlus.wireguardHost.ifBlank { activeSavedHost?.wireguardHost.orEmpty() }
+            .ifBlank { s.wireguardConfig.peerIp.trim() }
+            .ifBlank { s.selfHostedAltIps.wireguardIp.trim() }
+        val info = moonlightSessionClient.state.value.hostInfo
+        val probeMatchesHost = info != null && (
+            info.host.equals(resolvedLan.trim(), ignoreCase = true) ||
+                info.host.equals(resolvedTailnet.trim(), ignoreCase = true) ||
+                (resolvedWg.isNotBlank() && info.host.equals(resolvedWg.trim(), ignoreCase = true)) ||
+                activeSavedHost?.matchesIdentity(info) == true
+            )
+        return (info?.isPaired == true && probeMatchesHost) ||
+            (activeSavedHost?.isPaired == true && !(probeMatchesHost && info?.isPaired == false))
+    }
+
+    fun pairOrOpenSunshineHost() {
+        val session = moonlightSessionClient.state.value
+        val activePin = session.activePairPin
+        val (target, _) = resolveEffectivePcHost()
+        if (activePin != null) {
+            copyTextToClipboard("Sunshine PIN", activePin)
+            showBanner("PIN $activePin copied — paste in Sunshine host")
+            openSunshineWebUiInBrowser(target)
+            return
+        }
+        if (target.isBlank()) {
+            showBanner("Searching for Sunshine / Apollo hosts on LAN…")
+            scanRemoteHosts(RemoteDiscoveryService.MOONLIGHT, autoSelectIfSingle = true)
+            return
+        }
+        pairMoonlightHost(
+            host = target,
+            copyPinAndOpenBrowser = true,
+            cancelIfAlreadyPairing = false
+        )
+    }
+
+    fun pairMoonlightHost(
+        host: String,
+        copyPinAndOpenBrowser: Boolean = true,
+        cancelIfAlreadyPairing: Boolean = true
+    ) {
         val s = settingsProvider()
         val vPlus = s.moonlightVPlusConfig
         val clean = host.trim()
@@ -1010,7 +1067,18 @@ internal class RemoteDesktopClientsDelegate(
         val httpPort = 47989
         val (target, _) = resolveEffectivePcHost(clean)
         if (moonlightSessionClient.state.value.isPairing) {
-            moonlightSessionClient.cancelPairing(rawHost = target.ifBlank { clean }, httpPort = httpPort)
+            if (cancelIfAlreadyPairing) {
+                moonlightSessionClient.cancelPairing(rawHost = target.ifBlank { clean }, httpPort = httpPort)
+            } else {
+                val activePin = moonlightSessionClient.state.value.activePairPin
+                if (activePin != null) {
+                    copyTextToClipboard("Sunshine PIN", activePin)
+                    showBanner("PIN $activePin copied — paste in Sunshine host")
+                }
+                if (copyPinAndOpenBrowser) {
+                    openSunshineWebUiInBrowser(target.ifBlank { clean })
+                }
+            }
             return
         }
         if (target.isBlank()) return
@@ -1032,7 +1100,19 @@ internal class RemoteDesktopClientsDelegate(
                 expectedUniqueId = activeHost?.uniqueId.orEmpty(),
                 expectedMac = activeHost?.macAddress?.ifBlank { vPlus.hostMacAddress } ?: vPlus.hostMacAddress,
                 expectedHostName = activeHost?.hostName.orEmpty(),
-                onIpUpdated = { newIp, info -> syncSavedHostMetadata(newIp, info) }
+                onIpUpdated = { newIp, info -> syncSavedHostMetadata(newIp, info) },
+                onPinGenerated = { pin, resolvedHost, _ ->
+                    if (copyPinAndOpenBrowser) {
+                        copyTextToClipboard("Sunshine PIN", pin)
+                        scope.launch(Dispatchers.Main) {
+                            showBanner("PIN $pin copied — opening Sunshine Web UI")
+                            onOpenBuiltInBrowser(
+                                "https://$resolvedHost:${settingsProvider().sunshinePort}",
+                                "Sunshine Web UI"
+                            )
+                        }
+                    }
+                }
             )
             res.onSuccess { pin ->
                 if (pin.isNotBlank()) {

@@ -23,6 +23,7 @@ import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -31,13 +32,15 @@ import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Embedded pure-Kotlin HTTP/1.1 + SSE Web Hub server running directly on the Android dock.
- * Provides LAN & Tailscale browser clients with real-time monitoring telemetry and PIN-protected
- * remote input (touchpad tap/swipe, keyboard text, hardware keys, mode switcher, and shortcuts).
+ * Provides LAN & Tailscale browser clients with live themed UI/PWA support, real-time monitoring
+ * telemetry, PIN-protected remote input, file transfer streaming, and window preview streaming.
+ * Kept strictly free of Compose UI / Activity references.
  */
 class WebHubServer(
     private val statusProvider: () -> HubStatusSnapshot,
@@ -45,7 +48,8 @@ class WebHubServer(
     private val allowRemoteAdbShellProvider: () -> Boolean = { false },
     private val shareTelemetryProvider: () -> Boolean = { true },
     private val isTelemetryRequesterAllowed: (requesterId: String, clientIp: String) -> Boolean = { _, _ -> true },
-    private val localTelemetryProvider: () -> JSONObject? = { null }
+    private val localTelemetryProvider: () -> JSONObject? = { null },
+    private val shareCoordinator: WebHubShareCoordinator? = null
 ) {
     data class HomeAppSummary(
         val title: String,
@@ -171,6 +175,7 @@ class WebHubServer(
 
     fun updateAccessToken(token: String) {
         accessToken = token
+        shareCoordinator?.clearSharing()
         sseSessions.clear()
         authThrottles.clear()
     }
@@ -249,6 +254,7 @@ class WebHubServer(
         val snapshot = activeSockets.toList()
         activeSockets.clear()
         snapshot.forEach { socket -> runCatching { socket.close() } }
+        shareCoordinator?.clearSharing()
         sseSessions.clear()
         authThrottles.clear()
         sseClientCounter.set(0)
@@ -314,6 +320,9 @@ class WebHubServer(
                 return
             }
 
+            val isUploadRoute = method == "POST" && path == "/api/files/upload"
+            val bodyLimit = if (isUploadRoute) WebHubTemplates.FILE_LIMIT else MAX_BODY_BYTES
+
             // Parse byte-accurate Content-Length
             val rawLengthHeader = headers["content-length"]
             val contentLength = when {
@@ -324,14 +333,15 @@ class WebHubServer(
                     if (parsed < 0) {
                         throw HttpRequestException("400 Bad Request", "Negative Content-Length header")
                     }
-                    if (parsed > MAX_BODY_BYTES) {
-                        throw HttpRequestException("413 Payload Too Large", "Request body exceeds $MAX_BODY_BYTES byte limit")
+                    if (parsed > bodyLimit) {
+                        throw HttpRequestException("413 Payload Too Large", "Request body exceeds $bodyLimit byte limit")
                     }
                     parsed
                 }
             }
 
-            val body = if (contentLength > 0) {
+            // Never buffer raw 4 MiB uploads into memory; non-upload routes stay capped at 16 KiB
+            val body = if (!isUploadRoute && contentLength > 0) {
                 val bodyBytes = ByteArray(contentLength)
                 var totalRead = 0
                 while (totalRead < contentLength) {
@@ -346,7 +356,31 @@ class WebHubServer(
                 ""
             }
 
-            // Serve static Web Hub UI at root and ultra-compact Wear OS browser UI at /watch
+            // Serve unauthenticated static PWA manifest, service worker, and lazily cached icons
+            if (path in PUBLIC_ASSET_PATHS) {
+                if (method != "GET") {
+                    writeJson(
+                        socket,
+                        "405 Method Not Allowed",
+                        JSONObject().put("error", "Method $method not allowed for $path"),
+                        extraHeaders = mapOf("Allow" to "GET, OPTIONS")
+                    )
+                    return
+                }
+                when (path) {
+                    "/manifest.webmanifest" ->
+                        writeResponse(socket, "200 OK", "application/manifest+json; charset=utf-8", WebHubTemplates.MANIFEST)
+                    "/hub-worker.js" ->
+                        writeResponse(socket, "200 OK", "text/javascript; charset=utf-8", WebHubTemplates.WORKER)
+                    "/hub-192.png" ->
+                        writeBytes(socket, "200 OK", "image/png", WebHubTemplates.getHubIconPng(192))
+                    "/hub-512.png" ->
+                        writeBytes(socket, "200 OK", "image/png", WebHubTemplates.getHubIconPng(512))
+                }
+                return
+            }
+
+            // Serve themed Web Hub UI at root and ultra-compact Wear OS browser UI at /watch
             if (path == "/" || path == "/index.html" || path == "/watch") {
                 if (method != "GET") {
                     writeJson(
@@ -357,14 +391,18 @@ class WebHubServer(
                     )
                     return
                 }
+                val isWatch = path == "/watch"
+                val csp = if (isWatch) {
+                    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none';"
+                } else {
+                    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' http: https:; worker-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none';"
+                }
                 writeResponse(
                     socket = socket,
                     status = "200 OK",
                     contentType = "text/html; charset=utf-8",
-                    body = if (path == "/watch") WATCH_WEB_HTML else WEB_HUB_HTML,
-                    extraHeaders = mapOf(
-                        "Content-Security-Policy" to "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self';"
-                    )
+                    body = WebHubTemplates.themedPage(watch = isWatch, themeCss = activeThemeCss),
+                    extraHeaders = mapOf("Content-Security-Policy" to csp)
                 )
                 return
             }
@@ -381,7 +419,7 @@ class WebHubServer(
                 return
             }
 
-            // Authenticate all /api/* routes before executing any action.
+            // Authenticate all /api/* routes before executing any action or reading upload streams.
             // /api/events accepts HttpOnly session cookie (issued by POST /api/auth/session) or Authorization Bearer;
             // PINs are never accepted in URL query parameters.
             val bearer = headers["authorization"]?.let { auth ->
@@ -419,6 +457,46 @@ class WebHubServer(
             }
 
             when {
+                isUploadRoute -> {
+                    val coordinator = shareCoordinator
+                        ?: throw HttpRequestException("409 Conflict", "File sharing unavailable")
+                    if (contentLength <= 0) {
+                        throw HttpRequestException("400 Bad Request", "Empty upload body")
+                    }
+                    try {
+                        val meta = coordinator.acceptIncomingUpload(input, contentLength, headers["x-file-name"])
+                        actionHandler.onWebClientEvent("Web Hub upload received: ${meta.name} (${meta.sizeBytes} B)")
+                        writeJson(socket, "200 OK", JSONObject().put("ok", true))
+                    } catch (e: WebHubShareCoordinator.ConflictException) {
+                        throw HttpRequestException("409 Conflict", e.message ?: "Enable receiving on Android")
+                    } catch (e: WebHubShareCoordinator.IncompleteUploadException) {
+                        throw HttpRequestException("400 Bad Request", e.message ?: "Incomplete upload body")
+                    }
+                }
+
+                method == "GET" && path == "/api/files/download" -> {
+                    val coordinator = shareCoordinator
+                        ?: throw HttpRequestException("404 Not Found", "No shared file")
+                    val meta = coordinator.snapshotOutgoing()
+                        ?: throw HttpRequestException("404 Not Found", "No shared file")
+                    writeStreamedFile(
+                        socket = socket,
+                        status = "200 OK",
+                        contentType = "application/octet-stream",
+                        file = meta.file,
+                        coordinator = coordinator,
+                        extraHeaders = mapOf(
+                            "Content-Disposition" to "attachment; filename=\"${meta.name.replace("\"", "_")}\""
+                        )
+                    )
+                }
+
+                method == "GET" && path == "/api/preview" -> {
+                    val image = shareCoordinator?.getPreviewFrame()
+                        ?: throw HttpRequestException("404 Not Found", "Preview inactive")
+                    writeBytes(socket, "200 OK", "image/jpeg", image)
+                }
+
                 method == "POST" && path == "/api/auth/session" -> {
                     val sessionId = issueSseSession()
                     writeJson(
@@ -736,6 +814,11 @@ class WebHubServer(
         val snap = statusProvider()
         val pc = snap.homePc
         return JSONObject().apply {
+            put("shellAllowed", allowRemoteAdbShellProvider())
+            put("previewReady", shareCoordinator?.isPreviewReady() == true)
+            put("uploadReady", shareCoordinator?.acceptingUpload?.value == true)
+            put("downloadName", shareCoordinator?.outgoingFile?.value?.name.orEmpty())
+            put("themeCss", activeThemeCss)
             put("dock", JSONObject().apply {
                 put("lanIp", snap.network.lanIp ?: "Unavailable")
                 put("tailscaleIp", snap.network.tailscaleIp ?: "Inactive")
@@ -759,9 +842,9 @@ class WebHubServer(
                 put("mode", snap.activeMode.id)
                 put("modeTitle", snap.activeMode.title)
                 put("transport", snap.streamTelemetry.transportLabel)
-                put("fps", String.format("%.1f", snap.streamTelemetry.fps))
-                put("latencyMs", String.format("%.1f", snap.streamTelemetry.decodeLatencyMs))
-                put("bitrateMbps", String.format("%.2f", snap.streamTelemetry.bitrateMbps))
+                put("fps", String.format(Locale.US, "%.1f", snap.streamTelemetry.fps))
+                put("latencyMs", String.format(Locale.US, "%.1f", snap.streamTelemetry.decodeLatencyMs))
+                put("bitrateMbps", String.format(Locale.US, "%.2f", snap.streamTelemetry.bitrateMbps))
                 put("codec", snap.streamTelemetry.codecName)
                 put("status", snap.streamTelemetry.statusDetail)
             })
@@ -858,7 +941,6 @@ class WebHubServer(
     }
 
     private fun issueSseSession(nowMs: Long = System.currentTimeMillis()): String {
-        // Evict expired sessions
         sseSessions.entries.removeIf { it.value < nowMs }
         val bytes = ByteArray(24)
         secureRandom.nextBytes(bytes)
@@ -903,22 +985,54 @@ class WebHubServer(
         body: String,
         extraHeaders: Map<String, String> = emptyMap()
     ) {
-        val bytes = body.toByteArray(Charsets.UTF_8)
+        writeBytes(socket, status, contentType, body.toByteArray(Charsets.UTF_8), extraHeaders)
+    }
+
+    private fun writeBytes(
+        socket: Socket,
+        status: String,
+        contentType: String,
+        bytes: ByteArray,
+        extraHeaders: Map<String, String> = emptyMap()
+    ) {
         val out = socket.getOutputStream()
+        writeHeaders(out, status, contentType, bytes.size.toLong(), extraHeaders)
+        if (bytes.isNotEmpty()) {
+            out.write(bytes)
+        }
+        out.flush()
+    }
+
+    private fun writeStreamedFile(
+        socket: Socket,
+        status: String,
+        contentType: String,
+        file: File,
+        coordinator: WebHubShareCoordinator,
+        extraHeaders: Map<String, String> = emptyMap()
+    ) {
+        val out = socket.getOutputStream()
+        writeHeaders(out, status, contentType, file.length(), extraHeaders)
+        coordinator.streamFileTo(file, out)
+    }
+
+    private fun writeHeaders(
+        out: java.io.OutputStream,
+        status: String,
+        contentType: String,
+        contentLength: Long,
+        extraHeaders: Map<String, String>
+    ) {
         val sb = StringBuilder()
         sb.append("HTTP/1.1 ").append(status).append("\r\n")
         sb.append("Content-Type: ").append(contentType).append("\r\n")
-        sb.append("Content-Length: ").append(bytes.size).append("\r\n")
+        sb.append("Content-Length: ").append(contentLength).append("\r\n")
         sb.append("Cache-Control: no-store\r\n")
         sb.append("X-Content-Type-Options: nosniff\r\n")
         sb.append("Connection: close\r\n")
         extraHeaders.forEach { (k, v) -> sb.append(k).append(": ").append(v).append("\r\n") }
         sb.append("\r\n")
         out.write(sb.toString().toByteArray(Charsets.UTF_8))
-        if (bytes.isNotEmpty()) {
-            out.write(bytes)
-        }
-        out.flush()
     }
 
     companion object {
@@ -933,11 +1047,39 @@ class WebHubServer(
         private const val SESSION_COOKIE_NAME = "docklink_sid"
         private val ALLOWED_KEYCODES = setOf(3, 4, 24, 25, 26, 66, 67, 85, 87, 88, 164, 187)
         private val ALLOWED_SHORTCUTS = setOf("moonlight", "sunshine", "tailscale", "web_hub", "wake_pc")
+        private val PUBLIC_ASSET_PATHS = setOf(
+            "/manifest.webmanifest",
+            "/hub-worker.js",
+            "/hub-192.png",
+            "/hub-512.png"
+        )
+
+        @Volatile
+        private var activeThemeCss: String = WebHubTemplates.DEFAULT_THEME_CSS
+
+        /**
+         * Updates the active CSS custom properties served on `/`, `/watch`, and `/api/status` + SSE.
+         * Receives an immutable pre-formatted CSS string from the UI theme layer.
+         */
+        fun updateThemeCss(css: String) {
+            if (css.isNotBlank()) {
+                activeThemeCss = css
+            }
+        }
+
+        fun currentThemeCss(): String = activeThemeCss
 
         private val ROUTE_METHODS: Map<String, Set<String>> = mapOf(
             "/" to setOf("GET"),
             "/index.html" to setOf("GET"),
             "/watch" to setOf("GET"),
+            "/manifest.webmanifest" to setOf("GET"),
+            "/hub-worker.js" to setOf("GET"),
+            "/hub-192.png" to setOf("GET"),
+            "/hub-512.png" to setOf("GET"),
+            "/api/files/upload" to setOf("POST"),
+            "/api/files/download" to setOf("GET"),
+            "/api/preview" to setOf("GET"),
             "/api/auth/session" to setOf("POST"),
             "/api/status" to setOf("GET"),
             "/api/telemetry" to setOf("GET"),
@@ -960,746 +1102,5 @@ class WebHubServer(
             "/api/home/wake" to setOf("POST"),
             "/api/home/ping" to setOf("POST")
         )
-
-        // Remade responsive dark Web Hub Cockpit merged with Home PC monitor & controls
-        // Strictly uses textContent / safe DOM creation (zero innerHTML) and in-memory PIN token auth
-        private val WEB_HUB_HTML = """
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>DockLink // Web Hub &amp; Home PC</title>
-<style>
-  :root{
-    --bg:#070B12;--surface:#0E1522;--surface2:#151F31;--border:#24324B;
-    --cyan:#22D3EE;--emerald:#10B981;--amber:#F59E0B;--rose:#F43F5E;
-    --text:#F1F5F9;--muted:#94A3B8;
-  }
-  *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-  body{margin:0;background:radial-gradient(circle at top,#101B2E 0%,var(--bg) 52%);color:var(--text);padding:16px;max-width:1180px;margin-inline:auto}
-  header{position:sticky;top:8px;z-index:10;background:rgba(14,21,34,.92);backdrop-filter:blur(10px);border:1px solid var(--border);border-radius:16px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
-  .brand-wrap{display:flex;flex-direction:column;gap:2px}
-  .brand{font-weight:800;font-size:1.05rem;letter-spacing:.08em;color:var(--cyan)}
-  .sub{font-size:.76rem;color:var(--muted)}
-  .pills{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .pill{font-size:.74rem;padding:5px 10px;border-radius:99px;background:var(--surface2);border:1px solid var(--border);color:var(--muted);font-weight:600}
-  .pill.ok{color:var(--emerald);border-color:rgba(16,185,129,.45)}
-  .pill.warn{color:var(--amber);border-color:rgba(245,158,11,.45)}
-  .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
-  .tab{background:var(--surface);border:1px solid var(--border);color:var(--muted);border-radius:99px;padding:8px 14px;font-size:.82rem;font-weight:600;cursor:pointer}
-  .tab.active{background:#123144;border-color:var(--cyan);color:var(--cyan)}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
-  .card{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
-  .card.wide{grid-column:1 / -1}
-  h2{margin:0 0 10px;font-size:.78rem;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);display:flex;justify-content:space-between;align-items:center;gap:8px}
-  .stat-row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #1B273C;font-size:.86rem;gap:8px}
-  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--cyan);text-align:right;overflow-wrap:anywhere}
-  .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:8px}
-  .kpi{background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:9px 10px}
-  .kpi .k{font-size:.7rem;text-transform:uppercase;color:var(--muted);letter-spacing:.06em}
-  .kpi .v{font-family:ui-monospace,monospace;font-size:.95rem;font-weight:700;margin-top:2px;color:var(--text)}
-  .svc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:8px;margin-top:10px}
-  .svc{background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:10px;cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:4px;min-height:auto}
-  .svc:hover{border-color:var(--cyan)}
-  .svc-top{display:flex;justify-content:space-between;align-items:center;gap:6px;width:100%}
-  .svc-name{font-size:.85rem;font-weight:700;color:var(--text)}
-  .svc-sub{font-size:.74rem;color:var(--muted)}
-  .dot{width:8px;height:8px;border-radius:50%;background:#475569;flex-shrink:0}
-  .dot.live{background:var(--emerald)}
-  .dot.local{background:var(--amber)}
-  .peer-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;margin-top:6px}
-  .btn-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-  button{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:11px;padding:9px 13px;font-weight:600;cursor:pointer;min-height:42px;font-size:.84rem}
-  button:hover{border-color:var(--cyan);color:var(--cyan)}
-  button:disabled{opacity:.45;cursor:not-allowed}
-  button.primary{background:var(--cyan);color:#06121A;border-color:var(--cyan)}
-  button.good{background:var(--emerald);color:#06121A;border-color:var(--emerald)}
-  button.warn{border-color:var(--amber);color:var(--amber)}
-  button.active{border-color:var(--cyan);background:#123044;color:var(--cyan)}
-  input{width:100%;padding:10px 12px;border-radius:11px;border:1px solid var(--border);background:#090E17;color:var(--text);font-size:.9rem}
-  .bar{width:100%;height:7px;border-radius:99px;background:#090E17;border:1px solid var(--border);overflow:hidden;margin-top:6px}
-  .bar-fill{height:100%;background:linear-gradient(90deg,var(--cyan),var(--emerald));width:0%;transition:width .3s}
-  #pad{width:100%;height:190px;border-radius:12px;background:radial-gradient(circle at center,#182438,#0A101B);border:1px dashed var(--cyan);display:flex;align-items:center;justify-content:center;color:var(--muted);touch-action:none;user-select:none;cursor:crosshair;text-align:center;padding:12px;font-size:.84rem}
-  #logs,#shellOut{font-family:ui-monospace,monospace;font-size:.76rem;background:#080B10;border:1px solid var(--border);border-radius:10px;padding:10px;height:140px;overflow:auto;white-space:pre-wrap;color:#CBD5E1;margin-top:8px}
-  .hidden{display:none!important}
-  a.watch-link{color:var(--amber);font-size:.78rem;text-decoration:none;border:1px solid rgba(245,158,11,.45);padding:5px 11px;border-radius:99px;font-weight:600}
-</style>
-</head>
-<body>
-<header>
-  <div class="brand-wrap">
-    <div class="brand">DOCKLINK // WEB HUB</div>
-    <div id="heroSub" class="sub">Unified Home PC, Remote Control &amp; Dock Telemetry</div>
-  </div>
-  <div class="pills">
-    <span id="pcPill" class="pill">Home PC: —</span>
-    <span id="adbPill" class="pill">ADB: —</span>
-    <a class="watch-link" href="/watch">Watch UI</a>
-    <span id="connBadge" class="pill warn">Locked</span>
-  </div>
-</header>
-
-<section id="authCard" class="card" style="max-width:420px;margin:40px auto">
-  <h2>Unlock Web Hub</h2>
-  <p style="color:var(--muted);font-size:.86rem;margin-top:0">Enter the 6-digit Access PIN shown in DockLink &rarr; Hub (Home PC &amp; Web).</p>
-  <input id="pinInput" type="password" inputmode="numeric" placeholder="6-digit Access PIN"/>
-  <div class="btn-row">
-    <button class="primary" id="unlockBtn" style="width:100%">Unlock Hub</button>
-  </div>
-  <p id="authErr" style="color:var(--rose);font-size:.85rem;margin-bottom:0"></p>
-</section>
-
-<main id="hubMain" class="hidden">
-  <div class="tabs">
-    <button class="tab active" data-view="all">All Command</button>
-    <button class="tab" data-view="home">Home PC</button>
-    <button class="tab" data-view="remote">Remote &amp; Stream</button>
-    <button class="tab" data-view="shell">Monitor &amp; Shell</button>
-  </div>
-
-  <div class="grid">
-    <section id="cardHomePc" class="card wide">
-      <h2>
-        <span id="pcTitle">Home PC Command</span>
-        <span id="pcHostText" class="mono">Not configured</span>
-      </h2>
-      <div class="btn-row" style="margin-top:0">
-        <button id="pcRefreshBtn" class="primary">Refresh Home PC</button>
-        <button id="pcWakeBtn" class="good">Wake PC (WoL)</button>
-        <button id="pcOpenWebBtn">Open Home PC Web</button>
-        <button id="pcCopyHostBtn">Copy PC Host</button>
-      </div>
-      <p id="pcStatusMsg" class="sub" style="margin:8px 0 0"></p>
-      <div class="kpi-grid">
-        <div class="kpi"><div class="k">Tailscale</div><div id="pcTsState" class="v">—</div></div>
-        <div class="kpi"><div class="k">Uptime</div><div id="pcUptime" class="v">—</div></div>
-        <div class="kpi"><div class="k">CPU</div><div id="pcCpu" class="v">—</div></div>
-        <div class="kpi"><div class="k">GPU</div><div id="pcGpu" class="v">—</div></div>
-        <div class="kpi"><div class="k">RAM</div><div id="pcRam" class="v">—</div></div>
-        <div class="kpi"><div class="k">Net ↓ / ↑</div><div id="pcNet" class="v">—</div></div>
-      </div>
-      <div id="vramWrap" class="hidden" style="margin-top:10px">
-        <div style="display:flex;justify-content:space-between;font-size:.76rem;color:var(--muted)">
-          <span>GPU VRAM</span>
-          <span id="pcVramText" class="mono"></span>
-        </div>
-        <div class="bar"><div id="pcVramFill" class="bar-fill"></div></div>
-      </div>
-      <div id="pcAppsRow" class="kpi-grid"></div>
-      <div id="pcServicesGrid" class="svc-grid"></div>
-      <div id="pcPeersBox" style="margin-top:10px"></div>
-    </section>
-
-    <section id="cardPad" class="card">
-      <h2>Live Trackpad &amp; Media</h2>
-      <div class="btn-row" style="margin-top:0;margin-bottom:10px">
-        <button id="modeHidBtn" class="active" style="flex:1">BT HID Mouse</button>
-        <button id="modeAdbBtn" style="flex:1">ADB Touch</button>
-      </div>
-      <div id="pad">Drag = Move • Tap = Left-Click • Scroll Wheel</div>
-      <div class="btn-row">
-        <button id="leftClickBtn" style="flex:1">Left Click</button>
-        <button id="rightClickBtn" style="flex:1">Right Click</button>
-      </div>
-      <div class="btn-row">
-        <button data-media="182" data-adb="88">Prev</button>
-        <button data-media="205" data-adb="85" class="primary">Play/Pause</button>
-        <button data-media="181" data-adb="87">Next</button>
-        <button data-media="234" data-adb="25">Vol -</button>
-        <button data-media="226" data-adb="164">Mute</button>
-        <button data-media="233" data-adb="24">Vol +</button>
-      </div>
-    </section>
-
-    <section id="cardStream" class="card">
-      <h2>Stream, Modes &amp; Shortcuts</h2>
-      <div class="btn-row" style="margin-top:0">
-        <button id="toggleStreamBtn" class="good" style="flex:1">Start / Stop Stream</button>
-        <button id="resetDisplayBtn" class="warn">Reset Display</button>
-      </div>
-      <div class="btn-row" id="modeBtnsRow">
-        <button data-mode="virtual_display">Dock</button>
-        <button data-mode="mirror">Mirror</button>
-        <button data-mode="game_mode">Game</button>
-        <button data-mode="mic_audio">Audio</button>
-        <button data-mode="remote_cam">Camera</button>
-        <button data-mode="moonlight">Moonlight</button>
-        <button data-mode="rdp">RDP</button>
-      </div>
-      <div class="btn-row">
-        <button data-key="4">Back</button>
-        <button data-key="3">Home</button>
-        <button data-key="187">Recents</button>
-        <button data-key="26">Power</button>
-      </div>
-      <h2 style="margin-top:14px">Clipboard &amp; Text</h2>
-      <div style="display:flex;gap:8px">
-        <input id="textInput" type="text" placeholder="Type text or sync clipboard..."/>
-        <button class="primary" id="sendTextBtn">Type</button>
-      </div>
-      <div class="btn-row">
-        <button id="pullClipBtn" style="flex:1">Pull Phone Clipboard</button>
-        <button id="pushClipBtn" style="flex:1">Push to Phone</button>
-      </div>
-      <p id="clipStatus" class="sub" style="margin:6px 0 0"></p>
-      <h2 style="margin-top:14px">Launcher Shortcuts</h2>
-      <div id="shortcutsRow" class="btn-row">
-        <button data-shortcut="moonlight">Moonlight</button>
-        <button data-shortcut="sunshine">Sunshine</button>
-        <button data-shortcut="tailscale">Tailscale</button>
-        <button data-shortcut="wake_pc" class="warn">Wake PC</button>
-      </div>
-    </section>
-
-    <section id="cardMonitor" class="card">
-      <h2>Live Dock &amp; Stream Monitor</h2>
-      <div class="stat-row"><span>ADB Target</span><span id="mTarget" class="mono">-</span></div>
-      <div class="stat-row"><span>Target Device</span><span id="mModel" class="mono">-</span></div>
-      <div class="stat-row"><span>Active Mode</span><span id="mMode" class="mono">-</span></div>
-      <div class="stat-row"><span>Transport</span><span id="mTransport" class="mono">-</span></div>
-      <div class="stat-row"><span>FPS / Decode</span><span id="mPerf" class="mono">-</span></div>
-      <div class="stat-row"><span>Dock Battery</span><span id="mDockBatt" class="mono">-</span></div>
-      <div class="stat-row"><span>Dock Tailscale</span><span id="mTailscale" class="mono">-</span></div>
-      <div id="logs">Waiting for events...</div>
-    </section>
-
-    <section id="cardShell" class="card">
-      <h2>Remote ADB Shell</h2>
-      <div style="display:flex;gap:8px">
-        <input id="shellInput" type="text" placeholder="e.g. dumpsys battery or wm size"/>
-        <button class="primary" id="runShellBtn">Run</button>
-      </div>
-      <div class="btn-row">
-        <button data-shell="getprop ro.product.model">Model</button>
-        <button data-shell="getprop ro.product.cpu.abi">CPU ABI</button>
-        <button data-shell="wm size">Screen Size</button>
-        <button data-shell="dumpsys battery | head -n 12">Battery</button>
-      </div>
-      <div id="shellOut">Ready for ADB shell command...</div>
-    </section>
-  </div>
-</main>
-
-<script>
-(function(){
-  let authToken = '';
-  let sse = null;
-  let padMode = 'hid';
-  let currentPcUrl = '';
-  let currentPcHost = '';
-  const authCard = document.getElementById('authCard');
-  const hubMain = document.getElementById('hubMain');
-  const badge = document.getElementById('connBadge');
-  const authErr = document.getElementById('authErr');
-
-  const SERVICES = [
-    { key: '8096', name: 'Jellyfin', sub: 'Media library', scheme: 'http', port: 8096 },
-    { key: 'qbit', name: 'qBittorrent', sub: 'Downloads', scheme: 'http', port: 8080 },
-    { key: '47990', name: 'Vibepollo', sub: 'Streaming host', scheme: 'https', port: 47990 },
-    { key: '3000', name: 'Open WebUI', sub: 'Local AI', scheme: 'http', port: 3000 },
-    { key: '9696', name: 'Prowlarr', sub: 'Indexers', scheme: 'http', port: 9696 },
-    { key: '11434', name: 'Ollama API', sub: 'Models', scheme: 'http', port: 11434 },
-    { key: '5252', name: 'Tailscale WebUI', sub: 'Device settings', scheme: 'http', port: 5252 },
-    { key: 'torbox', name: 'TorBox', sub: 'Cloud downloads', fixed: 'https://torbox.app/dashboard' },
-    { key: 'ts_admin', name: 'Tailscale Admin', sub: 'Machines', fixed: 'https://login.tailscale.com/admin/machines' },
-    { key: 'stremio', name: 'Stremio Web', sub: 'Web player', fixed: 'https://web.stremio.com/' }
-  ];
-
-  async function api(path, body) {
-    const res = await fetch(path, {
-      method: body ? 'POST' : 'GET',
-      headers: {
-        'Authorization': 'Bearer ' + authToken,
-        'Content-Type': 'application/json'
-      },
-      body: body ? JSON.stringify(body) : undefined
-    });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    return res.json();
-  }
-
-  function safeOpenUrl(u) {
-    if (u && (u.startsWith('http://') || u.startsWith('https://'))) {
-      window.open(u, '_blank', 'noopener');
-    }
-  }
-
-  function fmtUptime(s) {
-    if (s == null || !isFinite(s)) return '—';
-    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-    if (d > 0) return d + 'd ' + h + 'h';
-    if (h > 0) return h + 'h ' + m + 'm';
-    return m + 'm';
-  }
-
-  function renderHomePc(pc) {
-    pc = pc || {};
-    currentPcUrl = pc.configuredUrl || '';
-    currentPcHost = pc.resolvedHost || pc.tailscaleIp || '';
-    const hostLabel = pc.deviceName || currentPcHost || 'Not configured';
-    document.getElementById('pcTitle').textContent = pc.deviceName ? ('Home PC · ' + pc.deviceName) : 'Home PC Command';
-    document.getElementById('pcHostText').textContent = currentPcHost || currentPcUrl || 'Set URL in DockLink Hub';
-    document.getElementById('pcWakeBtn').disabled = !pc.macConfigured;
-    document.getElementById('pcOpenWebBtn').disabled = !currentPcUrl;
-    document.getElementById('pcCopyHostBtn').disabled = !(currentPcHost || currentPcUrl);
-    document.getElementById('pcStatusMsg').textContent = pc.error || (pc.isRefreshing ? 'Refreshing Home PC telemetry...' : (currentPcUrl ? ('Linked: ' + currentPcUrl) : 'Configure Home PC URL in DockLink to mirror live PC stats & services here.'));
-
-    const pcPill = document.getElementById('pcPill');
-    if (!currentPcUrl && !currentPcHost) {
-      pcPill.textContent = 'Home PC: Setup';
-      pcPill.className = 'pill';
-    } else if (pc.error) {
-      pcPill.textContent = 'Home PC: Offline';
-      pcPill.className = 'pill warn';
-    } else {
-      pcPill.textContent = 'Home PC: ' + (pc.deviceName || currentPcHost);
-      pcPill.className = 'pill ok';
-    }
-
-    document.getElementById('pcTsState').textContent = pc.tailscaleState || '—';
-    document.getElementById('pcUptime').textContent = fmtUptime(pc.uptimeSeconds);
-    document.getElementById('pcCpu').textContent = pc.cpuPercent != null ? (Math.round(pc.cpuPercent) + '%') : '—';
-    document.getElementById('pcGpu').textContent = pc.gpuPercent != null
-      ? (Math.round(pc.gpuPercent) + '%' + (pc.gpuTempC != null ? (' · ' + Math.round(pc.gpuTempC) + '°C') : ''))
-      : '—';
-    document.getElementById('pcRam').textContent = pc.ramPercent != null
-      ? (Math.round(pc.ramPercent) + '%' + (pc.ramUsedGiB != null ? (' (' + Number(pc.ramUsedGiB).toFixed(1) + 'G)') : ''))
-      : '—';
-    document.getElementById('pcNet').textContent = pc.rxMbps != null
-      ? (Number(pc.rxMbps).toFixed(1) + ' / ' + Number(pc.txMbps || 0).toFixed(1) + 'M')
-      : '—';
-
-    const vramWrap = document.getElementById('vramWrap');
-    if (pc.vramUsedMiB != null && pc.vramTotalMiB > 0) {
-      vramWrap.classList.remove('hidden');
-      const pct = Math.max(0, Math.min(100, (pc.vramUsedMiB / pc.vramTotalMiB) * 100));
-      document.getElementById('pcVramText').textContent = (pc.vramUsedMiB / 1024).toFixed(1) + ' / ' + (pc.vramTotalMiB / 1024).toFixed(1) + ' GiB';
-      document.getElementById('pcVramFill').style.width = pct.toFixed(0) + '%';
-    } else {
-      vramWrap.classList.add('hidden');
-    }
-
-    const appsRow = document.getElementById('pcAppsRow');
-    appsRow.textContent = '';
-    (pc.apps || []).forEach(a => {
-      const box = document.createElement('div');
-      box.className = 'kpi';
-      const k = document.createElement('div');
-      k.className = 'k';
-      k.textContent = a.title;
-      const v = document.createElement('div');
-      v.className = 'v';
-      v.textContent = a.headline;
-      const sub = document.createElement('div');
-      sub.className = 'sub';
-      sub.textContent = a.detail;
-      box.appendChild(k); box.appendChild(v); box.appendChild(sub);
-      appsRow.appendChild(box);
-    });
-
-    const svcGrid = document.getElementById('pcServicesGrid');
-    svcGrid.textContent = '';
-    const ports = pc.ports || {};
-    SERVICES.forEach(s => {
-      const portNum = s.key === 'qbit' ? (pc.qbitPort || s.port) : s.port;
-      const url = s.fixed || (currentPcHost && portNum ? (s.scheme + '://' + currentPcHost + ':' + portNum) : '');
-      const st = portNum ? ports[String(portNum)] : null;
-      const card = document.createElement('button');
-      card.className = 'svc';
-      card.disabled = !url;
-      card.addEventListener('click', () => safeOpenUrl(url));
-      const top = document.createElement('div');
-      top.className = 'svc-top';
-      const nm = document.createElement('span');
-      nm.className = 'svc-name';
-      nm.textContent = s.name;
-      const dot = document.createElement('span');
-      dot.className = 'dot' + (st === 'listening' ? ' live' : (st === 'loopback' ? ' local' : ''));
-      top.appendChild(nm); top.appendChild(dot);
-      const sb = document.createElement('div');
-      sb.className = 'svc-sub';
-      sb.textContent = st || (portNum ? (':' + portNum + ' · ' + s.sub) : s.sub);
-      card.appendChild(top); card.appendChild(sb);
-      svcGrid.appendChild(card);
-    });
-
-    const peersBox = document.getElementById('pcPeersBox');
-    peersBox.textContent = '';
-    (pc.peers || []).slice(0, 8).forEach(peer => {
-      const row = document.createElement('div');
-      row.className = 'peer-row';
-      const left = document.createElement('div');
-      const title = document.createElement('div');
-      title.className = 'svc-name';
-      title.textContent = peer.name + (peer.online === true ? ' · Online' : (peer.online === false ? ' · Offline' : ''));
-      const meta = document.createElement('div');
-      meta.className = 'svc-sub';
-      meta.textContent = [peer.os, peer.ip, peer.path].filter(Boolean).join(' · ');
-      left.appendChild(title); left.appendChild(meta);
-      const pingBtn = document.createElement('button');
-      pingBtn.textContent = 'Ping';
-      pingBtn.disabled = !peer.ip;
-      pingBtn.addEventListener('click', async () => {
-        pingBtn.textContent = '...';
-        try { await api('/api/home/ping', { ip: peer.ip, name: peer.name }); } catch (_) {}
-        pingBtn.textContent = 'Ping';
-      });
-      row.appendChild(left); row.appendChild(pingBtn);
-      peersBox.appendChild(row);
-    });
-  }
-
-  function renderShortcuts(customShortcuts) {
-    const row = document.getElementById('shortcutsRow');
-    row.querySelectorAll('[data-custom-shortcut]').forEach(el => el.remove());
-    (customShortcuts || []).forEach(sc => {
-      const btn = document.createElement('button');
-      btn.setAttribute('data-custom-shortcut', sc.slug);
-      btn.textContent = sc.title;
-      btn.addEventListener('click', () => api('/api/shortcut/launch', { id: sc.slug }));
-      row.appendChild(btn);
-    });
-  }
-
-  function renderStatus(d) {
-    document.getElementById('mTarget').textContent = d.adb.state + ' (' + d.adb.endpoint + ')';
-    document.getElementById('mModel').textContent = d.adb.model + ' • ' + d.adb.batteryPct + '%';
-    document.getElementById('mMode').textContent = d.stream.modeTitle;
-    document.getElementById('mTransport').textContent = d.stream.transport;
-    document.getElementById('mPerf').textContent = d.stream.fps + ' fps / ' + d.stream.latencyMs + ' ms';
-    document.getElementById('mDockBatt').textContent = d.dock.batteryPct + '% • ' + d.dock.tempC + '°C';
-    document.getElementById('mTailscale').textContent = d.dock.tailscaleActive ? d.dock.tailscaleIp : 'Inactive';
-    document.getElementById('toggleStreamBtn').textContent = d.stream.active ? 'Stop Stream' : 'Start Stream';
-    document.getElementById('logs').textContent = (d.logs || []).join('\n');
-
-    const adbPill = document.getElementById('adbPill');
-    adbPill.textContent = 'ADB: ' + d.adb.state;
-    adbPill.className = 'pill ' + (d.adb.state === 'CONNECTED' ? 'ok' : '');
-
-    document.querySelectorAll('[data-mode]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.mode === d.stream.mode);
-    });
-    renderHomePc(d.homePc);
-    if (d.shortcuts) renderShortcuts(d.shortcuts);
-  }
-
-  async function unlockWithPin(pin) {
-    authErr.textContent = '';
-    authToken = (pin || '').trim();
-    if (!authToken) return;
-    try {
-      await api('/api/auth/session', {});
-      const status = await api('/api/status');
-      renderStatus(status);
-      authCard.classList.add('hidden');
-      hubMain.classList.remove('hidden');
-      badge.textContent = 'Live';
-      badge.className = 'pill ok';
-      if (sse) sse.close();
-      sse = new EventSource('/api/events');
-      sse.onmessage = (e) => { try { renderStatus(JSON.parse(e.data)); } catch(_) {} };
-      sse.onerror = () => { badge.textContent = 'Reconnecting...'; badge.className = 'pill warn'; };
-    } catch (e) {
-      authErr.textContent = (e && String(e.message).includes('429'))
-        ? 'Too many failed PIN attempts. Wait 60 seconds and try again.'
-        : 'Invalid Access PIN. Check DockLink on your phone.';
-    }
-  }
-
-  document.querySelectorAll('.tab[data-view]').forEach(tab => {
-    tab.addEventListener('click', () => {
-      const view = tab.dataset.view;
-      document.querySelectorAll('.tab[data-view]').forEach(t => t.classList.toggle('active', t === tab));
-      document.getElementById('cardHomePc').classList.toggle('hidden', view !== 'all' && view !== 'home');
-      document.getElementById('cardPad').classList.toggle('hidden', view !== 'all' && view !== 'remote');
-      document.getElementById('cardStream').classList.toggle('hidden', view !== 'all' && view !== 'remote');
-      document.getElementById('cardMonitor').classList.toggle('hidden', view !== 'all' && view !== 'shell');
-      document.getElementById('cardShell').classList.toggle('hidden', view !== 'all' && view !== 'shell');
-    });
-  });
-
-  document.getElementById('unlockBtn').addEventListener('click', () => {
-    unlockWithPin(document.getElementById('pinInput').value);
-  });
-
-  const urlPin = new URLSearchParams(window.location.search).get('pin');
-  if (urlPin) {
-    document.getElementById('pinInput').value = urlPin;
-    try { window.history.replaceState(null, '', window.location.pathname); } catch (_) {}
-    unlockWithPin(urlPin);
-  }
-
-  document.getElementById('pcRefreshBtn').addEventListener('click', async () => {
-    document.getElementById('pcStatusMsg').textContent = 'Refreshing Home PC...';
-    try { await api('/api/home/refresh', {}); } catch (_) {}
-  });
-  document.getElementById('pcWakeBtn').addEventListener('click', async () => {
-    try {
-      await api('/api/home/wake', {});
-      document.getElementById('pcStatusMsg').textContent = 'Wake-on-LAN magic packet dispatched.';
-    } catch (e) {
-      document.getElementById('pcStatusMsg').textContent = 'WoL failed: ' + e.message;
-    }
-  });
-  document.getElementById('pcOpenWebBtn').addEventListener('click', () => safeOpenUrl(currentPcUrl));
-  document.getElementById('pcCopyHostBtn').addEventListener('click', async () => {
-    const val = currentPcHost || currentPcUrl;
-    if (val && navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(val);
-        document.getElementById('pcStatusMsg').textContent = 'Copied ' + val;
-      } catch (_) {}
-    }
-  });
-
-  document.getElementById('modeHidBtn').addEventListener('click', () => {
-    padMode = 'hid';
-    document.getElementById('modeHidBtn').classList.add('active');
-    document.getElementById('modeAdbBtn').classList.remove('active');
-  });
-  document.getElementById('modeAdbBtn').addEventListener('click', () => {
-    padMode = 'adb';
-    document.getElementById('modeAdbBtn').classList.add('active');
-    document.getElementById('modeHidBtn').classList.remove('active');
-  });
-
-  document.getElementById('leftClickBtn').addEventListener('click', () => api('/api/input/mouse', { dx: 0, dy: 0, wheel: 0, click: 1 }));
-  document.getElementById('rightClickBtn').addEventListener('click', () => api('/api/input/mouse', { dx: 0, dy: 0, wheel: 0, click: 2 }));
-  document.getElementById('toggleStreamBtn').addEventListener('click', () => api('/api/stream/toggle', {}));
-  document.getElementById('resetDisplayBtn').addEventListener('click', () => api('/api/display/reset', {}));
-
-  document.querySelectorAll('[data-key]').forEach(btn => {
-    btn.addEventListener('click', () => api('/api/input/key', { keyCode: Number(btn.dataset.key) }));
-  });
-  document.querySelectorAll('[data-media]').forEach(btn => {
-    btn.addEventListener('click', () => api('/api/input/media', { consumer: Number(btn.dataset.media), adbKey: Number(btn.dataset.adb) }));
-  });
-  document.querySelectorAll('[data-mode]').forEach(btn => {
-    btn.addEventListener('click', () => api('/api/mode', { mode: btn.dataset.mode }));
-  });
-  document.querySelectorAll('[data-shortcut]').forEach(btn => {
-    btn.addEventListener('click', () => api('/api/shortcut/launch', { id: btn.dataset.shortcut }));
-  });
-  document.getElementById('sendTextBtn').addEventListener('click', () => {
-    const inp = document.getElementById('textInput');
-    if (!inp.value.trim()) return;
-    api('/api/input/text', { text: inp.value });
-    inp.value = '';
-  });
-  document.getElementById('pullClipBtn').addEventListener('click', async () => {
-    const status = document.getElementById('clipStatus');
-    try {
-      const res = await api('/api/clipboard');
-      const txt = res.text || '';
-      document.getElementById('textInput').value = txt;
-      if (navigator.clipboard && txt) {
-        try { await navigator.clipboard.writeText(txt); } catch (_) {}
-      }
-      status.textContent = txt ? ('Pulled ' + txt.length + ' chars from phone.') : 'Phone clipboard is empty.';
-    } catch (e) {
-      status.textContent = 'Clipboard pull failed: ' + e.message;
-    }
-  });
-  document.getElementById('pushClipBtn').addEventListener('click', async () => {
-    const status = document.getElementById('clipStatus');
-    const inp = document.getElementById('textInput');
-    let txt = inp.value;
-    if (!txt && navigator.clipboard) {
-      try { txt = await navigator.clipboard.readText(); inp.value = txt; } catch (_) {}
-    }
-    if (!txt) { status.textContent = 'Enter or paste text first.'; return; }
-    try {
-      await api('/api/clipboard', { text: txt });
-      status.textContent = 'Sent ' + txt.length + ' chars to phone clipboard.';
-    } catch (e) {
-      status.textContent = 'Clipboard push failed: ' + e.message;
-    }
-  });
-
-  async function runShell(cmd) {
-    const outEl = document.getElementById('shellOut');
-    outEl.textContent = '$ ' + cmd + '\nRunning...';
-    try {
-      const res = await api('/api/adb/shell', { command: cmd });
-      outEl.textContent = '$ ' + cmd + '\n' + (res.output || '(no output)');
-    } catch (e) {
-      outEl.textContent = 'Error: ' + e.message;
-    }
-  }
-  document.getElementById('runShellBtn').addEventListener('click', () => {
-    const inp = document.getElementById('shellInput');
-    if (!inp.value.trim()) return;
-    runShell(inp.value.trim());
-  });
-  document.querySelectorAll('[data-shell]').forEach(btn => {
-    btn.addEventListener('click', () => runShell(btn.dataset.shell));
-  });
-
-  const pad = document.getElementById('pad');
-  let startPos = null, lastX = 0, lastY = 0, moved = 0, pendingDx = 0, pendingDy = 0, flushTimer = null;
-  function norm(e) {
-    const r = pad.getBoundingClientRect();
-    return {
-      x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)),
-      y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))
-    };
-  }
-  function flushMouse() {
-    flushTimer = null;
-    if (pendingDx === 0 && pendingDy === 0) return;
-    const dx = Math.max(-127, Math.min(127, Math.round(pendingDx * 1.5)));
-    const dy = Math.max(-127, Math.min(127, Math.round(pendingDy * 1.5)));
-    pendingDx = 0; pendingDy = 0;
-    if (dx !== 0 || dy !== 0) api('/api/input/mouse', { dx, dy, wheel: 0, click: 0 });
-  }
-  pad.addEventListener('pointerdown', (e) => {
-    pad.setPointerCapture(e.pointerId);
-    startPos = norm(e);
-    lastX = e.clientX; lastY = e.clientY; moved = 0;
-  });
-  pad.addEventListener('pointermove', (e) => {
-    if (!startPos || padMode !== 'hid') return;
-    const dx = e.clientX - lastX, dy = e.clientY - lastY;
-    lastX = e.clientX; lastY = e.clientY;
-    moved += Math.hypot(dx, dy);
-    pendingDx += dx; pendingDy += dy;
-    if (!flushTimer) flushTimer = setTimeout(flushMouse, 24);
-  });
-  pad.addEventListener('pointerup', (e) => {
-    if (!startPos) return;
-    if (padMode === 'hid') {
-      flushMouse();
-      if (moved < 8) api('/api/input/mouse', { dx: 0, dy: 0, wheel: 0, click: e.button === 2 ? 2 : 1 });
-    } else {
-      const end = norm(e);
-      if (Math.hypot(end.x - startPos.x, end.y - startPos.y) < 0.04) api('/api/input/tap', end);
-      else api('/api/input/swipe', { x1: startPos.x, y1: startPos.y, x2: end.x, y2: end.y });
-    }
-    startPos = null;
-  });
-  pad.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const wheel = e.deltaY > 0 ? -2 : 2;
-    api('/api/input/mouse', { dx: 0, dy: 0, wheel, click: 0 });
-  }, { passive: false });
-})();
-</script>
-</body>
-</html>
-""".trimIndent()
-
-        // Ultra-compact AMOLED-black Wear OS browser remote served at /watch (zero APK install needed)
-        private val WATCH_WEB_HTML = """
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
-<title>DockLink Watch</title>
-<style>
-  *{box-sizing:border-box;font-family:system-ui,sans-serif}
-  body{margin:0;background:#000;color:#F8FAFC;padding:10px;text-align:center}
-  h3{margin:2px 0 8px;font-size:.82rem;color:#22D3EE;letter-spacing:.08em}
-  input{width:100%;padding:8px;border-radius:12px;border:1px solid #334155;background:#0F172A;color:#fff;text-align:center;font-size:1rem}
-  button{background:#111827;color:#F8FAFC;border:1px solid #334155;border-radius:99px;padding:10px 8px;font-weight:700;font-size:.78rem;min-height:42px;width:100%}
-  button.cy{background:#22D3EE;color:#000;border-color:#22D3EE}
-  .row{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
-  #wpad{width:100%;height:120px;border-radius:18px;background:#05070B;border:1px solid #22D3EE;display:flex;align-items:center;justify-content:center;color:#64748B;font-size:.75rem;touch-action:none;user-select:none;margin-top:6px}
-  .hidden{display:none}
-</style>
-</head>
-<body>
-<h3>DOCKLINK WATCH</h3>
-<div id="wAuth">
-  <input id="wPin" type="password" inputmode="numeric" placeholder="6-digit PIN"/>
-  <div style="margin-top:8px"><button class="cy" id="wGo">Connect</button></div>
-  <div id="wErr" style="color:#F43F5E;font-size:.74rem;margin-top:6px"></div>
-</div>
-<div id="wUi" class="hidden">
-  <div id="wpad">Drag = Move • Tap = Click</div>
-  <div class="row">
-    <button id="wL">L Click</button>
-    <button id="wR">R Click</button>
-  </div>
-  <div class="row">
-    <button id="wPlay" class="cy">Play/Pause</button>
-    <button id="wStream">Stream</button>
-  </div>
-  <div class="row">
-    <button id="wVolDn">Vol -</button>
-    <button id="wVolUp">Vol +</button>
-  </div>
-  <div class="row">
-    <button id="wBack">Back</button>
-    <button id="wHome">Home</button>
-  </div>
-</div>
-<script>
-(function(){
-  let tok = '';
-  async function call(p, b) {
-    const r = await fetch(p, {
-      method: b ? 'POST' : 'GET',
-      headers: { 'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json' },
-      body: b ? JSON.stringify(b) : undefined
-    });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    return r.json();
-  }
-  async function unlockWatch(pin) {
-    tok = (pin || '').trim();
-    if (!tok) return;
-    try {
-      await call('/api/status');
-      document.getElementById('wAuth').classList.add('hidden');
-      document.getElementById('wUi').classList.remove('hidden');
-    } catch (_) {
-      document.getElementById('wErr').textContent = 'Wrong PIN';
-    }
-  }
-  document.getElementById('wGo').onclick = () => unlockWatch(document.getElementById('wPin').value);
-  const watchPin = new URLSearchParams(window.location.search).get('pin');
-  if (watchPin) {
-    document.getElementById('wPin').value = watchPin;
-    try { window.history.replaceState(null, '', window.location.pathname); } catch (_) {}
-    unlockWatch(watchPin);
-  }
-  document.getElementById('wL').onclick = () => call('/api/input/mouse', { dx:0, dy:0, wheel:0, click:1 });
-  document.getElementById('wR').onclick = () => call('/api/input/mouse', { dx:0, dy:0, wheel:0, click:2 });
-  document.getElementById('wPlay').onclick = () => call('/api/input/media', { consumer:205, adbKey:85 });
-  document.getElementById('wStream').onclick = () => call('/api/stream/toggle', {});
-  document.getElementById('wVolDn').onclick = () => call('/api/input/media', { consumer:234, adbKey:25 });
-  document.getElementById('wVolUp').onclick = () => call('/api/input/media', { consumer:233, adbKey:24 });
-  document.getElementById('wBack').onclick = () => call('/api/input/key', { keyCode:4 });
-  document.getElementById('wHome').onclick = () => call('/api/input/key', { keyCode:3 });
-
-  const p = document.getElementById('wpad');
-  let down = false, lx = 0, ly = 0, mv = 0, pdx = 0, pdy = 0, tm = null;
-  function fl() {
-    tm = null;
-    const dx = Math.max(-127, Math.min(127, Math.round(pdx * 1.8)));
-    const dy = Math.max(-127, Math.min(127, Math.round(pdy * 1.8)));
-    pdx = 0; pdy = 0;
-    if (dx || dy) call('/api/input/mouse', { dx, dy, wheel:0, click:0 });
-  }
-  p.addEventListener('pointerdown', (e) => { p.setPointerCapture(e.pointerId); down = true; lx = e.clientX; ly = e.clientY; mv = 0; });
-  p.addEventListener('pointermove', (e) => {
-    if (!down) return;
-    const dx = e.clientX - lx, dy = e.clientY - ly;
-    lx = e.clientX; ly = e.clientY; mv += Math.hypot(dx, dy);
-    pdx += dx; pdy += dy;
-    if (!tm) tm = setTimeout(fl, 28);
-  });
-  p.addEventListener('pointerup', () => {
-    if (!down) return;
-    down = false; fl();
-    if (mv < 10) call('/api/input/mouse', { dx:0, dy:0, wheel:0, click:1 });
-  });
-})();
-</script>
-</body>
-</html>
-""".trimIndent()
     }
 }

@@ -458,7 +458,8 @@ class MoonlightSessionClient(
         expectedUniqueId: String = "",
         expectedMac: String = "",
         expectedHostName: String = "",
-        onIpUpdated: (suspend (String, MoonlightHostInfo) -> Unit)? = null
+        onIpUpdated: (suspend (String, MoonlightHostInfo) -> Unit)? = null,
+        onPinGenerated: (suspend (pin: String, resolvedHost: String, webUiPort: Int) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         var cleanHost = sanitizeHost(rawHost)
         val gameStreamHttpPort = if (httpPort in 1..65535 && httpPort != 47990) httpPort else 47989
@@ -522,6 +523,7 @@ class MoonlightSessionClient(
                 statusMessage = "Enter PIN $pin in Sunshine / Apollo Web UI…"
             )
         }
+        onPinGenerated?.invoke(pin, cleanHost, gameStreamHttpPort + 1)
 
         var enteredStep1 = false
         val res = runCatching {

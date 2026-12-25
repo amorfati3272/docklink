@@ -97,6 +97,7 @@ fun MoonlightSetupSection(
     var wireguardDraft by remember(vPlusConfig.wireguardHost, vPlusConfig.activeHostId) {
         mutableStateOf(vPlusConfig.wireguardHost)
     }
+    var showAutoLanChips by rememberSaveable { mutableStateOf(false) }
     var showHostEditor by rememberSaveable { mutableStateOf(false) }
     var showTailnetEditor by rememberSaveable { mutableStateOf(false) }
     var showWireGuardEditor by rememberSaveable { mutableStateOf(false) }
@@ -185,18 +186,21 @@ fun MoonlightSetupSection(
         }
     }
 
+    val isAutoOrLanRoute = vPlusConfig.hostRoute == MoonlightHostRoute.AUTO_DUAL ||
+        vPlusConfig.hostRoute == MoonlightHostRoute.LAN
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = DockMotion.sizeSpring),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // Rows 1–2: Client routing + merged LAN/Tailnet/WireGuard route chips + actions + multi-host switcher
+        // Rows 1–2: Client routing + Auto (with inline LAN chips) / Tailnet / WireGuard + actions + multi-host switcher
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy((-10).dp)
         ) {
-            // Row 1: Client Routing Chip + Merged IP Route Chips (embedded mode only)
+            // Row 1: Client Routing Chip + Auto (merged LAN) / Tailnet / WireGuard route tabs
             if (showRoutingChips || showEmbeddedControls) {
             Row(
                 modifier = Modifier
@@ -218,102 +222,244 @@ fun MoonlightSetupSection(
                     if (showRoutingChips) {
                         ChipGroupSeparator()
                     }
-                    FindHostActionChip(
-                        isScanning = isScanningHosts,
-                        onScan = onScanHosts,
-                        testTag = "moonlight_find_host_btn"
-                    )
-                    val routesToShow = if (showRoutingChips) {
-                        MoonlightHostRoute.entries
-                    } else {
-                        listOf(vPlusConfig.hostRoute)
+                    // Primary Auto chip (all LAN settings & inline chips expand underneath — no popup)
+                    val autoLabel = when {
+                        vPlusConfig.hostRoute == MoonlightHostRoute.LAN && hostDraft.isNotBlank() -> "Auto · LAN $hostDraft"
+                        hostDraft.isNotBlank() -> "Auto · $hostDraft"
+                        else -> "Auto"
                     }
-                    routesToShow.forEach { route ->
-                        val isEditingRoute = (route == MoonlightHostRoute.LAN && showHostEditor) ||
-                            (route == MoonlightHostRoute.TAILNET && showTailnetEditor) ||
-                            (route == MoonlightHostRoute.WIREGUARD && showWireGuardEditor)
-                        val labelText = when (route) {
-                            MoonlightHostRoute.AUTO_DUAL -> {
-                                if (!showRoutingChips && hostDraft.isNotBlank()) "Auto · $hostDraft" else route.label
+                    FilterChip(
+                        selected = isAutoOrLanRoute || showAutoLanChips,
+                        onClick = {
+                            if (!isAutoOrLanRoute) {
+                                onUpdateVPlusConfig { it.copy(hostRoute = MoonlightHostRoute.AUTO_DUAL) }
+                                showAutoLanChips = true
+                            } else {
+                                showAutoLanChips = !showAutoLanChips
                             }
-                            MoonlightHostRoute.LAN -> if (hostDraft.isNotBlank()) "LAN · $hostDraft" else "LAN"
-                            MoonlightHostRoute.TAILNET -> if (tailnetDraft.isNotBlank()) "Tailnet · $tailnetDraft" else "Tailnet"
-                            MoonlightHostRoute.WIREGUARD -> if (effectiveWireGuardDraft.isNotBlank()) "WireGuard · $effectiveWireGuardDraft" else "WireGuard"
-                        }
+                            showTailnetEditor = false
+                            showWireGuardEditor = false
+                            showAddHostEditor = false
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = if (showAutoLanChips) Icons.Filled.Close else Icons.Filled.Edit,
+                                contentDescription = if (showAutoLanChips) "Hide LAN chips" else "Expand LAN chips",
+                                modifier = Modifier.size(13.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = autoLabel,
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("moonlight_route_auto")
+                    )
+
+                    if (showRoutingChips || vPlusConfig.hostRoute == MoonlightHostRoute.TAILNET) {
                         FilterChip(
-                            selected = vPlusConfig.hostRoute == route || isEditingRoute,
+                            selected = vPlusConfig.hostRoute == MoonlightHostRoute.TAILNET || showTailnetEditor,
                             onClick = {
-                                when (route) {
-                                    MoonlightHostRoute.AUTO_DUAL -> {
-                                        if (!showRoutingChips) {
-                                            showHostEditor = !showHostEditor
-                                            if (showHostEditor) {
-                                                showTailnetEditor = false
-                                                showWireGuardEditor = false
-                                                showAddHostEditor = false
-                                            }
-                                        } else {
-                                            onUpdateVPlusConfig { it.copy(hostRoute = route) }
-                                            showHostEditor = false
-                                            showTailnetEditor = false
-                                            showWireGuardEditor = false
-                                            showAddHostEditor = false
-                                        }
-                                    }
-                                    MoonlightHostRoute.LAN -> {
-                                        val wasSelected = vPlusConfig.hostRoute == MoonlightHostRoute.LAN
-                                        onUpdateVPlusConfig { it.copy(hostRoute = route) }
-                                        showHostEditor = if (wasSelected || hostDraft.isBlank()) !showHostEditor else false
-                                        if (showHostEditor) {
-                                            showTailnetEditor = false
-                                            showWireGuardEditor = false
-                                            showAddHostEditor = false
-                                        }
-                                    }
-                                    MoonlightHostRoute.TAILNET -> {
-                                        val wasSelected = vPlusConfig.hostRoute == MoonlightHostRoute.TAILNET
-                                        onUpdateVPlusConfig { it.copy(hostRoute = route) }
-                                        showTailnetEditor = if (wasSelected || tailnetDraft.isBlank()) !showTailnetEditor else false
-                                        if (showTailnetEditor) {
-                                            showHostEditor = false
-                                            showWireGuardEditor = false
-                                            showAddHostEditor = false
-                                        }
-                                    }
-                                    MoonlightHostRoute.WIREGUARD -> {
-                                        val wasSelected = vPlusConfig.hostRoute == MoonlightHostRoute.WIREGUARD
-                                        onUpdateVPlusConfig { it.copy(hostRoute = route) }
-                                        showWireGuardEditor = if (wasSelected || effectiveWireGuardDraft.isBlank()) !showWireGuardEditor else false
-                                        if (showWireGuardEditor) {
-                                            showHostEditor = false
-                                            showTailnetEditor = false
-                                            showAddHostEditor = false
-                                        }
-                                    }
+                                val wasSelected = vPlusConfig.hostRoute == MoonlightHostRoute.TAILNET
+                                onUpdateVPlusConfig { it.copy(hostRoute = MoonlightHostRoute.TAILNET) }
+                                showAutoLanChips = false
+                                showHostEditor = false
+                                showTailnetEditor = if (wasSelected || tailnetDraft.isBlank()) !showTailnetEditor else false
+                                if (showTailnetEditor) {
+                                    showWireGuardEditor = false
+                                    showAddHostEditor = false
                                 }
                             },
-                            trailingIcon = if (route != MoonlightHostRoute.AUTO_DUAL || !showRoutingChips) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.Edit,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                            } else null,
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            },
                             label = {
                                 Text(
-                                    text = labelText,
+                                    text = if (tailnetDraft.isNotBlank()) "Tailnet · $tailnetDraft" else "Tailnet",
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             },
-                            modifier = Modifier.testTag("moonlight_route_${route.id}")
+                            modifier = Modifier.testTag("moonlight_route_tailnet")
+                        )
+                    }
+
+                    if (showRoutingChips || vPlusConfig.hostRoute == MoonlightHostRoute.WIREGUARD) {
+                        FilterChip(
+                            selected = vPlusConfig.hostRoute == MoonlightHostRoute.WIREGUARD || showWireGuardEditor,
+                            onClick = {
+                                val wasSelected = vPlusConfig.hostRoute == MoonlightHostRoute.WIREGUARD
+                                onUpdateVPlusConfig { it.copy(hostRoute = MoonlightHostRoute.WIREGUARD) }
+                                showAutoLanChips = false
+                                showHostEditor = false
+                                showWireGuardEditor = if (wasSelected || effectiveWireGuardDraft.isBlank()) !showWireGuardEditor else false
+                                if (showWireGuardEditor) {
+                                    showTailnetEditor = false
+                                    showAddHostEditor = false
+                                }
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (effectiveWireGuardDraft.isNotBlank()) "WireGuard · $effectiveWireGuardDraft" else "WireGuard",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("moonlight_route_wireguard")
                         )
                     }
                 }
             }
+            }
+
+            // Inline LAN sub-chips opened by Auto (replaces standalone LAN tab and popups)
+            AnimatedVisibility(
+                visible = showEmbeddedControls && showAutoLanChips,
+                enter = DockMotion.rowEnter,
+                exit = DockMotion.rowExit
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = showHostEditor,
+                        onClick = {
+                            showHostEditor = !showHostEditor
+                            if (showHostEditor) {
+                                showTailnetEditor = false
+                                showWireGuardEditor = false
+                                showAddHostEditor = false
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (hostDraft.isNotBlank()) "LAN IP · $hostDraft" else "Set LAN IP",
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("moonlight_auto_lan_ip_chip")
+                    )
+                    FindHostActionChip(
+                        isScanning = isScanningHosts,
+                        onScan = onScanHosts,
+                        testTag = "moonlight_find_host_btn"
+                    )
+                    FilterChip(
+                        selected = vPlusConfig.hostRoute == MoonlightHostRoute.LAN,
+                        onClick = {
+                            val nextRoute = if (vPlusConfig.hostRoute == MoonlightHostRoute.LAN) {
+                                MoonlightHostRoute.AUTO_DUAL
+                            } else {
+                                MoonlightHostRoute.LAN
+                            }
+                            onUpdateVPlusConfig { it.copy(hostRoute = nextRoute) }
+                        },
+                        label = {
+                            Text(
+                                text = if (vPlusConfig.hostRoute == MoonlightHostRoute.LAN) "LAN Only · On" else "LAN Only",
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("moonlight_route_lan")
+                    )
+                    if (!showRoutingChips) {
+                        FilterChip(
+                            selected = vPlusConfig.hostRoute == MoonlightHostRoute.TAILNET || showTailnetEditor,
+                            onClick = {
+                                onUpdateVPlusConfig { it.copy(hostRoute = MoonlightHostRoute.TAILNET) }
+                                showTailnetEditor = !showTailnetEditor
+                                showHostEditor = false
+                                showWireGuardEditor = false
+                            },
+                            label = {
+                                Text(
+                                    text = if (tailnetDraft.isNotBlank()) "Tailnet · $tailnetDraft" else "Tailnet IP",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("moonlight_auto_tailnet_chip")
+                        )
+                        FilterChip(
+                            selected = vPlusConfig.hostRoute == MoonlightHostRoute.WIREGUARD || showWireGuardEditor,
+                            onClick = {
+                                onUpdateVPlusConfig { it.copy(hostRoute = MoonlightHostRoute.WIREGUARD) }
+                                showWireGuardEditor = !showWireGuardEditor
+                                showHostEditor = false
+                                showTailnetEditor = false
+                            },
+                            label = {
+                                Text(
+                                    text = if (effectiveWireGuardDraft.isNotBlank()) "WG · $effectiveWireGuardDraft" else "WireGuard IP",
+                                    style = MonoTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("moonlight_auto_wg_chip")
+                        )
+                    }
+                    FilterChip(
+                        selected = false,
+                        enabled = !sessionState.isQueryingHost && activeEndpointDraft.isNotBlank(),
+                        onClick = { onProbeHost(activeEndpointDraft) },
+                        leadingIcon = {
+                            if (sessionState.isQueryingHost) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = stringResource(R.string.action_refresh),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = "Ping Host",
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("moonlight_auto_ping_chip")
+                    )
+                }
             }
 
             // Row 2: Client Action + Multi-Host Switcher + Conditional Pair PIN + Sunshine UI + Ping

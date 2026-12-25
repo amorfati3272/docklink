@@ -281,19 +281,47 @@ fun StreamTransportHeader(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            MoonlightHostRoute.entries.forEach { route ->
+                            listOf(
+                                MoonlightHostRoute.AUTO_DUAL,
+                                MoonlightHostRoute.TAILNET,
+                                MoonlightHostRoute.WIREGUARD
+                            ).forEach { route ->
+                                val isAutoSelected = route == MoonlightHostRoute.AUTO_DUAL &&
+                                    (activeHostRoute == MoonlightHostRoute.AUTO_DUAL || activeHostRoute == MoonlightHostRoute.LAN)
                                 FilterChip(
-                                    selected = activeHostRoute == route,
+                                    selected = isAutoSelected || activeHostRoute == route,
                                     onClick = { onSelectHostRoute(route) },
                                     label = {
                                         Text(
-                                            text = route.label,
+                                            text = if (route == MoonlightHostRoute.AUTO_DUAL) {
+                                                if (activeHostRoute == MoonlightHostRoute.LAN) "Auto (LAN)" else "Auto"
+                                            } else route.label,
                                             style = MonoTextStyle,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                     },
                                     modifier = Modifier.testTag("stream_drawer_route_${route.id}")
+                                )
+                            }
+                            if (activeHostRoute == MoonlightHostRoute.AUTO_DUAL || activeHostRoute == MoonlightHostRoute.LAN) {
+                                FilterChip(
+                                    selected = activeHostRoute == MoonlightHostRoute.LAN,
+                                    onClick = {
+                                        onSelectHostRoute(
+                                            if (activeHostRoute == MoonlightHostRoute.LAN) MoonlightHostRoute.AUTO_DUAL
+                                            else MoonlightHostRoute.LAN
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "LAN Only",
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("stream_drawer_route_lan")
                                 )
                             }
                         }

@@ -1,5 +1,11 @@
 package com.example.ui.components.link
 
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -28,13 +35,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.core.link.DisplayControlState
+import com.example.core.link.LinkAndroidCompatibilityResolver
+import com.example.core.link.LinkDeviceCompatibilityReport
+import com.example.core.link.LinkFeatureCompatibility
+import com.example.core.link.LinkSupportTier
 import com.example.core.link.QuickTogglesState
 import com.example.core.link.SoundMediaState
 import com.example.ui.components.MachinedCard
@@ -82,8 +95,31 @@ fun LinkQuickToolsSection(
     onSetKeepScreenAwake: (Boolean) -> Unit,
     onTakeRemoteScreenshot: () -> Unit,
     onLockRemoteScreen: () -> Unit,
+    isPrivilegedShellActive: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val compatibilityReport = remember(
+        context,
+        isPrivilegedShellActive,
+        showWriteSettingsHint
+    ) {
+        val canWrite = runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
+        val hasDnd = runCatching {
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                ?.isNotificationPolicyAccessGranted == true
+        }.getOrDefault(false)
+        val hasBtConnect = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || runCatching {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        LinkAndroidCompatibilityResolver.resolveForDevice(
+            privilegedShellActive = isPrivilegedShellActive,
+            canWriteSettings = canWrite,
+            hasDndPolicyAccess = hasDnd,
+            hasBluetoothConnect = hasBtConnect
+        )
+    }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -149,6 +185,7 @@ fun LinkQuickToolsSection(
 
         LinkQuickTogglesCard(
             state = quickToggles,
+            compatibilityById = compatibilityReport.features.associateBy { it.id },
             onToggleQuickSetting = onToggleQuickSetting
         )
 
@@ -175,12 +212,15 @@ fun LinkQuickToolsSection(
             onTakeRemoteScreenshot = onTakeRemoteScreenshot,
             onLockRemoteScreen = onLockRemoteScreen
         )
+
+        LinkAndroidSupportMatrixCard(report = compatibilityReport)
     }
 }
 
 @Composable
 private fun LinkQuickTogglesCard(
     state: QuickTogglesState,
+    compatibilityById: Map<String, LinkFeatureCompatibility>,
     onToggleQuickSetting: (String, Boolean) -> Unit
 ) {
     val summary = buildList {
@@ -264,6 +304,7 @@ private fun LinkQuickTogglesCard(
                 QuickToggleTile(
                     label = "Wi-Fi",
                     enabled = state.wifiEnabled,
+                    methodLabel = compatibilityById["wifi"]?.tier?.badgeLabel,
                     activeIcon = Icons.Filled.Wifi,
                     inactiveIcon = Icons.Filled.WifiOff,
                     onClick = { onToggleQuickSetting("wifi", !state.wifiEnabled) },
@@ -274,6 +315,7 @@ private fun LinkQuickTogglesCard(
                 QuickToggleTile(
                     label = "Bluetooth",
                     enabled = state.bluetoothEnabled,
+                    methodLabel = compatibilityById["bt"]?.tier?.badgeLabel,
                     activeIcon = Icons.Filled.Bluetooth,
                     inactiveIcon = Icons.Filled.BluetoothDisabled,
                     onClick = { onToggleQuickSetting("bt", !state.bluetoothEnabled) },
@@ -290,6 +332,7 @@ private fun LinkQuickTogglesCard(
                 QuickToggleTile(
                     label = "Flashlight",
                     enabled = state.flashlightEnabled,
+                    methodLabel = compatibilityById["flashlight"]?.tier?.badgeLabel,
                     activeIcon = Icons.Filled.FlashlightOn,
                     inactiveIcon = Icons.Filled.FlashlightOff,
                     onClick = { onToggleQuickSetting("flashlight", !state.flashlightEnabled) },
@@ -300,6 +343,7 @@ private fun LinkQuickTogglesCard(
                 QuickToggleTile(
                     label = "Hotspot",
                     enabled = state.tetherEnabled,
+                    methodLabel = compatibilityById["tether"]?.tier?.badgeLabel,
                     activeIcon = Icons.Filled.WifiTethering,
                     inactiveIcon = Icons.Filled.WifiTetheringOff,
                     onClick = { onToggleQuickSetting("tether", !state.tetherEnabled) },
@@ -312,6 +356,7 @@ private fun LinkQuickTogglesCard(
             QuickToggleTile(
                 label = "Mobile Data",
                 enabled = state.mobileDataEnabled,
+                methodLabel = compatibilityById["mobile_data"]?.tier?.badgeLabel,
                 activeIcon = Icons.Filled.SignalCellularAlt,
                 inactiveIcon = Icons.Filled.SignalCellularAlt,
                 onClick = { onToggleQuickSetting("mobile_data", !state.mobileDataEnabled) },
@@ -327,6 +372,7 @@ private fun LinkQuickTogglesCard(
 private fun QuickToggleTile(
     label: String,
     enabled: Boolean,
+    methodLabel: String? = null,
     activeIcon: ImageVector,
     inactiveIcon: ImageVector,
     onClick: () -> Unit,
@@ -384,7 +430,13 @@ private fun QuickToggleTile(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (enabled) "ON" else "OFF",
+                    text = buildString {
+                        append(if (enabled) "ON" else "OFF")
+                        if (!methodLabel.isNullOrBlank()) {
+                            append(" · ")
+                            append(methodLabel)
+                        }
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (enabled) {
                         MaterialTheme.colorScheme.secondary
@@ -392,8 +444,118 @@ private fun QuickToggleTile(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     maxLines = 1,
-                    softWrap = false
+                    overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinkAndroidSupportMatrixCard(
+    report: LinkDeviceCompatibilityReport
+) {
+    CollapsibleLinkCard(
+        title = "Android Version Matrix",
+        icon = Icons.Filled.Security,
+        testTag = "link_quick_card_os_matrix",
+        initiallyExpanded = false,
+        collapsedSummary = "Android ${report.releaseLabel} (API ${report.sdkInt}) · ${report.directCount} Direct · ${report.panelCount} Panel · ${report.privilegedCount} Shizuku",
+        trailing = {
+            TelemetryPill(
+                label = "API ${report.sdkInt}",
+                dotColor = MaterialTheme.colorScheme.primary
+            )
+        }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "This device: Android ${report.releaseLabel} (API ${report.sdkInt})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${report.directCount} Direct API · ${report.appAccessCount} App Access · ${report.panelCount} System Panel · ${report.privilegedCount} Shizuku/ADB",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Controls automatically run direct native APIs where allowed by your Android version, otherwise opening the Android panel or using Shizuku/ADB.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            report.features.forEachIndexed { idx, feature ->
+                val tierColor = when (feature.tier) {
+                    LinkSupportTier.DIRECT_API -> MaterialTheme.colorScheme.secondary
+                    LinkSupportTier.PERMISSION_API -> MaterialTheme.colorScheme.tertiary
+                    LinkSupportTier.SYSTEM_PANEL -> MaterialTheme.colorScheme.primary
+                    LinkSupportTier.PRIVILEGED_BRIDGE -> MaterialTheme.colorScheme.primary
+                    LinkSupportTier.LIMITED -> MaterialTheme.colorScheme.error
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("link_os_matrix_row_${feature.id}"),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${feature.featureName} · ${feature.category}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = tierColor.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, tierColor.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = feature.tier.badgeLabel,
+                                style = MonoTextStyle,
+                                color = tierColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = feature.currentBehavior,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = feature.versionMatrix,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                    )
+                }
+                if (idx < report.features.lastIndex) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                }
             }
         }
     }

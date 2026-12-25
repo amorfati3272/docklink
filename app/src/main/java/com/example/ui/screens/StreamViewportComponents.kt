@@ -192,6 +192,8 @@ import android.webkit.WebView
 import com.example.core.remotedesktop.ExtraRemoteConfig
 import com.example.core.remotedesktop.ExtraRemoteProtocol
 import com.example.core.remotedesktop.ExtraRemoteState
+import com.example.core.rdp.FreeRdpConfig
+import com.example.core.rdp.FreeRdpSessionState
 import com.example.core.steam.SteamLinkSessionState
 import com.example.core.tailnet.EmbeddedTailnetState
 import com.example.core.vnc.VncConfig
@@ -272,6 +274,12 @@ internal fun StreamViewportCard(
     vncRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
     onProbeVncHost: () -> Unit = {},
     onUpdateVncConfig: ((VncConfig) -> VncConfig) -> Unit = {},
+    freeRdpFramebuffer: Bitmap? = null,
+    freeRdpConfig: FreeRdpConfig = FreeRdpConfig(),
+    freeRdpSessionState: FreeRdpSessionState = FreeRdpSessionState(),
+    freeRdpRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
+    onProbeFreeRdpHost: () -> Unit = {},
+    onUpdateFreeRdpConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var quickOverlayOpen by remember { mutableStateOf(false) }
@@ -656,6 +664,74 @@ internal fun StreamViewportCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                } else if (uiState.streamConfig.mode == RemoteMode.RDP && telemetry.isStreaming && freeRdpFramebuffer != null) {
+                    val rdpImg = remember(freeRdpFramebuffer) { freeRdpFramebuffer.asImageBitmap() }
+                    Image(
+                        bitmap = rdpImg,
+                        contentDescription = "Live Windows RD framebuffer",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(freeRdpFramebuffer.width, freeRdpFramebuffer.height) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val vw = size.width.toFloat().coerceAtLeast(1f)
+                                    val vh = size.height.toFloat().coerceAtLeast(1f)
+                                    val fbAspect = freeRdpFramebuffer.width.toFloat().coerceAtLeast(1f) /
+                                        freeRdpFramebuffer.height.toFloat().coerceAtLeast(1f)
+                                    val viewAspect = vw / vh
+                                    val drawW = if (viewAspect > fbAspect) vh * fbAspect else vw
+                                    val drawH = if (viewAspect > fbAspect) vh else vw / fbAspect
+                                    val offX = (vw - drawW) * 0.5f
+                                    val offY = (vh - drawH) * 0.5f
+                                    fun toNorm(pos: Offset): Pair<Float, Float> =
+                                        ((pos.x - offX) / drawW.coerceAtLeast(1f)).coerceIn(0f, 1f) to
+                                            ((pos.y - offY) / drawH.coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+                                    val (dx, dy) = toNorm(down.position)
+                                    latestOnSendTouch(MotionEvent.ACTION_DOWN, dx, dy)
+                                    var lastX = dx
+                                    var lastY = dy
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull() ?: break
+                                        val (nx, ny) = toNorm(change.position)
+                                        lastX = nx
+                                        lastY = ny
+                                        if (change.pressed) {
+                                            latestOnSendTouch(MotionEvent.ACTION_MOVE, nx, ny)
+                                        } else {
+                                            latestOnSendTouch(MotionEvent.ACTION_UP, nx, ny)
+                                            break
+                                        }
+                                    }
+                                    if (!currentEvent.changes.any { it.pressed }) {
+                                        latestOnSendTouch(MotionEvent.ACTION_UP, lastX, lastY)
+                                    }
+                                }
+                            }
+                            .testTag("stream_rdp_framebuffer")
+                    )
+                } else if (uiState.streamConfig.mode == RemoteMode.RDP && telemetry.isStreaming && freeRdpFramebuffer == null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = freeRdpSessionState.statusDetail.ifBlank { "Receiving RDP desktop graphics…" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 } else if (isVideoMode && ((telemetry.isStreaming && !isDeskflowKvmStreaming) || isSteamLinkClientStreaming || (isMoonlightMode && (moonlightSessionState.isConnected || moonlightSessionState.isConnecting)))) {
                     AndroidView(
                         factory = { ctx ->
@@ -984,42 +1060,174 @@ internal fun StreamViewportCard(
                                 }
                             }
                         } else if (uiState.streamConfig.mode == RemoteMode.RDP) {
-                            val activeSavedHost = moonlightVPlusConfig.activeSavedHost()
-                            val resolvedLan = sunshineHost.ifBlank { activeSavedHost?.lanHost.orEmpty() }
-                            val resolvedTailnet = moonlightVPlusConfig.tailnetHost.ifBlank {
-                                activeSavedHost?.tailnetHost.orEmpty()
-                            }
-                            val resolvedWg = moonlightVPlusConfig.wireguardHost.ifBlank {
-                                activeSavedHost?.wireguardHost.orEmpty()
-                            }.ifBlank { fallbackWireGuardIp }
-                            val activeRdpHost = moonlightVPlusConfig.hostRoute.resolveEndpoint(
-                                lanHost = resolvedLan,
-                                tailnetHost = resolvedTailnet,
-                                wireguardHost = resolvedWg,
-                                preferTailnetOnAuto = true
+                            val activeRdpHost = freeRdpConfig.resolveEndpoint(
+                                fallbackLan = sunshineHost,
+                                fallbackTailnet = moonlightVPlusConfig.tailnetHost,
+                                fallbackWg = fallbackWireGuardIp
                             ).trim()
-                            Text(
-                                text = "WINDOWS RD",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                textAlign = TextAlign.Center
-                            )
+                            val preferExternalRdp = freeRdpRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
+                            var standbyCredsOpen by remember(freeRdpSessionState.needsCredentials) {
+                                mutableStateOf(freeRdpSessionState.needsCredentials)
+                            }
+                            var standbyUserDraft by remember(freeRdpSessionState.needsCredentials) {
+                                mutableStateOf(freeRdpConfig.username)
+                            }
+                            var standbyDomainDraft by remember(freeRdpSessionState.needsCredentials) {
+                                mutableStateOf(freeRdpConfig.domain)
+                            }
+                            var standbyPassDraft by remember(freeRdpSessionState.needsCredentials) {
+                                mutableStateOf(freeRdpConfig.password)
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "WINDOWS RD",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                TelemetryPill(
+                                    label = when {
+                                        preferExternalRdp -> "EXTERNAL"
+                                        freeRdpSessionState.isConnecting -> "CONNECTING"
+                                        freeRdpSessionState.needsCredentials -> "SIGN IN"
+                                        freeRdpSessionState.negotiatedProtocol.isNotBlank() -> freeRdpSessionState.negotiatedProtocol
+                                        else -> "RDP"
+                                    },
+                                    dotColor = when {
+                                        freeRdpSessionState.needsCredentials -> MaterialTheme.colorScheme.tertiary
+                                        freeRdpSessionState.isConnected -> MaterialTheme.colorScheme.secondary
+                                        freeRdpSessionState.error != null -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = telemetry.statusDetail.ifBlank { "RDP (Built-in or App)" },
+                                text = telemetry.statusDetail.ifBlank { "Built-in RDP (NLA / TLS) or External App" },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = if (!freeRdpSessionState.error.isNullOrBlank()) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (activeRdpHost.isNotBlank()) {
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(6.dp))
                                 TelemetryPill(
-                                    label = "${moonlightVPlusConfig.hostRoute.label}: $activeRdpHost",
+                                    label = "${freeRdpConfig.hostRoute.label}: $activeRdpHost:${freeRdpConfig.port}",
                                     dotColor = MaterialTheme.colorScheme.primary
                                 )
+                            }
+                            if (!preferExternalRdp && (standbyCredsOpen || freeRdpSessionState.needsCredentials)) {
+                                Spacer(Modifier.height(8.dp))
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(0.92f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedTextField(
+                                            value = standbyUserDraft,
+                                            onValueChange = { standbyUserDraft = it },
+                                            label = { Text("Username", maxLines = 1) },
+                                            singleLine = true,
+                                            textStyle = MonoTextStyle,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("stream_rdp_standby_user_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = standbyDomainDraft,
+                                            onValueChange = { standbyDomainDraft = it },
+                                            label = { Text("Domain", maxLines = 1) },
+                                            singleLine = true,
+                                            textStyle = MonoTextStyle,
+                                            modifier = Modifier
+                                                .weight(0.8f)
+                                                .testTag("stream_rdp_standby_domain_input")
+                                        )
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedTextField(
+                                            value = standbyPassDraft,
+                                            onValueChange = { standbyPassDraft = it },
+                                            label = { Text("Password", maxLines = 1) },
+                                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                            singleLine = true,
+                                            textStyle = MonoTextStyle,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("stream_rdp_standby_password_input")
+                                        )
+                                        FilledTonalButton(
+                                            enabled = standbyUserDraft.isNotBlank() && standbyPassDraft.isNotEmpty(),
+                                            onClick = {
+                                                val u = standbyUserDraft.trim()
+                                                val d = standbyDomainDraft.trim()
+                                                val p = standbyPassDraft
+                                                onUpdateFreeRdpConfig { it.copy(username = u, domain = d, password = p) }
+                                                standbyCredsOpen = false
+                                                onStartStream()
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("stream_rdp_standby_connect_btn")
+                                        ) {
+                                            Text("Connect", maxLines = 1)
+                                        }
+                                    }
+                                }
+                            } else if (!preferExternalRdp && activeRdpHost.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onProbeFreeRdpHost,
+                                        enabled = !freeRdpSessionState.isProbing,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stream_rdp_standby_ping_btn")
+                                    ) {
+                                        Text(
+                                            text = if (freeRdpSessionState.isProbing) "Pinging…" else "Ping :${freeRdpConfig.port}",
+                                            style = MonoTextStyle,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            standbyUserDraft = freeRdpConfig.username
+                                            standbyDomainDraft = freeRdpConfig.domain
+                                            standbyPassDraft = freeRdpConfig.password
+                                            standbyCredsOpen = true
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stream_rdp_standby_creds_btn")
+                                    ) {
+                                        Text(
+                                            text = if (freeRdpConfig.username.isNotBlank() && freeRdpConfig.password.isNotEmpty()) {
+                                                "Credentials ✓"
+                                            } else {
+                                                "Credentials"
+                                            },
+                                            style = MonoTextStyle,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         } else if (uiState.streamConfig.mode == RemoteMode.VNC) {
                             val activeVncHost = vncConfig.resolveEndpoint(
@@ -1697,11 +1905,13 @@ internal fun StreamViewportCard(
                             } else {
                                 moonlightVPlusConfig.selectedAppTitle.ifBlank { "Stream" }
                             }
+                            val needsPairingFlow = showEmbedded && !isHostPaired
+                            val hasActivePin = moonlightSessionState.activePairPin != null
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (showEmbedded && activeHost.isNotBlank() && (!isHostPaired || moonlightSessionState.isPairing)) {
+                                if (showEmbedded && activeHost.isNotBlank() && moonlightSessionState.isPairing) {
                                     OutlinedButton(
                                         onClick = { onPairMoonlightHost(activeHost) },
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
@@ -1710,19 +1920,13 @@ internal fun StreamViewportCard(
                                             .testTag("preview_moonlight_pair_btn")
                                     ) {
                                         Icon(
-                                            imageVector = if (moonlightSessionState.isPairing) Icons.Filled.Close else Icons.Filled.Key,
+                                            imageVector = Icons.Filled.Close,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = moonlightSessionState.activePairPin?.let {
-                                                if (moonlightSessionState.isPairing) "PIN $it · Cancel" else "PIN $it"
-                                            } ?: if (moonlightSessionState.isPairing) {
-                                                "Cancel Pair"
-                                            } else {
-                                                stringResource(R.string.moonlight_pair_pin)
-                                            },
+                                            text = "Cancel Pair",
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -1768,7 +1972,11 @@ internal fun StreamViewportCard(
                                         .testTag("stream_toggle_button")
                                 ) {
                                     Icon(
-                                        imageVector = if (preferExternalApp) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.PlayArrow,
+                                        imageVector = when {
+                                            preferExternalApp -> Icons.AutoMirrored.Filled.OpenInNew
+                                            needsPairingFlow || hasActivePin -> Icons.Filled.Key
+                                            else -> Icons.Filled.PlayArrow
+                                        },
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1776,6 +1984,10 @@ internal fun StreamViewportCard(
                                     Text(
                                         text = when {
                                             preferExternalApp -> "Open Moonlight"
+                                            moonlightSessionState.activePairPin != null ->
+                                                "Copy PIN ${moonlightSessionState.activePairPin} & Open Host"
+                                            needsPairingFlow && activeHost.isNotBlank() ->
+                                                "Copy PIN & Open Host"
                                             moonlightSessionState.apps.isNotEmpty() || moonlightVPlusConfig.isSteamSelected() ->
                                                 "Launch $appLabel"
                                             else -> stringResource(R.string.action_start_stream)
@@ -1854,12 +2066,15 @@ internal fun StreamViewportCard(
                     ViewportCornerQuickActions(
                         showPip = onEnterPipMode != null,
                         showScreenshot = textureViewRef != null ||
-                            (uiState.streamConfig.mode == RemoteMode.VNC && vncFramebuffer != null),
+                            (uiState.streamConfig.mode == RemoteMode.VNC && vncFramebuffer != null) ||
+                            (uiState.streamConfig.mode == RemoteMode.RDP && freeRdpFramebuffer != null),
                         onEnterPipMode = { onEnterPipMode?.invoke() },
                         onCaptureScreenshot = {
                             val bmp = try {
                                 if (uiState.streamConfig.mode == RemoteMode.VNC && vncFramebuffer != null) {
                                     vncFramebuffer.copy(Bitmap.Config.ARGB_8888, false)
+                                } else if (uiState.streamConfig.mode == RemoteMode.RDP && freeRdpFramebuffer != null) {
+                                    freeRdpFramebuffer.copy(Bitmap.Config.ARGB_8888, false)
                                 } else {
                                     textureViewRef?.bitmap
                                 }

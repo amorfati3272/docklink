@@ -66,19 +66,10 @@ internal data class StartupGuideStep(
 
 internal val STARTUP_GUIDE_STEPS: List<StartupGuideStep> = listOf(
     StartupGuideStep(
-        id = "setup",
-        icon = Icons.Filled.AutoAwesome,
-        badge = "PERSONALIZE",
-        title = "1 · Tailor Your Devices & Services",
-        summary = "Tell DockLink what other devices and services you use so it can automatically enable what you need and hide unused desktop clutter.",
-        bullets = emptyList(),
-        isInteractiveSetup = true
-    ),
-    StartupGuideStep(
         id = "dock",
         icon = Icons.Filled.Dashboard,
         badge = "DOCK TAB",
-        title = "2 · Dock, Decks & Touch Grid",
+        title = "1 · Dock, Decks & Touch Grid",
         summary = "Your home command deck for live device status, quick launches, and customizable widgets.",
         bullets = listOf(
             "Classic Banners vs Touch Grid: Switch layouts in Settings → Dock Decks, or long-press any deck/tile on Dock to reorder, resize, or customize widgets.",
@@ -90,7 +81,7 @@ internal val STARTUP_GUIDE_STEPS: List<StartupGuideStep> = listOf(
         id = "link",
         icon = Icons.Filled.Link,
         badge = "LINK TAB",
-        title = "3 · Link, Fleet & Wear OS",
+        title = "2 · Link, Fleet & Wear OS",
         summary = "Two-way cross-device controls across Wi-Fi LAN, Wireless ADB, Bluetooth, and Wear OS.",
         bullets = listOf(
             "Live Controls & Quick Tools: Adjust remote volume streams, brightness, media transport, Wi-Fi/BT/DND toggles, screenshots, URL push, and two-way clipboard sync.",
@@ -102,7 +93,7 @@ internal val STARTUP_GUIDE_STEPS: List<StartupGuideStep> = listOf(
         id = "control",
         icon = Icons.Filled.TouchApp,
         badge = "CONTROL TAB",
-        title = "4 · Control, Input Tunes & Share Input",
+        title = "3 · Control, Input Tunes & Share Input",
         summary = "Turn your phone into a Bluetooth HID, scrcpy, or remote desktop Trackpad, Air Mouse, Keyboard, Gamepad, or Media Remote.",
         bullets = listOf(
             "Trackpad & Air Mouse Tune: Tap the top Tune icon to adjust sensitivity, acceleration curve, natural scroll, volume-button mouse clicks, modifier rails, and numpad overlay.",
@@ -114,7 +105,7 @@ internal val STARTUP_GUIDE_STEPS: List<StartupGuideStep> = listOf(
         id = "stream",
         icon = Icons.Filled.LiveTv,
         badge = "STREAM TAB",
-        title = "5 · Stream & Remote Desktop",
+        title = "4 · Stream & Remote Desktop",
         summary = "Low-latency Android display streaming via scrcpy alongside native PC remote desktop engines.",
         bullets = listOf(
             "Android scrcpy Modes: Launch Virtual Display, Mirror, App Launch, Game Mode, or Audio-Only with custom resolution, DPI, FPS, bitrate, scrcpy port, and auto display recovery.",
@@ -126,12 +117,21 @@ internal val STARTUP_GUIDE_STEPS: List<StartupGuideStep> = listOf(
         id = "hub_settings",
         icon = Icons.Filled.Hub,
         badge = "HUB & SETTINGS",
-        title = "6 · Hub, Self-Hosted & Settings",
+        title = "5 · Hub, Self-Hosted & Settings",
         summary = "Manage your LAN Web Hub, VPN tunnels, Wake-on-LAN, power budgets, privacy gates, and profile backups.",
         bullets = listOf(
             "Web Hub & Self-Hosted: Start the PIN-protected LAN/Tailscale Web Hub (with port & QR code right in Hub), wake PCs via WoL, monitor Home Server telemetry, and manage Tailnet, WireGuard, Syncthing, and SSH.",
             "Power & Privacy Controls: Pick Eco, Balanced, or Performance power profiles, fine-tune per-subsystem polling intervals, and control Remote ADB Shell & Destructive Link safety gates.",
             "5 Deck Photos & Backup: Theme Classic Banners with up to 5 phone photos, export/restore full JSON profile backups, or re-open this 6-step guide anytime from Settings → System & Backup."
         )
+    ),
+    StartupGuideStep(
+        id = "setup",
+        icon = Icons.Filled.AutoAwesome,
+        badge = "PERSONALIZE",
+        title = "6 · Tailor Your Devices & Services",
+        summary = "Tell DockLink what other devices and services you use so it can automatically enable what you need and hide unused desktop clutter.",
+        bullets = emptyList(),
+        isInteractiveSetup = true
     )
 )

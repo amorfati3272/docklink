@@ -91,6 +91,7 @@ import com.example.core.tailnet.EmbeddedTailnetState
 import com.example.core.vnc.VncConfig
 import com.example.core.wireguard.EmbeddedWireGuardConfig
 import com.example.core.wireguard.EmbeddedWireGuardState
+import com.example.core.webhub.WebHubShareCoordinator
 import com.example.data.DockSettings
 import com.example.data.local.AppShortcutEntity
 import com.example.data.local.SessionLogEntity
@@ -118,6 +119,7 @@ import com.example.ui.components.shortRemoteSolutionLabel
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SettingToggleChip
 import com.example.ui.components.MoonlightHostServerCard
+import com.example.ui.components.hub.WebHubSharingCard
 import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.components.TelemetryPill
 import com.example.ui.icons.automirrored.filled.OpenInNew
@@ -301,6 +303,7 @@ fun HubScreen(
     onSendClipboardToTarget: (String) -> Unit = {},
     onUpdateWebHubPort: (Int) -> Unit = {},
     onSetAllowRemoteAdbShell: (Boolean) -> Unit = {},
+    webHubShareCoordinator: WebHubShareCoordinator? = null,
     onOpenSettings: () -> Unit = {},
     onOpenStartupGuide: () -> Unit = {},
     onNotify: (String) -> Unit = {},
@@ -720,6 +723,14 @@ fun HubScreen(
                                     Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(stringResource(R.string.hub_webhub_copy_autopin), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+
+                                if (webHubShareCoordinator != null && isRunning) {
+                                    Spacer(Modifier.height(10.dp))
+                                    WebHubSharingCard(
+                                        coordinator = webHubShareCoordinator,
+                                        isServerRunning = isRunning
+                                    )
                                 }
 
                                 Spacer(Modifier.height(10.dp))

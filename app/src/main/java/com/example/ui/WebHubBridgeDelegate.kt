@@ -16,6 +16,7 @@ import com.example.core.hid.BluetoothHidController
 import com.example.core.model.RemoteMode
 import com.example.core.scrcpy.ScrcpySessionClient
 import com.example.core.webhub.WebHubServer
+import com.example.core.webhub.WebHubShareCoordinator
 import com.example.data.DockPreferences
 import com.example.data.DockSettings
 import com.example.data.local.AppShortcutEntity
@@ -25,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Owns the embedded WebHubServer lifecycle, status snapshot assembly, and HTTP/SSE action dispatch.
@@ -56,10 +58,16 @@ class WebHubBridgeDelegate(
     private val logEvent: (category: String, message: String) -> Unit,
     private val showBanner: (String) -> Unit
 ) {
+    val webHubShareCoordinator = WebHubShareCoordinator(
+        shareDir = File(app.cacheDir, "dockhub_share"),
+        scope = scope
+    )
+
     private val webHubServer = WebHubServer(
         shareTelemetryProvider = { settingsProvider().shareTelemetryWithPeers },
         isTelemetryRequesterAllowed = isTelemetryRequesterAllowed,
         localTelemetryProvider = localTelemetryJsonProvider,
+        shareCoordinator = webHubShareCoordinator,
         statusProvider = {
             val ui = uiStateProvider()
             val curSettings = settingsProvider()
@@ -391,5 +399,6 @@ class WebHubBridgeDelegate(
 
     fun shutdown() {
         webHubServer.shutdown()
+        webHubShareCoordinator.clearSharing()
     }
 }
