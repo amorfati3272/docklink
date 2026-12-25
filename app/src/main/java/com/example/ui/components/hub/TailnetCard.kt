@@ -42,8 +42,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -83,6 +85,7 @@ fun EmbeddedTailnetCard(
     onOpenTailscaleApp: () -> Unit,
     onUpdateConfig: (EmbeddedTailnetConfig, reconnectIfConnected: Boolean) -> Unit,
     onOpenBuiltInBrowser: () -> Unit,
+    onOpenAuthUrl: (String) -> Unit = { _ -> onOpenBuiltInBrowser() },
     modifier: Modifier = Modifier
 ) {
     var showSettingsPanel by rememberSaveable { mutableStateOf(false) }
@@ -119,13 +122,18 @@ fun EmbeddedTailnetCard(
                 )
                 Column {
                     Text(
-                        text = stringResource(R.string.tailnet_card_title),
+                        text = if (tailnetConfig.isHeadscale || tailnetState.isHeadscaleControl) {
+                            "Tailnet · Headscale"
+                        } else {
+                            stringResource(R.string.tailnet_card_title)
+                        },
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
                         text = when {
                             hasVerifiedTailnet -> tailnetState.statusDetail
                             tailnetState.isConnecting -> tailnetState.statusDetail
+                            tailnetState.pendingAuthUrl.isNotBlank() -> "Login required to authorize this node"
                             tailnetState.localProxyAvailable -> tailnetState.statusDetail
                             preferInstalledApp && systemTailscaleIp != null -> "Tailscale App • $systemTailscaleIp"
                             preferInstalledApp -> stringResource(R.string.tailnet_using_installed_app)
@@ -141,7 +149,11 @@ fun EmbeddedTailnetCard(
             }
             TelemetryPill(
                 label = when {
+                    tailnetState.vpnTunnelActive && tailnetState.handshakeEstablished ->
+                        if (tailnetState.isHeadscaleControl) "HEADSCALE VPN" else "TAILNET VPN"
+                    tailnetState.vpnTunnelActive -> "VPN TUN UP"
                     hasVerifiedTailnet -> "TAILNET LIVE"
+                    tailnetState.pendingAuthUrl.isNotBlank() -> "LOGIN REQ"
                     tailnetState.isConnecting -> "CONNECTING"
                     tailnetState.localProxyAvailable -> "PROXY ONLY"
                     systemTailscaleIp != null -> "APP LIVE"
@@ -150,8 +162,8 @@ fun EmbeddedTailnetCard(
                     else -> "DISABLED"
                 },
                 dotColor = when {
-                    hasVerifiedTailnet || systemTailscaleIp != null -> MaterialTheme.colorScheme.secondary
-                    tailnetState.localProxyAvailable || tailnetState.isConnecting -> MaterialTheme.colorScheme.tertiary
+                    tailnetState.vpnTunnelActive || hasVerifiedTailnet || systemTailscaleIp != null -> MaterialTheme.colorScheme.secondary
+                    tailnetState.pendingAuthUrl.isNotBlank() || tailnetState.localProxyAvailable || tailnetState.isConnecting -> MaterialTheme.colorScheme.tertiary
                     moduleState.isReady || preferInstalledApp -> MaterialTheme.colorScheme.primary
                     else -> MaterialTheme.colorScheme.tertiary
                 }
@@ -198,6 +210,55 @@ fun EmbeddedTailnetCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error
             )
+        }
+
+        if (tailnetState.pendingAuthUrl.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            FilledTonalButton(
+                onClick = { onOpenAuthUrl(tailnetState.pendingAuthUrl) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("tailnet_open_auth_url_btn")
+            ) {
+                Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Complete Tailscale / Headscale Login", fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
+
+        if (tailnetState.tailnetPeers.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                tailnetState.tailnetPeers.take(6).forEach { peer ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(
+                            1.dp,
+                            if (peer.isOnline) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        )
+                    ) {
+                        Text(
+                            text = buildString {
+                                append(if (peer.isOnline) "● " else "○ ")
+                                append(peer.hostname.ifBlank { peer.tailnetIp })
+                                if (peer.tailnetIp.isNotBlank()) append(" (${peer.tailnetIp})")
+                            },
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(10.dp))
@@ -370,6 +431,7 @@ private fun InlineTailnetSettingsPanel(
     tailnetState: EmbeddedTailnetState,
     onSave: (EmbeddedTailnetConfig, reconnectIfConnected: Boolean) -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
     var controlUrl by remember(tailnetConfig.controlUrl) { mutableStateOf(tailnetConfig.controlUrl) }
     var hostname by remember(tailnetConfig.hostname) { mutableStateOf(tailnetConfig.hostname) }
     var authKey by remember(tailnetConfig.authKey) { mutableStateOf(tailnetConfig.authKey) }
@@ -542,6 +604,28 @@ private fun InlineTailnetSettingsPanel(
             )
         )
 
+        if (tailnetState.nodeKeyPublic.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Node Key: ${tailnetState.nodeKeyPublic.take(24)}…",
+                    style = MonoTextStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(tailnetState.nodeKeyPublic))
+                }) {
+                    Text("Copy NodeKey")
+                }
+            }
+        }
+
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             shape = MaterialTheme.shapes.small,
@@ -552,21 +636,28 @@ private fun InlineTailnetSettingsPanel(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = "BRIDGE DIAGNOSTICS",
+                    text = if (tailnetState.isHeadscaleControl || tailnetConfig.isHeadscale) {
+                        "HEADSCALE & TS2021 DIAGNOSTICS"
+                    } else {
+                        "TAILNET & WIREGUARD DIAGNOSTICS"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
                     text = buildString {
-                        append(
-                            when {
-                                hasVerifiedTailnet -> "Bridge :${tailnetState.localBridgePort}"
-                                tailnetState.localProxyAvailable -> "Proxy :${tailnetState.localBridgePort} (Offline)"
-                                else -> "Bridge Idle"
+                        when {
+                            tailnetState.vpnTunnelActive -> {
+                                append("TUN ${tailnetState.nodeIpV4.ifBlank { "UP" }}")
+                                append(" · ${tailnetState.tailnetPeers.size} peers")
+                                append(" · ↓${tailnetState.rxBytes / 1024L}KB ↑${tailnetState.txBytes / 1024L}KB")
                             }
-                        )
-                        tailnetState.controlLatencyMs?.let { append(" · Control ${it}ms") }
-                        append(if (tailnetState.upstreamProxyActive) " · SOCKS5 UP" else " · No Tailnet Link")
+                            hasVerifiedTailnet -> append("Bridge :${tailnetState.localBridgePort}")
+                            tailnetState.localProxyAvailable -> append("Proxy :${tailnetState.localBridgePort}")
+                            else -> append("Tunnel Idle")
+                        }
+                        tailnetState.controlLatencyMs?.let { append(" · Ctrl ${it}ms") }
+                        if (tailnetState.derpRegionCount > 0) append(" · ${tailnetState.derpRegionCount} DERP")
                         append(" · MTU ${if (hasVerifiedTailnet || tailnetState.localProxyAvailable) tailnetState.effectiveMtu else mtu}")
                     },
                     style = MonoTextStyle,

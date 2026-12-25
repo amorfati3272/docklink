@@ -783,7 +783,8 @@ fun HubScreen(
                             onToggleEmbeddedConnect = onToggleEmbeddedTailnet,
                             onOpenTailscaleApp = onLaunchInstalledTailscaleApp,
                             onUpdateConfig = onUpdateEmbeddedTailnetConfig,
-                            onOpenBuiltInBrowser = { onOpenBuiltInBrowser(defaultBrowserUrl, "Built-in Browser") }
+                            onOpenBuiltInBrowser = { onOpenBuiltInBrowser(defaultBrowserUrl, "Built-in Browser") },
+                            onOpenAuthUrl = { authUrl -> onOpenBuiltInBrowser(authUrl, "Tailnet Login") }
                         )
                     }
 

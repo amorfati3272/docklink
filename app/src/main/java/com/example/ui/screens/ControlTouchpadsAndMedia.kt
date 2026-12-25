@@ -1273,7 +1273,6 @@ internal fun FullScreenKeyboardStage(
     mechanicalMode: Boolean = false,
     onMechanicalModeChange: (Boolean) -> Unit = {},
     t9Mode: Boolean = false,
-    numpadMode: Boolean = false,
     onSelectKeyboardMode: ((com.example.ui.components.DockKeyboardMode) -> Unit)? = null,
     t9Language: com.example.ui.components.T9Language = com.example.ui.components.T9Language.EN,
     onT9LanguageChange: ((com.example.ui.components.T9Language) -> Unit)? = null,
@@ -1286,7 +1285,6 @@ internal fun FullScreenKeyboardStage(
     val activeKbdMode = when {
         !mechanicalMode -> com.example.ui.components.DockKeyboardMode.LIVE
         t9Mode -> com.example.ui.components.DockKeyboardMode.T9
-        numpadMode -> com.example.ui.components.DockKeyboardMode.NUMPAD
         else -> com.example.ui.components.DockKeyboardMode.MECHANICAL
     }
     Column(
@@ -1326,7 +1324,6 @@ internal fun FullScreenKeyboardStage(
                             when (activeKbdMode) {
                                 com.example.ui.components.DockKeyboardMode.LIVE -> R.string.control_mode_live
                                 com.example.ui.components.DockKeyboardMode.MECHANICAL -> R.string.control_mode_mechanical
-                                com.example.ui.components.DockKeyboardMode.NUMPAD -> R.string.control_mode_numpad
                                 com.example.ui.components.DockKeyboardMode.T9 -> R.string.control_mode_t9
                             }
                         ),
@@ -1386,7 +1383,6 @@ internal fun FullScreenKeyboardStage(
                     onRequestLandscape = onRequestLandscape,
                     onSwitchToLive = { onMechanicalModeChange(false) },
                     initialT9Mode = t9Mode,
-                    initialNumpadMode = numpadMode,
                     t9Language = t9Language,
                     onT9LanguageChange = onT9LanguageChange,
                     switchSound = mechSwitchSound,

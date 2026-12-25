@@ -106,7 +106,7 @@ internal val STARTUP_GUIDE_STEPS: List<StartupGuideStep> = listOf(
         summary = "Turn your phone into a Bluetooth HID, scrcpy, or remote desktop Trackpad, Air Mouse, Keyboard, Gamepad, or Media Remote.",
         bullets = listOf(
             "Trackpad & Air Mouse Tune: Tap the top Tune icon to adjust sensitivity, acceleration curve, natural scroll, volume-button mouse clicks, modifier rails, and numpad overlay.",
-            "Keyboard & Mechanical Deck: Switch between Live, Mechanical, Numpad, and T9 keyboards; open Tune to toggle the OS/Ctrl/Alt bar, switch sounds, and keycap themes.",
+            "Keyboard & Mechanical Deck: Switch between Live, Mechanical, and T9 predictive keyboards; open Tune to toggle the OS/Ctrl/Alt bar, switch sounds, and keycap themes.",
             "Gamepads & Share Input: Spoof Xbox, DualSense, Switch, Wheel, Flight HOTAS, or Button Box with 6-axis gyro/DSU UDP (26760), or forward physical USB/BT controllers via Share Input."
         )
     ),

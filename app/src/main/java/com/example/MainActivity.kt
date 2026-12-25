@@ -457,6 +457,20 @@ private fun DockLinkApp(
         viewModel.deviceLink.scanPeers(savedDevices, tsPeers)
     }
 
+    val vpnConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        viewModel.onVpnConsentResult(result.resultCode == android.app.Activity.RESULT_OK)
+    }
+    DisposableEffect(vpnConsentLauncher) {
+        viewModel.setVpnConsentRequester { intent ->
+            vpnConsentLauncher.launch(intent)
+        }
+        onDispose {
+            viewModel.setVpnConsentRequester(null)
+        }
+    }
+
     fun requestEnableBluetoothHid() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             btPermissionLauncher.launch(
@@ -759,23 +773,24 @@ private fun DockLinkApp(
                         ) {
                             DockDestination.entries.forEach { dest ->
                                 val selected = currentRoute == dest.route
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { handleTabClick(dest) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(dest.labelRes),
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
+                                    val label = dest.labelText()
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { handleTabClick(dest) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = label
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = MaterialTheme.colorScheme.primary,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -799,23 +814,24 @@ private fun DockLinkApp(
                         ) {
                             DockDestination.entries.forEach { dest ->
                                 val selected = currentRoute == dest.route
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { handleTabClick(dest) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(dest.labelRes),
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
+                                    val label = dest.labelText()
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { handleTabClick(dest) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = label
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
                                     modifier = Modifier.testTag("nav_rail_${dest.route}")
                                 )
                             }

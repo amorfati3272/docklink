@@ -11,8 +11,9 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        isCoreLibraryDesugaringEnabled = true
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     lint {
         checkReleaseBuilds = false
@@ -21,7 +22,9 @@ android {
 }
 
 dependencies {
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
     api(project(":core-foundation"))
+    api(libs.wireguard.tunnel)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

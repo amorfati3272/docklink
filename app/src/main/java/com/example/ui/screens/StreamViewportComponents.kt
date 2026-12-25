@@ -495,7 +495,9 @@ internal fun StreamViewportCard(
                                     )
                                 }
                             }
-                            if (telemetry.isStreaming && uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
+                            val showStopInHeader = (telemetry.isStreaming || (isMoonlightMode && (moonlightSessionState.isConnected || moonlightSessionState.isConnecting))) &&
+                                uiState.streamConfig.mode != RemoteMode.MIC_AUDIO
+                            if (showStopInHeader) {
                                 if (isInlineWebStreaming) {
                                     IconButton(
                                         onClick = { inlineWebViewRef?.reload() },
@@ -654,7 +656,7 @@ internal fun StreamViewportCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                } else if (isVideoMode && ((telemetry.isStreaming && !isDeskflowKvmStreaming) || isSteamLinkClientStreaming)) {
+                } else if (isVideoMode && ((telemetry.isStreaming && !isDeskflowKvmStreaming) || isSteamLinkClientStreaming || (isMoonlightMode && (moonlightSessionState.isConnected || moonlightSessionState.isConnecting)))) {
                     AndroidView(
                         factory = { ctx ->
                             TextureView(ctx).apply {
@@ -853,6 +855,9 @@ internal fun StreamViewportCard(
                                         preferExternalApp -> "EXTERNAL"
                                         moonlightSessionState.activePairPin != null ->
                                             "PIN ${moonlightSessionState.activePairPin}"
+                                        moonlightSessionState.isStreaming -> "STREAMING"
+                                        moonlightSessionState.isConnected -> "CONNECTED"
+                                        moonlightSessionState.isConnecting -> "CONNECTING"
                                         isHostPaired -> "PAIRED"
                                         probeMatchesHost && info?.isPaired == false -> "UNPAIRED"
                                         else -> "STANDBY"
@@ -860,7 +865,9 @@ internal fun StreamViewportCard(
                                     dotColor = when {
                                         preferExternalApp -> MaterialTheme.colorScheme.secondary
                                         moonlightSessionState.activePairPin != null -> MaterialTheme.colorScheme.tertiary
-                                        isHostPaired -> MaterialTheme.colorScheme.secondary
+                                        moonlightSessionState.isStreaming || moonlightSessionState.isConnected -> MaterialTheme.colorScheme.secondary
+                                        moonlightSessionState.isConnecting -> MaterialTheme.colorScheme.tertiary
+                                        isHostPaired -> MaterialTheme.colorScheme.primary
                                         probeMatchesHost -> MaterialTheme.colorScheme.tertiary
                                         else -> MaterialTheme.colorScheme.outline
                                     }
@@ -943,6 +950,8 @@ internal fun StreamViewportCard(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (moonlightSessionState.error != null) {
                                         MaterialTheme.colorScheme.error
+                                    } else if (moonlightSessionState.isConnected) {
+                                        MaterialTheme.colorScheme.secondary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },

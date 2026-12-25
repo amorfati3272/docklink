@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -29,19 +28,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,33 +57,13 @@ import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.HidKeyMap
 import com.example.ui.icons.filled.OrientationSwitch
 import com.example.ui.theme.MonoTextStyle
-import kotlinx.coroutines.delay
 import kotlin.math.exp
 import kotlin.math.sin
 
 enum class DockKeyboardMode {
     LIVE,
     MECHANICAL,
-    NUMPAD,
     T9
-}
-
-private enum class PortraitPadMode(val label: String) {
-    NUMPAD("Numpad"),
-    T9("T9")
-}
-
-enum class T9Language(
-    val code: String,
-    val nativeLabel: String,
-    val usesCaseToggle: Boolean = true
-) {
-    EN("EN", "English"),
-    TR("TR", "Türkçe"),
-    DE("DE", "Deutsch"),
-    ES("ES", "Español"),
-    FR("FR", "Français"),
-    JA("JA", "日本語", usesCaseToggle = false)
 }
 
 internal enum class MechLayout(val label: String) {
@@ -225,7 +200,7 @@ private class MechSwitchAudioPlayer {
 }
 
 /**
- * Landscape-only physical 3D-keycap mechanical keyboard mode inspired by Video 1.
+ * Physical 3D-keycap mechanical keyboard mode plus T9 dialpad mode.
  * Includes 5 ANSI layouts, live Caps/Num/Scr LEDs, keycap themes, and synthesized switch sounds.
  */
 @Composable
@@ -236,7 +211,6 @@ fun MechanicalKeyboardDeck(
     onRequestLandscape: (() -> Unit)? = null,
     onSwitchToLive: (() -> Unit)? = null,
     initialT9Mode: Boolean = false,
-    initialNumpadMode: Boolean = false,
     t9Language: T9Language = T9Language.EN,
     onT9LanguageChange: ((T9Language) -> Unit)? = null,
     switchSound: MechSwitchSound? = null,
@@ -249,16 +223,9 @@ fun MechanicalKeyboardDeck(
     val audioPlayer = remember { MechSwitchAudioPlayer() }
     DisposableEffect(Unit) { onDispose { audioPlayer.release() } }
 
-    var portraitPadMode by remember(initialT9Mode, initialNumpadMode) {
-        mutableStateOf(
-            when {
-                initialT9Mode -> PortraitPadMode.T9
-                else -> PortraitPadMode.NUMPAD
-            }
-        )
-    }
     var localT9Language by remember { mutableStateOf(t9Language) }
     val activeT9Language = if (onT9LanguageChange != null) t9Language else localT9Language
+    var t9ShiftState by remember { mutableStateOf(T9ShiftState.OFF) }
     var layout by remember { mutableStateOf(MechLayout.COMPACT_75) }
     var localSwitchSound by remember { mutableStateOf(MechSwitchSound.MX_BROWN) }
     var localTheme by remember { mutableStateOf(MechKeycapTheme.BLUSH) }
@@ -322,52 +289,19 @@ fun MechanicalKeyboardDeck(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isPortrait = maxHeight > maxWidth
-        if (isPortrait) {
-            val numpadRows = remember {
-                listOf(
-                    listOf(
-                        MechKey("Num", null, 1f, 0x53.toByte(), 143, MechKeyRole.MOD, "NUM"),
-                        MechKey("/", null, 1f, 0x54.toByte(), 154, MechKeyRole.MOD),
-                        MechKey("*", null, 1f, 0x55.toByte(), 155, MechKeyRole.MOD),
-                        MechKey("-", null, 1f, 0x56.toByte(), 156, MechKeyRole.MOD)
-                    ),
-                    listOf(
-                        MechKey("7", "Home", 1f, 0x5F.toByte(), 151),
-                        MechKey("8", "↑", 1f, 0x60.toByte(), 152),
-                        MechKey("9", "PgUp", 1f, 0x61.toByte(), 153),
-                        MechKey("+", null, 1f, 0x57.toByte(), 157, MechKeyRole.MOD)
-                    ),
-                    listOf(
-                        MechKey("4", "←", 1f, 0x5C.toByte(), 148),
-                        MechKey("5", null, 1f, 0x5D.toByte(), 149),
-                        MechKey("6", "→", 1f, 0x5E.toByte(), 150),
-                        MechKey("Bksp", null, 1f, HidKeyMap.KEY_BACKSPACE, 67, MechKeyRole.MOD)
-                    ),
-                    listOf(
-                        MechKey("1", "End", 1f, 0x59.toByte(), 145),
-                        MechKey("2", "↓", 1f, 0x5A.toByte(), 146),
-                        MechKey("3", "PgDn", 1f, 0x5B.toByte(), 147),
-                        MechKey("Enter", null, 1f, 0x58.toByte(), 160, MechKeyRole.ACCENT)
-                    ),
-                    listOf(
-                        MechKey("0", "Ins", 2f, 0x62.toByte(), 144),
-                        MechKey(".", "Del", 1f, 0x63.toByte(), 158),
-                        MechKey("=", null, 1f, 0x67.toByte(), 161, MechKeyRole.MOD)
-                    )
-                )
-            }
+        if (initialT9Mode) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .testTag("mech_keyboard_portrait_numpad"),
+                    .testTag("mech_keyboard_t9_container"),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth().testTag("mech_keyboard_landscape_gate")
+                    modifier = Modifier.fillMaxWidth().testTag("mech_keyboard_t9_header")
                 ) {
                     Row(
                         modifier = Modifier
@@ -377,10 +311,7 @@ fun MechanicalKeyboardDeck(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = stringResource(
-                                if (portraitPadMode == PortraitPadMode.T9) R.string.kbd_t9_keypad_title
-                                else R.string.kbd_numpad_title
-                            ),
+                            text = stringResource(R.string.kbd_t9_keypad_title),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -391,71 +322,44 @@ fun MechanicalKeyboardDeck(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            LockLed("NUM", numOn)
-                            LockLed("CAPS", capsOn)
+                            LockLed("SHIFT", t9ShiftState == T9ShiftState.SHIFT)
+                            LockLed("CAPS", t9ShiftState == T9ShiftState.CAPS_LOCK)
                         }
                     }
                 }
-                if (portraitPadMode == PortraitPadMode.T9) {
-                    MechT9Keypad(
-                        theme = activeTheme,
-                        language = activeT9Language,
-                        onCycleLanguage = {
-                            val entries = T9Language.entries
-                            val next = entries[(entries.indexOf(activeT9Language) + 1) % entries.size]
-                            localT9Language = next
-                            onT9LanguageChange?.invoke(next)
-                        },
-                        capsOn = capsOn,
-                        onToggleCaps = {
-                            capsOn = !capsOn
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            audioPlayer.play(activeSound)
-                        },
-                        onKeyClickFeedback = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            audioPlayer.play(activeSound)
-                        },
-                        onCommitChar = { ch ->
-                            if (onSendText != null) {
-                                onSendText(ch.toString())
-                            } else {
+                MechT9Keypad(
+                    language = activeT9Language,
+                    onCycleLanguage = {
+                        val entries = T9Language.entries
+                        val next = entries[(entries.indexOf(activeT9Language) + 1) % entries.size]
+                        localT9Language = next
+                        onT9LanguageChange?.invoke(next)
+                    },
+                    shiftState = t9ShiftState,
+                    onShiftStateChange = { t9ShiftState = it },
+                    onKeyClickFeedback = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        audioPlayer.play(activeSound)
+                    },
+                    onCommitText = { text ->
+                        if (onSendText != null) {
+                            onSendText(text)
+                        } else {
+                            text.forEach { ch ->
                                 val (usage, mods, adb) = charToHidOrAdb(ch)
                                 onSendKey(usage, mods, adb)
                             }
-                        },
-                        onSendKey = onSendKey,
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        numpadRows.forEach { row ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                row.forEach { key ->
-                                    MechKeycap(
-                                        key = key,
-                                        theme = activeTheme,
-                                        latched = (key.modKind == "NUM" && numOn),
-                                        showUpper = !numOn,
-                                        onClick = { handleKey(key) },
-                                        modifier = Modifier.weight(key.widthUnits).fillMaxHeight()
-                                    )
-                                }
-                            }
                         }
-                    }
-                }
+                    },
+                    onSendKey = onSendKey,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
             }
             return@BoxWithConstraints
         }
 
         val rows = remember(layout) { buildMechRows(layout) }
+        val keyboardWidth = if (isPortrait) maxOf(maxWidth - 12.dp, 640.dp) else maxWidth
 
         Column(
             modifier = Modifier
@@ -465,7 +369,9 @@ fun MechanicalKeyboardDeck(
         ) {
             // Top bar: CAPS / NUM / SCR LEDs + Layout + Switch Sound + Keycap Theme selectors
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -478,7 +384,39 @@ fun MechanicalKeyboardDeck(
                     LockLed("SCR", scrOn)
                 }
 
+                Spacer(modifier = Modifier.width(8.dp))
+
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (isPortrait && onRequestLandscape != null) {
+                        Surface(
+                            onClick = onRequestLandscape,
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("mech_rotate_landscape_chip")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.OrientationSwitch,
+                                    contentDescription = stringResource(R.string.custom_orient_landscape),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = stringResource(R.string.custom_orient_landscape),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                     Box {
                         MechToolbarChip(layout.label, { layoutMenuOpen = true }, "mech_layout_chip")
                         DropdownMenu(expanded = layoutMenuOpen, onDismissRequest = { layoutMenuOpen = false }) {
@@ -524,47 +462,58 @@ fun MechanicalKeyboardDeck(
                 }
             }
 
-            // Outer mechanical keyboard frame
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = activeTheme.modSkirt,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            // Outer mechanical keyboard frame (horizontally scrollable in portrait for full-width mechanical typing)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .let { base -> if (isPortrait) base.horizontalScroll(rememberScrollState()) else base }
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = activeTheme.modSkirt,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = if (isPortrait) {
+                        Modifier
+                            .width(keyboardWidth)
+                            .fillMaxHeight()
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
                 ) {
-                    rows.forEach { rowKeys ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            rowKeys.forEach { key ->
-                                val modLatched = when (key.modKind) {
-                                    "CTRL" -> ctrlHeld
-                                    "SHIFT" -> shiftHeld
-                                    "ALT" -> altHeld
-                                    "META" -> metaHeld
-                                    "CAPS" -> capsOn
-                                    else -> false
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        rows.forEach { rowKeys ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                rowKeys.forEach { key ->
+                                    val modLatched = when (key.modKind) {
+                                        "CTRL" -> ctrlHeld
+                                        "SHIFT" -> shiftHeld
+                                        "ALT" -> altHeld
+                                        "META" -> metaHeld
+                                        "CAPS" -> capsOn
+                                        else -> false
+                                    }
+                                    MechKeycap(
+                                        key = key,
+                                        theme = activeTheme,
+                                        latched = modLatched,
+                                        showUpper = shiftHeld || (capsOn && key.label.length == 1 && key.label[0].isLetter()),
+                                        onClick = { handleKey(key) },
+                                        modifier = Modifier
+                                            .weight(key.widthUnits)
+                                            .fillMaxHeight()
+                                    )
                                 }
-                                MechKeycap(
-                                    key = key,
-                                    theme = activeTheme,
-                                    latched = modLatched,
-                                    showUpper = shiftHeld || (capsOn && key.label.length == 1 && key.label[0].isLetter()),
-                                    onClick = { handleKey(key) },
-                                    modifier = Modifier
-                                        .weight(key.widthUnits)
-                                        .fillMaxHeight()
-                                )
                             }
                         }
                     }
@@ -689,7 +638,6 @@ fun MechanicalKeyboardTunePanel(
                         val modeLabel = when (mode) {
                             DockKeyboardMode.LIVE -> stringResource(R.string.control_mode_live)
                             DockKeyboardMode.MECHANICAL -> stringResource(R.string.control_mode_mechanical)
-                            DockKeyboardMode.NUMPAD -> stringResource(R.string.control_mode_numpad)
                             DockKeyboardMode.T9 -> stringResource(R.string.control_mode_t9)
                         }
                         androidx.compose.material3.FilterChip(
@@ -820,561 +768,6 @@ fun MechanicalKeyboardTunePanel(
                     )
                 }
             }
-        }
-    }
-}
-
-private data class T9KeySpec(
-    val digit: String,
-    val letters: String,
-    val cycleChars: String,
-    val tag: String
-)
-
-private fun t9RowsForLanguage(language: T9Language): List<List<T9KeySpec>> = when (language) {
-    T9Language.EN -> listOf(
-        listOf(
-            T9KeySpec("1", ".,?!", ".,?!1@", "t9_key_1"),
-            T9KeySpec("2", "ABC", "abc2", "t9_key_2"),
-            T9KeySpec("3", "DEF", "def3", "t9_key_3")
-        ),
-        listOf(
-            T9KeySpec("4", "GHI", "ghi4", "t9_key_4"),
-            T9KeySpec("5", "JKL", "jkl5", "t9_key_5"),
-            T9KeySpec("6", "MNO", "mno6", "t9_key_6")
-        ),
-        listOf(
-            T9KeySpec("7", "PQRS", "pqrs7", "t9_key_7"),
-            T9KeySpec("8", "TUV", "tuv8", "t9_key_8"),
-            T9KeySpec("9", "WXYZ", "wxyz9", "t9_key_9")
-        )
-    )
-    T9Language.TR -> listOf(
-        listOf(
-            T9KeySpec("1", ".,?!", ".,?!1@", "t9_key_1"),
-            T9KeySpec("2", "ABCÇ", "abcç2", "t9_key_2"),
-            T9KeySpec("3", "DEF", "def3", "t9_key_3")
-        ),
-        listOf(
-            T9KeySpec("4", "GĞHIİ", "gğhıi4", "t9_key_4"),
-            T9KeySpec("5", "JKL", "jkl5", "t9_key_5"),
-            T9KeySpec("6", "MNOÖ", "mnoö6", "t9_key_6")
-        ),
-        listOf(
-            T9KeySpec("7", "PQRSŞ", "pqrsş7", "t9_key_7"),
-            T9KeySpec("8", "TUÜV", "tuüv8", "t9_key_8"),
-            T9KeySpec("9", "WXYZ", "wxyz9", "t9_key_9")
-        )
-    )
-    T9Language.DE -> listOf(
-        listOf(
-            T9KeySpec("1", ".,?!", ".,?!1@", "t9_key_1"),
-            T9KeySpec("2", "AÄBC", "aäbc2", "t9_key_2"),
-            T9KeySpec("3", "DEF", "def3", "t9_key_3")
-        ),
-        listOf(
-            T9KeySpec("4", "GHI", "ghi4", "t9_key_4"),
-            T9KeySpec("5", "JKL", "jkl5", "t9_key_5"),
-            T9KeySpec("6", "MNOÖ", "mnoö6", "t9_key_6")
-        ),
-        listOf(
-            T9KeySpec("7", "PQRSß", "pqrsß7", "t9_key_7"),
-            T9KeySpec("8", "TUÜV", "tuüv8", "t9_key_8"),
-            T9KeySpec("9", "WXYZ", "wxyz9", "t9_key_9")
-        )
-    )
-    T9Language.ES -> listOf(
-        listOf(
-            T9KeySpec("1", "¿¡.,", ".,?!¿¡1", "t9_key_1"),
-            T9KeySpec("2", "AÁBC", "aábc2", "t9_key_2"),
-            T9KeySpec("3", "DEÉF", "deéf3", "t9_key_3")
-        ),
-        listOf(
-            T9KeySpec("4", "GHIÍ", "ghií4", "t9_key_4"),
-            T9KeySpec("5", "JKL", "jkl5", "t9_key_5"),
-            T9KeySpec("6", "MNÑOÓ", "mnñoó6", "t9_key_6")
-        ),
-        listOf(
-            T9KeySpec("7", "PQRS", "pqrs7", "t9_key_7"),
-            T9KeySpec("8", "TUÚÜV", "tuúüv8", "t9_key_8"),
-            T9KeySpec("9", "WXYZ", "wxyz9", "t9_key_9")
-        )
-    )
-    T9Language.FR -> listOf(
-        listOf(
-            T9KeySpec("1", ".,?!", ".,?!1@", "t9_key_1"),
-            T9KeySpec("2", "AÀÂBCÇ", "aàâbcç2", "t9_key_2"),
-            T9KeySpec("3", "DEÉÈÊF", "deéèêf3", "t9_key_3")
-        ),
-        listOf(
-            T9KeySpec("4", "GHIÎ", "ghiî4", "t9_key_4"),
-            T9KeySpec("5", "JKL", "jkl5", "t9_key_5"),
-            T9KeySpec("6", "MNOÔ", "mnoô6", "t9_key_6")
-        ),
-        listOf(
-            T9KeySpec("7", "PQRS", "pqrs7", "t9_key_7"),
-            T9KeySpec("8", "TUÙÛV", "tuùûv8", "t9_key_8"),
-            T9KeySpec("9", "WXYZ", "wxyz9", "t9_key_9")
-        )
-    )
-    T9Language.JA -> listOf(
-        listOf(
-            T9KeySpec("1", "あいう", "あいうえお1", "t9_key_1"),
-            T9KeySpec("2", "かきく", "かきくけこ2", "t9_key_2"),
-            T9KeySpec("3", "さしす", "さしすせそ3", "t9_key_3")
-        ),
-        listOf(
-            T9KeySpec("4", "たちつ", "たちつてと4", "t9_key_4"),
-            T9KeySpec("5", "なにぬ", "なにぬねの5", "t9_key_5"),
-            T9KeySpec("6", "はひふ", "はひふへほ6", "t9_key_6")
-        ),
-        listOf(
-            T9KeySpec("7", "まみむ", "まみむめも7", "t9_key_7"),
-            T9KeySpec("8", "やゆよ", "やゆよ8", "t9_key_8"),
-            T9KeySpec("9", "らりる", "らりるれろ9", "t9_key_9")
-        )
-    )
-}
-
-private val T9_KEY_ROWS = t9RowsForLanguage(T9Language.EN)
-
-@Composable
-private fun MechT9Keypad(
-    theme: MechKeycapTheme,
-    language: T9Language,
-    onCycleLanguage: () -> Unit,
-    capsOn: Boolean,
-    onToggleCaps: () -> Unit,
-    onKeyClickFeedback: () -> Unit,
-    onCommitChar: (Char) -> Unit,
-    onSendKey: (hidUsage: Byte?, hidMods: Byte, adbKeyCode: Int?) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var pendingDigit by remember { mutableStateOf<String?>(null) }
-    var cycleIdx by remember { mutableIntStateOf(0) }
-    var commitNonce by remember { mutableIntStateOf(0) }
-
-    val keyRows = remember(language) { t9RowsForLanguage(language) }
-    val activeSpec = remember(pendingDigit, keyRows) {
-        keyRows.flatten().firstOrNull { it.digit == pendingDigit }
-            ?: if (pendingDigit == "0" && language == T9Language.JA) {
-                T9KeySpec("0", "わをん", "わをんー、。", "t9_key_0")
-            } else null
-    }
-    val activeIdx = activeSpec?.let { cycleIdx % it.cycleChars.length } ?: 0
-    val pendingChar: Char? = activeSpec?.let { spec ->
-        val raw = spec.cycleChars[activeIdx]
-        if (language.usesCaseToggle && capsOn && raw.isLetter()) raw.uppercaseChar() else raw
-    }
-
-    fun flushPending() {
-        val ch = pendingChar ?: return
-        onCommitChar(ch)
-        pendingDigit = null
-        cycleIdx = 0
-    }
-
-    LaunchedEffect(commitNonce, pendingDigit) {
-        if (pendingDigit != null) {
-            delay(850L)
-            flushPending()
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .padding(top = 2.dp)
-            .testTag("mech_t9_keypad"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Sleek candidate preview bar showing active multi-tap cycle
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = if (activeSpec != null) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            },
-            border = BorderStroke(
-                1.dp,
-                if (activeSpec != null) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                }
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 44.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (activeSpec != null) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        activeSpec.cycleChars.forEachIndexed { idx, rawCh ->
-                            val display = if (capsOn && rawCh.isLetter()) rawCh.uppercaseChar() else rawCh
-                            val selected = idx == activeIdx
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                modifier = Modifier.size(if (selected) 26.dp else 22.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = display.toString(),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    Text(
-                        text = stringResource(R.string.kbd_t9_hint),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        onClick = {
-                            flushPending()
-                            onCycleLanguage()
-                        },
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.testTag("t9_lang_cycle_chip")
-                    ) {
-                        Text(
-                            text = language.code,
-                            style = MonoTextStyle.copy(fontSize = 11.sp),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                    if (language.usesCaseToggle) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (capsOn) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            }
-                        ) {
-                            Text(
-                                text = if (capsOn) "ABC" else "abc",
-                                style = MonoTextStyle.copy(fontSize = 11.sp),
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (capsOn) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Main 3x3 phone-style dialpad grid
-        keyRows.forEach { row ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                row.forEach { spec ->
-                    val isCycling = pendingDigit == spec.digit
-                    val lettersText = if (language.usesCaseToggle && !capsOn) spec.letters.lowercase() else spec.letters
-                    T9DialKey(
-                        primary = spec.digit,
-                        secondary = lettersText,
-                        active = isCycling,
-                        accent = false,
-                        onClick = {
-                            onKeyClickFeedback()
-                            if (pendingDigit == spec.digit) {
-                                cycleIdx = (cycleIdx + 1) % spec.cycleChars.length
-                            } else {
-                                flushPending()
-                                pendingDigit = spec.digit
-                                cycleIdx = 0
-                            }
-                            commitNonce += 1
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .testTag(spec.tag)
-                    )
-                }
-            }
-        }
-
-        // * Caps (or Lang cycle in JA) · 0 Space/Wa · # Enter
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.92f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            T9DialKey(
-                primary = "*",
-                secondary = if (language.usesCaseToggle) {
-                    stringResource(if (capsOn) R.string.kbd_t9_caps_on else R.string.kbd_t9_caps)
-                } else {
-                    language.code
-                },
-                active = language.usesCaseToggle && capsOn,
-                accent = false,
-                onClick = {
-                    flushPending()
-                    if (language.usesCaseToggle) onToggleCaps() else onCycleLanguage()
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag("t9_key_star")
-            )
-            T9DialKey(
-                primary = "0",
-                secondary = when {
-                    language == T9Language.JA -> "わをん"
-                    pendingChar != null -> stringResource(R.string.kbd_t9_next)
-                    else -> stringResource(R.string.kbd_t9_space)
-                },
-                active = language == T9Language.JA && pendingDigit == "0",
-                accent = false,
-                onClick = {
-                    onKeyClickFeedback()
-                    if (language == T9Language.JA) {
-                        if (pendingDigit == "0") {
-                            cycleIdx = (cycleIdx + 1) % 6
-                        } else {
-                            flushPending()
-                            pendingDigit = "0"
-                            cycleIdx = 0
-                        }
-                        commitNonce += 1
-                    } else if (pendingChar != null) {
-                        flushPending()
-                    } else {
-                        onSendKey(HidKeyMap.KEY_SPACE, 0, 62)
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag("t9_key_0")
-            )
-            T9DialKey(
-                primary = "#",
-                secondary = stringResource(R.string.kbd_t9_enter),
-                active = false,
-                accent = true,
-                onClick = {
-                    onKeyClickFeedback()
-                    flushPending()
-                    onSendKey(HidKeyMap.KEY_ENTER, 0, 66)
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag("t9_key_hash")
-            )
-        }
-
-        // Clean utility row: Backspace · literal 0 (or Space in JA) · Commit pending char
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            T9ActionPill(
-                label = stringResource(if (pendingDigit != null) R.string.kbd_t9_clear else R.string.kbd_t9_bksp),
-                highlighted = false,
-                onClick = {
-                    onKeyClickFeedback()
-                    if (pendingDigit != null) {
-                        pendingDigit = null
-                        cycleIdx = 0
-                    } else {
-                        onSendKey(HidKeyMap.KEY_BACKSPACE, 0, 67)
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag("t9_bksp")
-            )
-            T9ActionPill(
-                label = if (language == T9Language.JA) stringResource(R.string.kbd_t9_space) else "0",
-                highlighted = false,
-                onClick = {
-                    onKeyClickFeedback()
-                    flushPending()
-                    if (language == T9Language.JA) onSendKey(HidKeyMap.KEY_SPACE, 0, 62)
-                    else onCommitChar('0')
-                },
-                modifier = Modifier
-                    .weight(0.7f)
-                    .fillMaxHeight()
-                    .testTag("t9_digit_0")
-            )
-            T9ActionPill(
-                label = if (pendingChar != null) {
-                    stringResource(R.string.kbd_t9_send_char, pendingChar.toString())
-                } else {
-                    stringResource(R.string.kbd_t9_send)
-                },
-                highlighted = pendingChar != null,
-                onClick = {
-                    onKeyClickFeedback()
-                    flushPending()
-                },
-                modifier = Modifier
-                    .weight(1.1f)
-                    .fillMaxHeight()
-                    .testTag("t9_send")
-            )
-        }
-    }
-}
-
-@Composable
-private fun T9DialKey(
-    primary: String,
-    secondary: String,
-    active: Boolean,
-    accent: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val containerColor = when {
-        active -> MaterialTheme.colorScheme.primaryContainer
-        accent -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val borderColor = when {
-        active -> MaterialTheme.colorScheme.primary
-        accent -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-    }
-    val primaryColor = when {
-        active -> MaterialTheme.colorScheme.onPrimaryContainer
-        accent -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    val secondaryColor = when {
-        active -> MaterialTheme.colorScheme.primary
-        accent -> MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = containerColor,
-        border = BorderStroke(if (active) 1.5.dp else 1.dp, borderColor),
-        tonalElevation = if (active) 3.dp else 1.dp,
-        modifier = modifier.heightIn(min = 48.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                text = primary,
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 23.sp,
-                    lineHeight = 25.sp
-                ),
-                fontWeight = FontWeight.SemiBold,
-                color = primaryColor,
-                maxLines = 1
-            )
-            Text(
-                text = secondary,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    letterSpacing = 0.9.sp
-                ),
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                color = secondaryColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun T9ActionPill(
-    label: String,
-    highlighted: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = if (highlighted) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.surfaceContainer
-        },
-        border = BorderStroke(
-            1.dp,
-            if (highlighted) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-            }
-        ),
-        modifier = modifier.heightIn(min = 48.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (highlighted) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

@@ -206,9 +206,13 @@ class MoonlightSessionClient(
         }
     }
 
-    private fun queryServerInfo(cleanHost: String, httpPort: Int): MoonlightHostInfo {
-        val url = "http://$cleanHost:$httpPort/serverinfo?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}"
-        val xml = executeGet(DockHttpClients.shared, url)
+    private val launchHttpsClient: OkHttpClient by lazy {
+        sunshineHttpsClient.newBuilder()
+            .readTimeout(35, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private fun parseServerInfoXml(cleanHost: String, httpPort: Int, xml: String): MoonlightHostInfo {
         val codecMask = extractXmlTag(xml, "ServerCodecModeSupport")?.toIntOrNull() ?: 0
         return MoonlightHostInfo(
             host = cleanHost,
@@ -228,6 +232,32 @@ class MoonlightSessionClient(
             httpPort = httpPort,
             httpsPort = extractXmlTag(xml, "HttpsPort")?.toIntOrNull() ?: 47984
         )
+    }
+
+    private fun queryServerInfo(cleanHost: String, httpPort: Int): MoonlightHostInfo {
+        val httpUrl = "http://$cleanHost:$httpPort/serverinfo?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}"
+        val httpXml = executeGet(DockHttpClients.shared, httpUrl)
+        val baseInfo = parseServerInfoXml(cleanHost, httpPort, httpXml)
+        if (baseInfo.isPaired || clientIdentity == null) {
+            return baseInfo
+        }
+        // Fallback: on Sunshine/Apollo, HTTP :47989 can report PairStatus=0 while HTTPS mTLS :47984 confirms pairing
+        val httpsUrl = "https://$cleanHost:${baseInfo.httpsPort}/serverinfo?uniqueid=$clientUniqueId&uuid=${UUID.randomUUID()}"
+        val httpsInfo = runCatching {
+            val httpsXml = executeGet(sunshineHttpsClient, httpsUrl)
+            parseServerInfoXml(cleanHost, httpPort, httpsXml)
+        }.getOrNull()
+        return if (httpsInfo != null && httpsInfo.isPaired) {
+            baseInfo.copy(
+                isPaired = true,
+                hostName = httpsInfo.hostName.ifBlank { baseInfo.hostName },
+                uniqueId = httpsInfo.uniqueId.ifBlank { baseInfo.uniqueId },
+                macAddress = httpsInfo.macAddress.ifBlank { baseInfo.macAddress },
+                currentGameId = httpsInfo.currentGameId
+            )
+        } else {
+            baseInfo
+        }
     }
 
     private val lanHostDiscovery = com.example.core.network.RemoteHostDiscovery(context)
@@ -460,8 +490,10 @@ class MoonlightSessionClient(
             cleanHost = preInfo.host
         }
         if (preInfo?.isPaired == true) {
+            fetchApps(preInfo.host, preInfo.httpsPort)
             _state.update {
                 it.copy(
+                    hostInfo = preInfo,
                     isPairing = false,
                     activePairPin = null,
                     error = null,
@@ -629,16 +661,38 @@ class MoonlightSessionClient(
             return@withContext Result.success("")
         }
         res.onSuccess {
+            val verifiedInfo = runCatching { queryServerInfo(cleanHost, gameStreamHttpPort) }.getOrNull()
+                ?.let { if (!it.isPaired) it.copy(isPaired = true) else it }
+                ?: preInfo?.copy(host = cleanHost, isPaired = true)
             _state.update {
                 it.copy(
+                    hostInfo = verifiedInfo ?: it.hostInfo,
                     isPairing = false,
                     activePairPin = null,
                     error = null,
-                    statusMessage = "Paired with $cleanHost"
+                    statusMessage = "Paired with ${verifiedInfo?.hostName ?: cleanHost}"
                 )
             }
-            probeHost(cleanHost, gameStreamHttpPort)
+            fetchApps(cleanHost, httpsPort)
         }.onFailure { err ->
+            // Before resetting pairing on the host, check if HTTPS mTLS confirms Step 4 already registered us
+            val alreadyPairedOnHost = runCatching {
+                queryServerInfo(cleanHost, gameStreamHttpPort).isPaired
+            }.getOrDefault(false)
+            if (alreadyPairedOnHost) {
+                val recovered = runCatching { queryServerInfo(cleanHost, gameStreamHttpPort) }.getOrNull()
+                _state.update {
+                    it.copy(
+                        hostInfo = recovered ?: it.hostInfo,
+                        isPairing = false,
+                        activePairPin = null,
+                        error = null,
+                        statusMessage = "Paired with ${recovered?.hostName ?: cleanHost}"
+                    )
+                }
+                fetchApps(cleanHost, httpsPort)
+                return@withContext Result.success(pin)
+            }
             // Clear any half-open pairing session on the host so retrying works immediately
             if (enteredStep1) {
                 runCatching {
@@ -855,15 +909,38 @@ class MoonlightSessionClient(
             }
 
             val httpsPort = hostInfo?.httpsPort ?: 47984
+            if (hostInfo?.isPaired == true && _state.value.apps.isEmpty()) {
+                fetchApps(activeHost, httpsPort)
+            }
             val hostSteamAppId = if (isSteamRequested) {
                 _state.value.apps.firstOrNull { it.title.contains("steam", ignoreCase = true) }?.id
             } else {
                 null
             }
+            val desktopOrFirstId = _state.value.apps.firstOrNull {
+                it.title.equals("Desktop", ignoreCase = true)
+            }?.id ?: _state.value.apps.firstOrNull()?.id ?: 0
             val appId = when {
                 vPlusConfig.selectedAppId > 0 -> vPlusConfig.selectedAppId
                 hostSteamAppId != null -> hostSteamAppId
-                else -> _state.value.apps.firstOrNull()?.id ?: 0
+                desktopOrFirstId > 0 -> desktopOrFirstId
+                hostInfo?.currentGameId ?: 0 > 0 -> hostInfo!!.currentGameId
+                else -> 0
+            }
+
+            if (hostInfo?.isPaired == true && appId <= 0) {
+                val failMsg = "Paired with ${hostInfo.hostName}, but /applist returned no apps to launch"
+                onLog("MOONLIGHT: $failMsg")
+                _state.update {
+                    it.copy(
+                        isConnecting = false,
+                        isConnected = false,
+                        isStreaming = false,
+                        error = failMsg,
+                        statusMessage = failMsg
+                    )
+                }
+                return@launch
             }
 
             // Attempt Sunshine/Apollo /launch or /resume over HTTPS when paired
@@ -892,10 +969,15 @@ class MoonlightSessionClient(
                     "&audioBitrate=${vPlusConfig.audioBitrate.kbps}" +
                     "&lowLatency=$lowLatencyArg&colorRange=$colorRangeArg&clipboardSync=$clipboardArg" +
                     "$hdrArg$chromaArg$virtualDisplayArg$spoofArg"
-                val launchRes = runCatching { executeGet(sunshineHttpsClient, url) }
+                val launchRes = runCatching { executeGet(launchHttpsClient, url) }
                 val launchXml = launchRes.getOrNull().orEmpty()
+                val xmlStatusCode = extractXmlAttr(launchXml, "status_code")?.toIntOrNull() ?: 200
+                val xmlStatusMsg = extractXmlAttr(launchXml, "status_message").orEmpty()
+                val gameSessionOk = extractXmlTag(launchXml, "gamesession") == "1" ||
+                    extractXmlTag(launchXml, "resume") == "1" ||
+                    launchXml.contains("sessionUrl0", ignoreCase = true)
                 val sessionRtspPort = Regex("rtsp://[^:/]+:(\\d+)").find(launchXml)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 48010
-                if (launchRes.isSuccess) {
+                if (launchRes.isSuccess && xmlStatusCode in 200..299 && gameSessionOk) {
                     launchSucceeded = true
                     val videoCodecType = when (vPlusConfig.preferredCodec) {
                         MoonlightPreferredCodec.HEVC -> VideoCodecType.HEVC
@@ -907,15 +989,23 @@ class MoonlightSessionClient(
                         rtspPort = sessionRtspPort,
                         width = streamConfig.width,
                         height = streamConfig.height,
+                        fps = targetFps,
+                        bitrateKbps = (initialBitrate * 1000f).toInt().coerceAtLeast(1000),
                         codec = videoCodecType,
                         lowLatency = vPlusConfig.lowLatencyDecode,
                         receiveAudio = !vPlusConfig.playAudioOnHost,
+                        onControlNegotiated = { ctrlPort, connectData, pingPayload ->
+                            enetClient.connect(activeHost, ctrlPort, connectData, pingPayload)
+                        },
                         onLog = onLog
                     )
                     if (steamUri.isNotBlank()) "Sunshine $action Steam OK [$activeRoute] ($steamUri • $codecLabel)"
                     else "Sunshine $action OK [$activeRoute] ($modeStr • $codecLabel)"
                 } else {
-                    val failMsg = "Sunshine control unreachable [$activeRoute] (${launchRes.exceptionOrNull()?.message ?: "pair first"})"
+                    val detail = xmlStatusMsg.ifBlank {
+                        launchRes.exceptionOrNull()?.message ?: "host returned status $xmlStatusCode"
+                    }
+                    val failMsg = "Sunshine $action failed [$activeRoute]: $detail"
                     onLog("MOONLIGHT: $failMsg")
                     _state.update {
                         it.copy(
@@ -931,53 +1021,25 @@ class MoonlightSessionClient(
                     return@launch
                 }
             } else {
-                // Attempt direct RTSP/RTP connection only when the host is reachable on RTSP/HTTP
-                val rtspReachable = hostInfo != null || measureTcpRttMs(activeHost, 48010) != null
-                if (!rtspReachable) {
-                    val failMsg = "Moonlight host $activeHost unreachable (no Sunshine / RTSP :48010)"
-                    onLog("MOONLIGHT: $failMsg")
-                    _state.update {
-                        it.copy(
-                            isConnecting = false,
-                            isConnected = false,
-                            isStreaming = false,
-                            fps = 0f,
-                            effectiveBitrateMbps = 0f,
-                            error = failMsg,
-                            statusMessage = failMsg
-                        )
-                    }
-                    return@launch
-                }
-                val videoCodecType = when (vPlusConfig.preferredCodec) {
-                    MoonlightPreferredCodec.HEVC -> VideoCodecType.HEVC
-                    MoonlightPreferredCodec.AV1 -> VideoCodecType.AV1
-                    else -> VideoCodecType.H264
-                }
-                mediaReceiver.start(
-                    host = activeHost,
-                    rtspPort = 48010,
-                    width = streamConfig.width,
-                    height = streamConfig.height,
-                    codec = videoCodecType,
-                    lowLatency = vPlusConfig.lowLatencyDecode,
-                    receiveAudio = !vPlusConfig.playAudioOnHost,
-                    onLog = onLog
-                )
-                val nativeTag = if (featureModuleManager.resolveMoonlightContract()?.hasNativeMoonlightCore == true) {
-                    "Native core"
+                val failMsg = if (hostInfo == null) {
+                    "Moonlight host $activeHost unreachable (no response on HTTP :47989)"
                 } else {
-                    "Moonlight"
+                    "Pair with ${hostInfo.hostName} first (tap Pair PIN)"
                 }
-                if (steamUri.isNotBlank()) {
-                    "$nativeTag RTSP [$activeRoute] ($steamUri • $activeHost • $codecLabel)"
-                } else {
-                    "$nativeTag RTSP [$activeRoute] ($activeHost • ${streamConfig.width}×${streamConfig.height}@${targetFps}fps • $codecLabel)"
+                onLog("MOONLIGHT: $failMsg")
+                _state.update {
+                    it.copy(
+                        isConnecting = false,
+                        isConnected = false,
+                        isStreaming = false,
+                        fps = 0f,
+                        effectiveBitrateMbps = 0f,
+                        error = failMsg,
+                        statusMessage = failMsg
+                    )
                 }
+                return@launch
             }
-
-            // Start ENet-framed UDP control channel alongside Sunshine session
-            enetClient.connect(activeHost, EnetUdpInputClient.DEFAULT_CONTROL_PORT)
 
             onLog("MOONLIGHT: $launchNote")
             val initialPipe = mediaReceiver.currentMetrics()
@@ -1041,9 +1103,14 @@ class MoonlightSessionClient(
                                 rtspPort = 48010,
                                 width = streamConfig.width,
                                 height = streamConfig.height,
+                                fps = targetFps,
+                                bitrateKbps = (initialBitrate * 1000f).toInt().coerceAtLeast(1000),
                                 codec = videoCodecType,
                                 lowLatency = vPlusConfig.lowLatencyDecode,
                                 receiveAudio = !vPlusConfig.playAudioOnHost,
+                                onControlNegotiated = { ctrlPort, connectData, pingPayload ->
+                                    enetClient.connect(newIp, ctrlPort, connectData, pingPayload)
+                                },
                                 onLog = onLog
                             )
                             _state.update {

@@ -110,8 +110,8 @@ class DockLinkApplication : Application(), LinkTransportHost {
             setPowerBudgetManager(powerBudgetManager)
         }
         featureModuleManager = FeatureModuleManager(this)
-        embeddedTailnetManager = EmbeddedTailnetManager(featureModuleManager)
-        embeddedWireGuardManager = EmbeddedWireGuardManager(featureModuleManager)
+        embeddedTailnetManager = EmbeddedTailnetManager(this, featureModuleManager)
+        embeddedWireGuardManager = EmbeddedWireGuardManager(this, featureModuleManager)
         moonlightSessionClient = MoonlightSessionClient(this, featureModuleManager).apply {
             setPowerBudgetManager(powerBudgetManager)
         }

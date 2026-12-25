@@ -1,14 +1,25 @@
 package com.example.core.wireguard
 
+import android.content.Context
+import android.content.Intent
 import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.FeatureModuleManager
 import com.example.core.network.NetworkEndpointUtils
+import com.example.core.vpn.CidrExclusionUtils
+import com.example.core.vpn.DockVpnBackendHost
+import com.example.core.vpn.WireGuardKeyUtils
+import com.wireguard.config.Config
+import com.wireguard.config.InetEndpoint
+import com.wireguard.config.InetNetwork
+import com.wireguard.config.Interface
+import com.wireguard.config.Peer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +30,8 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -41,9 +54,11 @@ data class EmbeddedWireGuardConfig(
     val bypassLocalLan: Boolean = true,
     val useBuiltInBrowserForWg: Boolean = true
 ) {
+    fun derivedPublicKey(): String = WireGuardKeyUtils.derivePublicKey(privateKey).orEmpty()
+
     fun toWgQuickConfig(): String = buildString {
         appendLine("[Interface]")
-        appendLine("Address = ${tunnelIp.ifBlank { "10.8.0.2" }}/32")
+        appendLine("Address = ${tunnelIp.ifBlank { "10.8.0.2" }.let { if ('/' in it) it else "$it/32" }}")
         if (privateKey.isNotBlank()) appendLine("PrivateKey = $privateKey")
         if (dnsServers.isNotBlank()) appendLine("DNS = $dnsServers")
         appendLine("MTU = ${mtu.coerceIn(1100, 1500)}")
@@ -62,6 +77,12 @@ data class EmbeddedWireGuardState(
     val isConnecting: Boolean = false,
     val localBridgePort: Int = 0,
     val upstreamProxyActive: Boolean = false,
+    val vpnTunnelActive: Boolean = false,
+    val handshakeEstablished: Boolean = false,
+    val lastHandshakeEpochMs: Long = 0L,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+    val clientPublicKey: String = "",
     val endpointReachable: Boolean = false,
     val endpointLatencyMs: Long? = null,
     val assignedTunnelIp: String = "",
@@ -74,14 +95,16 @@ data class EmbeddedWireGuardState(
 }
 
 /**
- * Userspace Embedded WireGuard SOCKS5/HTTP bridge manager.
+ * Full WireGuard tunnel & proxy manager powered by `com.wireguard.android:tunnel` [GoBackend].
  *
- * Operates completely in userspace (no `VpnService` permission required, zero conflict with
- * other VPNs/Tailscale, and 100% Google Play & Creator Program compliant). Bridges requests
- * through a local loopback HTTP/CONNECT proxy to an upstream WireGuard SOCKS5 daemon
- * (e.g. `wireproxy` on `127.0.0.1:1080`) while optionally bypassing local LAN targets.
+ * - Brings up a genuine OS-level WireGuard `VpnService` tunnel (`libwg-go.so`, Curve25519 +
+ *   ChaCha20-Poly1305, Noise_IKpsk2) routing TCP and UDP traffic (Moonlight, SSH, RDP, VNC,
+ *   WebView) directly over `AllowedIPs` with live Rx/Tx and handshake telemetry.
+ * - Preserves optional SOCKS5/HTTP bridge support (`upstreamProxyAddress`) for headless proxy
+ *   routing or when an external WireGuard SOCKS5 daemon is used without VPN permission.
  */
 class EmbeddedWireGuardManager(
+    private val context: Context,
     private val featureModuleManager: FeatureModuleManager
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -94,20 +117,82 @@ class EmbeddedWireGuardManager(
     private var serverSocket: ServerSocket? = null
     private var connectJob: Job? = null
     private var acceptJob: Job? = null
+    private var statsJob: Job? = null
     private val sessionGen = AtomicLong(0L)
 
-    fun connect(config: EmbeddedWireGuardConfig, onLog: (String) -> Unit = {}) {
+    @Volatile
+    private var pendingConsentConfig: EmbeddedWireGuardConfig? = null
+    private var pendingConsentLog: ((String) -> Unit)? = null
+
+    fun prepareVpnConsentIntent(): Intent? = DockVpnBackendHost.prepareVpnConsentIntent(context)
+
+    fun hasPendingConsent(): Boolean = pendingConsentConfig != null
+
+    fun resumePendingConsent(granted: Boolean) {
+        val cfg = pendingConsentConfig
+        val log = pendingConsentLog
+        pendingConsentConfig = null
+        pendingConsentLog = null
+        if (cfg == null) return
+        if (!granted) {
+            _state.update {
+                it.copy(
+                    isConnecting = false,
+                    isConnected = false,
+                    statusDetail = "VPN permission denied",
+                    error = "Grant Android VPN permission to start the WireGuard tunnel"
+                )
+            }
+            return
+        }
+        connect(cfg) { msg -> log?.invoke(msg) }
+    }
+
+    fun generateKeyPair(): Pair<String, String> = WireGuardKeyUtils.generateKeyPair()
+
+    fun connect(
+        config: EmbeddedWireGuardConfig,
+        onNeedVpnConsent: ((Intent) -> Unit)? = null,
+        onLog: (String) -> Unit = {}
+    ) {
         disconnect()
         if (!featureModuleManager.state.value.wireguard.isReady) {
             _state.update { it.copy(error = "Enable Embedded WireGuard in Hub → Add-ons first") }
             return
         }
+
+        val hasKeyConfig = WireGuardKeyUtils.isValidKey(config.privateKey) &&
+            WireGuardKeyUtils.isValidKey(config.peerPublicKey) &&
+            config.endpoint.isNotBlank()
+
+        if (hasKeyConfig) {
+            val consent = DockVpnBackendHost.prepareVpnConsentIntent(context)
+            if (consent != null) {
+                if (onNeedVpnConsent != null) {
+                    pendingConsentConfig = config
+                    pendingConsentLog = onLog
+                    _state.update {
+                        it.copy(
+                            isConnecting = true,
+                            isConnected = false,
+                            statusDetail = "Requesting VPN permission…",
+                            error = null
+                        )
+                    }
+                    onNeedVpnConsent(consent)
+                    return
+                }
+            }
+        }
+
         val gen = sessionGen.incrementAndGet()
+        val clientPubKey = WireGuardKeyUtils.derivePublicKey(config.privateKey).orEmpty()
         _state.update {
             it.copy(
                 isConnecting = true,
                 isConnected = false,
-                statusDetail = "Starting userspace WireGuard bridge…",
+                clientPublicKey = clientPubKey,
+                statusDetail = if (hasKeyConfig) "Starting WireGuard GoBackend tunnel…" else "Starting WireGuard bridge…",
                 error = null
             )
         }
@@ -117,43 +202,99 @@ class EmbeddedWireGuardManager(
                 val (upHost, upPort) = parseHostPort(config.upstreamProxyAddress, 1080)
                 val (epHost, epPort) = parseHostPort(config.endpoint, 51820)
                 val start = System.currentTimeMillis()
-                val epOk = epHost.isNotBlank() && probeTcp(epHost, epPort)
+                val epOk = epHost.isNotBlank() && probeUdpOrTcpEndpoint(epHost, epPort)
                 val latencyMs = if (epOk) (System.currentTimeMillis() - start).coerceAtLeast(1L) else null
                 val upstreamOk = upHost.isNotBlank() && probeTcp(upHost, upPort)
 
                 if (!isActive || gen != sessionGen.get()) return@launch
 
-                val boundSocket = runCatching {
-                    ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
-                }.getOrElse { exc ->
-                    if (gen == sessionGen.get()) {
-                        _state.update {
-                            it.copy(
-                                isConnecting = false,
-                                isConnected = false,
-                                statusDetail = "Bridge failed to bind",
-                                error = exc.message ?: "Unable to start WireGuard bridge"
-                            )
-                        }
+                var vpnActive = false
+                var vpnError: String? = null
+                if (hasKeyConfig && DockVpnBackendHost.hasVpnConsent(context)) {
+                    val wgRes = buildWireGuardConfig(config).mapCatching { wgCfg ->
+                        DockVpnBackendHost.bringUp(
+                            context = context,
+                            owner = TUNNEL_OWNER,
+                            tunnelName = "docklink-wg",
+                            config = wgCfg
+                        ).getOrThrow()
                     }
+                    if (wgRes.isSuccess) {
+                        vpnActive = true
+                    } else {
+                        vpnError = wgRes.exceptionOrNull()?.message ?: "Failed to bring up WireGuard tunnel"
+                    }
+                } else if (!upstreamOk) {
+                    val missing = buildList {
+                        if (!WireGuardKeyUtils.isValidKey(config.privateKey)) add("Client Private Key")
+                        if (!WireGuardKeyUtils.isValidKey(config.peerPublicKey)) add("Peer Public Key")
+                        if (config.endpoint.isBlank()) add("Endpoint (host:port)")
+                    }
+                    val message = if (missing.isNotEmpty()) {
+                        "Configure ${missing.joinToString(", ")} (or start SOCKS5 ${config.upstreamProxyAddress})"
+                    } else {
+                        "VPN permission required to activate WireGuard tunnel"
+                    }
+                    _state.value = EmbeddedWireGuardState(
+                        isConnected = false,
+                        isConnecting = false,
+                        clientPublicKey = clientPubKey,
+                        endpointReachable = epOk,
+                        endpointLatencyMs = latencyMs,
+                        assignedTunnelIp = config.tunnelIp.ifBlank { "10.8.0.2" },
+                        effectiveMtu = config.mtu.coerceIn(1100, 1500),
+                        statusDetail = "WireGuard not configured",
+                        error = message
+                    )
+                    onLog("WireGuard start aborted: $message")
                     return@launch
                 }
 
-                synchronized(socketLock) {
-                    if (!isActive || gen != sessionGen.get()) {
-                        runCatching { boundSocket.close() }
-                        return@launch
-                    }
-                    runCatching { serverSocket?.close() }
-                    serverSocket = boundSocket
+                if (!isActive || gen != sessionGen.get()) {
+                    if (vpnActive) DockVpnBackendHost.bringDown(TUNNEL_OWNER)
+                    return@launch
                 }
 
-                val localPort = boundSocket.localPort
+                if (!vpnActive && !upstreamOk) {
+                    _state.value = EmbeddedWireGuardState(
+                        isConnected = false,
+                        isConnecting = false,
+                        clientPublicKey = clientPubKey,
+                        endpointReachable = epOk,
+                        endpointLatencyMs = latencyMs,
+                        assignedTunnelIp = config.tunnelIp.ifBlank { "10.8.0.2" },
+                        effectiveMtu = config.mtu.coerceIn(1100, 1500),
+                        statusDetail = "WireGuard tunnel failed",
+                        error = vpnError ?: "Unable to establish WireGuard VPN or SOCKS5 path"
+                    )
+                    onLog("WireGuard failed: ${vpnError ?: "no path"}")
+                    return@launch
+                }
+
+                // Always keep optional local HTTP bridge bound for WebView proxy rules or upstream SOCKS5
+                val boundSocket = runCatching {
+                    ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
+                }.getOrNull()
+
+                if (boundSocket != null) {
+                    synchronized(socketLock) {
+                        if (!isActive || gen != sessionGen.get()) {
+                            runCatching { boundSocket.close() }
+                            if (vpnActive) DockVpnBackendHost.bringDown(TUNNEL_OWNER)
+                            return@launch
+                        }
+                        runCatching { serverSocket?.close() }
+                        serverSocket = boundSocket
+                    }
+                }
+
+                val localPort = boundSocket?.localPort ?: 0
                 val clampedMtu = config.mtu.coerceIn(1100, 1500)
+                val cleanTunnelIp = config.tunnelIp.ifBlank { "10.8.0.2" }.substringBefore("/")
                 val summary = when {
+                    vpnActive -> "WireGuard VPN live • $cleanTunnelIp → ${config.endpoint.trim()}"
                     upstreamOk -> "Userspace WG proxy via $upHost:$upPort (:$localPort)"
-                    epOk -> "WG bridge ready (:$localPort · endpoint reachable)"
-                    else -> "Local WG bridge online (:$localPort)"
+                    else -> "WG bridge online (:$localPort)"
                 }
 
                 _state.value = EmbeddedWireGuardState(
@@ -161,25 +302,34 @@ class EmbeddedWireGuardManager(
                     isConnecting = false,
                     localBridgePort = localPort,
                     upstreamProxyActive = upstreamOk,
+                    vpnTunnelActive = vpnActive,
+                    handshakeEstablished = false,
+                    clientPublicKey = clientPubKey,
                     endpointReachable = epOk,
                     endpointLatencyMs = latencyMs,
-                    assignedTunnelIp = config.tunnelIp.ifBlank { "10.8.0.2" },
+                    assignedTunnelIp = cleanTunnelIp,
                     effectiveMtu = clampedMtu,
                     statusDetail = summary,
                     error = null
                 )
-                onLog("Embedded WireGuard connected: $summary (MTU $clampedMtu)")
+                onLog("WireGuard connected: $summary (MTU $clampedMtu)")
 
-                acceptJob = scope.launch {
-                    while (isActive && !boundSocket.isClosed && gen == sessionGen.get()) {
-                        val client = runCatching { boundSocket.accept() }.getOrNull() ?: break
-                        launch {
-                            handleProxyClient(
-                                client = client,
-                                upstreamHost = if (upstreamOk) upHost else null,
-                                upstreamPort = upPort,
-                                bypassLocalLan = config.bypassLocalLan
-                            )
+                if (vpnActive) {
+                    startStatsLoop(gen, cleanTunnelIp, config.endpoint.trim(), onLog)
+                }
+
+                if (boundSocket != null) {
+                    acceptJob = scope.launch {
+                        while (isActive && !boundSocket.isClosed && gen == sessionGen.get()) {
+                            val client = runCatching { boundSocket.accept() }.getOrNull() ?: break
+                            launch {
+                                handleProxyClient(
+                                    client = client,
+                                    upstreamHost = if (!vpnActive && upstreamOk) upHost else null,
+                                    upstreamPort = upPort,
+                                    bypassLocalLan = config.bypassLocalLan
+                                )
+                            }
                         }
                     }
                 }
@@ -189,24 +339,121 @@ class EmbeddedWireGuardManager(
         }
     }
 
+    private fun startStatsLoop(
+        gen: Long,
+        tunnelIp: String,
+        endpoint: String,
+        onLog: (String) -> Unit
+    ) {
+        statsJob?.cancel()
+        statsJob = scope.launch {
+            var loggedHandshake = false
+            while (isActive && gen == sessionGen.get()) {
+                val stats = DockVpnBackendHost.readStatistics(TUNNEL_OWNER)
+                if (stats != null) {
+                    val hsOk = stats.latestHandshakeEpochMs > 0L
+                    if (hsOk && !loggedHandshake) {
+                        loggedHandshake = true
+                        onLog("WireGuard Noise handshake completed with $endpoint")
+                    }
+                    _state.update { cur ->
+                        if (!cur.isConnected || !cur.vpnTunnelActive) cur
+                        else {
+                            val detail = if (hsOk) {
+                                "WG Tunnel • $tunnelIp · Handshake OK (Rx ${formatBytes(stats.rxBytes)} / Tx ${formatBytes(stats.txBytes)})"
+                            } else {
+                                "WG Tunnel • $tunnelIp · Awaiting handshake ($endpoint)"
+                            }
+                            cur.copy(
+                                rxBytes = stats.rxBytes,
+                                txBytes = stats.txBytes,
+                                lastHandshakeEpochMs = stats.latestHandshakeEpochMs,
+                                handshakeEstablished = hsOk,
+                                statusDetail = detail
+                            )
+                        }
+                    }
+                }
+                delay(2_000L)
+            }
+        }
+    }
+
+    fun buildWireGuardConfig(config: EmbeddedWireGuardConfig): Result<Config> = runCatching {
+        val privKey = config.privateKey.trim()
+        require(WireGuardKeyUtils.isValidKey(privKey)) { "Invalid WireGuard Client Private Key" }
+        val peerPubKey = config.peerPublicKey.trim()
+        require(WireGuardKeyUtils.isValidKey(peerPubKey)) { "Invalid WireGuard Peer Public Key" }
+        val cleanEp = config.endpoint.trim()
+        require(cleanEp.isNotBlank()) { "Endpoint (host:port) is required" }
+
+        val ifaceBuilder = Interface.Builder().apply {
+            parsePrivateKey(privKey)
+            val addrSpec = config.tunnelIp.trim().ifBlank { "10.8.0.2/32" }
+                .let { if ('/' in it) it else "$it/32" }
+            addrSpec.split(",", " ").map { it.trim() }.filter { it.isNotBlank() }.forEach {
+                addAddress(InetNetwork.parse(it))
+            }
+            if (config.dnsServers.isNotBlank()) {
+                config.dnsServers.split(",", " ").map { it.trim() }.filter { it.isNotBlank() }.forEach {
+                    addDnsServer(InetAddress.getByName(it))
+                }
+            }
+            setMtu(config.mtu.coerceIn(1100, 1500))
+        }
+
+        val effectiveAllowed = CidrExclusionUtils.computeEffectiveAllowedIps(
+            rawAllowedIps = config.allowedIps,
+            bypassLocalLan = config.bypassLocalLan
+        )
+
+        val peerBuilder = Peer.Builder().apply {
+            parsePublicKey(peerPubKey)
+            if (config.presharedKey.isNotBlank()) {
+                parsePreSharedKey(config.presharedKey.trim())
+            }
+            setEndpoint(InetEndpoint.parse(if (':' in cleanEp) cleanEp else "$cleanEp:51820"))
+            effectiveAllowed.forEach { cidr ->
+                addAllowedIp(InetNetwork.parse(cidr))
+            }
+            if (config.persistentKeepaliveSec > 0) {
+                setPersistentKeepalive(config.persistentKeepaliveSec.coerceIn(1, 65535))
+            }
+        }
+
+        Config.Builder()
+            .setInterface(ifaceBuilder.build())
+            .addPeer(peerBuilder.build())
+            .build()
+    }
+
     fun disconnect(onLog: (String) -> Unit = {}) {
         sessionGen.incrementAndGet()
+        pendingConsentConfig = null
+        pendingConsentLog = null
         connectJob?.cancel()
         connectJob = null
         acceptJob?.cancel()
         acceptJob = null
+        statsJob?.cancel()
+        statsJob = null
+        DockVpnBackendHost.bringDown(TUNNEL_OWNER)
         synchronized(socketLock) {
             runCatching { serverSocket?.close() }
             serverSocket = null
         }
-        if (_state.value.isConnected || _state.value.isConnecting) {
-            onLog("Embedded WireGuard disconnected")
+        val wasActive = _state.value.isConnected || _state.value.isConnecting
+        if (wasActive) {
+            onLog("WireGuard disconnected")
         }
-        _state.value = EmbeddedWireGuardState(
-            isConnected = false,
-            isConnecting = false,
-            statusDetail = "Disconnected"
-        )
+        _state.update { cur ->
+            EmbeddedWireGuardState(
+                isConnected = false,
+                isConnecting = false,
+                clientPublicKey = cur.clientPublicKey,
+                statusDetail = "Disconnected"
+            )
+        }
     }
 
     fun release() {
@@ -334,7 +581,7 @@ class EmbeddedWireGuardManager(
         if (p.size == 4) {
             val a = p[0].toIntOrNull() ?: return false
             val b = p[1].toIntOrNull() ?: return false
-            if (a == 127) return true
+            if (a == 127 || a == 10) return true
             if (a == 192 && b == 168) return true
             if (a == 172 && b in 16..31) return true
         }
@@ -380,9 +627,35 @@ class EmbeddedWireGuardManager(
         t.join(500)
     }
 
+    private fun probeUdpOrTcpEndpoint(host: String, port: Int): Boolean {
+        if (host.isBlank() || port !in 1..65535) return false
+        val dnsResolved = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return false
+        // WireGuard is UDP: check UDP socket connect + optional TCP reachability check
+        val udpOk = runCatching {
+            DatagramSocket().use { sock ->
+                sock.connect(dnsResolved, port)
+                val dummy = byteArrayOf(0)
+                sock.send(DatagramPacket(dummy, 0, dnsResolved, port))
+                true
+            }
+        }.getOrDefault(false)
+        return udpOk || NetworkEndpointUtils.isTcpReachable(host, port, timeoutMs = 800)
+    }
+
     private fun probeTcp(host: String, port: Int): Boolean =
         NetworkEndpointUtils.isTcpReachable(host, port, timeoutMs = 1_200)
 
     private fun parseHostPort(raw: String, defaultPort: Int): Pair<String, Int> =
         NetworkEndpointUtils.parseHostPort(raw, defaultPort)
+
+    companion object {
+        const val TUNNEL_OWNER = "wireguard"
+
+        private fun formatBytes(bytes: Long): String = when {
+            bytes < 1024L -> "${bytes}B"
+            bytes < 1024L * 1024L -> "${bytes / 1024L}KB"
+            bytes < 1024L * 1024L * 1024L -> "${"%.1f".format(bytes / (1024f * 1024f))}MB"
+            else -> "${"%.2f".format(bytes / (1024f * 1024f * 1024f))}GB"
+        }
+    }
 }

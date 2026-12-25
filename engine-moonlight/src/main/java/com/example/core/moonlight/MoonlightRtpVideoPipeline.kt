@@ -25,6 +25,7 @@ import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -394,9 +395,12 @@ class MoonlightMediaReceiver {
         rtspPort: Int = 48010,
         width: Int = 1920,
         height: Int = 1080,
+        fps: Int = 60,
+        bitrateKbps: Int = 15_000,
         codec: VideoCodecType = VideoCodecType.H264,
         lowLatency: Boolean = true,
         receiveAudio: Boolean = true,
+        onControlNegotiated: (controlPort: Int, connectData: Int, pingPayloadHex: String?) -> Unit = { _, _, _ -> },
         onLog: (String) -> Unit = {}
     ) {
         if (closed) return
@@ -430,16 +434,32 @@ class MoonlightMediaReceiver {
                 audioUdpSocket = aSock
                 val localAudioPort = aSock?.localPort ?: 0
 
-                val rtspOk = performRtspHandshake(
+                val rtspResult = performRtspHandshake(
                     host = host,
                     rtspPort = rtspPort,
                     clientVideoPort = localVideoPort,
                     clientAudioPort = localAudioPort,
                     width = width,
                     height = height,
+                    fps = fps,
+                    bitrateKbps = bitrateKbps,
                     onLog = onLog
                 )
+                val rtspOk = rtspResult.success
                 rtspNegotiated = rtspOk
+
+                // Send UDP NAT-punch / SS_PING packets from our bound sockets so Sunshine opens video/audio RTP delivery
+                if (rtspResult.videoServerPort > 0) {
+                    sendUdpPingBurst(vSock, host, rtspResult.videoServerPort, rtspResult.videoPingPayload)
+                }
+                if (aSock != null && rtspResult.audioServerPort > 0) {
+                    sendUdpPingBurst(aSock, host, rtspResult.audioServerPort, rtspResult.audioPingPayload)
+                }
+                onControlNegotiated(
+                    rtspResult.controlServerPort.takeIf { it in 1..65535 } ?: EnetUdpInputClient.DEFAULT_CONTROL_PORT,
+                    rtspResult.controlConnectData,
+                    rtspResult.controlPingPayload
+                )
 
                 // Wait briefly for Compose TextureView surface to become available
                 val surface = waitForValidSurface(timeoutMs = 2_000L)
@@ -458,7 +478,7 @@ class MoonlightMediaReceiver {
                 }
 
                 statusDetail = if (rtspOk) {
-                    "RTSP PLAY OK — receiving RTP on :$localVideoPort"
+                    "RTSP PLAY OK — awaiting RTP on :$localVideoPort"
                 } else {
                     "RTSP unavailable on :$rtspPort — listening RTP :$localVideoPort"
                 }
@@ -534,6 +554,50 @@ class MoonlightMediaReceiver {
         return attachedSurface?.takeIf { it.isValid }
     }
 
+    private data class RtspHandshakeResult(
+        val success: Boolean = false,
+        val videoServerPort: Int = 47998,
+        val audioServerPort: Int = 48000,
+        val controlServerPort: Int = 47999,
+        val controlConnectData: Int = 0,
+        val videoPingPayload: String? = null,
+        val audioPingPayload: String? = null,
+        val controlPingPayload: String? = null
+    )
+
+    private fun sendUdpPingBurst(
+        sock: DatagramSocket,
+        host: String,
+        port: Int,
+        pingPayloadHex: String?
+    ) {
+        val hex = pingPayloadHex?.trim()?.filter { it.isLetterOrDigit() }.orEmpty()
+        val payload = if (hex.length == 32) {
+            ByteArray(16) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+        } else {
+            ByteArray(16)
+        }
+        val target = InetSocketAddress(host, port)
+        repeat(2) { seq ->
+            val pktBytes = ByteBuffer.allocate(20).apply {
+                put(payload)
+                order(ByteOrder.BIG_ENDIAN)
+                putInt(seq)
+            }.array()
+            runCatching { sock.send(DatagramPacket(pktBytes, pktBytes.size, target)) }
+        }
+    }
+
+    private fun parseServerPortHeader(headers: Map<String, String>, fallback: Int): Int {
+        val transport = headers["transport"].orEmpty()
+        return Regex("server_port=(\\d+)", RegexOption.IGNORE_CASE)
+            .find(transport)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+            ?: fallback
+    }
+
     private fun performRtspHandshake(
         host: String,
         rtspPort: Int,
@@ -541,13 +605,15 @@ class MoonlightMediaReceiver {
         clientAudioPort: Int,
         width: Int,
         height: Int,
+        fps: Int,
+        bitrateKbps: Int,
         onLog: (String) -> Unit
-    ): Boolean {
+    ): RtspHandshakeResult {
         return runCatching {
             val sock = Socket()
             sock.tcpNoDelay = true
-            sock.soTimeout = 4_000
-            sock.connect(InetSocketAddress(host, rtspPort), 2_500)
+            sock.soTimeout = 5_000
+            sock.connect(InetSocketAddress(host, rtspPort), 3_000)
             rtspSocket = sock
 
             val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
@@ -556,7 +622,12 @@ class MoonlightMediaReceiver {
             var cseq = 1
             var session: String? = null
 
-            fun sendReq(method: String, target: String, extraHeaders: Map<String, String> = emptyMap(), body: String = ""): Pair<Int, Map<String, String>> {
+            fun sendReq(
+                method: String,
+                target: String,
+                extraHeaders: Map<String, String> = emptyMap(),
+                body: String = ""
+            ): Pair<Int, Map<String, String>> {
                 val sb = StringBuilder()
                 sb.append("$method $target RTSP/1.0\r\n")
                 sb.append("CSeq: ${cseq++}\r\n")
@@ -602,32 +673,71 @@ class MoonlightMediaReceiver {
             }
 
             val (optCode, _) = sendReq("OPTIONS", url)
-            if (optCode !in 200..299) return@runCatching false
+            if (optCode !in 200..299) {
+                return@runCatching RtspHandshakeResult(success = false)
+            }
 
-            sendReq("DESCRIBE", url, mapOf("Accept" to "application/sdp"))
-            val (setupVideoCode, _) = sendReq(
-                "SETUP",
-                "streamid=video/0/0",
-                mapOf("Transport" to "unicast;X-GS-ClientPort=$clientVideoPort;client_port=$clientVideoPort")
-            )
+            sendReq("DESCRIBE", url, mapOf("Accept" to "application/sdp", "If-Modified-Since" to "Thu, 01 Jan 1970 00:00:00 GMT"))
+
+            var audioServerPort = 48000
+            var audioPing: String? = null
             if (clientAudioPort > 0) {
-                sendReq(
+                val (_, audioHeaders) = sendReq(
                     "SETUP",
                     "streamid=audio/0/0",
                     mapOf("Transport" to "unicast;X-GS-ClientPort=$clientAudioPort;client_port=$clientAudioPort")
                 )
+                audioServerPort = parseServerPortHeader(audioHeaders, 48000)
+                audioPing = audioHeaders["x-ss-ping-payload"]
             }
-            val sdp = "v=0\r\no=DockLink 0 0 IN IP4 0.0.0.0\r\ns=NVIDIA Streaming Client\r\n" +
-                "a=x-nv-video[0].clientViewportWd:$width\r\n" +
-                "a=x-nv-video[0].clientViewportHt:$height\r\n"
+
+            val (setupVideoCode, videoHeaders) = sendReq(
+                "SETUP",
+                "streamid=video/0/0",
+                mapOf("Transport" to "unicast;X-GS-ClientPort=$clientVideoPort;client_port=$clientVideoPort")
+            )
+            val videoServerPort = parseServerPortHeader(videoHeaders, 47998)
+            val videoPing = videoHeaders["x-ss-ping-payload"]
+
+            // Required by Sunshine/Apollo to allocate control_server_t session + X-SS-Connect-Data!
+            val (setupCtrlCode, ctrlHeaders) = sendReq(
+                "SETUP",
+                "streamid=control/13/0",
+                mapOf("Transport" to "unicast;X-GS-ClientPort=0;client_port=0")
+            )
+            val controlServerPort = parseServerPortHeader(ctrlHeaders, 47999)
+            val connectData = ctrlHeaders["x-ss-connect-data"]?.trim()?.toLongOrNull()?.toInt() ?: 0
+            val controlPing = ctrlHeaders["x-ss-ping-payload"]
+
+            val sdp = buildString {
+                append("v=0\r\no=android 0 14 IN IPv4 0.0.0.0\r\ns=NVIDIA Streaming Client\r\n")
+                append("a=x-nv-general.featureFlags:167\r\n")
+                append("a=x-nv-video[0].clientViewportWd:$width\r\n")
+                append("a=x-nv-video[0].clientViewportHt:$height\r\n")
+                append("a=x-nv-video[0].maxFPS:$fps\r\n")
+                append("a=x-nv-video[0].packetSize:1392\r\n")
+                append("a=x-nv-vqos[0].bw.maximumBitrateKbps:$bitrateKbps\r\n")
+            }
             sendReq("ANNOUNCE", "streamid=control/13/0", mapOf("Content-Type" to "application/sdp"), body = sdp)
             val (playCode, _) = sendReq("PLAY", "/")
             rtspSessionId = session
-            onLog("MOONLIGHT: RTSP handshake complete (setup=$setupVideoCode, play=$playCode, session=${session ?: "none"})")
-            playCode in 200..299
+            onLog(
+                "MOONLIGHT: RTSP handshake complete (video=$setupVideoCode->$videoServerPort, " +
+                    "ctrl=$setupCtrlCode->$controlServerPort, play=$playCode, session=${session ?: "none"})"
+            )
+            RtspHandshakeResult(
+                success = playCode in 200..299,
+                videoServerPort = videoServerPort,
+                audioServerPort = audioServerPort,
+                controlServerPort = controlServerPort,
+                controlConnectData = connectData,
+                videoPingPayload = videoPing,
+                audioPingPayload = audioPing,
+                controlPingPayload = controlPing
+            )
         }.getOrElse { err ->
             onLog("MOONLIGHT: RTSP handshake skipped/failed (${err.message ?: "unreachable"})")
-            false
+            RtspHandshakeResult(success = false)
         }
     }
 

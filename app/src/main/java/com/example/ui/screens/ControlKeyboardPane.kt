@@ -42,7 +42,6 @@ internal fun ControlKeyboardPane(
     isBluetoothHid: Boolean,
     keyboardMechanicalMode: Boolean,
     keyboardT9Mode: Boolean,
-    keyboardNumpadMode: Boolean = false,
     onSelectKeyboardMode: ((DockKeyboardMode) -> Unit)? = null,
     t9Language: T9Language = T9Language.EN,
     onSelectT9Language: ((T9Language) -> Unit)? = null,
@@ -62,7 +61,6 @@ internal fun ControlKeyboardPane(
     val activeMode = when {
         !keyboardMechanicalMode -> DockKeyboardMode.LIVE
         keyboardT9Mode -> DockKeyboardMode.T9
-        keyboardNumpadMode -> DockKeyboardMode.NUMPAD
         else -> DockKeyboardMode.MECHANICAL
     }
     Column(modifier = modifier.fillMaxSize()) {
@@ -102,7 +100,6 @@ internal fun ControlKeyboardPane(
                     onRequestLandscape = onRequestLandscape,
                     onSwitchToLive = onSwitchToLive,
                     initialT9Mode = keyboardT9Mode,
-                    initialNumpadMode = keyboardNumpadMode,
                     t9Language = t9Language,
                     onT9LanguageChange = onSelectT9Language,
                     switchSound = mechSwitchSound,
@@ -191,7 +188,6 @@ private fun LiveKeyboardTunePanel(
                         val modeLabel = when (mode) {
                             DockKeyboardMode.LIVE -> stringResource(R.string.control_mode_live)
                             DockKeyboardMode.MECHANICAL -> stringResource(R.string.control_mode_mechanical)
-                            DockKeyboardMode.NUMPAD -> stringResource(R.string.control_mode_numpad)
                             DockKeyboardMode.T9 -> stringResource(R.string.control_mode_t9)
                         }
                         FilterChip(

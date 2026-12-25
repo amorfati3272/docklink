@@ -332,7 +332,6 @@ fun ControlScreen(
     var showMediaQuickKeyboard by remember { mutableStateOf(false) }
     var keyboardMechanicalMode by remember { mutableStateOf(false) }
     var keyboardT9Mode by remember { mutableStateOf(false) }
-    var keyboardNumpadMode by remember { mutableStateOf(false) }
     var t9Language by rememberSaveable {
         val sysLang = java.util.Locale.getDefault().language.lowercase()
         mutableStateOf(
@@ -341,7 +340,6 @@ fun ControlScreen(
                 "de" -> com.example.ui.components.T9Language.DE
                 "es" -> com.example.ui.components.T9Language.ES
                 "fr" -> com.example.ui.components.T9Language.FR
-                "ja" -> com.example.ui.components.T9Language.JA
                 else -> com.example.ui.components.T9Language.EN
             }
         )
@@ -1010,15 +1008,12 @@ fun ControlScreen(
                 keyboardMechanicalMode = it
                 if (!it) {
                     keyboardT9Mode = false
-                    keyboardNumpadMode = false
                 }
             },
             keyboardT9Mode = keyboardT9Mode,
-            keyboardNumpadMode = keyboardNumpadMode,
             onSelectKeyboardMode = { mode ->
                 keyboardMechanicalMode = mode != com.example.ui.components.DockKeyboardMode.LIVE
                 keyboardT9Mode = mode == com.example.ui.components.DockKeyboardMode.T9
-                keyboardNumpadMode = mode == com.example.ui.components.DockKeyboardMode.NUMPAD
             },
             t9Language = t9Language,
             onT9LanguageChange = { t9Language = it },
@@ -1173,18 +1168,15 @@ fun ControlScreen(
         onOpenRadialMenu = { showRadialMenu = true },
         keyboardMechanicalMode = keyboardMechanicalMode,
         keyboardT9Mode = keyboardT9Mode,
-        keyboardNumpadMode = keyboardNumpadMode,
         onToggleKeyboardMode = {
             when {
-                !keyboardMechanicalMode -> { keyboardMechanicalMode = true; keyboardNumpadMode = false; keyboardT9Mode = false }
-                !keyboardNumpadMode && !keyboardT9Mode -> { keyboardNumpadMode = true; keyboardT9Mode = false }
-                keyboardNumpadMode -> { keyboardNumpadMode = false; keyboardT9Mode = true }
-                else -> { keyboardMechanicalMode = false; keyboardNumpadMode = false; keyboardT9Mode = false }
+                !keyboardMechanicalMode -> { keyboardMechanicalMode = true; keyboardT9Mode = false }
+                !keyboardT9Mode -> { keyboardT9Mode = true }
+                else -> { keyboardMechanicalMode = false; keyboardT9Mode = false }
             }
         },
         onSelectKeyboardMode = { mode ->
             keyboardMechanicalMode = mode != com.example.ui.components.DockKeyboardMode.LIVE
-            keyboardNumpadMode = mode == com.example.ui.components.DockKeyboardMode.NUMPAD
             keyboardT9Mode = mode == com.example.ui.components.DockKeyboardMode.T9
         },
         t9Language = t9Language,
@@ -1212,7 +1204,7 @@ fun ControlScreen(
         onScrcpyBackOrWake = onScrcpyBackOrWake,
         onEnterFullScreen = {
             val lockLandscape = activePane == ControlPane.KEYBOARD &&
-                keyboardMechanicalMode && !keyboardT9Mode && !keyboardNumpadMode
+                keyboardMechanicalMode && !keyboardT9Mode
             enteredFullScreenByRotation = false
             fullScreenLandscapeLocked = lockLandscape
             onFullScreenChanged(true, lockLandscape)
@@ -1251,7 +1243,6 @@ internal fun ControlModeTabBar(
     airMouseMode: Boolean,
     keyboardMechanicalMode: Boolean,
     keyboardT9Mode: Boolean,
-    keyboardNumpadMode: Boolean = false,
     mediaMultimediaMode: Boolean,
     activeGamepadQuickSlot: com.example.ui.components.GamepadQuickSlot,
     gamepadQuickSlots: List<com.example.ui.components.GamepadQuickSlot>,
@@ -1272,7 +1263,6 @@ internal fun ControlModeTabBar(
     val airMouseLabel = stringResource(R.string.control_mode_air_mouse)
     val liveLabel = stringResource(R.string.control_mode_live)
     val mechanicalLabel = stringResource(R.string.control_mode_mechanical)
-    val numpadLabel = stringResource(R.string.control_mode_numpad)
     val t9Label = stringResource(R.string.control_mode_t9)
     val remoteLabel = stringResource(R.string.control_mode_remote)
     val multimediaLabel = stringResource(R.string.control_mode_multimedia)
@@ -1295,7 +1285,6 @@ internal fun ControlModeTabBar(
                 pane == ControlPane.GAMEPAD && selected -> activeGamepadQuickSlot.shortLabel
                 pane == ControlPane.KEYBOARD && selected -> when {
                     keyboardMechanicalMode && keyboardT9Mode -> t9Label
-                    keyboardMechanicalMode && keyboardNumpadMode -> numpadLabel
                     keyboardMechanicalMode -> mechanicalLabel
                     else -> liveLabel
                 }
@@ -1328,11 +1317,8 @@ internal fun ControlModeTabBar(
                     com.example.ui.components.StripChoice("live", liveLabel, !keyboardMechanicalMode && selected, Icons.Filled.Keyboard) {
                         onSetKeyboardMode(com.example.ui.components.DockKeyboardMode.LIVE)
                     },
-                    com.example.ui.components.StripChoice("mechanical", mechanicalLabel, keyboardMechanicalMode && !keyboardT9Mode && !keyboardNumpadMode && selected, Icons.Filled.Keyboard) {
+                    com.example.ui.components.StripChoice("mechanical", mechanicalLabel, keyboardMechanicalMode && !keyboardT9Mode && selected, Icons.Filled.Keyboard) {
                         onSetKeyboardMode(com.example.ui.components.DockKeyboardMode.MECHANICAL)
-                    },
-                    com.example.ui.components.StripChoice("numpad", numpadLabel, keyboardMechanicalMode && keyboardNumpadMode && selected, Icons.Filled.Keyboard) {
-                        onSetKeyboardMode(com.example.ui.components.DockKeyboardMode.NUMPAD)
                     },
                     com.example.ui.components.StripChoice("t9", t9Label, keyboardMechanicalMode && keyboardT9Mode && selected, Icons.Filled.Keyboard) {
                         onSetKeyboardMode(com.example.ui.components.DockKeyboardMode.T9)
@@ -1415,7 +1401,7 @@ internal fun ControlModeTabBar(
                 contentAlignment = Alignment.Center
             ) {
                 val isMechLandscapeFullscreen = activePane == ControlPane.KEYBOARD &&
-                    keyboardMechanicalMode && !keyboardT9Mode && !keyboardNumpadMode
+                    keyboardMechanicalMode && !keyboardT9Mode
                 Icon(
                     imageVector = if (isMechLandscapeFullscreen) Icons.Filled.StayCurrentLandscape else Icons.Filled.Fullscreen,
                     contentDescription = if (isMechLandscapeFullscreen) "Enter full screen landscape keyboard" else "Enter full screen control",

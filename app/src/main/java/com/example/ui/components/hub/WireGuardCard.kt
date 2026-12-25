@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.ModuleInstallState
+import com.example.core.vpn.WireGuardKeyUtils
 import com.example.core.wireguard.EmbeddedWireGuardConfig
 import com.example.core.wireguard.EmbeddedWireGuardState
 import com.example.ui.icons.automirrored.filled.OpenInNew
@@ -51,8 +52,8 @@ import com.example.ui.icons.filled.Security
 import com.example.ui.theme.MonoTextStyle
 
 /**
- * Hub card for **WireGuard / Userspace Bridge** matching TailnetCard.
- * Zero VpnService permission — pure userspace HTTP/CONNECT + SOCKS5 bridge.
+ * Hub card for **Embedded WireGuard** (`GoBackend` kernel/userspace `VpnService` tunnel +
+ * optional HTTP/SOCKS5 bridge).
  */
 @Composable
 fun EmbeddedWireGuardCard(
@@ -73,10 +74,12 @@ fun EmbeddedWireGuardCard(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var showPrivateKey by rememberSaveable { mutableStateOf(false) }
     var showPsk by rememberSaveable { mutableStateOf(false) }
+    val derivedPublicKey = state.clientPublicKey.ifBlank { config.derivedPublicKey() }
 
     MachinedCard(
         borderColor = when {
-            state.isConnected -> MaterialTheme.colorScheme.primary
+            state.vpnTunnelActive && state.handshakeEstablished -> MaterialTheme.colorScheme.primary
+            state.isConnected -> MaterialTheme.colorScheme.secondary
             moduleState.isReady -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
             else -> MaterialTheme.colorScheme.outlineVariant
         },
@@ -105,8 +108,8 @@ fun EmbeddedWireGuardCard(
                             state.isConnected -> state.statusDetail
                             state.isConnecting -> state.statusDetail
                             !moduleState.isReady -> "Disabled · external app only"
-                            wireguardAppInstalled -> "Userspace bridge ready · app installed"
-                            else -> "Userspace bridge ready · no VpnService"
+                            wireguardAppInstalled -> "GoBackend VPN tunnel ready · app installed"
+                            else -> "GoBackend WireGuard VPN tunnel ready"
                         },
                         style = if (state.isConnected) MonoTextStyle else MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -117,13 +120,16 @@ fun EmbeddedWireGuardCard(
             }
             TelemetryPill(
                 label = when {
-                    state.isConnected -> "WG LIVE"
+                    state.vpnTunnelActive && state.handshakeEstablished -> "HANDSHAKE OK"
+                    state.vpnTunnelActive -> "WG VPN"
+                    state.isConnected -> "PROXY LIVE"
                     state.isConnecting -> "CONNECTING"
                     moduleState.isReady -> "READY"
                     else -> "DISABLED"
                 },
                 dotColor = when {
-                    state.isConnected -> MaterialTheme.colorScheme.secondary
+                    state.vpnTunnelActive && state.handshakeEstablished -> MaterialTheme.colorScheme.secondary
+                    state.isConnected -> MaterialTheme.colorScheme.primary
                     state.isConnecting -> MaterialTheme.colorScheme.tertiary
                     moduleState.isReady -> MaterialTheme.colorScheme.primary
                     else -> MaterialTheme.colorScheme.tertiary
@@ -173,8 +179,8 @@ fun EmbeddedWireGuardCard(
                     Text(
                         text = when {
                             state.isConnected -> "Disconnect"
-                            state.isConnecting -> "Starting…"
-                            else -> "Start Bridge"
+                            state.isConnecting -> "Connecting…"
+                            else -> "Connect WireGuard"
                         },
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
@@ -234,12 +240,22 @@ fun EmbeddedWireGuardCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val rxKb = state.rxBytes / 1024L
+                        val txKb = state.txBytes / 1024L
                         Text(
-                            "Diagnostics: Proxy ${state.localProxyRule ?: "Stopped"} · Upstream ${if (state.upstreamProxyActive) "Active" else "Off"}",
+                            text = buildString {
+                                append("Tunnel: ")
+                                append(if (state.vpnTunnelActive) "TUN UP (${state.assignedTunnelIp})" else "Idle")
+                                append(" · ")
+                                append(if (state.handshakeEstablished) "Handshake OK" else "Awaiting handshake")
+                                if (state.vpnTunnelActive) {
+                                    append(" · ↓${rxKb}KB ↑${txKb}KB")
+                                }
+                            },
                             style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize)
                         )
                         Text(
-                            "Endpoint: ${if (state.endpointReachable) "Reachable (${state.endpointLatencyMs ?: "?"}ms)" else "Unchecked"} · MTU ${state.effectiveMtu}",
+                            text = "Endpoint: ${if (state.endpointReachable) "Reachable (${state.endpointLatencyMs ?: "?"}ms)" else "Unchecked"} · MTU ${state.effectiveMtu} · Proxy ${state.localProxyRule ?: "Off"}",
                             style = MonoTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -296,12 +312,43 @@ fun EmbeddedWireGuardCard(
                     singleLine = true,
                     visualTransformation = if (showPrivateKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
-                        TextButton(onClick = { showPrivateKey = !showPrivateKey }) {
-                            Text(if (showPrivateKey) "Hide" else "Show")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = {
+                                val (priv, _) = WireGuardKeyUtils.generateKeyPair()
+                                onUpdateConfig(config.copy(privateKey = priv), false)
+                                onNotify("Generated new WireGuard keypair")
+                            }) {
+                                Text("Gen")
+                            }
+                            TextButton(onClick = { showPrivateKey = !showPrivateKey }) {
+                                Text(if (showPrivateKey) "Hide" else "Show")
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (derivedPublicKey.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Client PubKey: ${derivedPublicKey.take(18)}…",
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(derivedPublicKey))
+                            onNotify("Copied WireGuard Client Public Key")
+                        }) {
+                            Text("Copy PubKey")
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = config.presharedKey,
                     onValueChange = { v -> onUpdateConfig(config.copy(presharedKey = v), false) },

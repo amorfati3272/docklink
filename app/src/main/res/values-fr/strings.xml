@@ -249,7 +249,6 @@
     <string name="share_rescan">Actualiser</string>
 
     <!-- Added missing translations -->
-    <string name="nav_link">Link</string>
     <string name="watch_tile_label">Carte rapide DockLink</string>
     <string name="watch_tile_desc">Batterie du téléphone et 6 ou 9 raccourcis personnalisables</string>
     <string name="gamepad_genre_presets_title">Préréglages par genre</string>
@@ -857,7 +856,6 @@
     <!-- Control Modes & Keyboard / T9 -->
     <string name="control_mode_live">Direct</string>
     <string name="control_mode_mechanical">Mécanique</string>
-    <string name="control_mode_numpad">Pavé num.</string>
     <string name="control_mode_t9">T9</string>
     <string name="control_mode_remote">Télécommande</string>
     <string name="control_mode_multimedia">Multimédia</string>
@@ -869,12 +867,12 @@
     <string name="kbd_modifiers">Modificateurs</string>
     <string name="kbd_modifiers_on">Modificateurs actifs</string>
     <string name="kbd_t9_keypad_title">Clavier T9</string>
-    <string name="kbd_numpad_title">Pavé numérique mécanique</string>
-    <string name="kbd_t9_hint">Appuyez plusieurs fois pour changer</string>
-    <string name="kbd_t9_caps_on">MAJ ACTIF</string>
-    <string name="kbd_t9_caps">Maj</string>
+    <string name="kbd_t9_hint">Tapez pour prédire ou changer de lettre</string>
+    <string name="kbd_t9_caps_on">VERR MAJ</string>
+    <string name="kbd_t9_caps">Shift</string>
     <string name="kbd_t9_next">Suivant</string>
     <string name="kbd_t9_space">Espace</string>
+    <string name="kbd_t9_zero_hint">Espace · 0</string>
     <string name="kbd_t9_enter">Entrée</string>
     <string name="kbd_t9_clear">Effacer</string>
     <string name="kbd_t9_bksp">Ret.</string>

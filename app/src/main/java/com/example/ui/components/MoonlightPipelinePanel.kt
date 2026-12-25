@@ -124,6 +124,7 @@ fun MoonlightSetupSection(
             (effectiveWireGuardDraft.isNotBlank() && h.equals(effectiveWireGuardDraft.trim(), ignoreCase = true))
     } == true
     val isConnectedOrPaired = sessionState.isStreaming ||
+        sessionState.isConnected ||
         (sessionState.hostInfo?.isPaired == true && probeMatchesCurrentHost) ||
         (activeSavedHost?.isPaired == true && !(probeMatchesCurrentHost && sessionState.hostInfo?.isPaired == false))
 
@@ -809,12 +810,14 @@ fun MoonlightSetupSection(
             }
         }
 
-        // Show status/error line only when relevant (error, active pairing PIN, or querying)
+        // Show status/error line when active, pairing, querying, editing, or erroring
         AnimatedVisibility(
             visible = showEmbeddedControls && (
                 sessionState.error != null ||
                     sessionState.activePairPin != null ||
                     sessionState.isQueryingHost ||
+                    sessionState.isConnecting ||
+                    sessionState.isConnected ||
                     showHostEditor ||
                     showTailnetEditor ||
                     showWireGuardEditor

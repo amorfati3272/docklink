@@ -380,7 +380,6 @@
     <string name="cd_dock_header_backdrop">DockLink ortam başlık arka planı</string>
 
     <!-- Added missing translations -->
-    <string name="nav_link">Bağlantı</string>
     <string name="watch_tile_label">DockLink Hızlı Kart</string>
     <string name="watch_tile_desc">Telefon pili ve 6 veya 9 özelleştirilebilir kısayol</string>
     <string name="gamepad_unified_layouts_title">Düzenler ve Profiller</string>
@@ -730,8 +729,8 @@
     <string name="deck_terminal_title">Terminal</string>
     <string name="deck_link_eyebrow">BAĞLANTI DESTESİ</string>
     <string name="deck_link_desc">Uzaktan ses, medya oynatma, ekran kontrolleri, uygulamalar ve cihaz geçişi.</string>
-    <string name="deck_link_action">Bağlantı</string>
-    <string name="deck_link_title">Bağlantı</string>
+    <string name="deck_link_action">Link</string>
+    <string name="deck_link_title">Link</string>
     <string name="deck_apps_eyebrow">UYGULAMA DESTESİ</string>
     <string name="deck_apps_desc">En fazla 4 sabitlenmiş uzak uygulamayı hızlı başlatın veya tam uygulama menüsünü açın.</string>
     <string name="deck_apps_empty">Henüz sabitlenmiş uygulama yok</string>
@@ -868,7 +867,6 @@
     <!-- Kontrol Modları ve Klavye / T9 -->
     <string name="control_mode_live">Canlı</string>
     <string name="control_mode_mechanical">Mekanik</string>
-    <string name="control_mode_numpad">Sayısal</string>
     <string name="control_mode_t9">T9</string>
     <string name="control_mode_remote">Kumanda</string>
     <string name="control_mode_multimedia">Multimedya</string>
@@ -880,12 +878,12 @@
     <string name="kbd_modifiers">Değiştiriciler</string>
     <string name="kbd_modifiers_on">Değiştirici Açık</string>
     <string name="kbd_t9_keypad_title">T9 Tuş Takımı</string>
-    <string name="kbd_numpad_title">Mekanik Sayısal Tuşlar</string>
-    <string name="kbd_t9_hint">Harfleri değiştirmek için art arda dokunun</string>
-    <string name="kbd_t9_caps_on">BÜYÜK</string>
-    <string name="kbd_t9_caps">Büyük</string>
+    <string name="kbd_t9_hint">Tahmin için dokunun veya harf çevirin</string>
+    <string name="kbd_t9_caps_on">CAPS</string>
+    <string name="kbd_t9_caps">Shift</string>
     <string name="kbd_t9_next">Sonraki</string>
     <string name="kbd_t9_space">Boşluk</string>
+    <string name="kbd_t9_zero_hint">Boşluk · 0</string>
     <string name="kbd_t9_enter">Enter</string>
     <string name="kbd_t9_clear">Temizle</string>
     <string name="kbd_t9_bksp">Sil</string>

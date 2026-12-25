@@ -68,7 +68,12 @@ class EnetUdpInputClient {
     @Volatile private var peerId: Short = UNASSIGNED_PEER_ID
     @Volatile private var lastPingSentNs: Long = 0L
 
-    fun connect(host: String, port: Int = DEFAULT_CONTROL_PORT) {
+    fun connect(
+        host: String,
+        port: Int = DEFAULT_CONTROL_PORT,
+        connectData: Int = 0,
+        pingPayloadHex: String? = null
+    ) {
         val cleanHost = host.trim()
         if (cleanHost.isBlank()) {
             _state.update { it.copy(lastError = "Set a host IP before starting ENet UDP") }
@@ -100,7 +105,8 @@ class EnetUdpInputClient {
                 failedCount.set(0L)
 
                 receiveJob = scope.launch { runReceiveLoop(sock, cleanHost, safePort) }
-                sendConnectPacket(sock, target)
+                sendSunshinePingIfPresent(sock, target, pingPayloadHex, seq = 0)
+                sendConnectPacket(sock, target, connectData)
                 _state.update {
                     it.copy(
                         isConnecting = true,
@@ -114,7 +120,16 @@ class EnetUdpInputClient {
                 }
                 keepAliveJob = scope.launch { runKeepAliveLoop(sock, target) }
                 handshakeTimeoutJob = scope.launch {
-                    delay(HANDSHAKE_TIMEOUT_MS)
+                    repeat(3) { attempt ->
+                        delay(1_200L)
+                        val cur = _state.value
+                        if (!cur.isConnecting || cur.isConnected || sock.isClosed) return@launch
+                        runCatching {
+                            sendSunshinePingIfPresent(sock, target, pingPayloadHex, seq = attempt + 1)
+                            sendConnectPacket(sock, target, connectData)
+                        }
+                    }
+                    delay(HANDSHAKE_TIMEOUT_MS - 3_600L)
                     val cur = _state.value
                     if (cur.isConnecting && !cur.isConnected) {
                         val failed = failedCount.incrementAndGet()
@@ -171,7 +186,8 @@ class EnetUdpInputClient {
             payload.put(snapshot.leftTrigger.coerceIn(0, 255).toByte())
             payload.put(snapshot.rightTrigger.coerceIn(0, 255).toByte())
             payload.put(if (includeGyro) 1 else 0)
-            payload.putShort(unseqGroup.incrementAndGet().toShort())
+            val seqGroup = seqVal(unseqGroup.incrementAndGet())
+            payload.putShort(seqGroup.toShort())
             payload.putInt((snapshot.timestampUs and 0xFFFFFFFFL).toInt())
             if (includeGyro) {
                 payload.putFloat(snapshot.accelX)
@@ -185,7 +201,8 @@ class EnetUdpInputClient {
                 command = CMD_SEND_UNSEQUENCED,
                 channelId = CHANNEL_INPUT,
                 reliableSequence = reliableSeq.get(),
-                payload = payload.array()
+                payload = payload.array(),
+                unsequencedGroup = seqGroup
             )
             sock.send(DatagramPacket(packet, packet.size, target))
             val sent = sentCount.incrementAndGet()
@@ -228,13 +245,15 @@ class EnetUdpInputClient {
             payload.put(lt8.toByte())
             payload.put(rt8.toByte())
             payload.put(0) // no gyro in atomic pad frame
-            payload.putShort(unseqGroup.incrementAndGet().toShort())
+            val seqGroup = seqVal(unseqGroup.incrementAndGet())
+            payload.putShort(seqGroup.toShort())
             payload.putInt(((System.nanoTime() / 1_000L) and 0xFFFFFFFFL).toInt())
             val packet = buildEnetCommandPacket(
                 command = CMD_SEND_UNSEQUENCED,
                 channelId = CHANNEL_INPUT,
                 reliableSequence = reliableSeq.get(),
-                payload = payload.array()
+                payload = payload.array(),
+                unsequencedGroup = seqGroup
             )
             sock.send(DatagramPacket(packet, packet.size, target))
             val sent = sentCount.incrementAndGet()
@@ -339,7 +358,24 @@ class EnetUdpInputClient {
         scope.cancel()
     }
 
-    private fun sendConnectPacket(sock: DatagramSocket, target: InetSocketAddress) {
+    private fun sendSunshinePingIfPresent(
+        sock: DatagramSocket,
+        target: InetSocketAddress,
+        pingPayloadHex: String?,
+        seq: Int
+    ) {
+        val hex = pingPayloadHex?.trim()?.filter { it.isLetterOrDigit() }.orEmpty()
+        if (hex.length != 32) return
+        val payloadBytes = ByteArray(16) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+        val packet = ByteBuffer.allocate(20).apply {
+            put(payloadBytes)
+            order(ByteOrder.BIG_ENDIAN)
+            putInt(seq)
+        }.array()
+        runCatching { sock.send(DatagramPacket(packet, packet.size, target)) }
+    }
+
+    private fun sendConnectPacket(sock: DatagramSocket, target: InetSocketAddress, connectData: Int = 0) {
         val connectPayload = ByteBuffer.allocate(44).order(ByteOrder.BIG_ENDIAN).apply {
             putShort(0) // outgoingPeerID
             put(0) // incomingSessionID
@@ -353,7 +389,7 @@ class EnetUdpInputClient {
             putInt(2) // packetThrottleAcceleration
             putInt(2) // packetThrottleDeceleration
             putInt(connectId)
-            putInt(0) // data
+            putInt(connectData) // X-SS-Connect-Data for Sunshine control_server_t session match
         }.array()
         val pkt = buildEnetCommandPacket(
             command = (CMD_CONNECT or CMD_FLAG_ACKNOWLEDGE),
@@ -398,11 +434,28 @@ class EnetUdpInputClient {
             if (pkt.length < 4) continue
             val bb = ByteBuffer.wrap(buf, 0, pkt.length).order(ByteOrder.BIG_ENDIAN)
             val rawHeader = bb.getShort(0).toInt() and 0xFFFF
-            val offset = if ((rawHeader and HEADER_FLAG_SENT_TIME) != 0) 4 else 2
-            if (pkt.length <= offset + 1) continue
-            val cmd = buf[offset].toInt() and 0x0F
+            val hasSentTime = (rawHeader and HEADER_FLAG_SENT_TIME) != 0
+            val offset = if (hasSentTime) 4 else 2
+            if (pkt.length < offset + 4) continue
+            val rawCmd = buf[offset].toInt() and 0xFF
+            val cmd = rawCmd and 0x0F
+            val recvRelSeq = bb.getShort(offset + 2)
             if (cmd == CMD_VERIFY_CONNECT && pkt.length >= offset + 6) {
                 peerId = bb.getShort(offset + 4)
+            }
+            if ((rawCmd and CMD_FLAG_ACKNOWLEDGE) != 0 && cmd != CMD_ACKNOWLEDGE) {
+                val peerSentTime = if (hasSentTime) bb.getShort(2) else 0.toShort()
+                val ackPayload = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN)
+                    .putShort(recvRelSeq)
+                    .putShort(peerSentTime)
+                    .array()
+                val ackPkt = buildEnetCommandPacket(
+                    command = CMD_ACKNOWLEDGE,
+                    channelId = buf[offset + 1].toInt() and 0xFF,
+                    reliableSequence = reliableSeq.get(),
+                    payload = ackPayload
+                )
+                runCatching { sock.send(DatagramPacket(ackPkt, ackPkt.size, pkt.address, pkt.port)) }
             }
             if (cmd == CMD_ACKNOWLEDGE || cmd == CMD_VERIFY_CONNECT) {
                 handshakeTimeoutJob?.cancel()
@@ -442,21 +495,36 @@ class EnetUdpInputClient {
         }
     }
 
+    private fun seqVal(value: Int): Int = value and 0xFFFF
+
     private fun buildEnetCommandPacket(
         command: Int,
         channelId: Int,
         reliableSequence: Int,
-        payload: ByteArray
+        payload: ByteArray,
+        unsequencedGroup: Int = 0
     ): ByteArray {
+        val baseCmd = command and 0x0F
+        val extraHeaderBytes = when (baseCmd) {
+            CMD_SEND_RELIABLE -> 2 // dataLength
+            CMD_SEND_UNSEQUENCED -> 4 // unsequencedGroup + dataLength
+            else -> 0 // CONNECT, VERIFY_CONNECT, ACKNOWLEDGE, PING, DISCONNECT carry no dataLength header
+        }
         val sentTime = ((System.nanoTime() / 1_000_000L) and 0xFFFFL).toShort()
         val header = ((peerId.toInt() and 0x0FFF) or HEADER_FLAG_SENT_TIME).toShort()
-        val out = ByteBuffer.allocate(4 + 6 + payload.size).order(ByteOrder.BIG_ENDIAN)
+        val out = ByteBuffer.allocate(4 + 4 + extraHeaderBytes + payload.size).order(ByteOrder.BIG_ENDIAN)
         out.putShort(header)
         out.putShort(sentTime)
         out.put(command.toByte())
         out.put(channelId.toByte())
         out.putShort(reliableSequence.toShort())
-        out.putShort(payload.size.toShort())
+        when (baseCmd) {
+            CMD_SEND_RELIABLE -> out.putShort(payload.size.toShort())
+            CMD_SEND_UNSEQUENCED -> {
+                out.putShort(unsequencedGroup.toShort())
+                out.putShort(payload.size.toShort())
+            }
+        }
         out.put(payload)
         return out.array()
     }

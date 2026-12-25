@@ -249,7 +249,6 @@
     <string name="share_rescan">Buscar</string>
 
     <!-- Added missing translations -->
-    <string name="nav_link">Link</string>
     <string name="watch_tile_label">Tarjeta rápida DockLink</string>
     <string name="watch_tile_desc">Batería del teléfono y 6 o 9 controles personalizables</string>
     <string name="gamepad_genre_presets_title">Preajustes por género</string>
@@ -719,8 +718,8 @@
     <string name="deck_terminal_title">Terminal</string>
     <string name="deck_link_eyebrow">PANEL DE ENLACE</string>
     <string name="deck_link_desc">Volumen remoto, reproducción, pantalla, apps y cambio de dispositivo.</string>
-    <string name="deck_link_action">Enlace</string>
-    <string name="deck_link_title">Enlace</string>
+    <string name="deck_link_action">Link</string>
+    <string name="deck_link_title">Link</string>
     <string name="deck_apps_eyebrow">PANEL DE APPS</string>
     <string name="deck_apps_desc">Acceso rápido a hasta 4 apps remotas fijadas o abre el menú completo.</string>
     <string name="deck_apps_empty">Aún no hay apps fijadas</string>
@@ -857,7 +856,6 @@
     <!-- Control Modes & Keyboard / T9 -->
     <string name="control_mode_live">En vivo</string>
     <string name="control_mode_mechanical">Mecánico</string>
-    <string name="control_mode_numpad">Numérico</string>
     <string name="control_mode_t9">T9</string>
     <string name="control_mode_remote">Mando</string>
     <string name="control_mode_multimedia">Multimedia</string>
@@ -869,12 +867,12 @@
     <string name="kbd_modifiers">Modificadores</string>
     <string name="kbd_modifiers_on">Modificadores sí</string>
     <string name="kbd_t9_keypad_title">Teclado T9</string>
-    <string name="kbd_numpad_title">Teclado numérico mecánico</string>
-    <string name="kbd_t9_hint">Toca varias veces para cambiar letra</string>
-    <string name="kbd_t9_caps_on">MAYÚS SÍ</string>
-    <string name="kbd_t9_caps">Mayús</string>
+    <string name="kbd_t9_hint">Toca dígitos para predecir o cambiar letra</string>
+    <string name="kbd_t9_caps_on">BLOQ MAY</string>
+    <string name="kbd_t9_caps">Shift</string>
     <string name="kbd_t9_next">Siguiente</string>
     <string name="kbd_t9_space">Espacio</string>
+    <string name="kbd_t9_zero_hint">Espacio · 0</string>
     <string name="kbd_t9_enter">Enter</string>
     <string name="kbd_t9_clear">Limpiar</string>
     <string name="kbd_t9_bksp">Borrar</string>

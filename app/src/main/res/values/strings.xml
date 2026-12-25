@@ -1,7 +1,6 @@
 <resources>
     <string name="app_name">DockLink</string>
     <string name="nav_dock">Dock</string>
-    <string name="nav_link">Link</string>
     <string name="nav_control">Control</string>
     <string name="nav_stream">Stream</string>
     <string name="nav_web_hub">Hub</string>
@@ -882,7 +881,6 @@
     <!-- Control Modes & Keyboard / T9 -->
     <string name="control_mode_live">Live</string>
     <string name="control_mode_mechanical">Mechanical</string>
-    <string name="control_mode_numpad">Numpad</string>
     <string name="control_mode_t9">T9</string>
     <string name="control_mode_remote">Remote</string>
     <string name="control_mode_multimedia">Multimedia</string>
@@ -894,12 +892,12 @@
     <string name="kbd_modifiers">Modifiers</string>
     <string name="kbd_modifiers_on">Modifiers On</string>
     <string name="kbd_t9_keypad_title">T9 Keypad</string>
-    <string name="kbd_numpad_title">Mechanical Numpad</string>
-    <string name="kbd_t9_hint">Tap repeatedly to cycle letters</string>
-    <string name="kbd_t9_caps_on">CAPS ON</string>
-    <string name="kbd_t9_caps">Caps</string>
+    <string name="kbd_t9_hint">Tap digits to predict or cycle letters</string>
+    <string name="kbd_t9_caps_on">CAPS</string>
+    <string name="kbd_t9_caps">Shift</string>
     <string name="kbd_t9_next">Next</string>
     <string name="kbd_t9_space">Space</string>
+    <string name="kbd_t9_zero_hint">Space · 0</string>
     <string name="kbd_t9_enter">Enter</string>
     <string name="kbd_t9_clear">Clear</string>
     <string name="kbd_t9_bksp">Bksp</string>

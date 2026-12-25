@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.core.adb.AdbTcpClient
@@ -61,6 +62,22 @@ internal class RemoteNetworkAndToolsDelegate(
     private val logEvent: (category: String, message: String) -> Unit,
     private val showBanner: (String) -> Unit
 ) {
+    @Volatile
+    private var vpnConsentRequester: ((Intent) -> Unit)? = null
+
+    fun setVpnConsentRequester(requester: ((Intent) -> Unit)?) {
+        vpnConsentRequester = requester
+    }
+
+    fun onVpnConsentResult(granted: Boolean) {
+        if (embeddedWireGuardManager.hasPendingConsent()) {
+            embeddedWireGuardManager.resumePendingConsent(granted)
+        }
+        if (embeddedTailnetManager.hasPendingConsent()) {
+            embeddedTailnetManager.resumePendingConsent(granted)
+        }
+    }
+
     // --- Tailnet ---
     fun setTailnetRoutingPreference(pref: ClientRoutingPreference) {
         scope.launch(Dispatchers.IO) {
@@ -80,7 +97,10 @@ internal class RemoteNetworkAndToolsDelegate(
             if (reconnectIfConnected &&
                 (embeddedTailnetManager.state.value.isConnected || embeddedTailnetManager.state.value.isConnecting)
             ) {
-                embeddedTailnetManager.connect(config) { msg -> logEvent("TAILNET", msg) }
+                embeddedTailnetManager.connect(
+                    config = config,
+                    onNeedVpnConsent = vpnConsentRequester
+                ) { msg -> logEvent("TAILNET", msg) }
                 showBanner("Tailnet settings applied & reconnecting")
             } else {
                 showBanner("Tailnet settings saved")
@@ -96,7 +116,10 @@ internal class RemoteNetworkAndToolsDelegate(
             if (!featureModuleManager.state.value.tailnet.isReady) {
                 onInstallFeatureModule(DynamicModuleIds.FEATURE_TAILNET)
             }
-            embeddedTailnetManager.connect(settingsProvider().embeddedTailnetConfig) { msg ->
+            embeddedTailnetManager.connect(
+                config = settingsProvider().embeddedTailnetConfig,
+                onNeedVpnConsent = vpnConsentRequester
+            ) { msg ->
                 logEvent("TAILNET", msg)
             }
             scope.launch(Dispatchers.IO) {
@@ -134,7 +157,10 @@ internal class RemoteNetworkAndToolsDelegate(
             if (reconnectIfConnected &&
                 (embeddedWireGuardManager.state.value.isConnected || embeddedWireGuardManager.state.value.isConnecting)
             ) {
-                embeddedWireGuardManager.connect(config) { msg -> logEvent("WIREGUARD", msg) }
+                embeddedWireGuardManager.connect(
+                    config = config,
+                    onNeedVpnConsent = vpnConsentRequester
+                ) { msg -> logEvent("WIREGUARD", msg) }
                 showBanner("WireGuard settings applied & reconnecting")
             } else {
                 showBanner("WireGuard settings saved")
@@ -150,7 +176,10 @@ internal class RemoteNetworkAndToolsDelegate(
             if (!featureModuleManager.state.value.wireguard.isReady) {
                 onInstallFeatureModule(DynamicModuleIds.FEATURE_WIREGUARD)
             }
-            embeddedWireGuardManager.connect(settingsProvider().wireguardConfig) { msg ->
+            embeddedWireGuardManager.connect(
+                config = settingsProvider().wireguardConfig,
+                onNeedVpnConsent = vpnConsentRequester
+            ) { msg ->
                 logEvent("WIREGUARD", msg)
             }
             scope.launch(Dispatchers.IO) {

@@ -541,7 +541,7 @@ fun LinkGridDeckTile(
         }
 
         TouchGridDeckPrimaryArea(
-            title = stringResource(R.string.deck_link_title),
+            title = "Link",
             icon = Icons.Filled.Link,
             accent = accent,
             isLive = isLive,

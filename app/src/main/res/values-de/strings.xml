@@ -249,7 +249,6 @@
     <string name="share_rescan">Scannen</string>
 
     <!-- Added missing translations -->
-    <string name="nav_link">Link</string>
     <string name="watch_tile_label">DockLink Schnellkarte</string>
     <string name="watch_tile_desc">Telefonakku &amp; 6 oder 9 anpassbare Schalter</string>
     <string name="gamepad_genre_presets_title">Genre-Voreinstellungen</string>
@@ -857,7 +856,6 @@
     <!-- Control Modes & Keyboard / T9 -->
     <string name="control_mode_live">Live</string>
     <string name="control_mode_mechanical">Mechanisch</string>
-    <string name="control_mode_numpad">Nummern</string>
     <string name="control_mode_t9">T9</string>
     <string name="control_mode_remote">Fernbedienung</string>
     <string name="control_mode_multimedia">Multimedia</string>
@@ -869,12 +867,12 @@
     <string name="kbd_modifiers">Modifikatoren</string>
     <string name="kbd_modifiers_on">Modifikatoren an</string>
     <string name="kbd_t9_keypad_title">T9-Tastatur</string>
-    <string name="kbd_numpad_title">Mechanisches Numpad</string>
-    <string name="kbd_t9_hint">Mehrmals tippen zum Wechseln</string>
-    <string name="kbd_t9_caps_on">GROSS AN</string>
-    <string name="kbd_t9_caps">Groß</string>
+    <string name="kbd_t9_hint">Tippen für Vorschläge oder Buchstaben</string>
+    <string name="kbd_t9_caps_on">CAPS</string>
+    <string name="kbd_t9_caps">Shift</string>
     <string name="kbd_t9_next">Weiter</string>
     <string name="kbd_t9_space">Leertaste</string>
+    <string name="kbd_t9_zero_hint">Leer · 0</string>
     <string name="kbd_t9_enter">Enter</string>
     <string name="kbd_t9_clear">Leeren</string>
     <string name="kbd_t9_bksp">Rück</string>

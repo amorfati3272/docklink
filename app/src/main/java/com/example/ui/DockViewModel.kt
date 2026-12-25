@@ -3266,7 +3266,10 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun startFreeRdpSession() = remoteDesktopClients.startFreeRdpSession()
     fun stopFreeRdpSession() = remoteDesktopClients.stopFreeRdpSession()
 
-    // --- WireGuard ---
+    // --- WireGuard & Shared VPN Consent ---
+    fun setVpnConsentRequester(requester: ((android.content.Intent) -> Unit)?) =
+        remoteNetworkTools.setVpnConsentRequester(requester)
+    fun onVpnConsentResult(granted: Boolean) = remoteNetworkTools.onVpnConsentResult(granted)
     fun setWireGuardRoutingPreference(pref: ClientRoutingPreference) = remoteNetworkTools.setWireGuardRoutingPreference(pref)
     fun updateEmbeddedWireGuardConfig(
         config: com.example.core.wireguard.EmbeddedWireGuardConfig,

@@ -72,15 +72,19 @@ internal const val ROUTE_SETTINGS = "settings"
 
 internal enum class DockDestination(
     val route: String,
-    val labelRes: Int,
+    val labelRes: Int?,
+    val fixedLabel: String?,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    DOCK("dock", R.string.nav_dock, Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-    LINK("link", R.string.nav_link, Icons.Filled.Link, Icons.Outlined.Link),
-    CONTROL("control", R.string.nav_control, Icons.Filled.TouchApp, Icons.Outlined.TouchApp),
-    STREAM("stream", R.string.nav_stream, Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
-    WEB_HUB("web_hub", R.string.nav_web_hub, Icons.Filled.Hub, Icons.Outlined.Hub)
+    DOCK("dock", null, "Dock", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    LINK("link", null, "Link", Icons.Filled.Link, Icons.Outlined.Link),
+    CONTROL("control", R.string.nav_control, null, Icons.Filled.TouchApp, Icons.Outlined.TouchApp),
+    STREAM("stream", R.string.nav_stream, null, Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
+    WEB_HUB("web_hub", R.string.nav_web_hub, null, Icons.Filled.Hub, Icons.Outlined.Hub);
+
+    @androidx.compose.runtime.Composable
+    fun labelText(): String = fixedLabel ?: androidx.compose.ui.res.stringResource(labelRes!!)
 }
 
 internal fun computeEffectiveStreamTelemetry(

@@ -53,6 +53,8 @@ guavaListenableFuture = "1.0"
 webkit = "1.13.0"
 playFeatureDelivery = "2.1.0"
 jsch = "0.2.25"
+wireguardTunnel = "1.0.20250531"
+desugarJdkLibs = "2.1.5"
 
 
 [libraries]
@@ -124,6 +126,8 @@ guava-listenablefuture = { group = "com.google.guava", name = "listenablefuture"
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 play-feature-delivery = { group = "com.google.android.play", name = "feature-delivery-ktx", version.ref = "playFeatureDelivery" }
 jsch = { group = "com.github.mwiede", name = "jsch", version.ref = "jsch" }
+wireguard-tunnel = { group = "com.wireguard.android", name = "tunnel", version.ref = "wireguardTunnel" }
+desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 
 
 [plugins]
