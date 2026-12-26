@@ -178,11 +178,16 @@ internal fun StreamActiveInputDeck(
     gamepadMacros: List<GamepadComboMacro>,
     activeRouteLabel: String = "",
     isMoonlightMode: Boolean = false,
+    isBluetoothHid: Boolean = isMoonlightMode,
     fillAvailableHeight: Boolean = false,
     onRelativeMove: (Float, Float) -> Unit,
     onRelativeTap: () -> Unit,
     onRelativeLongPressChanged: (Boolean) -> Unit,
     onSendKey: (Int) -> Unit,
+    onSendHidKey: (Byte?, Byte, Int?) -> Unit = { _, _, adb -> if (adb != null) onSendKey(adb) },
+    onSendMediaAction: (String, Int) -> Unit = { _, adb -> onSendKey(adb) },
+    onSendMouseButton: (Int, Boolean) -> Unit = { _, _ -> },
+    onSendWheel: (Int) -> Unit = {},
     onSendText: (String) -> Unit,
     onCloseKeyboard: () -> Unit,
     onOpenGamepadCustomize: () -> Unit,
@@ -240,34 +245,80 @@ internal fun StreamActiveInputDeck(
                     onRelativeLongPressChanged = onRelativeLongPressChanged
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(0.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(
                         onClick = onRelativeTap,
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 50.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("stream_touchpad_click_btn")
                     ) {
-                        Text(stringResource(R.string.stream_touchpad_click_btn), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            stringResource(R.string.stream_touchpad_click_btn),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onSendMouseButton(0x02, true)
+                            onSendMouseButton(0x02, false)
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_touchpad_rclick_btn")
+                    ) {
+                        Text("R-Click", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onSendMouseButton(0x04, true)
+                            onSendMouseButton(0x04, false)
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_touchpad_mclick_btn")
+                    ) {
+                        Text("Mid", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onSendWheel(-1) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_touchpad_scroll_up_btn")
+                    ) {
+                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Scroll up", modifier = Modifier.size(18.dp))
+                    }
+                    OutlinedButton(
+                        onClick = { onSendWheel(1) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_touchpad_scroll_down_btn")
+                    ) {
+                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Scroll down", modifier = Modifier.size(18.dp))
                     }
                     AnimatedVisibility(
                         visible = !isMoonlightMode,
                         enter = DockMotion.chipEnter,
                         exit = DockMotion.chipExit
                     ) {
-                        Row {
-                            Spacer(Modifier.width(8.dp))
-                            OutlinedButton(
-                                onClick = { onSendKey(4) },
-                                modifier = Modifier
-                                    .width(128.dp)
-                                    .heightIn(min = 50.dp)
-                                    .testTag("stream_touchpad_back_btn")
-                            ) {
-                                Text(stringResource(R.string.stream_touchpad_back_btn))
-                            }
+                        OutlinedButton(
+                            onClick = { onSendKey(4) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("stream_touchpad_back_btn")
+                        ) {
+                            Text(stringResource(R.string.stream_touchpad_back_btn), maxLines = 1)
                         }
                     }
                 }
@@ -288,9 +339,7 @@ internal fun StreamActiveInputDeck(
                     showModifiers = showKeyboardModifiers,
                     onToggleShowModifiers = onToggleShowModifiers,
                     onSendText = onSendText,
-                    onSendKey = { _, _, adbKey ->
-                        if (adbKey != null) onSendKey(adbKey)
-                    },
+                    onSendKey = onSendHidKey,
                     autoFocus = true,
                     onClose = onCloseKeyboard
                 )
@@ -308,7 +357,7 @@ internal fun StreamActiveInputDeck(
             ) {
                 VirtualControllerPanel(
                     gamepadState = gamepadState,
-                    isBluetoothHid = false,
+                    isBluetoothHid = isBluetoothHid,
                     controlScale = gamepadScale,
                     controlOpacity = gamepadOpacity,
                     hapticsEnabled = gamepadHapticsEnabled,
@@ -320,7 +369,7 @@ internal fun StreamActiveInputDeck(
                     gyroEnabled = gamepadGyroEnabled,
                     gyroSensitivity = gamepadGyroSensitivity,
                     gyroTarget = gamepadGyroTarget,
-                    analogTriggersEnabled = false,
+                    analogTriggersEnabled = gamepadAnalogTriggersEnabled,
                     freeSticksEnabled = gamepadFreeSticksEnabled,
                     abxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
                     stickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
@@ -341,8 +390,8 @@ internal fun StreamActiveInputDeck(
                     onCycleStyle = onCycleGamepadStyle,
                     onSelectStyle = onSelectGamepadStyle,
                     onToggleGyro = onToggleGamepadGyro,
-                    onTouchpadMove = { dx, dy -> onRelativeMove(dx * 0.0025f, dy * 0.0025f) },
-                    onTouchpadClick = { onSendKey(109) },
+                    onTouchpadMove = { dx, dy -> onRelativeMove(dx.toFloat(), dy.toFloat()) },
+                    onTouchpadClick = onRelativeTap,
                     macros = gamepadMacros,
                     onOpenCustomize = onOpenGamepadCustomize,
                     onEnterFullScreenLandscape = onEnterFullScreen,
@@ -368,7 +417,7 @@ internal fun StreamActiveInputDeck(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
-                        onClick = { onSendKey(88) },
+                        onClick = { onSendMediaAction("PrevTrack", 88) },
                         shape = RoundedCornerShape(24.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier
@@ -387,7 +436,7 @@ internal fun StreamActiveInputDeck(
                         )
                     }
                     Button(
-                        onClick = { onSendKey(85) },
+                        onClick = { onSendMediaAction("PlayPause", 85) },
                         shape = RoundedCornerShape(24.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -411,7 +460,7 @@ internal fun StreamActiveInputDeck(
                         )
                     }
                     OutlinedButton(
-                        onClick = { onSendKey(87) },
+                        onClick = { onSendMediaAction("NextTrack", 87) },
                         shape = RoundedCornerShape(24.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier
@@ -560,7 +609,7 @@ internal fun StreamActiveInputDeck(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
-                        onClick = { onSendKey(25) },
+                        onClick = { onSendMediaAction("VolDown", 25) },
                         shape = RoundedCornerShape(20.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier
@@ -578,7 +627,7 @@ internal fun StreamActiveInputDeck(
                         )
                     }
                     FilledTonalButton(
-                        onClick = { onSendKey(164) },
+                        onClick = { onSendMediaAction("Mute", 164) },
                         shape = RoundedCornerShape(20.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier
@@ -596,7 +645,7 @@ internal fun StreamActiveInputDeck(
                         )
                     }
                     OutlinedButton(
-                        onClick = { onSendKey(24) },
+                        onClick = { onSendMediaAction("VolUp", 24) },
                         shape = RoundedCornerShape(20.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier

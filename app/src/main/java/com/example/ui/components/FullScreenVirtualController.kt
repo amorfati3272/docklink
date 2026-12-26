@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -169,17 +170,27 @@ fun FullScreenVirtualController(
     val gyroDrivenStick = if (gyroEnabled && hasGyro && !isSpecialistStage && gyroTarget == GamepadGyroTarget.RIGHT_STICK) "R" else null
     val gyroTargetLabel = if (gyroTarget == GamepadGyroTarget.ADVANCED_AXES) "Slider / Dial" else "Right Stick"
 
+    val skinContext = androidx.compose.ui.platform.LocalContext.current
+    val activeSkin = ControllerSkinState.current(skinContext)
+    val tactilePressEnabled = ControllerSkinState.tactilePressEnabled(skinContext)
+    val effectiveBgColor = if (!amoledBlack && !overlayMode && activeSkin.isKeycapSkinned) {
+        activeSkin.resolvedKeycapTheme.modSkirt
+    } else {
+        bgColor
+    }
     CompositionLocalProvider(
         LocalControllerVibrationIntensity provides vibrationIntensity.coerceIn(0.2f, 1.0f),
         LocalControllerSurface provides outerSurface,
+        LocalControllerSkin provides activeSkin,
+        LocalControllerTactilePress provides tactilePressEnabled,
         LocalGamepadStyle provides gamepadStyle,
         LocalGyroDrivenStickLabel provides gyroDrivenStick
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(bgColor)
-                .windowInsetsPadding(WindowInsets.displayCutout)
+                .background(effectiveBgColor)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .alpha(safeOpacity)
                 .padding(
                     start = 12.dp,
@@ -251,7 +262,7 @@ fun FullScreenVirtualController(
                             }
                             IconButton(
                                 onClick = onToggleAmoled,
-                                modifier = Modifier.testTag("fullscreen_gamepad_amoled_button").testTag("fullscreen_amoled_btn")
+                                modifier = Modifier.testTag("fullscreen_amoled_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.DarkMode,
@@ -261,7 +272,7 @@ fun FullScreenVirtualController(
                             }
                             IconButton(
                                 onClick = onExitFullScreen,
-                                modifier = Modifier.testTag("fullscreen_gamepad_exit_button").testTag("fullscreen_exit_btn")
+                                modifier = Modifier.testTag("fullscreen_exit_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
@@ -373,9 +384,7 @@ fun FullScreenVirtualController(
                             }
                             IconButton(
                                 onClick = onToggleAmoled,
-                                modifier = Modifier
-                                    .testTag("fullscreen_gamepad_amoled_button")
-                                    .testTag("fullscreen_amoled_btn")
+                                modifier = Modifier.testTag("fullscreen_amoled_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.DarkMode,
@@ -385,9 +394,7 @@ fun FullScreenVirtualController(
                             }
                             IconButton(
                                 onClick = onExitFullScreen,
-                                modifier = Modifier
-                                    .testTag("fullscreen_gamepad_exit_button")
-                                    .testTag("fullscreen_exit_btn")
+                                modifier = Modifier.testTag("fullscreen_exit_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,

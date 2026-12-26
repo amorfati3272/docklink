@@ -10,8 +10,7 @@ enum class CastProtocol(
 ) {
     AIRPLAY("airplay", "AirPlay", 7000, "AirPlay"),
     GOOGLE_CAST("google_cast", "Cast / DIAL", 8008, "Cast"),
-    DLNA("dlna", "DLNA / UPnP", 49152, "DLNA"),
-    MIRACAST("miracast", "Miracast / WFD", 7236, "Miracast")
+    DLNA("dlna", "DLNA / UPnP", 49152, "DLNA")
 }
 
 enum class CastMediaType {
@@ -27,19 +26,16 @@ data class CastReceiverConfig(
     val enableAirPlay: Boolean = true,
     val enableGoogleCast: Boolean = true,
     val enableDlna: Boolean = true,
-    val enableMiracast: Boolean = true,
     val autoOpenIncomingMedia: Boolean = true,
     val airPlayPort: Int = CastProtocol.AIRPLAY.defaultPort,
     val raopPort: Int = 5000,
     val dialCastPort: Int = CastProtocol.GOOGLE_CAST.defaultPort,
-    val dlnaPort: Int = CastProtocol.DLNA.defaultPort,
-    val miracastRtspPort: Int = CastProtocol.MIRACAST.defaultPort
+    val dlnaPort: Int = CastProtocol.DLNA.defaultPort
 ) {
     fun isEnabled(protocol: CastProtocol): Boolean = when (protocol) {
         CastProtocol.AIRPLAY -> enableAirPlay
         CastProtocol.GOOGLE_CAST -> enableGoogleCast
         CastProtocol.DLNA -> enableDlna
-        CastProtocol.MIRACAST -> enableMiracast
     }
 }
 
@@ -59,13 +55,16 @@ data class IncomingCastMedia(
     val title: String,
     val url: String? = null,
     val mimeType: String? = null,
+    val referer: String? = null,
     val senderAddress: String? = null,
     val photoBytes: ByteArray? = null,
     val isPlaying: Boolean = true,
     val positionSeconds: Float = 0f,
     val durationSeconds: Float = 0f,
     val volume: Float = 1f,
-    val receivedAtMs: Long = System.currentTimeMillis()
+    val receivedAtMs: Long = System.currentTimeMillis(),
+    val webControlCommand: String? = null,
+    val webControlNonce: Long = 0L
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -76,12 +75,15 @@ data class IncomingCastMedia(
             title == other.title &&
             url == other.url &&
             mimeType == other.mimeType &&
+            referer == other.referer &&
             senderAddress == other.senderAddress &&
             isPlaying == other.isPlaying &&
             positionSeconds == other.positionSeconds &&
             durationSeconds == other.durationSeconds &&
             volume == other.volume &&
             receivedAtMs == other.receivedAtMs &&
+            webControlCommand == other.webControlCommand &&
+            webControlNonce == other.webControlNonce &&
             photoBytes.contentEquals(other.photoBytes)
     }
 
@@ -92,6 +94,7 @@ data class IncomingCastMedia(
         result = 31 * result + title.hashCode()
         result = 31 * result + (url?.hashCode() ?: 0)
         result = 31 * result + (mimeType?.hashCode() ?: 0)
+        result = 31 * result + (referer?.hashCode() ?: 0)
         result = 31 * result + (senderAddress?.hashCode() ?: 0)
         result = 31 * result + (photoBytes?.contentHashCode() ?: 0)
         result = 31 * result + isPlaying.hashCode()
@@ -99,6 +102,8 @@ data class IncomingCastMedia(
         result = 31 * result + durationSeconds.hashCode()
         result = 31 * result + volume.hashCode()
         result = 31 * result + receivedAtMs.hashCode()
+        result = 31 * result + (webControlCommand?.hashCode() ?: 0)
+        result = 31 * result + webControlNonce.hashCode()
         return result
     }
 }

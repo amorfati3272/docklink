@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -22,13 +23,17 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -89,6 +94,8 @@ fun SettingsScreen(
     onSetAllowRemoteAdbShell: (Boolean) -> Unit = {},
     onSetAllowDestructiveLinkOps: (Boolean) -> Unit = {},
     onClearTrustedLinkPeers: () -> Unit = {},
+    trustedPeerCount: Int = 0,
+    trustedTlsPinCount: Int = 0,
     powerBudgetState: PowerBudgetState = PowerBudgetState(),
     onSetBatteryPowerMode: (BatteryPowerMode) -> Unit = {},
     onSetPowerSubsystemOverrides: (PowerSubsystemOverrides) -> Unit = {},
@@ -139,14 +146,30 @@ fun SettingsScreen(
         }
     }
 
+    val listState = rememberLazyListState()
     var activeTabId by rememberSaveable { mutableStateOf(SettingsTab.ALL.id) }
     val activeTab = remember(activeTabId) {
         SettingsTab.entries.firstOrNull { it.id == activeTabId } ?: SettingsTab.ALL
     }
+    LaunchedEffect(activeTabId) {
+        listState.scrollToItem(0)
+    }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showClearLogsConfirm by remember { mutableStateOf(false) }
+    var showClearPeersConfirm by remember { mutableStateOf(false) }
+    var showRestoreBackupConfirm by remember { mutableStateOf(false) }
+    var showEnableRemoteAdbConfirm by remember { mutableStateOf(false) }
+    var showEnableDestructiveOpsConfirm by remember { mutableStateOf(false) }
+    var pendingDeleteFreeform by remember { mutableStateOf<Pair<DockDeckLayoutStyle, FreeformDockDeck>?>(null) }
+    var trustVersion by remember { mutableIntStateOf(0) }
+    val effectiveTrustedPeerCount = remember(trustedPeerCount, trustVersion) { trustedPeerCount }
+    val effectiveTlsPinCount = remember(trustedTlsPinCount, trustVersion) { trustedTlsPinCount }
     var showLicensesDialog by remember { mutableStateOf(false) }
     var customizingDeck by remember { mutableStateOf<DockDeckId?>(null) }
     var editingProfileStyleName by rememberSaveable { mutableStateOf(settings.dockDeckLayoutStyle.name) }
+    LaunchedEffect(settings.dockDeckLayoutStyle) {
+        editingProfileStyleName = settings.dockDeckLayoutStyle.name
+    }
     val editingProfileStyle = remember(editingProfileStyleName) {
         DockDeckLayoutStyle.entries.firstOrNull { it.name == editingProfileStyleName } ?: settings.dockDeckLayoutStyle
     }
@@ -231,7 +254,7 @@ fun SettingsScreen(
             onDismissRequest = { showResetConfirm = false },
             title = { Text("Reset App Settings?") },
             text = {
-                Text("This restores theme, accent color, deck layout, stream defaults, and power settings to factory defaults. Your saved ADB devices and shortcuts will be kept.")
+                Text("This restores theme, controller skin, accent color, deck layout, banner photos, stream defaults, power modes, and privacy/safety toggles to factory defaults. Your saved ADB devices and shortcuts will be kept.")
             },
             confirmButton = {
                 Button(
@@ -256,18 +279,186 @@ fun SettingsScreen(
         )
     }
 
+    if (showClearLogsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearLogsConfirm = false },
+            title = { Text("Clear Activity Logs?") },
+            text = { Text("This permanently removes all $logCount logged event(s) from this device.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearLogs()
+                        showClearLogsConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_clear_logs_button")
+                ) {
+                    Text("Clear Logs", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearLogsConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showClearPeersConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearPeersConfirm = false },
+            title = { Text("Clear Trusted Peers?") },
+            text = { Text("Removes all saved trusted Link peers and pinned TLS certificates. Previously paired devices will need to be approved again.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearTrustedLinkPeers()
+                        trustVersion += 1
+                        showClearPeersConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_clear_peers_button")
+                ) {
+                    Text("Clear Peers", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearPeersConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showRestoreBackupConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRestoreBackupConfirm = false },
+            title = { Text("Restore Backup File?") },
+            text = { Text("Choosing a backup JSON overwrites your saved device profiles, custom modes, deck layouts, and macros. Pairing PINs and private keys are never included.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRestoreBackupConfirm = false
+                        importBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                    },
+                    modifier = Modifier.testTag("confirm_restore_backup_button")
+                ) {
+                    Text("Choose File", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestoreBackupConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showEnableRemoteAdbConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEnableRemoteAdbConfirm = false },
+            title = { Text("Allow Remote ADB Shell?") },
+            text = { Text("Authenticated browser/PIN clients on your Web Hub will be able to run arbitrary ADB shell commands on connected devices.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSetAllowRemoteAdbShell(true)
+                        showEnableRemoteAdbConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_enable_remote_adb_button")
+                ) {
+                    Text("Enable", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEnableRemoteAdbConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showEnableDestructiveOpsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEnableDestructiveOpsConfirm = false },
+            title = { Text("Allow Destructive Link Ops?") },
+            text = { Text("This unlocks remote reboot, power-off, bootloader, and app uninstall actions across Link and Hub.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSetAllowDestructiveLinkOps(true)
+                        showEnableDestructiveOpsConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_enable_destructive_ops_button")
+                ) {
+                    Text("Enable", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEnableDestructiveOpsConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    pendingDeleteFreeform?.let { (profileStyle, deck) ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteFreeform = null },
+            title = { Text("Delete \"${deck.title}\"?") },
+            text = { Text("This removes the freeform widget from your ${profileStyle.label} profile.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteFreeformDeck(profileStyle, deck.id)
+                        pendingDeleteFreeform = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_freeform_button")
+                ) {
+                    Text("Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteFreeform = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 860.dp),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .widthIn(max = 860.dp)
         ) {
-            item(key = "settings_header") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -298,9 +489,7 @@ fun SettingsScreen(
                         )
                     }
                 }
-            }
 
-            item(key = "settings_tabs_row") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -319,6 +508,17 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
 
             if (activeTab == SettingsTab.ALL || activeTab == SettingsTab.APPEARANCE) {
                 item(key = "settings_card_appearance") {
@@ -365,7 +565,10 @@ fun SettingsScreen(
                         },
                         onSetFreeformDeckVisible = onSetFreeformDeckVisible,
                         onMoveFreeformDeck = onMoveFreeformDeck,
-                        onDeleteFreeformDeck = onDeleteFreeformDeck
+                        onDeleteFreeformDeck = { style, id ->
+                            val target = editingProfile.freeformDecks.firstOrNull { it.id == id }
+                            if (target != null) pendingDeleteFreeform = style to target
+                        }
                     )
                 }
             }
@@ -400,7 +603,8 @@ fun SettingsScreen(
                         onSetPowerSubsystemOverrides = onSetPowerSubsystemOverrides,
                         onResetPowerSubsystemOverrides = onResetPowerSubsystemOverrides,
                         onSetBackgroundTelemetryIntervalMinutes = onSetBackgroundTelemetryIntervalMinutes,
-                        onSetPausePollingInBackground = onSetPausePollingInBackground
+                        onSetPausePollingInBackground = onSetPausePollingInBackground,
+                        onOpenPrivacyTab = { activeTabId = SettingsTab.PRIVACY.id }
                     )
                 }
             }
@@ -410,11 +614,19 @@ fun SettingsScreen(
                     SettingsPrivacySecurityCard(
                         settings = settings,
                         adbKeyFingerprint = uiState.adbKeyFingerprint,
+                        trustedPeerCount = effectiveTrustedPeerCount,
+                        tlsPinCount = effectiveTlsPinCount,
                         onSetShareTelemetryWithPeers = onSetShareTelemetryWithPeers,
                         onSetBackgroundTelemetryEnabled = onSetBackgroundTelemetryEnabled,
-                        onSetAllowRemoteAdbShell = onSetAllowRemoteAdbShell,
-                        onSetAllowDestructiveLinkOps = onSetAllowDestructiveLinkOps,
-                        onClearTrustedLinkPeers = onClearTrustedLinkPeers
+                        onSetAllowRemoteAdbShell = { enabled ->
+                            if (enabled) showEnableRemoteAdbConfirm = true
+                            else onSetAllowRemoteAdbShell(false)
+                        },
+                        onSetAllowDestructiveLinkOps = { enabled ->
+                            if (enabled) showEnableDestructiveOpsConfirm = true
+                            else onSetAllowDestructiveLinkOps(false)
+                        },
+                        onClearTrustedLinkPeers = { showClearPeersConfirm = true }
                     )
                 }
             }
@@ -431,15 +643,16 @@ fun SettingsScreen(
                 item(key = "settings_card_about") {
                     SettingsMaintenanceCard(
                         logCount = logCount,
-                        onClearLogs = onClearLogs,
+                        onClearLogs = { showClearLogsConfirm = true },
                         onRequestReset = { showResetConfirm = true },
                         onExportBackup = { exportBackupLauncher.launch("docklink-backup.json") },
-                        onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                        onImportBackup = { showRestoreBackupConfirm = true },
                         onOpenStartupGuide = onOpenStartupGuide,
                         onOpenLicenses = { showLicensesDialog = true }
                     )
                 }
             }
+        }
         }
     }
 }

@@ -1,6 +1,10 @@
 package com.example.ui.components
 
 import android.os.SystemClock
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.ControllerVibrationEngine
+import com.example.data.GamepadStyle
 import com.example.ui.icons.filled.ScreenRotation
 import com.example.ui.theme.MonoTextStyle
 import kotlin.math.PI
@@ -90,8 +96,47 @@ internal fun AnalogStickPad(
     val latestStickClickDoubleTap by rememberUpdatedState(onStickClickDoubleTap)
     val latestStickClickLocked by rememberUpdatedState(stickClickLocked)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
-    val ringBase = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
-    val outlineColor = surfaceIdleBorder(MaterialTheme.colorScheme.outline)
+    val skin = LocalControllerSkin.current
+    val surface = LocalControllerSurface.current
+    val tactilePress = LocalControllerTactilePress.current
+    val gamepadStyle = LocalGamepadStyle.current
+    val isSkinned = skin.isKeycapSkinned && !surface.isAmoled
+    val isReal = skin.isReal && !surface.isAmoled
+    val keycap = skin.resolvedKeycapTheme
+    val isOverlay = surface == ControllerSurface.STREAM_OVERLAY
+    val isPressedDown = active || stickClickLocked
+    val capLiftDp by animateDpAsState(
+        targetValue = when {
+            !tactilePress -> 0.dp
+            isPressedDown -> 0.dp
+            isSkinned || isReal -> 4.dp
+            else -> 2.dp
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "stickCapLift"
+    )
+    val capScale by animateFloatAsState(
+        targetValue = if (tactilePress && isPressedDown) 0.95f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "stickCapScale"
+    )
+    val ringBase = if (isSkinned) {
+        if (isOverlay) keycap.modSkirt.copy(alpha = 0.56f) else keycap.modSkirt
+    } else {
+        surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+    }
+    val outlineColor = if (isSkinned) {
+        keycap.alphaSkirt.copy(alpha = if (isOverlay) 0.72f else 0.85f)
+    } else {
+        surfaceIdleBorder(MaterialTheme.colorScheme.outline)
+    }
+    val activeAccentColor = if (isSkinned) keycap.accentFace else accent
     val lockedRingColor = MaterialTheme.colorScheme.tertiary
     val isGyroDriven = LocalGyroDrivenStickLabel.current == label
 
@@ -210,12 +255,12 @@ internal fun AnalogStickPad(
             if (hasExpandedFreeZone) {
                 val zoneRadius = (this.size.minDimension / 2f - 1.dp.toPx()).coerceAtLeast(outerR)
                 drawCircle(
-                    color = (if (active) accent else outlineColor).copy(alpha = if (active) 0.10f else 0.06f),
+                    color = (if (active) activeAccentColor else outlineColor).copy(alpha = if (active) 0.10f else 0.06f),
                     radius = zoneRadius,
                     center = center
                 )
                 drawCircle(
-                    color = (if (active) accent else outlineColor).copy(alpha = if (active) 0.40f else 0.22f),
+                    color = (if (active) activeAccentColor else outlineColor).copy(alpha = if (active) 0.40f else 0.22f),
                     radius = zoneRadius,
                     center = center,
                     style = Stroke(width = 1.dp.toPx())
@@ -251,7 +296,7 @@ internal fun AnalogStickPad(
                     path = gatePath,
                     color = when {
                         stickClickLocked -> lockedRingColor
-                        active -> accent
+                        active -> activeAccentColor
                         else -> outlineColor
                     },
                     style = Stroke(
@@ -267,7 +312,7 @@ internal fun AnalogStickPad(
                 drawCircle(
                     color = when {
                         stickClickLocked -> lockedRingColor
-                        active -> accent
+                        active -> activeAccentColor
                         else -> outlineColor
                     },
                     radius = outerR,
@@ -282,73 +327,258 @@ internal fun AnalogStickPad(
                 )
             }
             drawCircle(
-                color = outlineColor.copy(alpha = 0.45f),
+                color = if (isSkinned) keycap.modInk.copy(alpha = 0.20f) else outlineColor.copy(alpha = 0.45f),
                 radius = outerR * 0.45f,
                 center = drawCenter,
                 style = Stroke(width = 1.dp.toPx())
             )
 
             val puckCenter = drawCenter + knobOffset
+            val liftPx = capLiftDp.toPx()
+            val capR = knobR * capScale
             if (active) {
                 drawLine(
-                    color = (if (stickClickLocked) lockedRingColor else accent).copy(alpha = 0.65f),
+                    color = (if (stickClickLocked) lockedRingColor else activeAccentColor).copy(alpha = 0.65f),
                     start = drawCenter,
                     end = puckCenter,
                     strokeWidth = 3.dp.toPx()
                 )
             }
 
-            val puckAccent = if (stickClickLocked) lockedRingColor else accent
-            drawCircle(
-                color = when {
-                    stickClickLocked -> lockedRingColor.copy(alpha = 0.42f)
-                    active -> accent.copy(alpha = 0.35f)
-                    else -> accent.copy(alpha = 0.16f)
-                },
-                radius = knobR,
-                center = puckCenter
-            )
-            drawCircle(
-                color = puckAccent,
-                radius = knobR,
-                center = puckCenter,
-                style = Stroke(width = if (stickClickLocked) 2.5.dp.toPx() else 2.dp.toPx())
-            )
+            val puckAccent = if (stickClickLocked) lockedRingColor else activeAccentColor
+            val stickCapCenter = if (surface.isAmoled || !tactilePress) {
+                puckCenter
+            } else {
+                puckCenter + Offset(0f, -liftPx * if (isSkinned || isReal) 0.55f else 0.45f)
+            }
+            if (isSkinned) {
+                val skirtColor = when {
+                    stickClickLocked -> lockedRingColor.copy(alpha = 0.72f)
+                    active -> if (isOverlay) keycap.accentSkirt.copy(alpha = 0.78f) else keycap.accentSkirt
+                    else -> if (isOverlay) keycap.alphaSkirt.copy(alpha = 0.72f) else keycap.alphaSkirt
+                }
+                val capFaceColor = when {
+                    stickClickLocked -> lockedRingColor
+                    active -> if (isOverlay) keycap.accentFace.copy(alpha = 0.88f) else keycap.accentFace
+                    else -> if (isOverlay) keycap.alphaFace.copy(alpha = 0.76f) else keycap.alphaFace
+                }
+                if (tactilePress) {
+                    drawCircle(
+                        color = skirtColor,
+                        radius = capR,
+                        center = puckCenter + Offset(0f, liftPx * 0.45f)
+                    )
+                }
+                drawCircle(
+                    color = capFaceColor,
+                    radius = capR * 0.96f,
+                    center = stickCapCenter
+                )
+                drawCircle(
+                    color = if (active || stickClickLocked) {
+                        keycap.accentInk.copy(alpha = 0.28f)
+                    } else {
+                        keycap.alphaSkirt.copy(alpha = 0.55f)
+                    },
+                    radius = capR * 0.96f,
+                    center = stickCapCenter,
+                    style = Stroke(width = if (stickClickLocked) 2.5.dp.toPx() else 1.4.dp.toPx())
+                )
+                drawCircle(
+                    color = if (active || stickClickLocked) {
+                        keycap.accentInk.copy(alpha = 0.34f)
+                    } else {
+                        keycap.alphaInk.copy(alpha = 0.22f)
+                    },
+                    radius = capR * 0.68f,
+                    center = stickCapCenter,
+                    style = Stroke(width = 1.2.dp.toPx())
+                )
+            } else if (isReal) {
+                val hardwareCapFill = when (gamepadStyle) {
+                    GamepadStyle.XBOX -> Color(0xFF1F242B)
+                    GamepadStyle.DUALSENSE -> Color(0xFF232730)
+                    GamepadStyle.NINTENDO -> Color(0xFF282C34)
+                }
+                val hardwareCapSkirt = when (gamepadStyle) {
+                    GamepadStyle.XBOX -> Color(0xFF12161B)
+                    GamepadStyle.DUALSENSE -> Color(0xFF14181F)
+                    GamepadStyle.NINTENDO -> Color(0xFF181B20)
+                }
+                if (tactilePress) {
+                    drawCircle(
+                        color = if (active || stickClickLocked) {
+                            puckAccent.copy(alpha = 0.34f)
+                        } else {
+                            hardwareCapSkirt.copy(alpha = 0.72f)
+                        },
+                        radius = capR,
+                        center = puckCenter + Offset(0f, liftPx * 0.5f)
+                    )
+                }
+                drawCircle(
+                    color = when {
+                        stickClickLocked -> lockedRingColor.copy(alpha = 0.46f)
+                        active -> accent.copy(alpha = 0.30f)
+                        else -> hardwareCapFill.copy(alpha = 0.92f)
+                    },
+                    radius = capR,
+                    center = stickCapCenter
+                )
+                drawCircle(
+                    color = when {
+                        stickClickLocked -> lockedRingColor
+                        active -> puckAccent
+                        gamepadStyle == GamepadStyle.NINTENDO -> accent.copy(alpha = 0.85f)
+                        gamepadStyle == GamepadStyle.DUALSENSE -> Color(0xFF5C9DFF).copy(alpha = 0.68f)
+                        else -> puckAccent.copy(alpha = 0.72f)
+                    },
+                    radius = capR,
+                    center = stickCapCenter,
+                    style = Stroke(width = if (stickClickLocked) 2.5.dp.toPx() else 1.9.dp.toPx())
+                )
+
+                val textureInk = if (active || stickClickLocked) Color.White.copy(alpha = 0.44f) else Color.White.copy(alpha = 0.24f)
+                when (gamepadStyle) {
+                    GamepadStyle.XBOX -> {
+                        val innerTickR = capR * 0.74f
+                        val outerTickR = capR * 0.90f
+                        for (i in 0 until 12) {
+                            val angle = (i * 30.0) * (PI / 180.0)
+                            val cx = cos(angle).toFloat()
+                            val sy = sin(angle).toFloat()
+                            drawLine(
+                                color = textureInk,
+                                start = stickCapCenter + Offset(cx * innerTickR, sy * innerTickR),
+                                end = stickCapCenter + Offset(cx * outerTickR, sy * outerTickR),
+                                strokeWidth = 1.4.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
+                        drawCircle(
+                            color = textureInk.copy(alpha = textureInk.alpha * 0.78f),
+                            radius = capR * 0.56f,
+                            center = stickCapCenter,
+                            style = Stroke(width = 1.1.dp.toPx())
+                        )
+                    }
+                    GamepadStyle.DUALSENSE -> {
+                        drawCircle(
+                            color = if (active) Color(0xFF5C9DFF).copy(alpha = 0.52f) else textureInk,
+                            radius = capR * 0.84f,
+                            center = stickCapCenter,
+                            style = Stroke(width = 1.2.dp.toPx())
+                        )
+                        drawCircle(
+                            color = textureInk.copy(alpha = textureInk.alpha * 0.75f),
+                            radius = capR * 0.62f,
+                            center = stickCapCenter,
+                            style = Stroke(width = 1.1.dp.toPx())
+                        )
+                    }
+                    GamepadStyle.NINTENDO -> {
+                        val innerNotchR = capR * 0.64f
+                        val outerNotchR = capR * 0.89f
+                        for (i in 0 until 4) {
+                            val angle = (i * 90.0) * (PI / 180.0)
+                            val cx = cos(angle).toFloat()
+                            val sy = sin(angle).toFloat()
+                            drawLine(
+                                color = if (active || stickClickLocked) {
+                                    Color.White.copy(alpha = 0.65f)
+                                } else {
+                                    textureInk.copy(alpha = (textureInk.alpha * 1.25f).coerceAtMost(0.65f))
+                                },
+                                start = stickCapCenter + Offset(cx * innerNotchR, sy * innerNotchR),
+                                end = stickCapCenter + Offset(cx * outerNotchR, sy * outerNotchR),
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
+                        drawCircle(
+                            color = textureInk.copy(alpha = textureInk.alpha * 0.65f),
+                            radius = capR * 0.58f,
+                            center = stickCapCenter,
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                    }
+                }
+            } else {
+                // Clean Dock default (Material 3 translucent puck & ring, no hardware textures)
+                if (!surface.isAmoled && tactilePress) {
+                    drawCircle(
+                        color = puckAccent.copy(alpha = if (active || stickClickLocked) 0.24f else 0.12f),
+                        radius = capR,
+                        center = puckCenter + Offset(0f, liftPx * 0.45f)
+                    )
+                }
+                drawCircle(
+                    color = when {
+                        stickClickLocked -> lockedRingColor.copy(alpha = 0.42f)
+                        active -> accent.copy(alpha = 0.35f)
+                        else -> accent.copy(alpha = 0.16f)
+                    },
+                    radius = capR,
+                    center = stickCapCenter
+                )
+                drawCircle(
+                    color = puckAccent,
+                    radius = capR,
+                    center = stickCapCenter,
+                    style = Stroke(width = if (stickClickLocked) 2.5.dp.toPx() else 2.dp.toPx())
+                )
+            }
+        }
+        val labelOffsetY = if (surface.isAmoled || !tactilePress) 0.dp else -capLiftDp * if (isSkinned || isReal) 0.55f else 0.45f
+        val idleLabelColor = when {
+            isSkinned && stickClickLocked -> keycap.accentInk
+            isSkinned -> keycap.alphaInk
+            isReal -> Color.White.copy(alpha = 0.90f)
+            else -> accent
         }
         if (!active) {
             if (stickClickLocked) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.offset(y = labelOffsetY)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Lock,
                         contentDescription = "${label}3 sticky locked",
-                        tint = lockedRingColor,
+                        tint = if (isSkinned) keycap.accentInk else lockedRingColor,
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
                         text = "${label}3",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = lockedRingColor
+                        color = if (isSkinned) keycap.accentInk else lockedRingColor
                     )
                 }
             } else if (isGyroDriven) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.offset(y = labelOffsetY)
+                ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = accent
+                        color = idleLabelColor
                     )
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+                        color = if (isSkinned) keycap.accentFace else MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSkinned) keycap.accentSkirt else MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                        )
                     ) {
                         Text(
                             text = "GYRO",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            color = if (isSkinned) keycap.accentInk else MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                         )
                     }
@@ -358,7 +588,8 @@ internal fun AnalogStickPad(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = accent
+                    color = idleLabelColor,
+                    modifier = Modifier.offset(y = labelOffsetY)
                 )
             }
         }
@@ -535,21 +766,40 @@ internal fun DualSenseTouchpadSurface(
         bottomStart = 20.dp,
         bottomEnd = 20.dp
     )
-    val padBg = if (pressed) {
-        surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
-    } else {
-        surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerLow)
+    val skin = LocalControllerSkin.current
+    val surface = LocalControllerSurface.current
+    val isSkinned = skin.isKeycapSkinned && !surface.isAmoled
+    val isReal = skin.isReal && !surface.isAmoled
+    val keycap = skin.resolvedKeycapTheme
+    val isOverlay = surface == ControllerSurface.STREAM_OVERLAY
+    val padBg = when {
+        isSkinned && pressed -> if (isOverlay) keycap.modSkirt.copy(alpha = 0.65f) else keycap.modSkirt
+        isSkinned -> if (isOverlay) keycap.modFace.copy(alpha = 0.56f) else keycap.modFace
+        pressed -> surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+        else -> surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerLow)
     }
-    val lightBarColor = if (pressed) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    val lightBarBase = if (isReal) Color(0xFF4C8BFF) else MaterialTheme.colorScheme.primary
+    val lightBarColor = when {
+        isSkinned && pressed -> keycap.accentFace
+        isSkinned -> keycap.accentFace.copy(alpha = 0.55f)
+        pressed -> lightBarBase
+        else -> lightBarBase.copy(alpha = if (isReal) 0.68f else 0.45f)
     }
-    val dotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f)
-    val borderColor = if (pressed) {
-        MaterialTheme.colorScheme.primary
+    val dotColor = if (isSkinned) {
+        keycap.modInk.copy(alpha = 0.24f)
     } else {
-        surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f)
+    }
+    val borderColor = when {
+        isSkinned && pressed -> keycap.accentFace
+        isSkinned -> keycap.alphaSkirt.copy(alpha = 0.58f)
+        pressed -> lightBarBase
+        else -> surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
+    }
+    val labelTint = if (isSkinned) {
+        keycap.modInk.copy(alpha = 0.72f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
     }
 
     Surface(
@@ -670,7 +920,7 @@ internal fun DualSenseTouchpadSurface(
                 Text(
                     text = stringResource(R.string.gamepad_touchpad_label),
                     style = MonoTextStyle.copy(fontSize = 9.sp, letterSpacing = 1.6.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    color = labelTint,
                     modifier = Modifier.align(Alignment.Center)
                 )
             }

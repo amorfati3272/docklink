@@ -222,6 +222,7 @@ fun ControlScreen(
     val onAdbTap = callbacks.onAdbTap
     val onAdbSwipe = callbacks.onAdbSwipe
     val onAdbKey = callbacks.onAdbKey
+    val onAdbKeyWithMeta = callbacks.onAdbKeyWithMeta
     val onAdbKeyAction = callbacks.onAdbKeyAction
     val onAdbText = callbacks.onAdbText
     val onSetGamepadAppearance = callbacks.onSetGamepadAppearance
@@ -303,26 +304,43 @@ fun ControlScreen(
     var connectionExpanded by rememberSaveable {
         mutableStateOf(openSharePaneInitially || initialControlMode == "passthrough")
     }
+    var showShareInputScreen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(settings.controlDeckTransportScope) {
-        if (!openSharePaneInitially && initialControlMode != "passthrough") {
+        if (!openSharePaneInitially && initialControlMode != "passthrough" && !showShareInputScreen) {
             when (settings.controlDeckTransportScope) {
                 ControlDeckTransportScope.ALL -> if (transport != ControlTransport.SHARE_INPUT) transport = ControlTransport.ALL
                 ControlDeckTransportScope.ADB_CONTROL -> if (transport != ControlTransport.SHARE_INPUT) transport = ControlTransport.SCRCPY
-                ControlDeckTransportScope.BT_CONTROL -> transport = ControlTransport.BLUETOOTH_HID
-                ControlDeckTransportScope.MOONLIGHT_CONTROL -> transport = ControlTransport.REMOTE_DESKTOP
+                ControlDeckTransportScope.BT_CONTROL -> if (transport != ControlTransport.SHARE_INPUT) transport = ControlTransport.BLUETOOTH_HID
+                ControlDeckTransportScope.MOONLIGHT_CONTROL -> if (transport != ControlTransport.SHARE_INPUT) transport = ControlTransport.REMOTE_DESKTOP
             }
         }
     }
-    var activePane by remember { mutableStateOf(ControlPane.TRACKPAD) }
-    var airMouseMode by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val dock = context.applicationContext as? com.example.DockLinkApplication
+    var mouseLayout by remember { mutableStateOf(com.example.ui.components.loadMouseLayoutVariant(context)) }
+    var lastTouchpadLayout by remember { mutableStateOf(com.example.ui.components.loadLastTouchpadVariant(context)) }
+    var keyboardLayout by remember { mutableStateOf(com.example.ui.components.loadKeyboardLayoutVariant(context)) }
+    var mediaLayout by remember { mutableStateOf(com.example.ui.components.loadMediaLayoutVariant(context)) }
+    var keyboardQuickSlots by remember { mutableStateOf(com.example.ui.components.loadKeyboardQuickSlots(context)) }
+    var mediaQuickSlots by remember { mutableStateOf(com.example.ui.components.loadMediaQuickSlots(context)) }
+    var touchpadButtonLayout by remember {
+        mutableStateOf(
+            com.example.ui.components.loadTouchpadButtonLayout(context)
+                ?: when (mouseLayout) {
+                    com.example.ui.components.MouseLayoutVariant.CLICKPAD -> com.example.ui.components.TouchpadButtonLayout.NONE
+                    else -> if (settings.showTrackpadButtons) com.example.ui.components.TouchpadButtonLayout.THREE else com.example.ui.components.TouchpadButtonLayout.NONE
+                }
+        )
+    }
+    var activePane by rememberSaveable { mutableStateOf(ControlPane.TRACKPAD) }
+    var airMouseMode by remember {
+        mutableStateOf(mouseLayout == com.example.ui.components.MouseLayoutVariant.AIR_MOUSE)
+    }
     var longPressHeld by remember { mutableStateOf(false) }
     var touchpadLeftHeld by remember { mutableStateOf(false) }
     var airMouseLeftHeld by remember { mutableStateOf(false) }
     var volumeLeftPressed by remember { mutableStateOf(false) }
     var volumeRightPressed by remember { mutableStateOf(false) }
-    var volumeLeftHoldActive by remember { mutableStateOf(false) }
-    val controlScope = rememberCoroutineScope()
-    var volumeLeftHoldJob by remember { mutableStateOf<Job?>(null) }
     var trackpadSensitivity by remember { mutableFloatStateOf(settings.trackpadSensitivity) }
     var airMouseSensitivity by remember { mutableFloatStateOf(settings.airMouseSensitivity) }
     var dragLocked by remember { mutableStateOf(false) }
@@ -332,8 +350,15 @@ fun ControlScreen(
     var editGamepadLayoutMode by remember { mutableStateOf(false) }
     var showMediaMacrosDialog by remember { mutableStateOf(false) }
     var showMediaQuickKeyboard by remember { mutableStateOf(false) }
-    var keyboardMechanicalMode by remember { mutableStateOf(false) }
-    var keyboardT9Mode by remember { mutableStateOf(false) }
+    var keyboardMechanicalMode by remember {
+        mutableStateOf(
+            keyboardLayout == com.example.ui.components.KeyboardLayoutVariant.MECHANICAL ||
+                keyboardLayout == com.example.ui.components.KeyboardLayoutVariant.T9
+        )
+    }
+    var keyboardT9Mode by remember {
+        mutableStateOf(keyboardLayout == com.example.ui.components.KeyboardLayoutVariant.T9)
+    }
     var t9Language by rememberSaveable {
         val sysLang = java.util.Locale.getDefault().language.lowercase()
         mutableStateOf(
@@ -347,17 +372,11 @@ fun ControlScreen(
         )
     }
     var keyboardTuneExpanded by remember { mutableStateOf(false) }
-    var mechSwitchSound by remember { mutableStateOf(com.example.ui.components.MechSwitchSound.MX_BROWN) }
-    var mechKeycapTheme by remember { mutableStateOf(com.example.ui.components.MechKeycapTheme.BLUSH) }
-    var mediaMultimediaMode by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val dock = context.applicationContext as? com.example.DockLinkApplication
-    var mouseLayout by remember { mutableStateOf(com.example.ui.components.loadMouseLayoutVariant(context)) }
-    var lastTouchpadLayout by remember { mutableStateOf(com.example.ui.components.loadLastTouchpadVariant(context)) }
-    var keyboardLayout by remember { mutableStateOf(com.example.ui.components.loadKeyboardLayoutVariant(context)) }
-    var mediaLayout by remember { mutableStateOf(com.example.ui.components.loadMediaLayoutVariant(context)) }
-    var keyboardQuickSlots by remember { mutableStateOf(com.example.ui.components.loadKeyboardQuickSlots(context)) }
-    var mediaQuickSlots by remember { mutableStateOf(com.example.ui.components.loadMediaQuickSlots(context)) }
+    var mechSwitchSound by remember { mutableStateOf(com.example.ui.components.loadMechSwitchSound(context)) }
+    var mechKeycapTheme by remember { mutableStateOf(com.example.ui.components.loadMechKeycapTheme(context)) }
+    var mediaMultimediaMode by remember {
+        mutableStateOf(mediaLayout == com.example.ui.components.MediaLayoutVariant.MULTIMEDIA)
+    }
     var showKeyboardSlotsDialog by remember { mutableStateOf(false) }
     var showMediaSlotsDialog by remember { mutableStateOf(false) }
     var mediaTuneExpanded by remember { mutableStateOf(false) }
@@ -385,7 +404,6 @@ fun ControlScreen(
         }
     }
 
-    var showShareInputScreen by rememberSaveable { mutableStateOf(false) }
     val availableTransports = ControlTransport.entries.filter {
         when (it) {
             ControlTransport.SHARE_INPUT -> false
@@ -397,7 +415,7 @@ fun ControlScreen(
     LaunchedEffect(availableTransports, transport) {
         if (transport == ControlTransport.SHARE_INPUT) {
             showShareInputScreen = true
-            transport = availableTransports.first()
+            transport = ControlTransport.ALL.takeIf { it in availableTransports } ?: availableTransports.first()
         } else if (transport !in availableTransports) {
             transport = availableTransports.first()
         }
@@ -514,7 +532,7 @@ fun ControlScreen(
     LaunchedEffect(effectiveTransport, adbState, activePane) {
         if (effectiveTransport == ControlTransport.SCRCPY &&
             adbState == AdbConnectionState.CONNECTED &&
-            (activePane == ControlPane.TRACKPAD || activePane == ControlPane.MEDIA) &&
+            (activePane == ControlPane.TRACKPAD || activePane == ControlPane.MEDIA || activePane == ControlPane.KEYBOARD) &&
             dock?.scrcpyClient?.isControlSocketConnected() != true
         ) {
             onConnectScrcpyControl()
@@ -531,7 +549,7 @@ fun ControlScreen(
     val padDevices = shareInputState.availablePads.ifEmpty { physicalPads?.devices.orEmpty() }
     val source = shareInputState.selectedPadId
     val sharing = isPhysicalGamepadSharingActive(
-        transport = if (showShareInputScreen || source != null || shareInputState.isRoutingActive) ControlTransport.SHARE_INPUT else transport,
+        transport = if (showShareInputScreen || shareInputState.isRoutingActive) ControlTransport.SHARE_INPUT else transport,
         canShare = canShare,
         selectedPadId = source,
         selectedTarget = selectedTarget
@@ -665,22 +683,25 @@ fun ControlScreen(
         when (effectiveTransport) {
             ControlTransport.BLUETOOTH_HID -> {
                 onHidKeyTap(hidUsage, activeModifiers)
-                ctrlHeld = false
-                altHeld = false
-                shiftHeld = false
-                metaHeld = false
             }
             ControlTransport.REMOTE_DESKTOP -> {
                 onDispatchRemoteDesktopInput(effectiveRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${activeModifiers.toInt() and 0xFF}")
-                ctrlHeld = false
-                altHeld = false
-                shiftHeld = false
-                metaHeld = false
             }
             ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> {
-                if (adbKeyCode != null) onAdbKey(adbKeyCode)
+                val resolvedKey = adbKeyCode ?: hidUsageToAndroidKeyCode(hidUsage)
+                if (resolvedKey != null) {
+                    val metaState = (if (ctrlHeld) KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON else 0) or
+                        (if (shiftHeld) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0) or
+                        (if (altHeld) KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON else 0) or
+                        (if (metaHeld) KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON else 0)
+                    onAdbKeyWithMeta(resolvedKey, metaState)
+                }
             }
         }
+        ctrlHeld = false
+        altHeld = false
+        shiftHeld = false
+        metaHeld = false
     }
 
     val effectiveHidGamepadReport: (Int, Int, Int, Int, Int, Int, Int, Int) -> Unit = { buttonsMask, hat, lx, ly, rx, ry, lt, rt ->
@@ -741,12 +762,14 @@ fun ControlScreen(
     val selectGamepadStyle: (GamepadStyle) -> Unit = { nextStyle ->
         specialistSlotOverride = null
         onSetGamepadStyle(nextStyle)
-        val mappedSpoof = when (nextStyle) {
-            GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
-            GamepadStyle.DUALSENSE -> MoonlightControllerSpoof.PS5_DUALSENSE
-            GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
+        if (moonPad) {
+            val mappedSpoof = when (nextStyle) {
+                GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
+                GamepadStyle.DUALSENSE -> MoonlightControllerSpoof.PS5_DUALSENSE
+                GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
+            }
+            onUpdateMoonlightVPlusConfig { it.copy(controllerSpoof = mappedSpoof) }
         }
-        onUpdateMoonlightVPlusConfig { it.copy(controllerSpoof = mappedSpoof) }
     }
 
     val activeGamepadQuickSlot = remember(
@@ -769,12 +792,14 @@ fun ControlScreen(
         specialistSlotOverride = if (slot.isSpecialistStage) slot else null
         slot.mappedStyle?.let { nextStyle ->
             onSetGamepadStyle(nextStyle)
-            val mappedSpoof = when (nextStyle) {
-                GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
-                GamepadStyle.DUALSENSE -> MoonlightControllerSpoof.PS5_DUALSENSE
-                GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
+            if (moonPad) {
+                val mappedSpoof = when (nextStyle) {
+                    GamepadStyle.XBOX -> MoonlightControllerSpoof.XBOX_360
+                    GamepadStyle.DUALSENSE -> MoonlightControllerSpoof.PS5_DUALSENSE
+                    GamepadStyle.NINTENDO -> MoonlightControllerSpoof.SWITCH_PRO
+                }
+                onUpdateMoonlightVPlusConfig { it.copy(controllerSpoof = mappedSpoof) }
             }
-            onUpdateMoonlightVPlusConfig { it.copy(controllerSpoof = mappedSpoof) }
         }
         slot.mappedGeometry?.let(onSetGamepadGeometryLayout)
         slot.mappedGenrePreset?.let(onApplyGamepadGenrePreset)
@@ -895,7 +920,7 @@ fun ControlScreen(
             onSelectShareTarget = { callbacks.onSelectShareInputTarget(it) },
             targetEndpointLabel = targetEndpointLabel,
             targetConnected = selectedTarget != null,
-            uhidShareActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share"),
+            uhidShareActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID"),
             padDevices = padDevices,
             sharedPadId = source,
             onToggleSharedPad = { id -> callbacks.onToggleShareInputPad(id) },
@@ -977,9 +1002,15 @@ fun ControlScreen(
             t9Language = t9Language,
             onT9LanguageChange = { t9Language = it },
             mechSwitchSound = mechSwitchSound,
-            onMechSwitchSoundChange = { mechSwitchSound = it },
+            onMechSwitchSoundChange = {
+                mechSwitchSound = it
+                com.example.ui.components.saveMechSwitchSound(context, it)
+            },
             mechKeycapTheme = mechKeycapTheme,
-            onMechKeycapThemeChange = { mechKeycapTheme = it },
+            onMechKeycapThemeChange = {
+                mechKeycapTheme = it
+                com.example.ui.components.saveMechKeycapTheme(context, it)
+            },
             onSendKeyWithStickyMods = ::sendKeyWithStickyMods,
             onShowMediaMacrosDialog = { showMediaMacrosDialog = true },
             onShowMediaQuickKeyboard = { showMediaQuickKeyboard = true },
@@ -989,7 +1020,19 @@ fun ControlScreen(
             multimediaScrollSpeed = multimediaScrollSpeed,
             onMultimediaScrollSpeedChange = { multimediaScrollSpeed = it },
             mediaTuneExpanded = mediaTuneExpanded,
-            onToggleMediaTuneExpanded = { mediaTuneExpanded = !mediaTuneExpanded }
+            onToggleMediaTuneExpanded = { mediaTuneExpanded = !mediaTuneExpanded },
+            buttonLayout = touchpadButtonLayout,
+            onButtonLayoutChange = { next ->
+                touchpadButtonLayout = next
+                com.example.ui.components.saveTouchpadButtonLayout(context, next)
+                val shouldShow = next != com.example.ui.components.TouchpadButtonLayout.NONE
+                if (shouldShow != showPhysicalButtons) {
+                    showPhysicalButtons = shouldShow
+                    onSetShowTrackpadButtons(shouldShow)
+                }
+            },
+            keyboardLayout = keyboardLayout,
+            mediaLayout = mediaLayout
         )
         return
     }
@@ -1074,6 +1117,7 @@ fun ControlScreen(
             recenteredFeedbackNonce += 1
         },
         dragLocked = dragLocked,
+        onDragLockedChange = { dragLocked = it },
         onUnlockDrag = { dragLocked = false },
         longPressHeld = longPressHeld,
         onLongPressHeldChange = { longPressHeld = it },
@@ -1116,9 +1160,25 @@ fun ControlScreen(
         keyboardTuneExpanded = keyboardTuneExpanded,
         onToggleKeyboardTuneExpanded = { keyboardTuneExpanded = !keyboardTuneExpanded },
         mechSwitchSound = mechSwitchSound,
-        onSelectSound = { mechSwitchSound = it },
+        onSelectSound = {
+            mechSwitchSound = it
+            com.example.ui.components.saveMechSwitchSound(context, it)
+        },
         mechKeycapTheme = mechKeycapTheme,
-        onSelectTheme = { mechKeycapTheme = it },
+        onSelectTheme = {
+            mechKeycapTheme = it
+            com.example.ui.components.saveMechKeycapTheme(context, it)
+        },
+        touchpadButtonLayout = touchpadButtonLayout,
+        onTouchpadButtonLayoutChange = { next ->
+            touchpadButtonLayout = next
+            com.example.ui.components.saveTouchpadButtonLayout(context, next)
+            val shouldShow = next != com.example.ui.components.TouchpadButtonLayout.NONE
+            if (shouldShow != showPhysicalButtons) {
+                showPhysicalButtons = shouldShow
+                onSetShowTrackpadButtons(shouldShow)
+            }
+        },
         onEnterFullScreen = {
             val lockLandscape = activePane == ControlPane.KEYBOARD &&
                 keyboardMechanicalMode && !keyboardT9Mode
@@ -1265,6 +1325,7 @@ private fun ControlDeckLauncher(
     onTogglePhysicalButtons: () -> Unit,
     onRecenterAirMouse: () -> Unit,
     dragLocked: Boolean,
+    onDragLockedChange: (Boolean) -> Unit,
     onUnlockDrag: () -> Unit,
     longPressHeld: Boolean,
     onLongPressHeldChange: (Boolean) -> Unit,
@@ -1301,6 +1362,8 @@ private fun ControlDeckLauncher(
     onSelectSound: (com.example.ui.components.MechSwitchSound) -> Unit,
     mechKeycapTheme: com.example.ui.components.MechKeycapTheme,
     onSelectTheme: (com.example.ui.components.MechKeycapTheme) -> Unit,
+    touchpadButtonLayout: com.example.ui.components.TouchpadButtonLayout,
+    onTouchpadButtonLayoutChange: (com.example.ui.components.TouchpadButtonLayout) -> Unit,
     onEnterFullScreen: () -> Unit,
     onRequestLandscape: () -> Unit,
     onShowMediaMacrosDialog: () -> Unit,
@@ -1409,6 +1472,7 @@ private fun ControlDeckLauncher(
         onSetTrackpadAccelCurve = callbacks.onSetTrackpadAccelCurve,
         onRecenterAirMouse = onRecenterAirMouse,
         dragLocked = dragLocked,
+        onDragLockedChange = onDragLockedChange,
         onUnlockDrag = onUnlockDrag,
         longPressHeld = longPressHeld,
         onLongPressHeldChange = onLongPressHeldChange,
@@ -1502,7 +1566,9 @@ private fun ControlDeckLauncher(
         mediaQuickSlots = mediaQuickSlots,
         onCycleMediaSlot = onCycleMediaSlot,
         onOpenMediaSlots = onOpenMediaSlots,
-        onSelectMediaLayout = onSelectMediaLayout
+        onSelectMediaLayout = onSelectMediaLayout,
+        touchpadButtonLayout = touchpadButtonLayout,
+        onTouchpadButtonLayoutChange = onTouchpadButtonLayoutChange
     )
 }
 
@@ -1642,6 +1708,7 @@ private fun ControlDialogsLauncher(
         onToggleOctagonalStickGate = onToggleOctagonalStickGate,
         onHidKeyTap = callbacks.onHidKeyTap,
         onAdbKey = callbacks.onAdbKey,
+        onAdbKeyWithMeta = callbacks.onAdbKeyWithMeta,
         showGamepadSlotsDialog = showGamepadSlotsDialog,
         gamepadQuickSlots = gamepadQuickSlots,
         onSaveGamepadQuickSlots = onSaveGamepadQuickSlots,
@@ -1710,7 +1777,11 @@ private fun ControlFullScreenLauncher(
     multimediaScrollSpeed: Float,
     onMultimediaScrollSpeedChange: (Float) -> Unit,
     mediaTuneExpanded: Boolean,
-    onToggleMediaTuneExpanded: () -> Unit
+    onToggleMediaTuneExpanded: () -> Unit,
+    buttonLayout: com.example.ui.components.TouchpadButtonLayout,
+    onButtonLayoutChange: (com.example.ui.components.TouchpadButtonLayout) -> Unit,
+    keyboardLayout: com.example.ui.components.KeyboardLayoutVariant,
+    mediaLayout: com.example.ui.components.MediaLayoutVariant
 ) {
     ControlFullScreenStage(
         activePane = activePane,
@@ -1742,6 +1813,8 @@ private fun ControlFullScreenLauncher(
         onSetGamepadGyro = callbacks.onSetGamepadGyro,
         onHidMouseMove = callbacks.onHidMouseMove,
         onHidMouseClick = callbacks.onHidMouseClick,
+        onScrcpyMouseMove = callbacks.onScrcpyMouseMove,
+        onScrcpyMouseClick = callbacks.onScrcpyMouseClick,
         onShowGamepadCustomize = onShowGamepadCustomize,
         onToggleAmoled = onToggleAmoled,
         onToggleRotate = onToggleRotate,
@@ -1785,7 +1858,11 @@ private fun ControlFullScreenLauncher(
         multimediaScrollSpeed = multimediaScrollSpeed,
         onMultimediaScrollSpeedChange = onMultimediaScrollSpeedChange,
         mediaTuneExpanded = mediaTuneExpanded,
-        onToggleMediaTuneExpanded = onToggleMediaTuneExpanded
+        onToggleMediaTuneExpanded = onToggleMediaTuneExpanded,
+        buttonLayout = buttonLayout,
+        onButtonLayoutChange = onButtonLayoutChange,
+        keyboardLayout = keyboardLayout,
+        mediaLayout = mediaLayout
     )
 }
 
@@ -1826,6 +1903,8 @@ internal fun ControlModeTabBar(
     onSelectMediaLayout: (com.example.ui.components.MediaLayoutVariant) -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val popupOffsetPx = remember(density) { with(density) { (-64).dp.roundToPx() } }
     val slotsMoreLabel = stringResource(R.string.control_slots_more)
     val trackpadLabel = stringResource(R.string.control_mode_trackpad)
     val airMouseLabel = stringResource(R.string.control_mode_air_mouse)
@@ -1952,7 +2031,7 @@ internal fun ControlModeTabBar(
                 ),
                 stripChoices = paneStripChoices,
                 popupAlignment = Alignment.BottomCenter,
-                popupOffset = androidx.compose.ui.unit.IntOffset(0, -148),
+                popupOffset = androidx.compose.ui.unit.IntOffset(0, popupOffsetPx),
                 fillSurfaceWidth = true,
                 onClick = {
                     if (selected) {
@@ -1981,7 +2060,7 @@ internal fun ControlModeTabBar(
                 ) {
                     Icon(
                         imageVector = paneIcon,
-                        contentDescription = paneContentDescription,
+                        contentDescription = null,
                         tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
@@ -2043,5 +2122,40 @@ internal fun ControlModeTabBar(
         }
     }
 }
+
+private fun hidUsageToAndroidKeyCode(usage: Byte): Int? = when (usage.toInt() and 0xFF) {
+    in 0x04..0x1D -> android.view.KeyEvent.KEYCODE_A + ((usage.toInt() and 0xFF) - 0x04)
+    in 0x1E..0x26 -> android.view.KeyEvent.KEYCODE_1 + ((usage.toInt() and 0xFF) - 0x1E)
+    0x27 -> android.view.KeyEvent.KEYCODE_0
+    0x28 -> android.view.KeyEvent.KEYCODE_ENTER
+    0x29 -> android.view.KeyEvent.KEYCODE_ESCAPE
+    0x2A -> android.view.KeyEvent.KEYCODE_DEL
+    0x2B -> android.view.KeyEvent.KEYCODE_TAB
+    0x2C -> android.view.KeyEvent.KEYCODE_SPACE
+    0x2D -> android.view.KeyEvent.KEYCODE_MINUS
+    0x2E -> android.view.KeyEvent.KEYCODE_EQUALS
+    0x2F -> android.view.KeyEvent.KEYCODE_LEFT_BRACKET
+    0x30 -> android.view.KeyEvent.KEYCODE_RIGHT_BRACKET
+    0x31 -> android.view.KeyEvent.KEYCODE_BACKSLASH
+    0x33 -> android.view.KeyEvent.KEYCODE_SEMICOLON
+    0x34 -> android.view.KeyEvent.KEYCODE_APOSTROPHE
+    0x35 -> android.view.KeyEvent.KEYCODE_GRAVE
+    0x36 -> android.view.KeyEvent.KEYCODE_COMMA
+    0x37 -> android.view.KeyEvent.KEYCODE_PERIOD
+    0x38 -> android.view.KeyEvent.KEYCODE_SLASH
+    in 0x3A..0x45 -> android.view.KeyEvent.KEYCODE_F1 + ((usage.toInt() and 0xFF) - 0x3A)
+    0x49 -> android.view.KeyEvent.KEYCODE_INSERT
+    0x4A -> android.view.KeyEvent.KEYCODE_MOVE_HOME
+    0x4B -> android.view.KeyEvent.KEYCODE_PAGE_UP
+    0x4C -> android.view.KeyEvent.KEYCODE_FORWARD_DEL
+    0x4D -> android.view.KeyEvent.KEYCODE_MOVE_END
+    0x4E -> android.view.KeyEvent.KEYCODE_PAGE_DOWN
+    0x4F -> android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+    0x50 -> android.view.KeyEvent.KEYCODE_DPAD_LEFT
+    0x51 -> android.view.KeyEvent.KEYCODE_DPAD_DOWN
+    0x52 -> android.view.KeyEvent.KEYCODE_DPAD_UP
+    else -> null
+}
+
 
 

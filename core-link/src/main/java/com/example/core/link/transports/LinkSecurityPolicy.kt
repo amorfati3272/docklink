@@ -78,6 +78,12 @@ class LinkSecurityPolicy(context: Context) {
         prefs.edit().putStringSet(KEY_TRUSTED_PEERS, updated).apply()
     }
 
+    fun trustedPeerCount(): Int =
+        prefs.getStringSet(KEY_TRUSTED_PEERS, emptySet()).orEmpty().size
+
+    fun tlsPinCount(): Int =
+        prefs.getStringSet(KEY_TLS_PINS, emptySet()).orEmpty().size
+
     fun clearTrustedPeers() {
         prefs.edit()
             .remove(KEY_TRUSTED_PEERS)

@@ -1326,12 +1326,34 @@ class MoonlightSessionClient(
         spoofType: MoonlightControllerSpoof,
         includeGyro: Boolean = false
     ) {
-        val snapshot = motionSnapshotProvider?.invoke()
-        val sentEnet = if (snapshot != null && enetClient.state.value.isConnected) {
-            if (summary.startsWith("Mouse") || summary.startsWith("Key") || summary.startsWith("Text") || summary.startsWith("Media")) {
-                enetClient.sendReliableAction(summary)
+        val enetConnected = enetClient.state.value.isConnected
+        val lower = summary.trim().lowercase()
+        val isActionEvent = lower.startsWith("mouse") ||
+            lower.startsWith("key") ||
+            lower.startsWith("text") ||
+            lower.startsWith("media")
+        val sentEnet = if (enetConnected) {
+            if (isActionEvent) {
+                when {
+                    lower.startsWith("keyevent ") -> {
+                        val code = lower.removePrefix("keyevent ").trim().toIntOrNull()
+                        if (code != null) {
+                            enetClient.sendBinaryKeyEvent(code, pressed = true) &&
+                                enetClient.sendBinaryKeyEvent(code, pressed = false)
+                        } else {
+                            enetClient.sendReliableAction(summary)
+                        }
+                    }
+                    lower.startsWith("text: ") -> enetClient.sendBinaryText(summary.removePrefix("Text: ").removePrefix("text: "))
+                    else -> enetClient.sendReliableAction(summary)
+                }
             } else {
-                enetClient.sendControllerInput(spoofType, snapshot, includeGyro)
+                val snapshot = motionSnapshotProvider?.invoke()
+                if (snapshot != null) {
+                    enetClient.sendControllerInput(spoofType, snapshot, includeGyro)
+                } else {
+                    false
+                }
             }
         } else {
             false
@@ -1343,6 +1365,66 @@ class MoonlightSessionClient(
                 lastInputPacketsFailed = if (sentEnet) it.lastInputPacketsFailed else it.lastInputPacketsFailed + 1L,
                 lastInputSummary = if (sentEnet) "$summary [ENet UDP]" else "Failed (ENet offline): $summary",
                 controllerSpoofActive = spoofType,
+                enetConnected = enetState.isConnected,
+                enetPacketsSent = enetState.packetsSent,
+                enetPacketsAcknowledged = enetState.acksReceived,
+                enetPacketsFailed = enetState.packetsFailed,
+                enetRttMs = enetState.rttMs,
+                enetStatus = enetState.statusDetail
+            )
+        }
+    }
+
+    fun sendNormalizedTouch(action: Int, normX: Float, normY: Float): Boolean {
+        val sent = enetClient.sendBinaryMouseAbs(action, normX, normY)
+        syncEnetTelemetry(sent, "Mouse abs (${"%.2f".format(normX)},${"%.2f".format(normY)})")
+        return sent
+    }
+
+    fun sendMouseButton(buttonBit: Int, pressed: Boolean): Boolean {
+        val sent = enetClient.sendBinaryMouseButton(buttonBit, pressed)
+        syncEnetTelemetry(sent, "Mouse btn=0x${buttonBit.toString(16)} ${if (pressed) "down" else "up"}")
+        return sent
+    }
+
+    fun sendMouseWheel(delta: Int): Boolean {
+        val sent = enetClient.sendBinaryMouseWheel(delta)
+        syncEnetTelemetry(sent, "Mouse wheel=$delta")
+        return sent
+    }
+
+    fun sendAdbKey(keyCode: Int, modifiers: Int = 0): Boolean {
+        val sent = enetClient.sendBinaryKeyEvent(keyCode, pressed = true, modifiers = modifiers) &&
+            enetClient.sendBinaryKeyEvent(keyCode, pressed = false, modifiers = modifiers)
+        syncEnetTelemetry(sent, "Key code=$keyCode mod=$modifiers")
+        return sent
+    }
+
+    fun sendKeyAction(keyCode: Int, pressed: Boolean, modifiers: Int = 0): Boolean {
+        val sent = enetClient.sendBinaryKeyEvent(keyCode, pressed = pressed, modifiers = modifiers)
+        syncEnetTelemetry(sent, "Key code=$keyCode ${if (pressed) "down" else "up"}")
+        return sent
+    }
+
+    fun sendText(text: String): Boolean {
+        val sent = enetClient.sendBinaryText(text)
+        syncEnetTelemetry(sent, "Text (${text.length} chars)")
+        return sent
+    }
+
+    fun sendMediaAction(name: String): Boolean {
+        val sent = enetClient.sendReliableAction("Media $name")
+        syncEnetTelemetry(sent, "Media $name")
+        return sent
+    }
+
+    private fun syncEnetTelemetry(sent: Boolean, summary: String) {
+        val enetState = enetClient.state.value
+        _state.update {
+            it.copy(
+                lastInputPacketsSent = if (sent) it.lastInputPacketsSent + 1L else it.lastInputPacketsSent,
+                lastInputPacketsFailed = if (sent) it.lastInputPacketsFailed else it.lastInputPacketsFailed + 1L,
+                lastInputSummary = if (sent) "$summary [ENet UDP]" else "Failed (ENet offline): $summary",
                 enetConnected = enetState.isConnected,
                 enetPacketsSent = enetState.packetsSent,
                 enetPacketsAcknowledged = enetState.acksReceived,

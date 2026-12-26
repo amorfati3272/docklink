@@ -468,9 +468,24 @@ class AdbRemoteInstallDelegate(
         scope.launch(Dispatchers.IO) {
             onInstallingChanged(true)
             try {
+                onWearInstallStatusChanged("Inspecting connected ADB target…")
+                val isWatch = adbClient.isTargetWearWatch()
                 val targetAbis = adbClient.getTargetAbis()
                 val abiLabel = targetAbis.joinToString(", ").ifBlank { "unknown" }
-                appendShellOutput("Target CPU ABIs: $abiLabel")
+                appendShellOutput("Target profile: ${if (isWatch) "Wear OS watch" else "Phone / TV / Tablet"} • ABIs: $abiLabel")
+
+                if (isWatch) {
+                    val statusMsg = "Wear OS watch detected ($abiLabel) — installing Wear OS DockLink…"
+                    onWearInstallStatusChanged(statusMsg)
+                    appendShellOutput(statusMsg)
+                    logEvent("ADB", statusMsg)
+                    installLatestReleaseApkSndcpyStyle(
+                        isWatchTarget = true,
+                        targetAbis = targetAbis,
+                        abiLabel = abiLabel
+                    )
+                    return@launch
+                }
 
                 val freshAppInfo = runCatching {
                     app.packageManager.getApplicationInfo(app.packageName, 0)
@@ -485,78 +500,88 @@ class AdbRemoteInstallDelegate(
                     .map { File(it) }
                     .firstOrNull { it.exists() && it.isFile && it.canRead() && it.length() > 0L }
 
-                if (baseApk == null) {
-                    val msg = "Could not locate readable base.apk for DockLink on this device."
-                    appendShellOutput("error: $msg")
-                    showBanner(msg)
-                    return@launch
+                val splitApks = if (baseApk != null) {
+                    (
+                        freshAppInfo.splitPublicSourceDirs.orEmpty().toList() +
+                            freshAppInfo.splitSourceDirs.orEmpty().toList() +
+                            app.applicationInfo.splitPublicSourceDirs.orEmpty().toList() +
+                            app.applicationInfo.splitSourceDirs.orEmpty().toList()
+                        )
+                        .distinct()
+                        .map { File(it) }
+                        .filter { it.exists() && it.isFile && it.canRead() && it.length() > 0L && it.absolutePath != baseApk.absolutePath }
+                } else {
+                    emptyList()
                 }
 
-                val splitApks = (
-                    freshAppInfo.splitPublicSourceDirs.orEmpty().toList() +
-                        freshAppInfo.splitSourceDirs.orEmpty().toList() +
-                        app.applicationInfo.splitPublicSourceDirs.orEmpty().toList() +
-                        app.applicationInfo.splitSourceDirs.orEmpty().toList()
-                    )
-                    .distinct()
-                    .map { File(it) }
-                    .filter { it.exists() && it.isFile && it.canRead() && it.length() > 0L && it.absolutePath != baseApk.absolutePath }
-
-                val allApks = listOf(baseApk) + splitApks
+                val allApks = listOfNotNull(baseApk) + splitApks
                 val apkAbis = inspectApkAbis(allApks)
-                appendShellOutput("APK files (${allApks.size}): ${allApks.joinToString { "${it.name} (${it.length() / 1024} KB)" }}")
-                if (apkAbis.isNotEmpty()) {
-                    appendShellOutput("APK native ABIs: ${apkAbis.joinToString(", ")}")
+                val hasPairIp = allApks.isNotEmpty() && containsPairIpProtection(allApks)
+                val abiCompatible = apkAbis.isEmpty() || targetAbis.isEmpty() || apkAbis.any { it in targetAbis }
+
+                if (allApks.isNotEmpty()) {
+                    appendShellOutput("Local APK files (${allApks.size}): ${allApks.joinToString { "${it.name} (${it.length() / 1024} KB)" }}")
                 }
 
-                if (containsPairIpProtection(allApks)) {
-                    val msg = "Blocked: this phone's Google Play build includes Play Integrity protection (PairIP), which forces sideloaded watch copies straight into the Play Store on launch. Use 'Push .APK' with the GitHub Release docklink-wear APK (no PairIP), or install DockLink directly from Play Store on your watch."
-                    appendShellOutput("error: $msg")
-                    logEvent("ADB", msg)
-                    showBanner(msg)
-                    return@launch
-                }
-
-                if (isInstalledFromPlayStore()) {
-                    appendShellOutput("note: Installed from Google Play. If the watch redirects to Play Store on launch, sideload the GitHub Release docklink-wear APK via 'Push .APK' instead.")
-                }
-
-                if (apkAbis.isNotEmpty() && targetAbis.isNotEmpty() && apkAbis.none { it in targetAbis }) {
-                    val msg = "ABI mismatch: this phone's installed APK only contains [${apkAbis.joinToString(", ")}] but target requires [$abiLabel]. Update to a universal build (arm64-v8a + armeabi-v7a) or use 'Push .APK' with the universal Wear APK."
-                    appendShellOutput("error: $msg")
-                    logEvent("ADB", msg)
-                    showBanner(msg)
-                    return@launch
-                }
-
-                logEvent("ADB", "Installing DockLink (${allApks.size} APK file(s)) to target ($abiLabel)...")
-
-                val result = adbClient.installApks(allApks) { progress ->
-                    appendShellOutput(progress)
-                }
-
-                result.onSuccess { out ->
-                    appendShellOutput("Installed DockLink: $out")
-                    logEvent("ADB", "DockLink installed on target successfully")
-                    showBanner("DockLink installed! Launching on target...")
-                    delay(1_000L)
-                    launchSelfInternal()
-                }.onFailure { err ->
-                    val raw = err.message ?: "APK install failed"
-                    val hint = when {
-                        raw.contains("MISSING_SPLIT", ignoreCase = true) ->
-                            "This phone's DockLink build is a split App Bundle (${allApks.size} file(s)). Android rejected it because a required split is missing for target ($abiLabel). Use 'Push .APK' with a single standalone/universal APK instead."
-                        raw.contains("NO_MATCHING_ABIS", ignoreCase = true) || raw.contains("ABI", ignoreCase = true) ->
-                            "CPU mismatch: this phone's split APK does not include native libraries for target ($abiLabel). Use 'Push .APK' with a matching or universal APK."
-                        raw.contains("UPDATE_INCOMPATIBLE", ignoreCase = true) ->
-                            "A copy of DockLink signed with a different key is already installed on the target. Uninstall it on the target first, then retry."
-                        else -> raw
+                // Prefer sndcpy-style push -> /data/local/tmp + pm install -t -r -g + grant + am start
+                // whenever we have a clean single local APK; otherwise fall back to split install or GitHub APK.
+                if (baseApk != null && !hasPairIp && abiCompatible) {
+                    logEvent("ADB", "Installing DockLink (${allApks.size} APK file(s)) to target ($abiLabel)...")
+                    val result = if (allApks.size == 1) {
+                        onWearInstallStatusChanged("Pushing DockLink APK to target…")
+                        adbClient.pushAndInstallApkSndcpyStyle(
+                            apkFile = baseApk,
+                            remoteTempPath = TEMP_REMOTE_DOCKLINK_APK
+                        ) { progress ->
+                            onWearInstallStatusChanged(progress)
+                            appendShellOutput(progress)
+                        }
+                    } else {
+                        onWearInstallStatusChanged("Streaming DockLink split APKs (${allApks.size})…")
+                        adbClient.installApks(allApks) { progress ->
+                            onWearInstallStatusChanged(progress)
+                            appendShellOutput(progress)
+                        }
                     }
-                    appendShellOutput("error: $raw")
-                    if (hint != raw) appendShellOutput("tip: $hint")
-                    logEvent("ADB", "ADB remote install failed: $raw")
-                    showBanner(hint)
+
+                    if (result.isSuccess) {
+                        val out = result.getOrNull().orEmpty()
+                        appendShellOutput("Installed DockLink: $out")
+                        adbClient.grantDockLinkRuntimePermissions(app.packageName)
+                        logEvent("ADB", "DockLink installed on target successfully")
+                        onWearInstallStatusChanged("Installed DockLink! Launching…")
+                        showBanner("DockLink installed! Launching on target...")
+                        delay(400L)
+                        launchSelfInternal(preferWatch = false, preferredPackage = app.packageName)
+                        return@launch
+                    }
+
+                    val raw = result.exceptionOrNull()?.message.orEmpty()
+                    val shouldTryRelease = raw.contains("MISSING_SPLIT", ignoreCase = true) ||
+                        raw.contains("NO_MATCHING_ABIS", ignoreCase = true) ||
+                        raw.contains("ABI", ignoreCase = true)
+                    if (!shouldTryRelease) {
+                        val hint = if (raw.contains("UPDATE_INCOMPATIBLE", ignoreCase = true)) {
+                            "A copy of DockLink signed with a different key is already installed on the target. Uninstall it on the target first, then retry."
+                        } else {
+                            raw.ifBlank { "APK install failed" }
+                        }
+                        onWearInstallStatusChanged(hint)
+                        appendShellOutput("error: $raw")
+                        logEvent("ADB", "ADB remote install failed: $raw")
+                        showBanner(hint)
+                        return@launch
+                    }
+                    appendShellOutput("Local split bundle incompatible ($raw) — checking standalone release APK…")
+                } else if (hasPairIp || !abiCompatible || baseApk == null) {
+                    appendShellOutput("Local phone build cannot be pushed raw — checking standalone DockLink release APK…")
                 }
+
+                installLatestReleaseApkSndcpyStyle(
+                    isWatchTarget = false,
+                    targetAbis = targetAbis,
+                    abiLabel = abiLabel
+                )
             } finally {
                 onInstallingChanged(false)
             }
@@ -584,10 +609,11 @@ class AdbRemoteInstallDelegate(
                     app.packageManager.getPackageArchiveInfo(tempApk.absolutePath, 0)?.packageName
                 }.getOrNull()
 
+                val isWatch = adbClient.isTargetWearWatch()
                 val targetAbis = adbClient.getTargetAbis()
                 val apkAbis = inspectApkAbis(listOf(tempApk))
                 val sizeKb = (tempApk.length() / 1024L).coerceAtLeast(1L)
-                appendShellOutput("$ adb install selected.apk ($sizeKb KB${parsedPkg?.let { ", $it" }.orEmpty()})")
+                appendShellOutput("$ adb install -t -r -g selected.apk ($sizeKb KB${parsedPkg?.let { ", $it" }.orEmpty()})")
                 if (apkAbis.isNotEmpty()) {
                     appendShellOutput("APK native ABIs: ${apkAbis.joinToString(", ")} • Target: ${targetAbis.joinToString(", ").ifBlank { "unknown" }}")
                 }
@@ -610,19 +636,26 @@ class AdbRemoteInstallDelegate(
                 }
                 logEvent("ADB", "Pushing custom APK ($sizeKb KB) to target...")
 
-                val result = adbClient.installApks(listOf(tempApk)) { progress ->
+                val result = adbClient.pushAndInstallApkSndcpyStyle(
+                    apkFile = tempApk,
+                    remoteTempPath = TEMP_REMOTE_CUSTOM_APK
+                ) { progress ->
                     appendShellOutput(progress)
                 }
 
                 result.onSuccess { out ->
                     appendShellOutput("Installed APK: $out")
                     logEvent("ADB", "Custom APK installed on target: ${parsedPkg ?: "unknown"}")
+                    if (!parsedPkg.isNullOrBlank()) {
+                        adbClient.grantDockLinkRuntimePermissions(parsedPkg)
+                    }
                     showBanner("APK installed on target!")
                     if (!parsedPkg.isNullOrBlank()) {
-                        delay(1_000L)
-                        adbClient.verifyAndLaunchPackage(parsedPkg)
+                        delay(400L)
+                        val preferredAct = if (isWatch) "com.example.wear.WearMainActivity" else null
+                        adbClient.verifyAndLaunchPackage(parsedPkg, preferredAct)
                             .onSuccess { appendShellOutput("Launched $parsedPkg on target") }
-                            .onFailure { appendShellOutput("Installed $parsedPkg (open from watch launcher)") }
+                            .onFailure { appendShellOutput("Installed $parsedPkg (open from target launcher)") }
                     }
                 }.onFailure { err ->
                     val msg = err.message ?: "APK push failed"
@@ -647,7 +680,8 @@ class AdbRemoteInstallDelegate(
             return
         }
         scope.launch(Dispatchers.IO) {
-            launchSelfInternal()
+            val isWatch = adbClient.isTargetWearWatch()
+            launchSelfInternal(preferWatch = isWatch)
         }
     }
 
@@ -686,91 +720,132 @@ class AdbRemoteInstallDelegate(
 
         scope.launch(Dispatchers.IO) {
             onInstallingChanged(true)
-            val preferPlayStore = app.packageName == WearInstallHelper.PLAY_STORE_PACKAGE
-            var tempApk: File? = null
             try {
-                val statusFetching = "Checking latest amorfati3272/docklink release…"
-                onWearInstallStatusChanged(statusFetching)
-                appendShellOutput(statusFetching)
-
-                val asset = WearInstallHelper.fetchLatestWearApkAsset(preferPlayStore).getOrElse { err ->
-                    val msg = err.message ?: "Failed to check latest GitHub release"
-                    onWearInstallStatusChanged(msg)
-                    appendShellOutput("error: $msg")
-                    showBanner(msg)
-                    return@launch
-                }
-
-                val safeName = asset.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                val dest = File(app.cacheDir, "gh_$safeName")
-                tempApk = dest
-                onWearInstallStatusChanged("Downloading ${asset.fileName}…")
-                appendShellOutput("Downloading ${asset.fileName} (${asset.tagName})…")
-
-                WearInstallHelper.downloadAssetToFile(asset, dest) { pct ->
-                    onWearInstallStatusChanged("Downloading ${asset.fileName} ($pct%)…")
-                }.getOrElse { err ->
-                    val msg = err.message ?: "Download failed"
-                    onWearInstallStatusChanged(msg)
-                    appendShellOutput("error: $msg")
-                    showBanner(msg)
-                    return@launch
-                }
-
                 val targetAbis = adbClient.getTargetAbis()
-                val apkAbis = inspectApkAbis(listOf(dest))
-                if (containsPairIpProtection(listOf(dest))) {
-                    val msg = "Blocked: downloaded APK contains Play Integrity protection (PairIP)."
-                    onWearInstallStatusChanged(msg)
-                    appendShellOutput("error: $msg")
-                    showBanner(msg)
-                    return@launch
-                }
-                if (apkAbis.isNotEmpty() && targetAbis.isNotEmpty() && apkAbis.none { it in targetAbis }) {
-                    val msg = "ABI mismatch: APK has [${apkAbis.joinToString(", ")}], watch needs [${targetAbis.joinToString(", ")}]."
-                    onWearInstallStatusChanged(msg)
-                    appendShellOutput("error: $msg")
-                    showBanner(msg)
-                    return@launch
-                }
-
-                onWearInstallStatusChanged("Installing ${asset.fileName} via Wireless ADB…")
-                appendShellOutput("$ adb install ${asset.fileName}")
-                val result = adbClient.installApks(listOf(dest)) { progress ->
-                    appendShellOutput(progress)
-                }
-                result.onSuccess { out ->
-                    appendShellOutput("Installed Wear APK: $out")
-                    logEvent("ADB", "Installed ${asset.fileName} (${asset.tagName}) on watch")
-                    val doneMsg = "Installed ${asset.tagName} on watch! Launching…"
-                    onWearInstallStatusChanged(doneMsg)
-                    showBanner(doneMsg)
-                    delay(1_000L)
-                    launchSelfInternal()
-                }.onFailure { err ->
-                    val raw = err.message ?: "APK install failed"
-                    val msg = if (raw.contains("UPDATE_INCOMPATIBLE", ignoreCase = true)) {
-                        "Signature mismatch: uninstall the old DockLink copy on your watch first, then tap 'Get Wear APK' again."
-                    } else {
-                        raw
-                    }
-                    onWearInstallStatusChanged(msg)
-                    appendShellOutput("error: $raw")
-                    logEvent("ADB", "GitHub Wear APK install failed: $raw")
-                    showBanner(msg)
-                }
+                val abiLabel = targetAbis.joinToString(", ").ifBlank { "unknown" }
+                installLatestReleaseApkSndcpyStyle(
+                    isWatchTarget = true,
+                    targetAbis = targetAbis,
+                    abiLabel = abiLabel
+                )
             } finally {
-                runCatching { tempApk?.delete() }
                 onInstallingChanged(false)
             }
         }
     }
 
-    private suspend fun launchSelfInternal() {
-        val candidates = (listOf(app.packageName) + KNOWN_DOCKLINK_PACKAGES).distinct()
-        val activities = listOf("com.example.MainActivity", "com.example.wear.WearMainActivity")
+    private suspend fun installLatestReleaseApkSndcpyStyle(
+        isWatchTarget: Boolean,
+        targetAbis: List<String>,
+        abiLabel: String
+    ) {
+        val preferPlayStore = app.packageName == WearInstallHelper.PLAY_STORE_PACKAGE
+        var tempApk: File? = null
+        try {
+            val statusFetching = "Checking latest amorfati3272/docklink release…"
+            onWearInstallStatusChanged(statusFetching)
+            appendShellOutput(statusFetching)
+
+            val assetResult = if (isWatchTarget) {
+                WearInstallHelper.fetchLatestWearApkAsset(preferPlayStore)
+            } else {
+                WearInstallHelper.fetchLatestMobileApkAsset(preferPlayStore)
+            }
+            val asset = assetResult.getOrElse { err ->
+                val msg = err.message ?: "Failed to check latest GitHub release"
+                onWearInstallStatusChanged(msg)
+                appendShellOutput("error: $msg")
+                showBanner(msg)
+                return
+            }
+
+            val safeName = asset.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val dest = File(app.cacheDir, "gh_$safeName")
+            tempApk = dest
+            onWearInstallStatusChanged("Downloading ${asset.fileName}…")
+            appendShellOutput("Downloading ${asset.fileName} (${asset.tagName})…")
+
+            WearInstallHelper.downloadAssetToFile(asset, dest) { pct ->
+                onWearInstallStatusChanged("Downloading ${asset.fileName} ($pct%)…")
+            }.getOrElse { err ->
+                val msg = err.message ?: "Download failed"
+                onWearInstallStatusChanged(msg)
+                appendShellOutput("error: $msg")
+                showBanner(msg)
+                return
+            }
+
+            val parsedPkg = runCatching {
+                @Suppress("DEPRECATION")
+                app.packageManager.getPackageArchiveInfo(dest.absolutePath, 0)?.packageName
+            }.getOrNull()
+            val apkAbis = inspectApkAbis(listOf(dest))
+            if (containsPairIpProtection(listOf(dest))) {
+                val msg = "Blocked: downloaded APK contains Play Integrity protection (PairIP)."
+                onWearInstallStatusChanged(msg)
+                appendShellOutput("error: $msg")
+                showBanner(msg)
+                return
+            }
+            if (apkAbis.isNotEmpty() && targetAbis.isNotEmpty() && apkAbis.none { it in targetAbis }) {
+                val msg = "ABI mismatch: APK has [${apkAbis.joinToString(", ")}], target needs [$abiLabel]."
+                onWearInstallStatusChanged(msg)
+                appendShellOutput("error: $msg")
+                showBanner(msg)
+                return
+            }
+
+            val remoteTmp = if (isWatchTarget) TEMP_REMOTE_WEAR_APK else TEMP_REMOTE_DOCKLINK_APK
+            val targetKind = if (isWatchTarget) "watch" else "device"
+            onWearInstallStatusChanged("Pushing & installing ${asset.fileName} on $targetKind…")
+            appendShellOutput("$ adb install -t -r -g ${asset.fileName}")
+            val result = adbClient.pushAndInstallApkSndcpyStyle(
+                apkFile = dest,
+                remoteTempPath = remoteTmp
+            ) { progress ->
+                onWearInstallStatusChanged(progress)
+                appendShellOutput(progress)
+            }
+            result.onSuccess { out ->
+                appendShellOutput("Installed ${if (isWatchTarget) "Wear " else ""}APK: $out")
+                val pkgToGrant = parsedPkg ?: app.packageName
+                adbClient.grantDockLinkRuntimePermissions(pkgToGrant)
+                logEvent("ADB", "Installed ${asset.fileName} (${asset.tagName}) on $targetKind")
+                val doneMsg = "Installed ${asset.tagName} on $targetKind! Launching…"
+                onWearInstallStatusChanged(doneMsg)
+                showBanner(doneMsg)
+                delay(400L)
+                launchSelfInternal(preferWatch = isWatchTarget, preferredPackage = parsedPkg)
+            }.onFailure { err ->
+                val raw = err.message ?: "APK install failed"
+                val msg = if (raw.contains("UPDATE_INCOMPATIBLE", ignoreCase = true)) {
+                    "Signature mismatch: uninstall the old DockLink copy on your $targetKind first, then retry."
+                } else {
+                    raw
+                }
+                onWearInstallStatusChanged(msg)
+                appendShellOutput("error: $raw")
+                logEvent("ADB", "GitHub APK install failed: $raw")
+                showBanner(msg)
+            }
+        } finally {
+            runCatching { tempApk?.delete() }
+        }
+    }
+
+    private suspend fun launchSelfInternal(
+        preferWatch: Boolean = false,
+        preferredPackage: String? = null
+    ) {
+        val candidates = (listOfNotNull(preferredPackage) + listOf(app.packageName) + KNOWN_DOCKLINK_PACKAGES).distinct()
+        val activities = if (preferWatch) {
+            listOf("com.example.wear.WearMainActivity", "com.example.MainActivity")
+        } else {
+            listOf("com.example.MainActivity", "com.example.wear.WearMainActivity")
+        }
         var lastError: String? = null
         for (pkg in candidates) {
+            adbClient.grantDockLinkRuntimePermissions(pkg)
             for (activity in activities) {
                 appendShellOutput("$ adb shell am start -n $pkg/$activity")
                 val res = adbClient.verifyAndLaunchPackage(pkg, activity)
@@ -841,6 +916,9 @@ class AdbRemoteInstallDelegate(
         private const val SNDCPY_RELEASES_URL = "https://github.com/rom1v/sndcpy/releases"
         private const val SNDCPY_LATEST_RELEASE_API = "https://api.github.com/repos/rom1v/sndcpy/releases/latest"
         private const val SNDCPY_FALLBACK_APK_URL = "https://github.com/rom1v/sndcpy/releases/download/v1.1/sndcpy-v1.1.apk"
+        private const val TEMP_REMOTE_DOCKLINK_APK = "/data/local/tmp/docklink-install.apk"
+        private const val TEMP_REMOTE_WEAR_APK = "/data/local/tmp/docklink-wear.apk"
+        private const val TEMP_REMOTE_CUSTOM_APK = "/data/local/tmp/docklink-custom.apk"
         private val KNOWN_DOCKLINK_PACKAGES = listOf(
             "com.aistudio.docklink.v7k2mx",
             "com.dock.link",

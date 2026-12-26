@@ -46,11 +46,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -120,7 +124,8 @@ fun LinkTransportHeaderCard(
     onSyncAll: () -> Unit = onRefresh,
     lastSyncedAtMs: Long = 0L,
     onCycleDevice: () -> Unit = onCycleTransport,
-    onOpenTerminal: () -> Unit = {},
+    liveAutoSyncEnabled: Boolean = true,
+    onSetLiveAutoSyncEnabled: (Boolean) -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     val isConnected = transportState.isControllingLocalDevice ||
@@ -407,8 +412,16 @@ fun LinkTransportHeaderCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (isConnected) {
+                        var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                        LaunchedEffect(drawerExpanded, lastSyncedAtMs) {
+                            if (!drawerExpanded || lastSyncedAtMs <= 0L) return@LaunchedEffect
+                            while (isActive) {
+                                nowMs = System.currentTimeMillis()
+                                delay(1_000L)
+                            }
+                        }
                         val syncChipLabel = if (lastSyncedAtMs > 0L) {
-                            val secAgo = ((System.currentTimeMillis() - lastSyncedAtMs) / 1000L).coerceAtLeast(0L)
+                            val secAgo = ((nowMs - lastSyncedAtMs) / 1000L).coerceAtLeast(0L)
                             val age = when {
                                 secAgo < 60L -> "${secAgo}s"
                                 secAgo < 3600L -> "${secAgo / 60L}m"
@@ -436,7 +449,9 @@ fun LinkTransportHeaderCard(
                                     softWrap = false
                                 )
                             },
-                            modifier = Modifier.testTag("link_refresh_all_btn")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("link_refresh_all_btn")
                         )
                         if (!transportState.isControllingLocalDevice) {
                             FilterChip(
@@ -461,7 +476,9 @@ fun LinkTransportHeaderCard(
                                     selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
                                     selectedLeadingIconColor = MaterialTheme.colorScheme.onErrorContainer
                                 ),
-                                modifier = Modifier.testTag("link_disconnect_btn")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("link_disconnect_btn")
                             )
                         }
                     } else if (isScanning) {
@@ -484,7 +501,9 @@ fun LinkTransportHeaderCard(
                                 selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
                                 selectedLeadingIconColor = MaterialTheme.colorScheme.onErrorContainer
                             ),
-                            modifier = Modifier.testTag("link_header_stop_scan_btn")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("link_header_stop_scan_btn")
                         )
                     } else {
                         FilterChip(
@@ -501,7 +520,9 @@ fun LinkTransportHeaderCard(
                                     softWrap = false
                                 )
                             },
-                            modifier = Modifier.testTag("link_header_scan_btn")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("link_header_scan_btn")
                         )
                     }
 
@@ -523,7 +544,9 @@ fun LinkTransportHeaderCard(
                                 softWrap = false
                             )
                         },
-                        modifier = Modifier.testTag("link_open_settings_btn")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_open_settings_btn")
                     )
 
                     if (needsPermissions) {
@@ -541,7 +564,9 @@ fun LinkTransportHeaderCard(
                                     softWrap = false
                                 )
                             },
-                            modifier = Modifier.testTag("settings_link_grant_perms_btn")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_link_grant_perms_btn")
                         )
                     }
 
@@ -559,7 +584,9 @@ fun LinkTransportHeaderCard(
                                 softWrap = false
                             )
                         },
-                        modifier = Modifier.testTag("open_wear_preview_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_wear_preview_button")
                     )
                 }
 
@@ -591,7 +618,27 @@ fun LinkTransportHeaderCard(
                                         softWrap = false
                                     )
                                 },
-                                modifier = Modifier.testTag("settings_link_auto_connect_switch")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_link_auto_connect_switch")
+                            )
+                            FilterChip(
+                                selected = liveAutoSyncEnabled,
+                                onClick = { onSetLiveAutoSyncEnabled(!liveAutoSyncEnabled) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(15.dp))
+                                },
+                                label = {
+                                    Text(
+                                        text = "Live Sync",
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_link_live_sync_switch")
                             )
                             FilterChip(
                                 selected = transportState.hostServerRunning,
@@ -604,7 +651,9 @@ fun LinkTransportHeaderCard(
                                         softWrap = false
                                     )
                                 },
-                                modifier = Modifier.testTag("settings_link_host_server_switch")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_link_host_server_switch")
                             )
                             FilterChip(
                                 selected = tailscaleEditorVisible,
@@ -620,7 +669,9 @@ fun LinkTransportHeaderCard(
                                         softWrap = false
                                     )
                                 },
-                                modifier = Modifier.testTag("link_tailscale_direct_toggle_chip")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("link_tailscale_direct_toggle_chip")
                             )
                             FilterChip(
                                 selected = allowDestructiveLinkOps,
@@ -637,7 +688,9 @@ fun LinkTransportHeaderCard(
                                         softWrap = false
                                     )
                                 },
-                                modifier = Modifier.testTag("settings_allow_destructive_link")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_allow_destructive_link")
                             )
                             FilterChip(
                                 selected = false,
@@ -650,7 +703,9 @@ fun LinkTransportHeaderCard(
                                         softWrap = false
                                     )
                                 },
-                                modifier = Modifier.testTag("settings_clear_trusted_peers")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_clear_trusted_peers")
                             )
                         }
 
@@ -683,7 +738,7 @@ fun LinkTransportHeaderCard(
                                 text = listenInfo,
                                 style = MonoTextStyle,
                                 color = if (transportState.tlsEnabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -716,7 +771,9 @@ fun LinkTransportHeaderCard(
                                     softWrap = false
                                 )
                             },
-                            modifier = Modifier.testTag("link_header_transport_${mode.id}")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("link_header_transport_${mode.id}")
                         )
                     }
                 }
@@ -804,7 +861,9 @@ fun LinkTransportHeaderCard(
                                 softWrap = false
                             )
                         },
-                        modifier = Modifier.testTag("link_this_device_chip")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_this_device_chip")
                     )
                     dedupedPeers.forEach { (peer, matchedProfile) ->
                             val isSelected = transportState.connectedPeer?.id == peer.id
@@ -833,7 +892,9 @@ fun LinkTransportHeaderCard(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
-                                modifier = Modifier.testTag("link_peer_row_${peer.id}")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("link_peer_row_${peer.id}")
                             )
                         }
                         dedupedSavedDevices.forEach { (dev, matchedProfile) ->
@@ -866,7 +927,9 @@ fun LinkTransportHeaderCard(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
-                                modifier = Modifier.testTag("link_device_chip_${dev.id}")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("link_device_chip_${dev.id}")
                             )
                         }
                     }

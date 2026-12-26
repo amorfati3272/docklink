@@ -426,6 +426,71 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
         }
     }
 
+    /**
+     * Streams a local [file] directly to [remotePath] over ADB `sync:` without buffering the full
+     * file into heap memory.
+     */
+    suspend fun pushFile(
+        remotePath: String,
+        file: File,
+        modeOctal: Int = AdbSyncProtocol.DEFAULT_FILE_MODE,
+        timeoutMs: Long = 120_000L
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isConnected()) return@withContext Result.failure(IllegalStateException("ADB not connected"))
+        if (!file.exists() || !file.isFile || !file.canRead()) {
+            return@withContext Result.failure(IllegalStateException("File not readable: ${file.name}"))
+        }
+        val syncStream = openBidirectionalStream("sync:", timeoutMs = 8_000L)
+            .getOrElse { return@withContext Result.failure(it) }
+        try {
+            withTimeout(timeoutMs) {
+                FileInputStream(file).buffered().use { fis ->
+                    when (val status = AdbSyncProtocol.pushStream(
+                        input = syncStream.inputStream,
+                        output = syncStream.outputStream,
+                        remotePath = remotePath,
+                        dataStream = fis,
+                        modeOctal = modeOctal
+                    )) {
+                        is AdbSyncProtocol.SyncStatus.Okay -> Result.success(Unit)
+                        is AdbSyncProtocol.SyncStatus.Fail -> Result.failure(IllegalStateException(status.message))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { syncStream.close() }
+        }
+    }
+
+    /**
+     * Pulls bytes from [remotePath] (e.g. `/sdcard/Pictures/DockLink_shot.png`) over ADB `sync:` RECV.
+     */
+    suspend fun pullFileBytes(
+        remotePath: String,
+        maxBytes: Int = 12 * 1024 * 1024,
+        timeoutMs: Long = 15_000L
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        if (!isConnected()) return@withContext Result.failure(IllegalStateException("ADB not connected"))
+        val syncStream = openBidirectionalStream("sync:", timeoutMs = timeoutMs.coerceAtMost(5_000L))
+            .getOrElse { return@withContext Result.failure(it) }
+        try {
+            withTimeout(timeoutMs) {
+                AdbSyncProtocol.pullBytes(
+                    input = syncStream.inputStream,
+                    output = syncStream.outputStream,
+                    remotePath = remotePath,
+                    maxBytes = maxBytes
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { syncStream.close() }
+        }
+    }
+
     suspend fun injectTap(x: Int, y: Int): Result<String> {
         val safeX = x.coerceIn(0, 8192)
         val safeY = y.coerceIn(0, 8192)
@@ -980,6 +1045,73 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
         return shell("monkey -p $packageName -c android.intent.category.LAUNCHER 1", 6_000L)
     }
 
+    suspend fun isTargetWearWatch(): Boolean {
+        if (!isConnected()) return false
+        val probe = shell(
+            "echo CHAR=$(getprop ro.build.characteristics); pm list features 2>/dev/null | grep -E 'type\\.watch|wear'",
+            3_500L
+        ).getOrDefault("")
+        return isWatchProbeOutput(probe)
+    }
+
+    suspend fun grantDockLinkRuntimePermissions(packageName: String) {
+        if (!isConnected() || !packageName.matches(PACKAGE_REGEX)) return
+        shell(
+            "pm enable $packageName 2>/dev/null || true; " +
+                "pm grant $packageName android.permission.RECORD_AUDIO 2>/dev/null || true; " +
+                "pm grant $packageName android.permission.POST_NOTIFICATIONS 2>/dev/null || true; " +
+                "pm grant $packageName android.permission.BLUETOOTH_CONNECT 2>/dev/null || true; " +
+                "appops set $packageName PROJECT_MEDIA allow 2>/dev/null || true",
+            timeoutMs = 5_000L
+        )
+    }
+
+    /**
+     * Pushes a standalone APK to `/data/local/tmp/` via ADB `sync:` and installs it with
+     * `pm install -t -r -g` + temp cleanup (matching `sndcpy`'s reliable install flow),
+     * falling back to `pm install-create`/`install-write` (`installApks`) if direct `pm install`
+     * rejects the temp path on an OEM ROM.
+     */
+    suspend fun pushAndInstallApkSndcpyStyle(
+        apkFile: File,
+        remoteTempPath: String = "/data/local/tmp/docklink-install.apk",
+        installerPackage: String? = PLAY_STORE_INSTALLER_PACKAGE,
+        onProgress: (String) -> Unit = {}
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConnected()) return@withContext Result.failure(IllegalStateException("ADB not connected"))
+        if (!apkFile.exists() || !apkFile.isFile || !apkFile.canRead() || apkFile.length() <= 0L) {
+            return@withContext Result.failure(IllegalStateException("No readable APK file found"))
+        }
+
+        val sizeKb = (apkFile.length() / 1024L).coerceAtLeast(1L)
+        onProgress("Transferring ${apkFile.name} ($sizeKb KB) to $remoteTempPath...")
+        val pushRes = pushFile(remoteTempPath, apkFile)
+        if (pushRes.isSuccess) {
+            val safeInstaller = installerPackage?.trim()?.takeIf { it.matches(PACKAGE_REGEX) }
+            onProgress("Running pm install -t -r -g $remoteTempPath...")
+            val installCmd = if (safeInstaller != null) {
+                "out=$(pm install -t -r -g -i $safeInstaller $remoteTempPath 2>&1); " +
+                    "echo \"\$out\" | grep -qi Success || out=$(pm install -t -r -g $remoteTempPath 2>&1); " +
+                    "rm -f $remoteTempPath; echo \"\$out\""
+            } else {
+                "out=$(pm install -t -r -g $remoteTempPath 2>&1); rm -f $remoteTempPath; echo \"\$out\""
+            }
+            val pmOut = shell(installCmd, timeoutMs = 90_000L).getOrNull().orEmpty().trim()
+            if (pmOut.contains("Success", ignoreCase = true)) {
+                return@withContext Result.success(pmOut)
+            }
+            onProgress("pm install returned: ${pmOut.ifBlank { "no output" }} — falling back to install-write stream...")
+        } else {
+            onProgress("sync push unavailable (${pushRes.exceptionOrNull()?.message}) — using install-write stream...")
+        }
+
+        installApks(
+            apkFiles = listOf(apkFile),
+            installerPackage = installerPackage,
+            onProgress = onProgress
+        )
+    }
+
     /**
      * Streams one or more local APK files directly onto the connected Wireless ADB target
      * (e.g., Wear OS smartwatch or Android TV) using Android's native `pm install-create`,
@@ -1398,6 +1530,13 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
         private val SAFE_OVERLAY_REGEX = Regex("^[a-zA-Z0-9x/,.;_-]+$")
         private val PHYSICAL_SIZE_REGEX = Regex("Physical size:\\s*(\\d+x\\d+)")
         private val OVERRIDE_SIZE_REGEX = Regex("Override size:\\s*(\\d+x\\d+)")
+
+        fun isWatchProbeOutput(probe: String): Boolean {
+            if (probe.isBlank()) return false
+            val charLine = Regex("CHAR=([^\\r\\n]*)").find(probe)?.groupValues?.getOrNull(1).orEmpty()
+            return probe.contains("android.hardware.type.watch", ignoreCase = true) ||
+                charLine.contains("watch", ignoreCase = true)
+        }
         private val PHYSICAL_DENSITY_REGEX = Regex("Physical density:\\s*(\\d+)")
         private val OVERRIDE_DENSITY_REGEX = Regex("Override density:\\s*(\\d+)")
         private val UNSUPPORTED_HINTS = listOf(

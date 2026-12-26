@@ -471,6 +471,7 @@ data class DockSettings(
     val lastLinkTransportId: String = "auto",
     val autoConnectLinkPeer: Boolean = true,
     val linkHostServerEnabled: Boolean = true,
+    val linkLiveAutoSyncEnabled: Boolean = true,
     val lastLinkedPeerKey: String = "",
     val pinnedHeaderDeviceKey: String = "",
     val savedDeviceProfiles: List<SavedDeviceProfile> = emptyList(),

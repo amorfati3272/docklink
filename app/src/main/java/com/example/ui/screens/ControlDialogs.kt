@@ -216,7 +216,7 @@ internal fun ControlScreenDialogs(
     if (showMediaMacrosDialog) {
         MediaMacrosCustomizeDialog(
             macros = settings.mediaMacros,
-            isBluetoothHid = true,
+            isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID || transport == ControlTransport.REMOTE_DESKTOP,
             onAddMacro = onAddMediaMacro,
             onUpdateMacro = { id, label, actionType, payload ->
                 onUpdateMediaMacro(MediaRemoteMacro(id = id, label = label, actionType = actionType, payload = payload))

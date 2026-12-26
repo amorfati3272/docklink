@@ -168,9 +168,14 @@ fun VirtualControllerPanel(
     val gyroDrivenStick = if (gyroEnabled && hasGyro && !isSpecialistStage && gyroTarget == GamepadGyroTarget.RIGHT_STICK) "R" else null
     val gyroTargetLabel = if (gyroTarget == GamepadGyroTarget.ADVANCED_AXES) "Slider / Dial" else "Right Stick"
 
+    val skinContext = androidx.compose.ui.platform.LocalContext.current
+    val activeSkin = ControllerSkinState.current(skinContext)
+    val tactilePressEnabled = ControllerSkinState.tactilePressEnabled(skinContext)
     CompositionLocalProvider(
         LocalControllerVibrationIntensity provides vibrationIntensity.coerceIn(0.2f, 1.0f),
         LocalControllerSurface provides activeSurface,
+        LocalControllerSkin provides activeSkin,
+        LocalControllerTactilePress provides tactilePressEnabled,
         LocalGamepadStyle provides gamepadStyle,
         LocalGyroDrivenStickLabel provides gyroDrivenStick
     ) {

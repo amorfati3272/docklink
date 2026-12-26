@@ -222,7 +222,7 @@ internal fun InputDeviceShareCard(
     }
     val serial = connectedEndpoint ?: "192.168.1.42:5555"
     val uhidCommand = remember(streamConfig, serial) { streamConfig.buildUhidShareCommand(serial) }
-    val isSharingActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share")
+    val isSharingActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID")
 
     val stageAccent = if (isSharingActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
     val stageCenterColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -612,7 +612,7 @@ internal fun InputDeviceShareCard(
                             ) {
                                 Icon(
                                     Icons.Filled.ContentCopy,
-                                    contentDescription = null,
+                                    contentDescription = "Copy UHID command",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }

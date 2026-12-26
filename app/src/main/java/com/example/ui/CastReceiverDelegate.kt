@@ -96,13 +96,20 @@ class CastReceiverDelegate(
         title: String? = null,
         protocol: CastProtocol = CastProtocol.GOOGLE_CAST,
         mimeType: String? = null,
+        referer: String? = null,
         openStage: Boolean = true
     ) {
         if (!state.value.running) {
             engine.start()
             com.example.core.cast.CastReceiverForegroundService.start(appContext)
         }
-        engine.castManualUrl(url = url, title = title, protocol = protocol, mimeType = mimeType)
+        engine.castManualUrl(
+            url = url,
+            title = title,
+            protocol = protocol,
+            mimeType = mimeType,
+            referer = referer
+        )
         if (openStage) {
             _showStageOverlay.value = true
         }

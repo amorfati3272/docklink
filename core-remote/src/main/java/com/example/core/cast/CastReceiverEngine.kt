@@ -1,7 +1,9 @@
 package com.example.core.cast
 
 import android.content.Context
-import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
@@ -35,19 +37,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Multi-protocol local Cast Receiver engine supporting:
- * - AirPlay 1 video/photo HTTP (:7000) & RAOP audio RTSP (:5000) + `_airplay._tcp.` / `_raop._tcp.` NSD
+ * - AirPlay 1 video/photo HTTP (:7000) & RAOP L16 audio RTSP (:5000) + `_airplay._tcp.` / `_raop._tcp.` NSD
  * - Chromecast DIAL (:8008) + `_googlecast._tcp.` NSD + SSDP + built-in LAN Web Caster page
  * - DLNA / UPnP MediaRenderer (:49152) + SSDP AVTransport/RenderingControl SOAP
- * - Miracast / Wi-Fi Display RTSP Sink (:7236) + Wi-Fi P2P capability status
  */
 class CastReceiverEngine(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val _state = MutableStateFlow(
-        CastReceiverState(
-            wifiP2pSupported = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
-        )
-    )
+    private val _state = MutableStateFlow(CastReceiverState())
     val state: StateFlow<CastReceiverState> = _state.asStateFlow()
 
     private val openServerSockets = CopyOnWriteArrayList<ServerSocket>()
@@ -55,6 +52,11 @@ class CastReceiverEngine(private val context: Context) {
     private var ssdpSocket: MulticastSocket? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private val runningJobs = CopyOnWriteArrayList<Job>()
+    private var raopRtpSocket: DatagramSocket? = null
+    private var raopControlSocket: DatagramSocket? = null
+    private var raopTimingSocket: DatagramSocket? = null
+    private var raopRtpJob: Job? = null
+    private var raopAudioTrack: AudioTrack? = null
 
     private val udn: String = UUID.nameUUIDFromBytes(
         "docklink-cast-${Build.MODEL}-${Build.DEVICE}".toByteArray()
@@ -131,8 +133,8 @@ class CastReceiverEngine(private val context: Context) {
                         port = boundRaopPort,
                         attributes = mapOf(
                             "tp" to "UDP",
-                            "cn" to "0,1",
-                            "et" to "0,1",
+                            "cn" to "0",
+                            "et" to "0",
                             "ss" to "16",
                             "sr" to "44100",
                             "ch" to "2"
@@ -208,28 +210,6 @@ class CastReceiverEngine(private val context: Context) {
             }
         }
 
-        if (cfg.enableMiracast) {
-            val wfdSocket = bindServerSocket(cfg.miracastRtspPort, fallbackPorts = listOf(7237, 0))
-            if (wfdSocket != null) {
-                val port = wfdSocket.localPort
-                openServerSockets.add(wfdSocket)
-                startAcceptLoop(wfdSocket) { socket -> handleMiracastRtspClient(socket) }
-                val p2pLabel = if (_state.value.wifiP2pSupported) "Wi-Fi P2P ready" else "RTSP only"
-                statuses[CastProtocol.MIRACAST] = CastProtocolStatus(
-                    protocol = CastProtocol.MIRACAST,
-                    enabled = true,
-                    active = true,
-                    boundPort = port,
-                    discoveryActive = _state.value.wifiP2pSupported,
-                    detail = "WFD RTSP :$port · $p2pLabel"
-                )
-                logEvent(CastProtocol.MIRACAST, "Miracast WFD RTSP sink listening on :$port")
-            } else {
-                statuses[CastProtocol.MIRACAST] = statuses.getValue(CastProtocol.MIRACAST)
-                    .copy(detail = "Failed to bind port ${cfg.miracastRtspPort}")
-            }
-        }
-
         if ((boundDialPort != null || boundDlnaPort != null) && lanIp.isNotBlank()) {
             startSsdpResponder(lanIp = lanIp, dialPort = boundDialPort, dlnaPort = boundDlnaPort)
         }
@@ -252,6 +232,7 @@ class CastReceiverEngine(private val context: Context) {
 
     @Synchronized
     fun stop() {
+        stopRaopAudioSession(clearMedia = false)
         runningJobs.forEach { it.cancel() }
         runningJobs.clear()
         scope.coroutineContext.cancelChildren()
@@ -322,7 +303,8 @@ class CastReceiverEngine(private val context: Context) {
         url: String,
         title: String? = null,
         protocol: CastProtocol = CastProtocol.GOOGLE_CAST,
-        mimeType: String? = null
+        mimeType: String? = null,
+        referer: String? = null
     ) {
         val trimmed = url.trim()
         if (trimmed.isBlank()) return
@@ -335,6 +317,7 @@ class CastReceiverEngine(private val context: Context) {
                 title = displayTitle,
                 url = trimmed,
                 mimeType = mimeType,
+                referer = referer?.trim()?.takeIf { it.isNotBlank() },
                 senderAddress = "Local"
             )
         )
@@ -343,14 +326,45 @@ class CastReceiverEngine(private val context: Context) {
     fun togglePlayPause() {
         _state.update { st ->
             val current = st.activeMedia ?: return@update st
-            st.copy(activeMedia = current.copy(isPlaying = !current.isPlaying))
+            val nextPlaying = !current.isPlaying
+            val cmd = if (current.type == CastMediaType.WEB_APP) {
+                if (nextPlaying) "play" else "pause"
+            } else null
+            val nonce = if (cmd != null) current.webControlNonce + 1 else current.webControlNonce
+            if (current.protocol == CastProtocol.AIRPLAY && current.type == CastMediaType.AUDIO && current.url == null) {
+                runCatching {
+                    if (nextPlaying) raopAudioTrack?.play() else raopAudioTrack?.pause()
+                }
+            }
+            st.copy(
+                activeMedia = current.copy(
+                    isPlaying = nextPlaying,
+                    webControlCommand = cmd ?: current.webControlCommand,
+                    webControlNonce = nonce
+                )
+            )
         }
     }
 
     fun setPlaying(playing: Boolean) {
         _state.update { st ->
             val current = st.activeMedia ?: return@update st
-            st.copy(activeMedia = current.copy(isPlaying = playing))
+            val cmd = if (current.type == CastMediaType.WEB_APP) {
+                if (playing) "play" else "pause"
+            } else null
+            val nonce = if (cmd != null) current.webControlNonce + 1 else current.webControlNonce
+            if (current.protocol == CastProtocol.AIRPLAY && current.type == CastMediaType.AUDIO && current.url == null) {
+                runCatching {
+                    if (playing) raopAudioTrack?.play() else raopAudioTrack?.pause()
+                }
+            }
+            st.copy(
+                activeMedia = current.copy(
+                    isPlaying = playing,
+                    webControlCommand = cmd ?: current.webControlCommand,
+                    webControlNonce = nonce
+                )
+            )
         }
     }
 
@@ -374,13 +388,16 @@ class CastReceiverEngine(private val context: Context) {
     }
 
     fun setVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        runCatching { raopAudioTrack?.setVolume(clamped) }
         _state.update { st ->
             val current = st.activeMedia ?: return@update st
-            st.copy(activeMedia = current.copy(volume = volume.coerceIn(0f, 1f)))
+            st.copy(activeMedia = current.copy(volume = clamped))
         }
     }
 
     fun stopActiveMedia() {
+        stopRaopAudioSession(clearMedia = false)
         _state.update { it.copy(activeMedia = null) }
     }
 
@@ -505,17 +522,240 @@ class CastReceiverEngine(private val context: Context) {
     // --- RAOP Audio RTSP (:5000) ---
 
     private fun handleRaopClient(socket: Socket) {
-        val req = readHttpRequest(socket.getInputStream(), maxBodyBytes = 64 * 1024) ?: return
-        val cseq = req.headers["cseq"] ?: "1"
-        val response = "RTSP/1.0 200 OK\r\n" +
-            "CSeq: $cseq\r\n" +
-            "Public: ANNOUNCE, SETUP, RECORD, PAUSE, FLUSH, TEARDOWN, OPTIONS, GET_PARAMETER, SET_PARAMETER\r\n" +
-            "Content-Length: 0\r\n\r\n"
-        socket.getOutputStream().write(response.toByteArray())
-        socket.getOutputStream().flush()
-        if (req.method == "ANNOUNCE" || req.method == "RECORD") {
-            logEvent(CastProtocol.AIRPLAY, "RAOP audio handshake (${req.method}) from ${socket.inetAddress?.hostAddress}")
+        socket.soTimeout = 30_000
+        val input = socket.getInputStream()
+        val output = socket.getOutputStream()
+        val sender = socket.inetAddress?.hostAddress
+        var streamParams = RaopStreamParams()
+
+        while (!socket.isClosed) {
+            val req = readHttpRequest(input, maxBodyBytes = 64 * 1024) ?: break
+            val cseq = req.headers["cseq"] ?: "1"
+            val bodyText = req.body.toString(Charsets.UTF_8)
+
+            when (req.method) {
+                "OPTIONS" -> {
+                    writeRtspResponse(
+                        out = output,
+                        code = 200,
+                        reason = "OK",
+                        cseq = cseq,
+                        extraHeaders = mapOf(
+                            "Public" to "ANNOUNCE, SETUP, RECORD, PAUSE, FLUSH, TEARDOWN, OPTIONS, GET_PARAMETER, SET_PARAMETER"
+                        )
+                    )
+                }
+                "ANNOUNCE" -> {
+                    streamParams = CastReceiverProtocolHandlers.parseRaopAnnounceSdp(bodyText)
+                    if (streamParams.encryptionType != 0) {
+                        logEvent(CastProtocol.AIRPLAY, "RAOP encrypted audio (et=${streamParams.encryptionType}) unsupported; use unencrypted L16 PCM")
+                        writeRtspResponse(output, 501, "Not Implemented", cseq)
+                        break
+                    }
+                    if (streamParams.codecType != 0 && !streamParams.codecName.contains("L16")) {
+                        logEvent(CastProtocol.AIRPLAY, "RAOP codec ${streamParams.codecName} received; L16 PCM recommended")
+                    } else {
+                        logEvent(CastProtocol.AIRPLAY, "RAOP L16 PCM stream announced (${streamParams.sampleRate}Hz ${streamParams.channels}ch) from ${sender ?: "peer"}")
+                    }
+                    writeRtspResponse(output, 200, "OK", cseq)
+                }
+                "SETUP" -> {
+                    val setupTransport = startRaopAudioSession(streamParams)
+                    if (setupTransport == null) {
+                        writeRtspResponse(output, 500, "Internal Server Error", cseq)
+                        break
+                    }
+                    writeRtspResponse(
+                        out = output,
+                        code = 200,
+                        reason = "OK",
+                        cseq = cseq,
+                        extraHeaders = mapOf(
+                            "Session" to "DOCKLINKRAOP1",
+                            "Transport" to setupTransport
+                        )
+                    )
+                }
+                "RECORD" -> {
+                    runCatching { raopAudioTrack?.play() }
+                    setIncomingMedia(
+                        IncomingCastMedia(
+                            protocol = CastProtocol.AIRPLAY,
+                            type = CastMediaType.AUDIO,
+                            title = "AirPlay Audio (${streamParams.sampleRate / 1000}kHz ${streamParams.codecName})",
+                            mimeType = "audio/L16",
+                            senderAddress = sender,
+                            isPlaying = true
+                        )
+                    )
+                    writeRtspResponse(
+                        out = output,
+                        code = 200,
+                        reason = "OK",
+                        cseq = cseq,
+                        extraHeaders = mapOf(
+                            "Session" to "DOCKLINKRAOP1",
+                            "Audio-Latency" to "2205"
+                        )
+                    )
+                }
+                "PAUSE" -> {
+                    runCatching {
+                        raopAudioTrack?.pause()
+                        raopAudioTrack?.flush()
+                    }
+                    setPlaying(false)
+                    writeRtspResponse(output, 200, "OK", cseq, mapOf("Session" to "DOCKLINKRAOP1"))
+                }
+                "FLUSH" -> {
+                    runCatching { raopAudioTrack?.flush() }
+                    writeRtspResponse(output, 200, "OK", cseq, mapOf("Session" to "DOCKLINKRAOP1"))
+                }
+                "SET_PARAMETER" -> {
+                    val volumeDb = Regex("volume:\\s*([-0-9.]+)", RegexOption.IGNORE_CASE)
+                        .find(bodyText)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+                    if (volumeDb != null) {
+                        // AirPlay dB scale: -30.0 (mute/low) .. 0.0 (full), -144.0 (muted)
+                        val linear = if (volumeDb <= -140f) 0f else ((volumeDb + 30f) / 30f).coerceIn(0f, 1f)
+                        setVolume(linear)
+                    }
+                    writeRtspResponse(output, 200, "OK", cseq, mapOf("Session" to "DOCKLINKRAOP1"))
+                }
+                "TEARDOWN" -> {
+                    writeRtspResponse(output, 200, "OK", cseq, mapOf("Session" to "DOCKLINKRAOP1", "Connection" to "close"))
+                    stopRaopAudioSession(clearMedia = true)
+                    break
+                }
+                else -> {
+                    writeRtspResponse(output, 200, "OK", cseq)
+                }
+            }
         }
+    }
+
+    @Synchronized
+    private fun startRaopAudioSession(params: RaopStreamParams): String? {
+        stopRaopAudioSession(clearMedia = false)
+        val rtpSocket = runCatching { DatagramSocket(0).apply { soTimeout = 1000 } }.getOrNull() ?: return null
+        val ctrlSocket = runCatching { DatagramSocket(0) }.getOrNull() ?: run {
+            runCatching { rtpSocket.close() }
+            return null
+        }
+        val timingSocket = runCatching { DatagramSocket(0) }.getOrNull() ?: run {
+            runCatching { rtpSocket.close() }
+            runCatching { ctrlSocket.close() }
+            return null
+        }
+
+        val channelMask = if (params.channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+        val minBuf = AudioTrack.getMinBufferSize(params.sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+            .coerceAtLeast(4096)
+        val audioTrack = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(params.sampleRate)
+                        .setChannelMask(channelMask)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build()
+                )
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setBufferSizeInBytes(minBuf * 4)
+                .build()
+        }.getOrNull()
+
+        raopRtpSocket = rtpSocket
+        raopControlSocket = ctrlSocket
+        raopTimingSocket = timingSocket
+        raopAudioTrack = audioTrack
+
+        raopRtpJob = scope.launch {
+            val buf = ByteArray(4096)
+            val pcmScratch = ByteArray(4096)
+            val pkt = DatagramPacket(buf, buf.size)
+            while (isActive && !rtpSocket.isClosed) {
+                try {
+                    rtpSocket.receive(pkt)
+                    val len = pkt.length
+                    if (len <= 12) continue
+                    val payloadType = buf[1].toInt() and 0x7F
+                    // AirPlay L16 RTP audio uses payload type 96 (unencrypted PCM big-endian)
+                    if (payloadType != params.payloadType && payloadType != 96) continue
+                    val pcmLen = (len - 12) and -2
+                    if (pcmLen <= 0) continue
+                    // Swap RTP network big-endian L16 samples -> little-endian PCM_16BIT
+                    var i = 0
+                    while (i < pcmLen) {
+                        pcmScratch[i] = buf[12 + i + 1]
+                        pcmScratch[i + 1] = buf[12 + i]
+                        i += 2
+                    }
+                    audioTrack?.write(pcmScratch, 0, pcmLen)
+                } catch (_: java.net.SocketTimeoutException) {
+                    // keep polling
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        }
+
+        return CastReceiverProtocolHandlers.buildRaopSetupTransportHeader(
+            serverPort = rtpSocket.localPort,
+            controlPort = ctrlSocket.localPort,
+            timingPort = timingSocket.localPort
+        )
+    }
+
+    @Synchronized
+    private fun stopRaopAudioSession(clearMedia: Boolean) {
+        raopRtpJob?.cancel()
+        raopRtpJob = null
+        runCatching { raopRtpSocket?.close() }
+        raopRtpSocket = null
+        runCatching { raopControlSocket?.close() }
+        raopControlSocket = null
+        runCatching { raopTimingSocket?.close() }
+        raopTimingSocket = null
+        runCatching {
+            raopAudioTrack?.pause()
+            raopAudioTrack?.flush()
+            raopAudioTrack?.release()
+        }
+        raopAudioTrack = null
+        if (clearMedia) {
+            _state.update { st ->
+                val active = st.activeMedia
+                if (active != null && active.protocol == CastProtocol.AIRPLAY && active.type == CastMediaType.AUDIO && active.url == null) {
+                    st.copy(activeMedia = null)
+                } else st
+            }
+        }
+    }
+
+    private fun writeRtspResponse(
+        out: OutputStream,
+        code: Int,
+        reason: String,
+        cseq: String,
+        extraHeaders: Map<String, String> = emptyMap(),
+        body: ByteArray = ByteArray(0)
+    ) {
+        val header = buildString {
+            append("RTSP/1.0 $code $reason\r\n")
+            append("CSeq: $cseq\r\n")
+            extraHeaders.forEach { (k, v) -> append("$k: $v\r\n") }
+            append("Content-Length: ${body.size}\r\n")
+            append("\r\n")
+        }
+        out.write(header.toByteArray(Charsets.UTF_8))
+        if (body.isNotEmpty()) out.write(body)
+        out.flush()
     }
 
     // --- DIAL + Cast Discovery + LAN Web Caster (:8008) ---
@@ -592,6 +832,7 @@ class CastReceiverEngine(private val context: Context) {
                 val params = CastReceiverProtocolHandlers.parseQueryParams(req.body.toString(Charsets.UTF_8))
                 val url = params["url"]?.trim().orEmpty()
                 val title = params["title"]?.trim().orEmpty()
+                val referer = params["referer"]?.trim()?.takeIf { it.isNotBlank() }
                 if (url.isNotBlank()) {
                     val mediaType = CastReceiverProtocolHandlers.inferMediaType(url)
                     setIncomingMedia(
@@ -600,6 +841,7 @@ class CastReceiverEngine(private val context: Context) {
                             type = mediaType,
                             title = title.ifBlank { deriveTitleFromUrl(url) },
                             url = url,
+                            referer = referer,
                             senderAddress = sender
                         )
                     )
@@ -743,21 +985,6 @@ class CastReceiverEngine(private val context: Context) {
             }
             else -> writeHttpResponse(out, 404, "Not Found", "text/plain", "Not Found".toByteArray())
         }
-    }
-
-    // --- Miracast / WFD RTSP Sink (:7236) ---
-
-    private fun handleMiracastRtspClient(socket: Socket) {
-        val req = readHttpRequest(socket.getInputStream(), maxBodyBytes = 64 * 1024) ?: return
-        val cseq = req.headers["cseq"] ?: "1"
-        val body = req.body.toString(Charsets.UTF_8)
-        val resp = CastReceiverProtocolHandlers.buildMiracastRtspResponse(req.method, cseq, body)
-        socket.getOutputStream().write(resp.toByteArray())
-        socket.getOutputStream().flush()
-        logEvent(
-            CastProtocol.MIRACAST,
-            "WFD RTSP ${req.method} from ${socket.inetAddress?.hostAddress ?: "peer"}"
-        )
     }
 
     // --- UDP SSDP Responder (239.255.255.250:1900) ---

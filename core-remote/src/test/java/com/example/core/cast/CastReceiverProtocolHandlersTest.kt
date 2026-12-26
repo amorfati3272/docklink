@@ -62,14 +62,35 @@ class CastReceiverProtocolHandlersTest {
     }
 
     @Test
-    fun miracastRtsp_respondsToOptionsAndGetParameter() {
-        val opt = CastReceiverProtocolHandlers.buildMiracastRtspResponse("OPTIONS", "3", "")
-        assertTrue(opt.startsWith("RTSP/1.0 200 OK"))
-        assertTrue(opt.contains("CSeq: 3"))
-        assertTrue(opt.contains("org.wfa.wfd1.0"))
+    fun raopSdpAndTransport_parsesPcmStreamAndClientPorts() {
+        val sdp = """
+            v=0
+            o=iTunes 3425059200 0 IN IP4 192.168.1.40
+            s=iTunes
+            c=IN IP4 192.168.1.10
+            t=0 0
+            m=audio 0 RTP/AVP 96
+            a=rtpmap:96 L16/44100/2
+            a=fmtp:96 cn=0 sr=44100 ss=16 ch=2 et=0
+        """.trimIndent()
+        val params = CastReceiverProtocolHandlers.parseRaopAnnounceSdp(sdp)
+        assertEquals(96, params.payloadType)
+        assertEquals(0, params.codecType)
+        assertEquals(44100, params.sampleRate)
+        assertEquals(2, params.channels)
+        assertEquals(16, params.sampleSizeBits)
+        assertEquals(0, params.encryptionType)
 
-        val getParam = CastReceiverProtocolHandlers.buildMiracastRtspResponse("GET_PARAMETER", "4", "wfd_video_formats\r\n")
-        assertTrue(getParam.contains("wfd_video_formats:"))
+        val (ctrl, timing) = CastReceiverProtocolHandlers.parseRtspClientPorts(
+            "RTP/AVP/UDP;unicast;interleaved=0-1;mode=record;control_port=6001;timing_port=6002"
+        )
+        assertEquals(6001, ctrl)
+        assertEquals(6002, timing)
+
+        val reply = CastReceiverProtocolHandlers.buildRaopSetupTransportHeader(55100, 55101, 55102)
+        assertTrue(reply.contains("server_port=55100"))
+        assertTrue(reply.contains("control_port=55101"))
+        assertTrue(reply.contains("timing_port=55102"))
     }
 
     @Test

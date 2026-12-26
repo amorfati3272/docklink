@@ -63,9 +63,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.link.DarkModeState
-import com.example.ui.components.DockCompactLabelButton
 import com.example.core.link.DisplayControlState
 import com.example.core.link.ForcedOrientation
+import com.example.core.link.LinkDisplayFormFactor
+import com.example.core.link.LinkDisplayPresetHelper
+import com.example.ui.components.DockCompactLabelButton
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SettingOptionChipStrip
@@ -85,7 +87,6 @@ private val TIMEOUT_OPTIONS: List<Pair<Long, String>> = listOf(
     1_800_000L to "30m"
 )
 
-private val RESOLUTION_PRESETS = listOf("720x1600", "1080x2400", "1080x1920", "1440x3200")
 private val DENSITY_PRESETS = listOf(280, 320, 400, 480, 560)
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -94,6 +95,8 @@ fun LinkDisplaySection(
     state: DisplayControlState,
     showWriteSettingsHint: Boolean = false,
     onOpenWriteSettings: () -> Unit = {},
+    isWatchTarget: Boolean = false,
+    isTvTarget: Boolean = false,
     onSetBrightness: (Int) -> Unit,
     onSetAutoBrightness: (Boolean) -> Unit,
     onSetScreenTimeout: (Long) -> Unit,
@@ -112,6 +115,16 @@ fun LinkDisplaySection(
 ) {
     var showCustomResDialog by remember { mutableStateOf(false) }
     var showCustomDensityDialog by remember { mutableStateOf(false) }
+    val formFactor = remember(state.physicalResolution, isWatchTarget, isTvTarget) {
+        LinkDisplayPresetHelper.detectFormFactor(
+            physicalResolution = state.physicalResolution,
+            isWatchHint = isWatchTarget,
+            isTvHint = isTvTarget
+        )
+    }
+    val resolutionPresets = remember(formFactor) {
+        LinkDisplayPresetHelper.presetsFor(formFactor)
+    }
 
     if (showCustomResDialog) {
         CustomResolutionDialog(
@@ -140,7 +153,13 @@ fun LinkDisplaySection(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Brightness & Screen Power
-        var localBright by remember(state.brightness) { mutableFloatStateOf(state.brightness.toFloat()) }
+        var isDraggingBrightness by remember { mutableStateOf(false) }
+        var localBright by remember { mutableFloatStateOf(state.brightness.toFloat()) }
+        androidx.compose.runtime.LaunchedEffect(state.brightness, isDraggingBrightness) {
+            if (!isDraggingBrightness) {
+                localBright = state.brightness.toFloat()
+            }
+        }
         val pct = ((localBright / 255f) * 100f).roundToInt().coerceIn(0, 100)
         CollapsibleLinkCard(
             title = stringResource(R.string.link_brightness_power),
@@ -176,7 +195,9 @@ fun LinkDisplaySection(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    modifier = Modifier.testTag("link_display_write_settings_chip")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_display_write_settings_chip")
                 )
                 Spacer(Modifier.height(4.dp))
             }
@@ -190,8 +211,14 @@ fun LinkDisplaySection(
             }
             Slider(
                 value = localBright,
-                onValueChange = { localBright = it },
-                onValueChangeFinished = { onSetBrightness(localBright.roundToInt()) },
+                onValueChange = {
+                    isDraggingBrightness = true
+                    localBright = it
+                },
+                onValueChangeFinished = {
+                    isDraggingBrightness = false
+                    onSetBrightness(localBright.roundToInt())
+                },
                 valueRange = 1f..255f,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -283,7 +310,9 @@ fun LinkDisplaySection(
                         selected = state.screenTimeoutMs == ms,
                         onClick = { onSetScreenTimeout(ms) },
                         label = { Text(label, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("link_timeout_$label")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_timeout_$label")
                     )
                 }
             }
@@ -326,7 +355,9 @@ fun LinkDisplaySection(
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
                     ),
-                    modifier = Modifier.testTag("link_auto_rotation_switch")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_auto_rotation_switch")
                 )
                 FilterChip(
                     selected = false,
@@ -335,7 +366,9 @@ fun LinkDisplaySection(
                         onSetForcedOrientation(ForcedOrientation.fromInt(nextRot))
                     },
                     label = { Text("-90°", maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("link_orient_minus_90")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_orient_minus_90")
                 )
                 FilterChip(
                     selected = false,
@@ -344,19 +377,25 @@ fun LinkDisplaySection(
                         onSetForcedOrientation(ForcedOrientation.fromInt(nextRot))
                     },
                     label = { Text("+90°", maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("link_orient_plus_90")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_orient_plus_90")
                 )
                 FilterChip(
                     selected = !state.autoRotation && state.forcedOrientation == ForcedOrientation.REVERSE_PORTRAIT,
                     onClick = { onSetForcedOrientation(ForcedOrientation.REVERSE_PORTRAIT) },
                     label = { Text("Flip", maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("link_orient_flip")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_orient_flip")
                 )
                 FilterChip(
                     selected = !state.autoRotation && state.forcedOrientation == ForcedOrientation.PORTRAIT,
                     onClick = { onSetForcedOrientation(ForcedOrientation.PORTRAIT) },
                     label = { Text("Reset", maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("link_orient_reset")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_orient_reset")
                 )
             }
         }
@@ -390,7 +429,9 @@ fun LinkDisplaySection(
                         selected = state.darkMode == mode,
                         onClick = { onSetDarkMode(mode) },
                         label = { Text(mode.label, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("link_dark_mode_${mode.cmdArg}")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_dark_mode_${mode.cmdArg}")
                     )
                 }
             }
@@ -497,15 +538,28 @@ fun LinkDisplaySection(
                     selected = state.overrideResolution == null,
                     onClick = { onSetResolution(null) },
                     label = { Text(stringResource(R.string.action_reset), maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("link_res_reset")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_res_reset")
                 )
-                RESOLUTION_PRESETS.forEach { preset ->
+                resolutionPresets.forEach { preset ->
                     FilterChip(
-                        selected = state.overrideResolution == preset,
-                        onClick = { onSetResolution(preset) },
-                        label = { Text(preset, maxLines = 1, softWrap = false) }
+                        selected = state.overrideResolution == preset.resolution,
+                        onClick = { onSetResolution(preset.resolution) },
+                        label = { Text("${preset.label} · ${preset.resolution}", maxLines = 1, softWrap = false) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_res_${preset.resolution}")
                     )
                 }
+            }
+            if (formFactor == LinkDisplayFormFactor.WATCH) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Watch target detected — phone presets hidden; use Custom for manual display overrides.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Spacer(Modifier.height(14.dp))
@@ -550,13 +604,16 @@ fun LinkDisplaySection(
                     selected = state.overrideDensity == null,
                     onClick = { onSetDensity(null) },
                     label = { Text(stringResource(R.string.action_reset), maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("link_dpi_reset")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_dpi_reset")
                 )
                 DENSITY_PRESETS.forEach { dpi ->
                     FilterChip(
                         selected = state.overrideDensity == dpi,
                         onClick = { onSetDensity(dpi) },
-                        label = { Text("${dpi}dpi", maxLines = 1, softWrap = false) }
+                        label = { Text("${dpi}dpi", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
             }
@@ -601,14 +658,18 @@ fun LinkDisplaySection(
                     selected = state.peakRefreshRateHz <= 0f,
                     onClick = { onSetRefreshRate(null) },
                     label = { Text(stringResource(R.string.label_auto), maxLines = 1, softWrap = false) },
-                    modifier = Modifier.testTag("link_hz_auto")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_hz_auto")
                 )
                 rates.forEach { hz ->
                     FilterChip(
                         selected = state.peakRefreshRateHz.roundToInt() == hz,
                         onClick = { onSetRefreshRate(hz) },
                         label = { Text("${hz}Hz", maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("link_hz_$hz")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_hz_$hz")
                     )
                 }
             }
@@ -625,37 +686,52 @@ private fun CustomResolutionDialog(
     val parts = currentRes.split("x")
     var wText by remember { mutableStateOf(parts.getOrNull(0)?.filter(Char::isDigit).orEmpty().ifBlank { "1080" }) }
     var hText by remember { mutableStateOf(parts.getOrNull(1)?.filter(Char::isDigit).orEmpty().ifBlank { "1920" }) }
+    val wVal = wText.toIntOrNull()
+    val hVal = hText.toIntOrNull()
+    val wValid = wVal != null && wVal in 240..4320
+    val hValid = hVal != null && hVal in 240..4320
+    val isValid = wValid && hValid
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.link_custom_resolution_title)) },
         text = {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = wText,
-                    onValueChange = { wText = it.filter(Char::isDigit).take(4) },
-                    label = { Text(stringResource(R.string.custom_width_label)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = hText,
-                    onValueChange = { hText = it.filter(Char::isDigit).take(4) },
-                    label = { Text(stringResource(R.string.custom_height_label)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = wText,
+                        onValueChange = { wText = it.filter(Char::isDigit).take(4) },
+                        label = { Text(stringResource(R.string.custom_width_label)) },
+                        isError = !wValid,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = hText,
+                        onValueChange = { hText = it.filter(Char::isDigit).take(4) },
+                        label = { Text(stringResource(R.string.custom_height_label)) },
+                        isError = !hValid,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (!isValid) {
+                    Text(
+                        text = "Enter width and height between 240 and 4320 px.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
+                enabled = isValid,
                 onClick = {
-                    val w = wText.toIntOrNull()
-                    val h = hText.toIntOrNull()
-                    if (w != null && h != null && w in 320..4320 && h in 320..4320) {
-                        onApply("${w}x${h}")
+                    if (wVal != null && hVal != null && isValid) {
+                        onApply("${wVal}x${hVal}")
                     }
                 }
             ) { Text(stringResource(R.string.action_apply)) }
@@ -673,25 +749,38 @@ private fun CustomDensityDialog(
     onApply: (Int) -> Unit
 ) {
     var dpiText by remember { mutableStateOf(currentDpi.toString()) }
+    val dpiVal = dpiText.toIntOrNull()
+    val isValid = dpiVal != null && dpiVal in 120..720
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.link_custom_density_title)) },
         text = {
-            OutlinedTextField(
-                value = dpiText,
-                onValueChange = { dpiText = it.filter(Char::isDigit).take(3) },
-                label = { Text("DPI (120–720)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = dpiText,
+                    onValueChange = { dpiText = it.filter(Char::isDigit).take(3) },
+                    label = { Text("DPI (120–720)") },
+                    isError = !isValid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!isValid) {
+                    Text(
+                        text = "Enter DPI between 120 and 720.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
         },
         confirmButton = {
             Button(
+                enabled = isValid,
                 onClick = {
-                    val dpi = dpiText.toIntOrNull()
-                    if (dpi != null && dpi in 120..720) {
-                        onApply(dpi)
+                    if (dpiVal != null && isValid) {
+                        onApply(dpiVal)
                     }
                 }
             ) { Text(stringResource(R.string.action_apply)) }

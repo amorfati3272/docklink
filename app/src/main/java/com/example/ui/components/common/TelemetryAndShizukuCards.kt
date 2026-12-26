@@ -257,6 +257,7 @@ fun ShizukuStatusCard(
     remoteEndpointLabel: String? = null,
     onRunRemoteAdbShell: (suspend (String) -> Result<String>)? = null,
     onPickApkForRemoteAdb: (() -> Unit)? = null,
+    showExperimentalToolbox: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var connectPortText by androidx.compose.runtime.saveable.rememberSaveable {
@@ -480,18 +481,20 @@ fun ShizukuStatusCard(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-        com.example.ui.components.hub.LocalAdbExperimentalToolboxSection(
-            isReady = status.isReady,
-            isInstallingApk = isInstallingApk,
-            installStatus = installStatus,
-            onPickApkToInstallViaShizuku = onPickApkToInstallViaShizuku,
-            onRunLocalAdbShell = onRunLocalAdbShell,
-            isRemoteAdbReady = isRemoteAdbReady,
-            remoteEndpointLabel = remoteEndpointLabel,
-            onRunRemoteAdbShell = onRunRemoteAdbShell,
-            onPickApkForRemoteAdb = onPickApkForRemoteAdb,
-            testTagPrefix = "hub_local_adb"
-        )
+        if (showExperimentalToolbox) {
+            Spacer(Modifier.height(12.dp))
+            com.example.ui.components.hub.LocalAdbExperimentalToolboxSection(
+                isReady = status.isReady,
+                isInstallingApk = isInstallingApk,
+                installStatus = installStatus,
+                onPickApkToInstallViaShizuku = onPickApkToInstallViaShizuku,
+                onRunLocalAdbShell = onRunLocalAdbShell,
+                isRemoteAdbReady = isRemoteAdbReady,
+                remoteEndpointLabel = remoteEndpointLabel,
+                onRunRemoteAdbShell = onRunRemoteAdbShell,
+                onPickApkForRemoteAdb = onPickApkForRemoteAdb,
+                testTagPrefix = "hub_local_adb"
+            )
+        }
     }
 }

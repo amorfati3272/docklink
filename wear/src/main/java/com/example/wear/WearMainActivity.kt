@@ -300,7 +300,9 @@ private fun WearStandaloneConsole(wearApp: DockLinkWearApplication, surfaceExtra
         }
         if (router.wearDataLayer.isPlayServicesAvailable()) {
             val nodes = router.wearDataLayer.refreshConnectedNodes()
-            nodes.firstOrNull()?.let { router.connectPeer(it) }
+            for (nodePeer in nodes) {
+                if (router.connectPeer(nodePeer).isSuccess) break
+            }
         }
         if (!router.isAnyLinkConnected()) router.scanForPeers() else refreshPhoneState(true)
     }
@@ -768,7 +770,18 @@ private fun WearStandaloneConsole(wearApp: DockLinkWearApplication, surfaceExtra
                                 haptics = haptics, onFeedback = { feedbackText = it },
                                 onConnectOrSync = { scope.launch { if (isPhoneLinked) refreshPhoneState(true) else autoConnectPhone() } },
                                 onStopScan = { wearApp.linkTransportRouter.stopDiscovery() },
-                                onConnectPeer = { peer: DiscoveredLinkPeer -> scope.launch { wearApp.linkTransportRouter.connectPeer(peer); refreshPhoneState(true) } },
+                                onConnectPeer = { peer: DiscoveredLinkPeer ->
+                                    scope.launch {
+                                        wearApp.linkTransportRouter.connectPeer(peer)
+                                            .onSuccess {
+                                                feedbackText = "Linked ${peer.name}"
+                                                refreshPhoneState(true)
+                                            }
+                                            .onFailure { err ->
+                                                feedbackText = err.message ?: "Link failed"
+                                            }
+                                    }
+                                },
                                 onToggleFindPhone = { scope.launch { if (linkState.soundMedia.isFindingDevice) wearApp.deviceLinkController.stopFindDeviceAlert() else wearApp.deviceLinkController.triggerFindDevicePulse(7, 15); refreshPhoneState(false) } },
                                 onMediaAction = { act -> scope.launch { wearApp.deviceLinkController.sendMediaAction(act); refreshPhoneState(false) } },
                                 onSetVolume = { s, v -> scope.launch { val max = (linkState.soundMedia.volumes[s]?.max ?: 15).coerceAtLeast(1); wearApp.deviceLinkController.setVolume(s, v, max); refreshPhoneState(false) } },
@@ -818,7 +831,18 @@ private fun WearStandaloneConsole(wearApp: DockLinkWearApplication, surfaceExtra
                                 onSetLinkHostServer = { en -> scope.launch { wearApp.linkTransportRouter.setHostServerEnabled(en); wearApp.preferences.setLinkHostServerEnabled(en) } },
                                 onScanLinkPeers = { wearApp.linkTransportRouter.scanForPeers() },
                                 onStopScanLinkPeers = { wearApp.linkTransportRouter.stopDiscovery() },
-                                onConnectLinkPeer = { p -> scope.launch { wearApp.linkTransportRouter.connectPeer(p); refreshPhoneState(true) } },
+                                onConnectLinkPeer = { p ->
+                                    scope.launch {
+                                        wearApp.linkTransportRouter.connectPeer(p)
+                                            .onSuccess {
+                                                feedbackText = "Linked ${p.name}"
+                                                refreshPhoneState(true)
+                                            }
+                                            .onFailure { err ->
+                                                feedbackText = err.message ?: "Link failed"
+                                            }
+                                    }
+                                },
                                 onDisconnectLinkPeer = { wearApp.linkTransportRouter.disconnectDirectPeersOnly(includeWear = true) },
                                 onSetWearShowClockHeader = { en -> scope.launch { wearApp.preferences.setWearShowClockHeader(en) } },
                                 onSetKeepScreenOn = { en -> scope.launch { wearApp.preferences.setKeepScreenOn(en) } },

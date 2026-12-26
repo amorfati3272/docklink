@@ -34,7 +34,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
@@ -217,24 +222,29 @@ internal fun SettingsStreamDefaultsCard(
 
 @Composable
 internal fun SettingsHardwareDecodersCard(uiState: DockUiState) {
-    var decodersExpanded by remember { mutableStateOf(false) }
+    var decodersExpanded by rememberSaveable { mutableStateOf(false) }
 
     MachinedCard {
-        SectionHeader(
-            title = "Hardware Decoders (${uiState.hardwareDecoders.size})",
-            icon = Icons.Filled.Memory,
-            trailing = {
-                IconButton(
-                    onClick = { decodersExpanded = !decodersExpanded },
-                    modifier = Modifier.testTag("settings_toggle_decoders_button")
-                ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable { decodersExpanded = !decodersExpanded }
+                .testTag("settings_toggle_decoders_button"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SectionHeader(
+                title = "Hardware Decoders (${uiState.hardwareDecoders.size})",
+                icon = Icons.Filled.Memory,
+                modifier = Modifier.weight(1f),
+                trailing = {
                     Icon(
                         imageVector = if (decodersExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                         contentDescription = if (decodersExpanded) "Collapse hardware decoders" else "Expand hardware decoders"
                     )
                 }
-            }
-        )
+            )
+        }
         AnimatedVisibility(visible = decodersExpanded) {
             Column(
                 modifier = Modifier.padding(top = 10.dp),
@@ -283,25 +293,31 @@ internal fun SettingsHardwareDecodersCard(uiState: DockUiState) {
 
 @Composable
 internal fun SettingsActivityLogCard(sessionLogs: List<SessionLogEntity>) {
-    var logsExpanded by remember { mutableStateOf(false) }
+    var logsExpanded by rememberSaveable { mutableStateOf(false) }
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
+    val context = LocalContext.current
 
     MachinedCard {
-        SectionHeader(
-            title = "Activity Log (${sessionLogs.size})",
-            icon = Icons.Filled.MonitorHeart,
-            trailing = {
-                IconButton(
-                    onClick = { logsExpanded = !logsExpanded },
-                    modifier = Modifier.testTag("toggle_logs_expand_button")
-                ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable { logsExpanded = !logsExpanded }
+                .testTag("toggle_logs_expand_button"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SectionHeader(
+                title = "Activity Log (${sessionLogs.size})",
+                icon = Icons.Filled.MonitorHeart,
+                modifier = Modifier.weight(1f),
+                trailing = {
                     Icon(
                         imageVector = if (logsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                         contentDescription = if (logsExpanded) "Collapse logs" else "Expand logs"
                     )
                 }
-            }
-        )
+            )
+        }
         AnimatedVisibility(visible = logsExpanded) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -336,7 +352,38 @@ internal fun SettingsActivityLogCard(sessionLogs: List<SessionLogEntity>) {
                             )
                         }
                     } else {
-                        sessionLogs.take(20).forEach { log ->
+                        val visibleLogs = sessionLogs.take(20)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (sessionLogs.size > 20) {
+                                    "Showing latest 20 of ${sessionLogs.size} events"
+                                } else {
+                                    "${sessionLogs.size} event(s)"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = {
+                                    val text = sessionLogs.take(50).joinToString("\n") { log ->
+                                        "${timeFormatter.format(Date(log.timestampMs))} [${log.category}] ${log.message}"
+                                    }
+                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("DockLink Activity Log", text))
+                                    android.widget.Toast.makeText(context, "Copied latest logs", android.widget.Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_copy_logs_btn")
+                            ) {
+                                Text("Copy", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        visibleLogs.forEach { log ->
                             val ts = timeFormatter.format(Date(log.timestampMs))
                             val catColor = when (log.category) {
                                 "ADB" -> MaterialTheme.colorScheme.primary
@@ -388,7 +435,11 @@ internal fun SettingsMaintenanceCard(
             ) {
                 Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Clear Logs ($logCount)", maxLines = 1, softWrap = false)
+                Text(
+                    text = "Clear Logs ($logCount)",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             OutlinedButton(
                 onClick = onRequestReset,
@@ -404,7 +455,12 @@ internal fun SettingsMaintenanceCard(
                     tint = MaterialTheme.colorScheme.error
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("Reset Defaults", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
+                Text(
+                    text = "Reset Defaults",
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
@@ -420,7 +476,7 @@ internal fun SettingsMaintenanceCard(
                     .heightIn(min = 48.dp)
                     .testTag("settings_export_backup_button")
             ) {
-                Text("Export Backup", maxLines = 1, softWrap = false)
+                Text("Export Backup", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
                 onClick = onImportBackup,
@@ -429,9 +485,15 @@ internal fun SettingsMaintenanceCard(
                     .heightIn(min = 48.dp)
                     .testTag("settings_import_backup_button")
             ) {
-                Text("Restore Backup", maxLines = 1, softWrap = false)
+                Text("Restore Backup", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Backups save layouts, profiles & macros. Pairing PINs and private keys are excluded for safety.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         Spacer(Modifier.height(12.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -467,7 +529,7 @@ internal fun SettingsMaintenanceCard(
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Startup Guide", maxLines = 1, softWrap = false)
+                Text("Startup Guide", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
                 onClick = onOpenLicenses,
@@ -478,7 +540,11 @@ internal fun SettingsMaintenanceCard(
             ) {
                 Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.settings_licenses_button), maxLines = 1, softWrap = false)
+                Text(
+                    text = stringResource(R.string.settings_licenses_button),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

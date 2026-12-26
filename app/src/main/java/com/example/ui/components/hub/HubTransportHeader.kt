@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.components.DockMotion
 import com.example.ui.components.StandardTransportCycleTile
+import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Apps
 import com.example.ui.icons.filled.Dashboard
 import com.example.ui.icons.filled.Dns
@@ -119,7 +120,6 @@ fun HubTransportHeader(
     activePort: Int,
     hiddenStreamModesCount: Int,
     onSelectViewMode: (HubViewMode) -> Unit,
-    onCycleRightTile: () -> Unit,
     onOpenBuiltInBrowser: () -> Unit,
     onRefreshHub: () -> Unit,
     onToggleAllEngines: () -> Unit,
@@ -137,18 +137,20 @@ fun HubTransportHeader(
 
     val activeTabLabel = stringResource(activeTab.labelRes)
     val headerTitle = if (viewMode == HubViewMode.DECKS) {
-        "Hub · Decks"
+        stringResource(R.string.hub_header_decks)
     } else {
         stringResource(R.string.hub_header_domain, activeTabLabel)
     }
     val enginesText = stringResource(R.string.hub_header_engines_on, readyCount, totalCount)
+    val decksViewLabel = stringResource(R.string.hub_header_decks_view)
+    val tabsViewLabel = stringResource(R.string.hub_header_tabs_view)
     val headerSubtitle = buildString {
         append(enginesText)
         if (isWebHubRunning) {
             append(" · Web Hub :$activePort")
         } else {
             append(" · ")
-            append(if (viewMode == HubViewMode.DECKS) "Decks view" else "Tabs view")
+            append(if (viewMode == HubViewMode.DECKS) decksViewLabel else tabsViewLabel)
         }
     }
 
@@ -242,41 +244,38 @@ fun HubTransportHeader(
                 }
             }
 
-            // Compact 48dp Browser Pill matching CompactTerminalIconPill in Control/Link/Stream
+            // Compact 48dp Refresh Pill matching CompactTerminalIconPill in Control/Link/Stream
             Surface(
-                onClick = onOpenBuiltInBrowser,
+                onClick = onRefreshHub,
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .widthIn(min = 48.dp)
                     .heightIn(min = 48.dp)
-                    .testTag("hub_header_builtin_browser_button")
+                    .testTag("hub_header_refresh_button")
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Language,
-                        contentDescription = stringResource(R.string.action_open_builtin_browser),
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = stringResource(R.string.action_refresh),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
-            // Standard fixed-size 122x48dp mode/tab cycle tile
+            // Standard fixed-size 122x48dp Browser transport tile
             StandardTransportCycleTile(
-                label = if (viewMode == HubViewMode.DECKS) "DECKS" else activeTab.shortCode,
-                icon = if (viewMode == HubViewMode.DECKS) Icons.Filled.Dashboard else activeTab.iconVector(),
-                contentDescription = if (viewMode == HubViewMode.DECKS) {
-                    "Switch Hub to Tabs mode"
-                } else {
-                    "Cycle active Hub tab"
-                },
-                onClick = onCycleRightTile,
-                testTag = "hub_domain_cycle_btn"
+                label = stringResource(R.string.hub_header_browser_short),
+                icon = Icons.Filled.Language,
+                trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
+                contentDescription = stringResource(R.string.action_open_builtin_browser),
+                onClick = onOpenBuiltInBrowser,
+                testTag = "hub_header_builtin_browser_button"
             )
         }
 
@@ -319,7 +318,7 @@ fun HubTransportHeader(
                             },
                             label = {
                                 Text(
-                                    text = "Decks",
+                                    text = stringResource(R.string.hub_mode_decks),
                                     style = MonoTextStyle,
                                     fontWeight = if (viewMode == HubViewMode.DECKS) FontWeight.Bold else FontWeight.Normal,
                                     maxLines = 1,
@@ -353,7 +352,7 @@ fun HubTransportHeader(
                             },
                             label = {
                                 Text(
-                                    text = "Tabs (Always Open)",
+                                    text = stringResource(R.string.hub_mode_tabs),
                                     style = MonoTextStyle,
                                     fontWeight = if (viewMode == HubViewMode.TABS) FontWeight.Bold else FontWeight.Normal,
                                     maxLines = 1,

@@ -64,7 +64,7 @@ import com.example.ui.theme.MonoTextStyle
 
 /**
  * Multi-protocol Cast Receiver control card for HubScreen (AirPlay, Chromecast/DIAL,
- * DLNA/UPnP MediaRenderer, Miracast/WFD RTSP, and built-in LAN Web Caster).
+ * DLNA/UPnP MediaRenderer, and built-in LAN Web Caster).
  */
 @Composable
 fun CastReceiverCard(
@@ -74,7 +74,7 @@ fun CastReceiverCard(
     onOpenStage: () -> Unit,
     onCastManualUrl: (url: String, title: String?) -> Unit,
     onUpdateConfig: ((CastReceiverConfig) -> CastReceiverConfig) -> Unit,
-    onOpenWebVideoCaster: () -> Unit = {},
+    onOpenWebCaster: () -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -129,7 +129,7 @@ fun CastReceiverCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "AirPlay · Cast/DIAL · DLNA · Miracast",
+                            text = "AirPlay · Cast/DIAL · DLNA · Web Caster",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -390,12 +390,6 @@ fun CastReceiverCard(
                             label = { Text("DLNA / UPnP") },
                             modifier = Modifier.testTag("cast_toggle_dlna")
                         )
-                        FilterChip(
-                            selected = state.config.enableMiracast,
-                            onClick = { onUpdateConfig { it.copy(enableMiracast = !it.enableMiracast) } },
-                            label = { Text("Miracast") },
-                            modifier = Modifier.testTag("cast_toggle_miracast")
-                        )
                     }
 
                     Row(
@@ -467,19 +461,19 @@ fun CastReceiverCard(
                         }
                     }
 
-                    // Web Video Caster Browser + System Wireless Display shortcuts
+                    // Web Caster Browser + System Wireless Display shortcuts
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = onOpenWebVideoCaster,
+                            onClick = onOpenWebCaster,
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .testTag("cast_open_web_video_caster_btn")
+                                .testTag("cast_open_web_caster_btn")
                         ) {
-                            Text("Web Video Caster", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Web Caster", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = {
@@ -500,7 +494,7 @@ fun CastReceiverCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .testTag("cast_system_miracast_btn")
+                                .testTag("cast_system_settings_btn")
                         ) {
                             Text("System Cast", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }

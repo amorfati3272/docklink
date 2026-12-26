@@ -26,7 +26,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Keeps DockLink's multi-protocol Cast Receiver (AirPlay / Chromecast DIAL / DLNA / Miracast)
+ * Keeps DockLink's multi-protocol Cast Receiver (AirPlay / Chromecast DIAL / DLNA)
  * reachable in the background when toggled from the Quick Settings tile or Hub UI.
  */
 class CastReceiverForegroundService : Service() {

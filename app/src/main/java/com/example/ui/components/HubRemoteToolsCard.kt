@@ -518,7 +518,10 @@ fun HubRemoteToolsCard(
                                             Icon(Icons.Filled.Download, contentDescription = "Download ${entry.name}", modifier = Modifier.size(18.dp))
                                         }
                                     }
-                                    IconButton(onClick = { onDeleteEntry(entry) }) {
+                                    IconButton(
+                                        onClick = { onDeleteEntry(entry) },
+                                        modifier = Modifier.testTag("${testTagPrefix}_delete_${entry.name}")
+                                    ) {
                                         Icon(
                                             Icons.Filled.Delete,
                                             contentDescription = "Delete ${entry.name}",

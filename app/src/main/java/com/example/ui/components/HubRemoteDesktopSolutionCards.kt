@@ -468,8 +468,8 @@ fun HubSteamLinkSettingsCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             PipelineRoutingChips(
-                selected = config.routingPreference,
-                onSelect = { pref -> onUpdateConfig { it.copy(routingPreference = pref) } },
+                selected = config.routingFor(ExtraRemoteProtocol.STEAM_REMOTE),
+                onSelect = { pref -> onUpdateConfig { it.withRoutingFor(ExtraRemoteProtocol.STEAM_REMOTE, pref) } },
                 testTagPrefix = "steam_link_routing",
                 embeddedLabel = "Steam Link $",
                 externalLabel = "Steam Link #",
@@ -783,8 +783,8 @@ fun HubSingleExtraProtocolCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 PipelineRoutingChips(
-                    selected = config.routingPreference,
-                    onSelect = { pref -> onUpdateConfig { it.copy(routingPreference = pref) } },
+                    selected = config.routingFor(proto),
+                    onSelect = { pref -> onUpdateConfig { it.withRoutingFor(proto, pref) } },
                     testTagPrefix = "hub_extra_${proto.id}_routing",
                     embeddedLabel = "${proto.label} Web",
                     externalLabel = "${proto.label} App",

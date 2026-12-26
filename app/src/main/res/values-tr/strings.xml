@@ -866,7 +866,7 @@
     <!-- Kontrol Modları ve Klavye / T9 -->
     <string name="control_mode_live">Canlı</string>
     <string name="control_mode_mechanical">Mekanik</string>
-    <string name="control_mode_t9">T9</string>
+    <string name="control_mode_t9">Tuş Takımı</string>
     <string name="control_mode_remote">Kumanda</string>
     <string name="control_mode_multimedia">Medya</string>
     <string name="control_slots_more">Yuvalar…</string>
@@ -876,7 +876,7 @@
     <string name="kbd_theme">Tema</string>
     <string name="kbd_modifiers">Değiştiriciler</string>
     <string name="kbd_modifiers_on">Değiştirici Açık</string>
-    <string name="kbd_t9_keypad_title">T9 Tuş Takımı</string>
+    <string name="kbd_t9_keypad_title">Tuş Takımı</string>
     <string name="kbd_t9_hint">Tahmin için dokunun veya harf çevirin</string>
     <string name="kbd_t9_caps_on">CAPS</string>
     <string name="kbd_t9_caps">Shift</string>
@@ -1234,7 +1234,7 @@
     <!-- Local & Remote ADB Experimental Features (20-Tool Toolbox) -->
     <string name="local_adb_experimental_title">Deneysel Özellikler</string>
     <string name="local_adb_experimental_subtitle">20 Yerel ve Uzak ADB sistem aracı</string>
-    <string name="remote_adb_experimental_title">Uzak ADB Deneysel Özellikler</string>
+    <string name="remote_adb_experimental_title">ADB Experimental</string>
     <string name="remote_adb_experimental_subtitle">Bağlı ADB cihazında 20 sistem aracı</string>
     <string name="local_adb_experimental_search_hint">20 ADB aracında ara…</string>
     <string name="local_adb_target_chip">Yerel ADB</string>

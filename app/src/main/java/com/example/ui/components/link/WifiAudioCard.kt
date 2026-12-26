@@ -35,6 +35,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +108,7 @@ fun WifiAudioCard(
     onToggleSndcpyHiddenOnTv: (Boolean) -> Unit = {},
     onToggleSndcpyAutoHide: (Boolean) -> Unit = {},
     onUninstallSndcpyFromTv: () -> Unit = {},
+    showSndcpySection: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -122,6 +124,18 @@ fun WifiAudioCard(
     }
     var targetHostDraft by rememberSaveable {
         mutableStateOf(state.targetHost.ifBlank { suggestedPeerIp })
+    }
+    var lastAutoFilledPeerIp by rememberSaveable {
+        mutableStateOf(if (state.targetHost.isBlank()) suggestedPeerIp.trim() else "")
+    }
+    LaunchedEffect(suggestedPeerIp) {
+        val next = suggestedPeerIp.trim()
+        if (next.isNotBlank() && !state.isActive && !state.isStarting) {
+            if (targetHostDraft.isBlank() || targetHostDraft.trim() == lastAutoFilledPeerIp) {
+                targetHostDraft = next
+                lastAutoFilledPeerIp = next
+            }
+        }
     }
     var portDraft by rememberSaveable { mutableStateOf(state.port.toString()) }
     var sampleRateHz by rememberSaveable { mutableIntStateOf(state.sampleRateHz) }
@@ -618,6 +632,7 @@ fun WifiAudioCard(
             )
         }
 
+        if (showSndcpySection) {
         Spacer(Modifier.height(14.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(12.dp))
@@ -847,6 +862,7 @@ fun WifiAudioCard(
                     )
                 }
             }
+        }
         }
     }
 }

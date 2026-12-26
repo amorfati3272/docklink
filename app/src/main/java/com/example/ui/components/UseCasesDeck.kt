@@ -48,13 +48,16 @@ import com.example.ui.icons.filled.AutoAwesome
 import com.example.ui.icons.filled.Cast
 import com.example.ui.icons.filled.DesktopWindows
 import com.example.ui.icons.filled.DeveloperBoard
+import com.example.ui.icons.filled.Dns
 import com.example.ui.icons.filled.GraphicEq
 import com.example.ui.icons.filled.Headphones
 import com.example.ui.icons.filled.Keyboard
 import com.example.ui.icons.filled.Mic
 import com.example.ui.icons.filled.Mouse
+import com.example.ui.icons.filled.Movie
 import com.example.ui.icons.filled.PlayCircle
 import com.example.ui.icons.filled.Public
+import com.example.ui.icons.filled.Schedule
 import com.example.ui.icons.filled.Sensors
 import com.example.ui.icons.filled.Slideshow
 import com.example.ui.icons.filled.SportsEsports
@@ -63,6 +66,7 @@ import com.example.ui.icons.filled.Tv
 import com.example.ui.icons.filled.Videocam
 import com.example.ui.icons.filled.VolumeOff
 import com.example.ui.icons.filled.VpnLock
+import com.example.ui.icons.filled.Watch
 
 enum class DockUseCasePreset(
     val id: String,
@@ -250,11 +254,11 @@ enum class DockUseCasePreset(
         icon = Icons.Filled.Cast,
         secondaryIcon = Icons.Filled.Tv
     ),
-    WEB_VIDEO_CASTER(
-        id = "web_video_caster",
-        titleRes = R.string.use_case_web_video_caster_title,
-        subtitleRes = R.string.use_case_web_video_caster_desc,
-        badgeRes = R.string.use_case_web_video_caster_badge,
+    WEB_CASTER(
+        id = "web_caster",
+        titleRes = R.string.use_case_web_caster_title,
+        subtitleRes = R.string.use_case_web_caster_desc,
+        badgeRes = R.string.use_case_web_caster_badge,
         icon = Icons.Filled.Public,
         secondaryIcon = Icons.Filled.Cast
     ),
@@ -273,13 +277,71 @@ enum class DockUseCasePreset(
         badgeRes = R.string.use_case_wireless_presenter_badge,
         icon = Icons.Filled.Slideshow,
         secondaryIcon = Icons.Filled.Cast
+    ),
+    HOME_MEDIA_CASTER(
+        id = "home_media_caster",
+        titleRes = R.string.use_case_home_media_caster_title,
+        subtitleRes = R.string.use_case_home_media_caster_desc,
+        badgeRes = R.string.use_case_home_media_caster_badge,
+        icon = Icons.Filled.Dns,
+        secondaryIcon = Icons.Filled.Cast
+    ),
+    ADB_TV_PUSH(
+        id = "adb_tv_push",
+        titleRes = R.string.use_case_adb_tv_push_title,
+        subtitleRes = R.string.use_case_adb_tv_push_desc,
+        badgeRes = R.string.use_case_adb_tv_push_badge,
+        icon = Icons.Filled.Public,
+        secondaryIcon = Icons.Filled.Tv
+    ),
+    DUAL_DEVICE_CINEMA(
+        id = "dual_device_cinema",
+        titleRes = R.string.use_case_dual_cinema_title,
+        subtitleRes = R.string.use_case_dual_cinema_desc,
+        badgeRes = R.string.use_case_dual_cinema_badge,
+        icon = Icons.Filled.Movie,
+        secondaryIcon = Icons.Filled.Headphones
+    ),
+    WEB_CASTER_REMOTE(
+        id = "web_caster_remote",
+        titleRes = R.string.use_case_web_caster_remote_title,
+        subtitleRes = R.string.use_case_web_caster_remote_desc,
+        badgeRes = R.string.use_case_web_caster_remote_badge,
+        icon = Icons.Filled.Cast,
+        secondaryIcon = Icons.Filled.PlayCircle
+    ),
+    AMBIENT_CAST_KIOSK(
+        id = "ambient_cast_kiosk",
+        titleRes = R.string.use_case_ambient_kiosk_title,
+        subtitleRes = R.string.use_case_ambient_kiosk_desc,
+        badgeRes = R.string.use_case_ambient_kiosk_badge,
+        icon = Icons.Filled.Schedule,
+        secondaryIcon = Icons.Filled.Cast
+    ),
+    SECOND_SCREEN_DESK(
+        id = "second_screen_desk",
+        titleRes = R.string.use_case_second_screen_desk_title,
+        subtitleRes = R.string.use_case_second_screen_desk_desc,
+        badgeRes = R.string.use_case_second_screen_desk_badge,
+        icon = Icons.Filled.DesktopWindows,
+        secondaryIcon = Icons.Filled.Keyboard
+    ),
+    WATCH_WRIST_REMOTE(
+        id = "watch_wrist_remote",
+        titleRes = R.string.use_case_watch_wrist_remote_title,
+        subtitleRes = R.string.use_case_watch_wrist_remote_desc,
+        badgeRes = R.string.use_case_watch_wrist_remote_badge,
+        icon = Icons.Filled.Watch,
+        secondaryIcon = Icons.Filled.PlayCircle
     );
 
     companion object {
         val DEFAULT_ENABLED_IDS: Set<String> = setOf(
             SCREEN_MIRROR.id,
             CAST_RECEIVER_TV.id,
-            WEB_VIDEO_CASTER.id,
+            WEB_CASTER.id,
+            DUAL_DEVICE_CINEMA.id,
+            AMBIENT_CAST_KIOSK.id,
             BEDSIDE_TRACKPAD.id,
             WIRELESS_KEYBOARD.id,
             WIRELESS_GAMEPAD.id,
@@ -319,9 +381,16 @@ internal fun useCaseAccentColor(preset: DockUseCasePreset) = when (preset) {
     DockUseCasePreset.PRO_STREAM_STUDIO -> MaterialTheme.colorScheme.secondary
     DockUseCasePreset.AIR_CINEMA_SUITE -> MaterialTheme.colorScheme.primary
     DockUseCasePreset.CAST_RECEIVER_TV -> MaterialTheme.colorScheme.secondary
-    DockUseCasePreset.WEB_VIDEO_CASTER -> MaterialTheme.colorScheme.primary
+    DockUseCasePreset.WEB_CASTER -> MaterialTheme.colorScheme.primary
     DockUseCasePreset.AIRPLAY_MEDIA_SPEAKER -> MaterialTheme.colorScheme.tertiary
     DockUseCasePreset.WIRELESS_PRESENTATION_HUB -> MaterialTheme.colorScheme.secondary
+    DockUseCasePreset.HOME_MEDIA_CASTER -> MaterialTheme.colorScheme.primary
+    DockUseCasePreset.ADB_TV_PUSH -> MaterialTheme.colorScheme.secondary
+    DockUseCasePreset.DUAL_DEVICE_CINEMA -> MaterialTheme.colorScheme.tertiary
+    DockUseCasePreset.WEB_CASTER_REMOTE -> MaterialTheme.colorScheme.primary
+    DockUseCasePreset.AMBIENT_CAST_KIOSK -> MaterialTheme.colorScheme.secondary
+    DockUseCasePreset.SECOND_SCREEN_DESK -> MaterialTheme.colorScheme.tertiary
+    DockUseCasePreset.WATCH_WRIST_REMOTE -> MaterialTheme.colorScheme.primary
 }
 
 @Composable
@@ -486,7 +555,9 @@ fun UseCasesDeck(
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("use_cases_row")
             ) {
                 items(visiblePresets, key = { it.id }) { preset ->
                     val isSelected = activePresetId == preset.id

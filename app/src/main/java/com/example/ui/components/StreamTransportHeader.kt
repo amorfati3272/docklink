@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -237,6 +238,8 @@ fun StreamTransportHeader(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -324,26 +327,24 @@ fun StreamTransportHeader(
                                     modifier = Modifier.testTag("stream_drawer_route_${route.id}")
                                 )
                             }
-                            if (activeHostRoute == MoonlightHostRoute.AUTO_DUAL || activeHostRoute == MoonlightHostRoute.LAN) {
-                                FilterChip(
-                                    selected = activeHostRoute == MoonlightHostRoute.LAN,
-                                    onClick = {
-                                        onSelectHostRoute(
-                                            if (activeHostRoute == MoonlightHostRoute.LAN) MoonlightHostRoute.AUTO_DUAL
-                                            else MoonlightHostRoute.LAN
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(R.string.moonlight_lan_only),
-                                            style = MonoTextStyle,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("stream_drawer_route_lan")
-                                )
-                            }
+                            FilterChip(
+                                selected = activeHostRoute == MoonlightHostRoute.LAN,
+                                onClick = {
+                                    onSelectHostRoute(
+                                        if (activeHostRoute == MoonlightHostRoute.LAN) MoonlightHostRoute.AUTO_DUAL
+                                        else MoonlightHostRoute.LAN
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.moonlight_lan_only),
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag("stream_drawer_route_lan")
+                            )
                         }
                     }
 

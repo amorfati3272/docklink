@@ -96,13 +96,12 @@ class DockLinkWatchTileService : TileService() {
 
         // If Wear app hasn't been opened yet, silently attach to the paired phone via Wear Data Layer
         if (!isLinked && app != null && app.linkTransportRouter.wearDataLayer.isPlayServicesAvailable()) {
-            withTimeoutOrNull(1400L) {
+            withTimeoutOrNull(2200L) {
                 val wear = app.linkTransportRouter.wearDataLayer
                 wear.startListening()
                 val nodes = wear.refreshConnectedNodes()
-                val phoneNode = nodes.firstOrNull()
-                if (phoneNode != null) {
-                    app.linkTransportRouter.connectPeer(phoneNode)
+                for (phoneNode in nodes) {
+                    if (app.linkTransportRouter.connectPeer(phoneNode).isSuccess) break
                 }
             }
             isLinked = app.linkTransportRouter.isUsingDirectPeerTransport() ||

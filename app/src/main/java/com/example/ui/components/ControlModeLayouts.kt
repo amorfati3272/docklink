@@ -161,7 +161,7 @@ enum class MediaLayoutVariant(
     }
 }
 
-private const val LAYOUT_PREFS_NAME = "docklink_control_mode_layouts"
+const val LAYOUT_PREFS_NAME = "docklink_control_mode_layouts"
 private const val KEY_MOUSE_LAYOUT = "mouse_layout_variant"
 private const val KEY_LAST_TOUCHPAD_LAYOUT = "last_touchpad_layout_variant"
 private const val KEY_KB_LAYOUT = "kb_layout_variant"
@@ -263,6 +263,153 @@ fun saveMediaQuickSlots(context: Context, slots: List<MediaLayoutVariant>) {
         .putString(KEY_MEDIA_QUICK_SLOTS, clean.joinToString(",") { it.id })
         .apply()
 }
+
+private const val KEY_TOUCHPAD_BUTTON_LAYOUT = "touchpad_button_layout"
+private const val KEY_MECH_SWITCH_SOUND = "mech_switch_sound"
+private const val KEY_MECH_KEYCAP_THEME = "mech_keycap_theme"
+private const val KEY_KEYPAD_INPUT_SYSTEM = "keypad_input_system"
+private const val KEY_T9_LANGUAGE = "t9_language"
+private const val KEY_IME_KEYBOARD_MODE = "ime_keyboard_mode"
+private const val KEY_IME_HAPTICS_ENABLED = "ime_haptics_enabled"
+private const val KEY_IME_NUMBER_ROW = "ime_number_row"
+private const val KEY_CONTROLLER_SKIN = "controller_skin"
+private const val KEY_CONTROLLER_TACTILE_PRESS = "controller_tactile_press"
+
+enum class ImeKeyboardMode(val id: String, val label: String) {
+    MECH_QWERTY("mech_qwerty", "Mech QWERTY"),
+    KEYPAD_3X4("keypad_3x4", "Keypad");
+
+    companion object {
+        fun fromId(id: String?): ImeKeyboardMode =
+            entries.firstOrNull { it.id == id || it.name == id } ?: MECH_QWERTY
+    }
+}
+
+fun loadTouchpadButtonLayout(context: Context): TouchpadButtonLayout? {
+    val raw = context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_TOUCHPAD_BUTTON_LAYOUT, null) ?: return null
+    return TouchpadButtonLayout.entries.firstOrNull { it.name == raw }
+}
+
+fun saveTouchpadButtonLayout(context: Context, layout: TouchpadButtonLayout) {
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_TOUCHPAD_BUTTON_LAYOUT, layout.name)
+        .apply()
+}
+
+fun loadMechSwitchSound(context: Context): MechSwitchSound {
+    val raw = context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_MECH_SWITCH_SOUND, null)
+    return MechSwitchSound.entries.firstOrNull { it.name == raw } ?: MechSwitchSound.MX_BROWN
+}
+
+fun saveMechSwitchSound(context: Context, sound: MechSwitchSound) {
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_MECH_SWITCH_SOUND, sound.name)
+        .apply()
+}
+
+fun loadMechKeycapTheme(context: Context): MechKeycapTheme {
+    val raw = context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_MECH_KEYCAP_THEME, null)
+    return MechKeycapTheme.entries.firstOrNull { it.name == raw } ?: MechKeycapTheme.DOCK
+}
+
+fun saveMechKeycapTheme(context: Context, theme: MechKeycapTheme) {
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_MECH_KEYCAP_THEME, theme.name)
+        .apply()
+}
+
+fun loadControllerSkin(context: Context): ControllerSkin {
+    val raw = context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_CONTROLLER_SKIN, null)
+    return ControllerSkin.entries.firstOrNull { it.id == raw || it.name == raw } ?: ControllerSkin.DOCK
+}
+
+fun saveControllerSkin(context: Context, skin: ControllerSkin) {
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_CONTROLLER_SKIN, skin.id)
+        .apply()
+}
+
+fun loadControllerTactilePress(context: Context): Boolean =
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(KEY_CONTROLLER_TACTILE_PRESS, true)
+
+fun saveControllerTactilePress(context: Context, enabled: Boolean) {
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(KEY_CONTROLLER_TACTILE_PRESS, enabled)
+        .apply()
+}
+
+fun loadKeypadInputSystem(context: Context): KeypadInputSystem {
+    val raw = context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_KEYPAD_INPUT_SYSTEM, null)
+    return KeypadInputSystem.fromId(raw)
+}
+
+fun saveKeypadInputSystem(context: Context, system: KeypadInputSystem) {
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_KEYPAD_INPUT_SYSTEM, system.id)
+        .apply()
+}
+
+fun loadT9Language(context: Context): T9Language {
+    val raw = context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_T9_LANGUAGE, null)
+    return T9Language.entries.firstOrNull { it.name == raw || it.code.equals(raw, ignoreCase = true) }
+        ?: T9Language.EN
+}
+
+fun saveT9Language(context: Context, language: T9Language) {
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_T9_LANGUAGE, language.name)
+        .apply()
+}
+
+fun loadImeKeyboardMode(context: Context): ImeKeyboardMode {
+    val raw = context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_IME_KEYBOARD_MODE, null)
+    return ImeKeyboardMode.fromId(raw)
+}
+
+fun saveImeKeyboardMode(context: Context, mode: ImeKeyboardMode) {
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_IME_KEYBOARD_MODE, mode.id)
+        .apply()
+}
+
+fun loadImeHapticsEnabled(context: Context): Boolean =
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(KEY_IME_HAPTICS_ENABLED, true)
+
+fun saveImeHapticsEnabled(context: Context, enabled: Boolean) {
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(KEY_IME_HAPTICS_ENABLED, enabled)
+        .apply()
+}
+
+fun loadImeNumberRow(context: Context): Boolean =
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(KEY_IME_NUMBER_ROW, true)
+
+fun saveImeNumberRow(context: Context, enabled: Boolean) {
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(KEY_IME_NUMBER_ROW, enabled)
+        .apply()
+}
+
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

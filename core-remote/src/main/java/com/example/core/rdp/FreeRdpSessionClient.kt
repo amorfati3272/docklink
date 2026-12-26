@@ -835,6 +835,75 @@ class FreeRdpSessionClient(private val context: Context) {
         }
     }
 
+    fun sendHidKey(hidUsage: Int, hidMods: Int = 0): Boolean {
+        if (!isInputReady()) return false
+        val scan = hidUsageToRdpScancode(hidUsage) ?: return false
+        val ctrl = (hidMods and 0x01) != 0 || (hidMods and 0x10) != 0
+        val shift = (hidMods and 0x02) != 0 || (hidMods and 0x20) != 0
+        val alt = (hidMods and 0x04) != 0 || (hidMods and 0x40) != 0
+        val meta = (hidMods and 0x08) != 0 || (hidMods and 0x80) != 0
+        var ok = true
+        if (ctrl) ok = sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(0x1D, false, false)) && ok
+        if (alt) ok = sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(0x38, false, false)) && ok
+        if (meta) ok = sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(0x5B, true, false)) && ok
+        if (shift) ok = sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(0x2A, false, false)) && ok
+        ok = sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(scan.first, scan.second, false)) && ok
+        ok = sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(scan.first, scan.second, true)) && ok
+        if (shift) ok = sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(0x2A, false, true)) && ok
+        if (meta) ok = sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(0x5B, true, true)) && ok
+        if (alt) ok = sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(0x38, false, true)) && ok
+        if (ctrl) ok = sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(0x1D, false, true)) && ok
+        return ok
+    }
+
+    fun sendMediaAction(name: String): Boolean {
+        if (!isInputReady()) return false
+        val scan = when (name.trim()) {
+            "PrevTrack", "MEDIA_PREV", "PREV_TRACK" -> 0x10 to true
+            "PlayPause", "PLAY_PAUSE" -> 0x22 to true
+            "NextTrack", "MEDIA_NEXT", "NEXT_TRACK" -> 0x19 to true
+            "VolDown", "VOL_DOWN", "VOLUME_DOWN" -> 0x2E to true
+            "VolUp", "VOL_UP", "VOLUME_UP" -> 0x30 to true
+            "Mute", "MUTE" -> 0x20 to true
+            "Stop", "STOP" -> 0x24 to true
+            "Back", "BACK" -> 0x01 to false
+            "Home", "HOME" -> 0x5B to true
+            "Power", "POWER" -> 0x5E to true
+            "Input", "TV_INPUT" -> 0x65 to true
+            else -> return false
+        }
+        return sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(scan.first, scan.second, false)) &&
+            sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(scan.first, scan.second, true))
+    }
+
+    private fun hidUsageToRdpScancode(usage: Int): Pair<Int, Boolean>? = when (usage) {
+        0x04 -> 0x1E to false; 0x05 -> 0x30 to false; 0x06 -> 0x2E to false; 0x07 -> 0x20 to false
+        0x08 -> 0x12 to false; 0x09 -> 0x21 to false; 0x0A -> 0x22 to false; 0x0B -> 0x23 to false
+        0x0C -> 0x17 to false; 0x0D -> 0x24 to false; 0x0E -> 0x25 to false; 0x0F -> 0x26 to false
+        0x10 -> 0x32 to false; 0x11 -> 0x31 to false; 0x12 -> 0x18 to false; 0x13 -> 0x19 to false
+        0x14 -> 0x10 to false; 0x15 -> 0x13 to false; 0x16 -> 0x1F to false; 0x17 -> 0x14 to false
+        0x18 -> 0x16 to false; 0x19 -> 0x2F to false; 0x1A -> 0x11 to false; 0x1B -> 0x2D to false
+        0x1C -> 0x15 to false; 0x1D -> 0x2C to false
+        0x1E -> 0x02 to false; 0x1F -> 0x03 to false; 0x20 -> 0x04 to false; 0x21 -> 0x05 to false
+        0x22 -> 0x06 to false; 0x23 -> 0x07 to false; 0x24 -> 0x08 to false; 0x25 -> 0x09 to false
+        0x26 -> 0x0A to false; 0x27 -> 0x0B to false
+        0x28 -> 0x1C to false; 0x29 -> 0x01 to false; 0x2A -> 0x0E to false; 0x2B -> 0x0F to false
+        0x2C -> 0x39 to false; 0x2D -> 0x0C to false; 0x2E -> 0x0D to false; 0x2F -> 0x1A to false
+        0x30 -> 0x1B to false; 0x31 -> 0x2B to false; 0x33 -> 0x27 to false; 0x34 -> 0x28 to false
+        0x35 -> 0x29 to false; 0x36 -> 0x33 to false; 0x37 -> 0x34 to false; 0x38 -> 0x35 to false
+        in 0x3A..0x43 -> (0x3B + (usage - 0x3A)) to false
+        0x44 -> 0x57 to false; 0x45 -> 0x58 to false
+        0x49 -> 0x52 to true; 0x4A -> 0x47 to true; 0x4B -> 0x49 to true; 0x4C -> 0x53 to true
+        0x4D -> 0x4F to true; 0x4E -> 0x51 to true; 0x4F -> 0x4D to true; 0x50 -> 0x4B to true
+        0x51 -> 0x50 to true; 0x52 -> 0x48 to true; 0x54 -> 0x35 to true; 0x55 -> 0x37 to false
+        0x56 -> 0x4A to false; 0x57 -> 0x4E to false; 0x58 -> 0x1C to true
+        0x59 -> 0x4F to false; 0x5A -> 0x50 to false; 0x5B -> 0x51 to false
+        0x5C -> 0x4B to false; 0x5D -> 0x4C to false; 0x5E -> 0x4D to false
+        0x5F -> 0x47 to false; 0x60 -> 0x48 to false; 0x61 -> 0x49 to false
+        0x62 -> 0x52 to false; 0x63 -> 0x53 to false; 0x65 -> 0x5D to true
+        else -> null
+    }
+
     fun sendInputEvent(summary: String, onLog: (String) -> Unit = {}): Boolean {
         if (!isInputReady()) return false
         val handled = when {
@@ -861,9 +930,33 @@ class FreeRdpSessionClient(private val context: Context) {
                 val w = summary.removePrefix("Mouse wheel ").trim().toIntOrNull() ?: 0
                 sendRelativePointerDelta(0, 0, w)
             }
+            summary.startsWith("Mouse zoom wheel=") -> {
+                val w = summary.removePrefix("Mouse zoom wheel=").trim().toIntOrNull() ?: 0
+                sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(0x1D, false, false)) &&
+                    sendRelativePointerDelta(0, 0, w) &&
+                    sendRawFastPath(RdpWireCodec.buildFastPathKeyScancode(0x1D, false, true))
+            }
+            summary.startsWith("Key usage=") -> {
+                val m = Regex("""Key usage=(\d+)\s+mod=(\d+)""").find(summary)
+                if (m != null) {
+                    val usage = m.groupValues[1].toIntOrNull() ?: 0
+                    val mods = m.groupValues[2].toIntOrNull() ?: 0
+                    sendHidKey(usage, mods)
+                } else false
+            }
             summary.startsWith("Key adb=") -> {
                 val code = summary.removePrefix("Key adb=").trim().toIntOrNull()
                 if (code != null) sendAdbKey(code) else false
+            }
+            summary.startsWith("Media ") -> sendMediaAction(summary.removePrefix("Media ").trim())
+            summary.startsWith("Macro ") -> {
+                val payload = Regex("""\(([^)]+)\)$""").find(summary)?.groupValues?.get(1)?.trim().orEmpty()
+                if (payload.isNotEmpty() && sendMediaAction(payload)) {
+                    true
+                } else {
+                    onLog("RDP macro unsupported: $summary")
+                    false
+                }
             }
             summary.startsWith("Special ") -> sendSpecialAction(summary.removePrefix("Special ").trim())
             summary.equals("enter", ignoreCase = true) -> sendAdbKey(KeyEvent.KEYCODE_ENTER)

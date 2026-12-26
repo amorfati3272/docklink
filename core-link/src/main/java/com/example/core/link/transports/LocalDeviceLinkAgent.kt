@@ -22,8 +22,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -283,8 +287,11 @@ class LocalDeviceLinkAgent(
                     .put("model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
                     .put("peerId", localPeerId)
                     .put("sdk", Build.VERSION.SDK_INT)
+                    .put("privilegedShell", hasPrivilegedShell())
 
                 "fetch_sound_media" -> LinkRpcCodec.encodeSoundMedia(readSoundMediaState())
+                    .put("privilegedShell", hasPrivilegedShell())
+                    .put("sdk", Build.VERSION.SDK_INT)
                 "set_volume" -> {
                     val streamId = args.optInt("streamId", 3)
                     val value = args.optInt("value", 0)
@@ -330,8 +337,8 @@ class LocalDeviceLinkAgent(
                     JSONObject().put("status", "ok")
                 }
                 "set_audio_output" -> {
-                    setAudioOutput(args.optString("type"))
-                    JSONObject().put("status", "ok")
+                    val outMsg = setAudioOutput(args.optString("type"))
+                    JSONObject().put("status", "ok").put("output", outMsg)
                 }
                 "find_device_pulse" -> {
                     startFindDeviceRing(
@@ -356,6 +363,8 @@ class LocalDeviceLinkAgent(
                 }
 
                 "fetch_display" -> LinkRpcCodec.encodeDisplay(readDisplayState())
+                    .put("privilegedShell", hasPrivilegedShell())
+                    .put("sdk", Build.VERSION.SDK_INT)
                 "set_brightness" -> {
                     val v = args.optInt("value", 128).coerceIn(1, 255)
                     putSystemSetting("screen_brightness_mode", "0")
@@ -446,6 +455,8 @@ class LocalDeviceLinkAgent(
                 }
 
                 "fetch_power_system" -> LinkRpcCodec.encodePowerSystem(readPowerSystemState())
+                    .put("privilegedShell", hasPrivilegedShell())
+                    .put("sdk", Build.VERSION.SDK_INT)
                 "set_battery_saver" -> {
                     val en = args.optBoolean("enabled", false)
                     val v = if (en) 1 else 0
@@ -502,13 +513,18 @@ class LocalDeviceLinkAgent(
 
                 "fetch_quick_toggles" -> {
                     LinkRpcCodec.encodeQuickToggles(readQuickTogglesState())
+                        .put("privilegedShell", hasPrivilegedShell())
+                        .put("sdk", Build.VERSION.SDK_INT)
                 }
                 "set_quick_toggle" -> {
                     val key = args.optString("key")
                     val enabled = args.optBoolean("enabled", false)
                     val msg = applyQuickToggle(key, enabled)
                     val updated = readQuickTogglesState()
-                    LinkRpcCodec.encodeQuickToggles(updated).put("output", msg)
+                    LinkRpcCodec.encodeQuickToggles(updated)
+                        .put("output", msg)
+                        .put("privilegedShell", hasPrivilegedShell())
+                        .put("sdk", Build.VERSION.SDK_INT)
                 }
 
                 "get_clipboard" -> {
@@ -516,7 +532,10 @@ class LocalDeviceLinkAgent(
                         throw SecurityException("Clipboard permission is disabled for this device in Devices")
                     }
                     val text = readLocalClipboardText()
-                    JSONObject().put("text", text)
+                    val blockedHint = text.isBlank() && !hasPrivilegedShell() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    JSONObject()
+                        .put("text", text)
+                        .put("blockedHint", blockedHint)
                 }
 
                 "set_clipboard" -> {
@@ -537,10 +556,7 @@ class LocalDeviceLinkAgent(
                     JSONObject().put("status", "ok").put("url", safeUrl)
                 }
 
-                "take_screenshot" -> {
-                    val output = triggerLocalScreenshot()
-                    JSONObject().put("status", "ok").put("output", output)
-                }
+                "take_screenshot" -> triggerLocalScreenshot()
 
                 "lock_screen" -> {
                     triggerLocalLockScreen()
@@ -568,10 +584,10 @@ class LocalDeviceLinkAgent(
                 }
 
                 "wear_mouse_click" -> {
-                    val rawButton = args.opt("button")
-                    val button = when (rawButton) {
-                        is Number -> rawButton.toInt()
-                        is String -> when (rawButton.trim().lowercase()) {
+                    val rawButton: Any? = args.opt("button")
+                    val button = when {
+                        rawButton is Number -> rawButton.toInt()
+                        rawButton is String -> when (rawButton.trim().lowercase()) {
                             "right", "2" -> 2
                             "middle", "3" -> 3
                             else -> 1
@@ -641,31 +657,79 @@ class LocalDeviceLinkAgent(
         }
 
         val isPlaying = am?.isMusicActive == true
-        val mediaApps = findMediaLauncherApps()
-
         val privileged = hasPrivilegedShell()
         val shizukuMediaDump = if (privileged) {
-            runPrivilegedShell("dumpsys media_session 2>/dev/null | head -n 90").getOrNull().orEmpty()
+            runPrivilegedShell("dumpsys media_session 2>/dev/null | head -n 140").getOrNull().orEmpty()
         } else ""
 
-        val parsedPkg = Regex("package=([a-zA-Z0-9._]+)").find(shizukuMediaDump)?.groupValues?.getOrNull(1).orEmpty()
-        val descRaw = Regex("description=([^\\n]+)").find(shizukuMediaDump)?.groupValues?.getOrNull(1).orEmpty()
-        val parts = descRaw.split(", ").map { it.trim() }.filter { it.isNotEmpty() && !it.equals("null", true) }
-        val mediaInfo = MediaSessionInfo(
-            packageName = parsedPkg,
-            appLabel = if (parsedPkg.isNotBlank()) parsedPkg.substringAfterLast('.') else if (isPlaying) "Active Audio" else "",
-            title = parts.getOrNull(0) ?: if (isPlaying) "Audio Playback Active" else "",
-            artist = parts.getOrNull(1).orEmpty(),
-            album = parts.getOrNull(2).orEmpty(),
-            isPlaying = isPlaying || shizukuMediaDump.contains("state=3"),
-            positionMs = Regex("position=(-?\\d+)").find(shizukuMediaDump)?.groupValues?.getOrNull(1)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
-            durationMs = Regex("DURATION=(\\d+)").find(shizukuMediaDump)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L,
-            playbackSpeed = if (isPlaying) 1f else 0f,
-            capturedAtElapsedMs = SystemClock.elapsedRealtime()
-        )
+        val discoveredSessionApps = linkedMapOf<String, String>()
+        val pm = appContext.packageManager
+        val pkgRegex = Regex("package=([a-zA-Z0-9._]+)")
+        pkgRegex.findAll(shizukuMediaDump).forEach { m ->
+            val pkg = m.groupValues[1]
+            if (PACKAGE_REGEX.matches(pkg) && pkg != "android") {
+                val appLabel = runCatching {
+                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                }.getOrDefault(pkg.substringAfterLast('.'))
+                discoveredSessionApps[pkg] = appLabel.ifBlank { pkg.substringAfterLast('.') }
+            }
+        }
+        val mediaApps = (discoveredSessionApps.entries.map { it.key to it.value } + findMediaLauncherApps())
+            .distinctBy { it.first }
+
+        val mediaInfo = if (privileged && shizukuMediaDump.isNotBlank()) {
+            val blocks = shizukuMediaDump.split(Regex("(?=\\s+package=)")).filter { it.contains("package=") }
+            val activeBlock = blocks.firstOrNull { it.contains("state=3") && it.contains("active=true") }
+                ?: blocks.firstOrNull { it.contains("active=true") }
+                ?: blocks.firstOrNull { it.contains("description=") }
+                ?: blocks.firstOrNull()
+                ?: shizukuMediaDump
+            val parsedPkg = pkgRegex.find(activeBlock)?.groupValues?.getOrNull(1).orEmpty()
+            val descRaw = Regex("description=([^\\n]+)").find(activeBlock)?.groupValues?.getOrNull(1).orEmpty()
+            val parts = descRaw.split(", ").map { it.trim() }.filter { it.isNotEmpty() && !it.equals("null", true) }
+            val artUri = Regex("(?:ALBUM_ART_URI|ART_URI|DISPLAY_ICON_URI)=([^,\\s}\\n]+)")
+                .find(activeBlock)?.groupValues?.getOrNull(1)
+                ?.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+            val sessionPlaying = activeBlock.contains("state=3") || activeBlock.contains("state=PLAYING") || isPlaying
+            val posMs = Regex("position=(-?\\d+)").find(activeBlock)?.groupValues?.getOrNull(1)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            val durMs = (Regex("DURATION=(\\d+)").find(activeBlock)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                ?: Regex("duration=(\\d+)").find(activeBlock)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                ?: 0L).coerceAtLeast(if (posMs > 0L) posMs else 0L)
+            val appLbl = discoveredSessionApps[parsedPkg]
+                ?: parsedPkg.takeIf { it.isNotBlank() }?.substringAfterLast('.')
+                ?: if (sessionPlaying) "Local Audio" else ""
+            val title = parts.getOrNull(0).orEmpty().ifBlank { if (sessionPlaying) "Audio Playback Active" else "" }
+            MediaSessionInfo(
+                packageName = parsedPkg,
+                appLabel = appLbl,
+                title = title,
+                artist = parts.getOrNull(1).orEmpty(),
+                album = parts.getOrNull(2).orEmpty(),
+                artworkUri = artUri,
+                isPlaying = sessionPlaying,
+                positionMs = posMs,
+                durationMs = durMs,
+                playbackSpeed = if (sessionPlaying) 1f else 0f,
+                capturedAtElapsedMs = if (sessionPlaying && (durMs > 0L || posMs > 0L)) SystemClock.elapsedRealtime() else 0L
+            )
+        } else if (isPlaying) {
+            MediaSessionInfo(
+                packageName = "",
+                appLabel = "Local Audio",
+                title = "Media Playing",
+                artist = "Enable Local ADB for full track & seek metadata",
+                isPlaying = true,
+                positionMs = 0L,
+                durationMs = 0L,
+                playbackSpeed = 0f,
+                capturedAtElapsedMs = 0L
+            )
+        } else {
+            MediaSessionInfo()
+        }
 
         val appVolumes = if (privileged) {
-            readLocalAppVolumes(shizukuMediaDump, parsedPkg, mediaInfo.isPlaying)
+            readLocalAppVolumes(shizukuMediaDump, mediaInfo.packageName, mediaInfo.isPlaying)
         } else {
             emptyList()
         }
@@ -767,6 +831,7 @@ class LocalDeviceLinkAgent(
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun buildAudioOutputRoutes(): List<AudioOutputRoute> {
         val am = audioManager ?: return emptyList()
         val routes = linkedMapOf<String, AudioOutputRoute>()
@@ -790,28 +855,37 @@ class LocalDeviceLinkAgent(
                 AudioDeviceInfo.TYPE_USB_HEADSET -> hasUsb = true
             }
         }
-        val btActive = hasBt && commType != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-        val wiredActive = hasWired
-        val usbActive = hasUsb
+        val activeType = when {
+            commType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "SPEAKER"
+            commType == AudioDeviceInfo.TYPE_USB_HEADSET || commType == AudioDeviceInfo.TYPE_USB_DEVICE -> "USB"
+            commType == AudioDeviceInfo.TYPE_WIRED_HEADSET || commType == AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "WIRED"
+            commType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                commType == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                commType == AudioDeviceInfo.TYPE_BLE_HEADSET -> "BLUETOOTH"
+            hasBt && runCatching { am.isBluetoothA2dpOn || am.isBluetoothScoOn }.getOrDefault(true) -> "BLUETOOTH"
+            hasUsb -> "USB"
+            hasWired -> "WIRED"
+            else -> "SPEAKER"
+        }
         routes["speaker"] = AudioOutputRoute(
             id = "speaker",
             label = "Device Speaker",
             type = "SPEAKER",
-            isActive = !btActive && !wiredActive && !usbActive
+            isActive = activeType == "SPEAKER"
         )
         if (hasBt) {
             routes["bluetooth"] = AudioOutputRoute(
                 id = "bluetooth",
                 label = "Bluetooth Audio",
                 type = "BLUETOOTH",
-                isActive = btActive
+                isActive = activeType == "BLUETOOTH"
             )
         }
         if (hasWired) {
-            routes["wired"] = AudioOutputRoute("wired", "Wired Headphones", "WIRED", wiredActive)
+            routes["wired"] = AudioOutputRoute("wired", "Wired Headphones", "WIRED", activeType == "WIRED")
         }
         if (hasUsb) {
-            routes["usb"] = AudioOutputRoute("usb", "USB Audio", "USB", usbActive)
+            routes["usb"] = AudioOutputRoute("usb", "USB Audio", "USB", activeType == "USB")
         }
         return routes.values.toList()
     }
@@ -894,6 +968,7 @@ class LocalDeviceLinkAgent(
     }
 
     private suspend fun seekMedia(deltaMs: Long) {
+        if (kotlin.math.abs(deltaMs) < 1_000L) return
         val steps = (kotlin.math.abs(deltaMs) / 10_000L).toInt().coerceIn(1, 6)
         val act = if (deltaMs >= 0L) "fast_forward" else "rewind"
         repeat(steps) { dispatchMediaAction(act) }
@@ -929,7 +1004,7 @@ class LocalDeviceLinkAgent(
         }
     }
 
-    private suspend fun setAudioOutput(type: String) {
+    private suspend fun setAudioOutput(type: String): String {
         val am = audioManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && am != null) {
             val outputs = am.availableCommunicationDevices
@@ -940,18 +1015,30 @@ class LocalDeviceLinkAgent(
                         it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                         it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
                 }
+                "WIRED" -> outputs.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                }
+                "USB" -> outputs.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_USB_DEVICE
+                }
                 else -> null
             }
             if (match != null && runCatching { am.setCommunicationDevice(match) }.getOrDefault(false)) {
-                return
+                return "Audio output -> ${type.lowercase().replaceFirstChar { it.uppercaseChar() }}"
             }
         }
-        if (shizukuBridge.status.value.isReady) {
-            val useVal = if (type == "SPEAKER") 1 else 0
-            shizukuBridge.runShell("cmd audio set-force-use 1 $useVal")
-        } else {
-            openAudioSwitcher()
+        if (hasPrivilegedShell()) {
+            val forceCmd = when (type) {
+                "SPEAKER" -> "cmd audio set-force-use 1 1"
+                else -> "cmd audio set-force-use 1 0"
+            }
+            runPrivilegedShell(forceCmd)
+            return "Updated audio output -> $type"
         }
+        openAudioSwitcher()
+        return "Opened system Audio Output Switcher"
     }
 
     @SuppressLint("MissingPermission")
@@ -1222,7 +1309,7 @@ class LocalDeviceLinkAgent(
             val appInfo = info.activityInfo?.applicationInfo ?: return@mapNotNull null
             val isSys = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             if (!includeSystem && isSys) return@mapNotNull null
-            val label = info.loadLabel(pm)?.toString().orEmpty().ifBlank { appInfo.packageName }
+            val label = info.loadLabel(pm).toString().ifBlank { appInfo.packageName }
             ManagedAppInfo(
                 packageName = appInfo.packageName,
                 label = label,
@@ -1445,8 +1532,8 @@ class LocalDeviceLinkAgent(
             }.getOrDefault("")
         }
         if (direct.isNotBlank()) return direct
-        if (shizukuBridge.status.value.isReady) {
-            val shellOut = shizukuBridge.runShell("cmd clipboard get-text 2>/dev/null").getOrNull()?.trim().orEmpty()
+        if (hasPrivilegedShell()) {
+            val shellOut = runPrivilegedShell("cmd clipboard get-text 2>/dev/null").getOrNull()?.trim().orEmpty()
             if (shellOut.isNotBlank() && !shellOut.startsWith("Unknown command", ignoreCase = true)) {
                 return shellOut
             }
@@ -1485,16 +1572,83 @@ class LocalDeviceLinkAgent(
         return normalized
     }
 
-    private suspend fun triggerLocalScreenshot(): String {
+    private suspend fun triggerLocalScreenshot(): JSONObject {
         if (hasPrivilegedShell()) {
             val fileName = "DockLink_${System.currentTimeMillis()}.png"
             val path = "/sdcard/Pictures/$fileName"
-            val cmd = "mkdir -p /sdcard/Pictures && screencap -p $path && am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$path >/dev/null 2>&1 || input keyevent 120"
-            runPrivilegedShell(cmd).getOrThrow()
-            return "Saved $fileName"
+            val cmd = "mkdir -p /sdcard/Pictures && screencap -p $path && [ -s $path ] && { am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$path >/dev/null 2>&1 || true; echo DOCKLINK_CAP_OK; } || echo DOCKLINK_CAP_FAIL"
+            val out = runPrivilegedShell(cmd).getOrThrow()
+            if (!out.contains("DOCKLINK_CAP_OK")) {
+                error("Screenshot failed on target device")
+            }
+            val previewBase64 = encodeCompactScreenshotPreview(path)
+            return JSONObject()
+                .put("status", "ok")
+                .put("output", "Saved $fileName")
+                .put("fileName", fileName)
+                .put("remotePath", path)
+                .put("previewBase64", previewBase64)
         }
         error("Screenshot requires Local ADB or Wireless ADB on target device")
     }
+
+    private suspend fun encodeCompactScreenshotPreview(path: String): String = runCatching {
+        val rawBytes = run {
+            val f = File(path)
+            if (f.exists() && f.canRead() && f.length() in 1L..16_000_000L) {
+                f.readBytes()
+            } else {
+                val b64 = runPrivilegedShell("base64 $path 2>/dev/null | tr -d '\\n\\r'").getOrNull().orEmpty()
+                if (b64.isNotBlank()) Base64.decode(b64, Base64.DEFAULT) else ByteArray(0)
+            }
+        }
+        if (rawBytes.isEmpty()) return@runCatching ""
+        val maxDim = 540
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, boundsOpts)
+        var sampleSize = 1
+        val largest = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+        while (largest / (sampleSize * 2) >= maxDim && sampleSize < 16) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return@runCatching ""
+        try {
+            val w = decoded.width.coerceAtLeast(1)
+            val h = decoded.height.coerceAtLeast(1)
+            val scale = if (w > maxDim || h > maxDim) {
+                maxDim.toFloat() / maxOf(w, h).toFloat()
+            } else 1f
+            val scaled = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (w * scale).roundToInt().coerceAtLeast(1),
+                    (h * scale).roundToInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                decoded
+            }
+            try {
+                var quality = 70
+                var compressed = ByteArray(0)
+                while (quality >= 35) {
+                    val baos = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                    compressed = baos.toByteArray()
+                    if (compressed.size <= 22_000) break
+                    quality -= 15
+                }
+                if (compressed.isNotEmpty() && compressed.size <= 24_000) {
+                    Base64.encodeToString(compressed, Base64.NO_WRAP)
+                } else ""
+            } finally {
+                if (scaled !== decoded) scaled.recycle()
+            }
+        } finally {
+            decoded.recycle()
+        }
+    }.getOrDefault("")
 
     private suspend fun triggerLocalLockScreen() {
         if (hasPrivilegedShell()) {

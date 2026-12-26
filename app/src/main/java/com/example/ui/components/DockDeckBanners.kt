@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -347,7 +348,7 @@ fun DockHeroBanner(
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
-                                .width(DECK_ACTION_BUTTON_WIDTH)
+                                .widthIn(min = DECK_ACTION_BUTTON_WIDTH, max = 168.dp)
                                 .heightIn(min = 48.dp)
                                 .testTag("hero_open_stream_button")
                         ) {
@@ -621,7 +622,7 @@ fun ControlDeckBanner(
                                 contentColor = MaterialTheme.colorScheme.onSecondary
                             ),
                             modifier = Modifier
-                                .width(DECK_ACTION_BUTTON_WIDTH)
+                                .widthIn(min = DECK_ACTION_BUTTON_WIDTH, max = 168.dp)
                                 .heightIn(min = 48.dp)
                                 .testTag("control_deck_open_button")
                         ) {
@@ -879,7 +880,7 @@ fun TerminalDeckBanner(
                                 contentColor = MaterialTheme.colorScheme.onTertiary
                             ),
                             modifier = Modifier
-                                .width(DECK_ACTION_BUTTON_WIDTH)
+                                .widthIn(min = DECK_ACTION_BUTTON_WIDTH, max = 168.dp)
                                 .heightIn(min = 48.dp)
                                 .testTag("terminal_deck_open_button")
                         ) {
@@ -1056,7 +1057,7 @@ fun LinkDeckBanner(
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
-                                .width(DECK_ACTION_BUTTON_WIDTH)
+                                .widthIn(min = DECK_ACTION_BUTTON_WIDTH, max = 168.dp)
                                 .heightIn(min = 48.dp)
                                 .testTag("link_deck_open_button")
                         ) {
@@ -1245,7 +1246,7 @@ fun AppsDeckBanner(
                             contentColor = MaterialTheme.colorScheme.onSecondary
                         ),
                         modifier = Modifier
-                            .width(DECK_ACTION_BUTTON_WIDTH)
+                            .widthIn(min = DECK_ACTION_BUTTON_WIDTH, max = 168.dp)
                             .heightIn(min = 48.dp)
                             .testTag("apps_deck_open_button")
                     ) {

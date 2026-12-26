@@ -874,6 +874,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         if (mode == RemoteMode.GAME_MODE && adbClient.isConnected() && _uiState.value.targetApps.isEmpty()) {
             loadTargetApps()
         }
+        syncVideoSurfaceForMode(mode, activeVideoSurface)
     }
 
     private fun startLiveTelemetryPolling() {
@@ -1610,10 +1611,39 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Scrcpy Stream Session ---
 
+    @Volatile
+    private var activeVideoSurface: Surface? = null
+
+    private fun syncVideoSurfaceForMode(mode: RemoteMode, surface: Surface?) {
+        when (mode) {
+            RemoteMode.MOONLIGHT -> {
+                scrcpyClient.attachSurface(null)
+                steamLinkClient.attachVideoSurface(null)
+                moonlightSessionClient.attachSurface(surface)
+            }
+            RemoteMode.STEAM_REMOTE -> {
+                scrcpyClient.attachSurface(null)
+                moonlightSessionClient.attachSurface(null)
+                steamLinkClient.attachVideoSurface(surface)
+            }
+            RemoteMode.VNC, RemoteMode.RDP, RemoteMode.CHROME_REMOTE,
+            RemoteMode.RUSTDESK, RemoteMode.XPRA, RemoteMode.SELKIES,
+            RemoteMode.NOMACHINE, RemoteMode.DESKFLOW -> {
+                scrcpyClient.attachSurface(null)
+                moonlightSessionClient.attachSurface(null)
+                steamLinkClient.attachVideoSurface(null)
+            }
+            else -> {
+                moonlightSessionClient.attachSurface(null)
+                steamLinkClient.attachVideoSurface(null)
+                scrcpyClient.attachSurface(surface)
+            }
+        }
+    }
+
     fun attachVideoSurface(surface: Surface?) {
-        scrcpyClient.attachSurface(surface)
-        moonlightSessionClient.attachSurface(surface)
-        steamLinkClient.attachVideoSurface(surface)
+        activeVideoSurface = surface
+        syncVideoSurfaceForMode(_uiState.value.streamConfig.mode, surface)
     }
 
     fun startStreamSession() {
@@ -1692,7 +1722,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             when (extraProto) {
                 com.example.core.remotedesktop.ExtraRemoteProtocol.RUSTDESK,
                 com.example.core.remotedesktop.ExtraRemoteProtocol.NOMACHINE -> {
-                    val preferApp = extraCfg.routingPreference == ClientRoutingPreference.EXTERNAL_APP
+                    val preferApp = extraCfg.routingFor(extraProto) == ClientRoutingPreference.EXTERNAL_APP
                     if (preferApp) openExtraRemoteExternalApp(extraProto) else startExtraRemoteEmbeddedWeb(extraProto)
                 }
                 com.example.core.remotedesktop.ExtraRemoteProtocol.XPRA,
@@ -1706,7 +1736,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     probeOrConnectExtraRemote(extraProto)
                 }
                 com.example.core.remotedesktop.ExtraRemoteProtocol.STEAM_REMOTE -> {
-                    if (extraCfg.routingPreference == ClientRoutingPreference.EXTERNAL_APP) {
+                    if (extraCfg.routingFor(extraProto) == ClientRoutingPreference.EXTERNAL_APP) {
                         openExtraRemoteExternalApp(extraProto)
                     } else {
                         launchSteamBigPictureEmbedded()
@@ -1831,74 +1861,261 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reconnectStream() {
+        val mode = _uiState.value.streamConfig.mode
         viewModelScope.launch(Dispatchers.IO) {
-            scrcpyClient.stopSession()
-            logEvent("SCRCPY", "Reconnecting stream...")
+            stopStreamSession()
+            logEvent(if (mode.isPcRemote) mode.shortLabel.uppercase() else "SCRCPY", "Reconnecting stream...")
             delay(250L)
             startStreamSession()
         }
     }
 
     fun sendRemoteTouch(action: Int, normX: Float, normY: Float) {
-        if (uiState.value.streamConfig.mode == RemoteMode.VNC && vncSessionClient.isInputReady()) {
-            vncSessionClient.sendNormalizedTouch(action, normX, normY)
-            return
+        when (uiState.value.streamConfig.mode) {
+            RemoteMode.MOONLIGHT -> {
+                if (moonlightSessionClient.state.value.isStreaming) {
+                    moonlightSessionClient.sendNormalizedTouch(action, normX, normY)
+                }
+            }
+            RemoteMode.VNC -> {
+                if (vncSessionClient.isInputReady()) {
+                    vncSessionClient.sendNormalizedTouch(action, normX, normY)
+                }
+            }
+            RemoteMode.RDP -> {
+                if (freeRdpSessionClient.isInputReady()) {
+                    freeRdpSessionClient.sendNormalizedTouch(action, normX, normY)
+                }
+            }
+            RemoteMode.STEAM_REMOTE, RemoteMode.CHROME_REMOTE,
+            RemoteMode.RUSTDESK, RemoteMode.XPRA, RemoteMode.SELKIES,
+            RemoteMode.NOMACHINE, RemoteMode.DESKFLOW -> Unit
+            else -> scrcpyClient.sendTouchNormalized(action, normX, normY)
         }
-        if (uiState.value.streamConfig.mode == RemoteMode.RDP && freeRdpSessionClient.isInputReady()) {
-            freeRdpSessionClient.sendNormalizedTouch(action, normX, normY)
-            return
-        }
-        scrcpyClient.sendTouchNormalized(action, normX, normY)
     }
 
-    fun sendRemoteSwipe(x1: Float, y1: Float, x2: Float, y2: Float) =
+    fun sendRemoteMouseButton(buttonBit: Int, pressed: Boolean) {
+        when (uiState.value.streamConfig.mode) {
+            RemoteMode.MOONLIGHT -> if (moonlightSessionClient.state.value.isStreaming) {
+                moonlightSessionClient.sendMouseButton(buttonBit, pressed)
+            }
+            RemoteMode.VNC -> if (vncSessionClient.isInputReady()) {
+                vncSessionClient.setMouseButton(buttonBit, pressed)
+            }
+            RemoteMode.RDP -> if (freeRdpSessionClient.isInputReady()) {
+                freeRdpSessionClient.setMouseButton(buttonBit, pressed)
+            }
+            else -> Unit
+        }
+    }
+
+    fun sendRemoteWheel(delta: Int) {
+        if (delta == 0) return
+        when (uiState.value.streamConfig.mode) {
+            RemoteMode.MOONLIGHT -> if (moonlightSessionClient.state.value.isStreaming) {
+                moonlightSessionClient.sendMouseWheel(delta)
+            }
+            RemoteMode.VNC -> if (vncSessionClient.isInputReady()) {
+                vncSessionClient.sendRelativePointerDelta(0, 0, delta)
+            }
+            RemoteMode.RDP -> if (freeRdpSessionClient.isInputReady()) {
+                freeRdpSessionClient.sendRelativePointerDelta(0, 0, delta)
+            }
+            else -> {
+                val dy = if (delta > 0) 0.16f else -0.16f
+                scrcpyClient.sendSwipeNormalized(0.5f, 0.5f, 0.5f, (0.5f + dy).coerceIn(0.05f, 0.95f))
+            }
+        }
+    }
+
+    fun sendRemoteSwipe(x1: Float, y1: Float, x2: Float, y2: Float) {
+        if (uiState.value.streamConfig.mode.isPcRemote) {
+            sendRemoteTouch(android.view.MotionEvent.ACTION_DOWN, x1, y1)
+            sendRemoteTouch(android.view.MotionEvent.ACTION_MOVE, x2, y2)
+            sendRemoteTouch(android.view.MotionEvent.ACTION_UP, x2, y2)
+            return
+        }
         scrcpyClient.sendSwipeNormalized(x1, y1, x2, y2)
+    }
 
     fun sendRemoteKey(keyCode: Int) {
-        if (moonlightSessionClient.state.value.isStreaming && uiState.value.streamConfig.mode == RemoteMode.MOONLIGHT) {
-            val spoof = settings.value.moonlightVPlusConfig.controllerSpoof
-            val includeGyro = settings.value.moonlightVPlusConfig.gyroAimEnabled || settings.value.gamepadDsuServerEnabled
-            moonlightSessionClient.dispatchGameStreamInput(
-                summary = "keyevent $keyCode",
-                spoofType = spoof,
-                includeGyro = includeGyro
-            )
-            logEvent("MOONLIGHT", "Sent keyevent $keyCode")
-            return
+        when (uiState.value.streamConfig.mode) {
+            RemoteMode.MOONLIGHT -> {
+                if (moonlightSessionClient.state.value.isStreaming) {
+                    moonlightSessionClient.sendAdbKey(keyCode)
+                    logEvent("MOONLIGHT", "Sent keyevent $keyCode")
+                }
+            }
+            RemoteMode.VNC -> {
+                if (vncSessionClient.isInputReady()) {
+                    vncSessionClient.sendAdbKey(keyCode)
+                    logEvent("VNC", "Sent keyevent $keyCode")
+                }
+            }
+            RemoteMode.RDP -> {
+                if (freeRdpSessionClient.isInputReady()) {
+                    freeRdpSessionClient.sendAdbKey(keyCode)
+                    logEvent("FREERDP", "Sent keyevent $keyCode")
+                }
+            }
+            RemoteMode.STEAM_REMOTE, RemoteMode.CHROME_REMOTE,
+            RemoteMode.RUSTDESK, RemoteMode.XPRA, RemoteMode.SELKIES,
+            RemoteMode.NOMACHINE, RemoteMode.DESKFLOW -> Unit
+            else -> {
+                scrcpyClient.sendKeyEvent(keyCode)
+                logEvent("SCRCPY", "Sent keyevent $keyCode")
+            }
         }
-        if (uiState.value.streamConfig.mode == RemoteMode.VNC && vncSessionClient.isInputReady()) {
-            vncSessionClient.sendAdbKey(keyCode)
-            logEvent("VNC", "Sent keyevent $keyCode")
-            return
-        }
-        if (uiState.value.streamConfig.mode == RemoteMode.RDP && freeRdpSessionClient.isInputReady()) {
-            freeRdpSessionClient.sendAdbKey(keyCode)
-            logEvent("FREERDP", "Sent keyevent $keyCode")
-            return
-        }
-        scrcpyClient.sendKeyEvent(keyCode)
-        logEvent("SCRCPY", "Sent keyevent $keyCode")
     }
 
-    fun sendRemoteKeyAction(keyCode: Int, pressed: Boolean) =
-        scrcpyClient.sendKeyAction(keyCode, pressed)
+    fun sendRemoteKeyWithMeta(keyCode: Int, metaState: Int) {
+        if (metaState == 0) {
+            sendRemoteKey(keyCode)
+            return
+        }
+        when (uiState.value.streamConfig.mode) {
+            RemoteMode.MOONLIGHT -> if (moonlightSessionClient.state.value.isStreaming) {
+                moonlightSessionClient.sendAdbKey(keyCode, modifiers = metaState)
+                logEvent("MOONLIGHT", "Sent keyevent $keyCode (meta=$metaState)")
+            }
+            RemoteMode.VNC -> if (vncSessionClient.isInputReady()) {
+                val hidMods = metaStateToHidMods(metaState)
+                val usage = androidKeyToSimpleHidUsage(keyCode)
+                if (usage != null) vncSessionClient.sendHidKey(usage, hidMods) else vncSessionClient.sendAdbKey(keyCode)
+            }
+            RemoteMode.RDP -> if (freeRdpSessionClient.isInputReady()) {
+                val hidMods = metaStateToHidMods(metaState)
+                val usage = androidKeyToSimpleHidUsage(keyCode)
+                if (usage != null) freeRdpSessionClient.sendHidKey(usage, hidMods) else freeRdpSessionClient.sendAdbKey(keyCode)
+            }
+            RemoteMode.STEAM_REMOTE, RemoteMode.CHROME_REMOTE,
+            RemoteMode.RUSTDESK, RemoteMode.XPRA, RemoteMode.SELKIES,
+            RemoteMode.NOMACHINE, RemoteMode.DESKFLOW -> Unit
+            else -> {
+                scrcpyClient.sendKeyEventWithMeta(keyCode, metaState)
+                logEvent("SCRCPY", "Sent keyevent $keyCode (meta=$metaState)")
+            }
+        }
+    }
+
+    fun sendRemoteHidKey(hidUsage: Byte?, hidMods: Byte, adbKey: Int?) {
+        val modsInt = hidMods.toInt() and 0xFF
+        val usageInt = hidUsage?.let { it.toInt() and 0xFF }
+        when (uiState.value.streamConfig.mode) {
+            RemoteMode.VNC -> if (vncSessionClient.isInputReady()) {
+                if (usageInt != null) vncSessionClient.sendHidKey(usageInt, modsInt)
+                else if (adbKey != null) vncSessionClient.sendAdbKey(adbKey)
+            }
+            RemoteMode.RDP -> if (freeRdpSessionClient.isInputReady()) {
+                if (usageInt != null) freeRdpSessionClient.sendHidKey(usageInt, modsInt)
+                else if (adbKey != null) freeRdpSessionClient.sendAdbKey(adbKey)
+            }
+            RemoteMode.MOONLIGHT -> if (moonlightSessionClient.state.value.isStreaming && adbKey != null) {
+                moonlightSessionClient.sendAdbKey(adbKey, modifiers = hidModsToMetaState(modsInt))
+            }
+            RemoteMode.STEAM_REMOTE, RemoteMode.CHROME_REMOTE,
+            RemoteMode.RUSTDESK, RemoteMode.XPRA, RemoteMode.SELKIES,
+            RemoteMode.NOMACHINE, RemoteMode.DESKFLOW -> Unit
+            else -> if (adbKey != null) {
+                val meta = hidModsToMetaState(modsInt)
+                if (meta != 0) scrcpyClient.sendKeyEventWithMeta(adbKey, meta)
+                else scrcpyClient.sendKeyEvent(adbKey)
+            }
+        }
+    }
+
+    fun sendRemoteMediaAction(name: String, fallbackAdbKey: Int) {
+        when (uiState.value.streamConfig.mode) {
+            RemoteMode.MOONLIGHT -> if (moonlightSessionClient.state.value.isStreaming) {
+                moonlightSessionClient.sendMediaAction(name)
+            }
+            RemoteMode.VNC -> if (vncSessionClient.isInputReady()) {
+                vncSessionClient.sendMediaAction(name)
+            }
+            RemoteMode.RDP -> if (freeRdpSessionClient.isInputReady()) {
+                freeRdpSessionClient.sendMediaAction(name)
+            }
+            RemoteMode.STEAM_REMOTE, RemoteMode.CHROME_REMOTE,
+            RemoteMode.RUSTDESK, RemoteMode.XPRA, RemoteMode.SELKIES,
+            RemoteMode.NOMACHINE, RemoteMode.DESKFLOW -> Unit
+            else -> scrcpyClient.sendKeyEvent(fallbackAdbKey)
+        }
+    }
+
+    fun sendRemoteKeyAction(keyCode: Int, pressed: Boolean) {
+        when (uiState.value.streamConfig.mode) {
+            RemoteMode.MOONLIGHT -> if (moonlightSessionClient.state.value.isStreaming) {
+                moonlightSessionClient.sendKeyAction(keyCode, pressed)
+            }
+            RemoteMode.VNC, RemoteMode.RDP, RemoteMode.STEAM_REMOTE,
+            RemoteMode.CHROME_REMOTE, RemoteMode.RUSTDESK, RemoteMode.XPRA,
+            RemoteMode.SELKIES, RemoteMode.NOMACHINE, RemoteMode.DESKFLOW -> {
+                if (pressed) sendRemoteKey(keyCode)
+            }
+            else -> scrcpyClient.sendKeyAction(keyCode, pressed)
+        }
+    }
 
     fun sendRemoteText(text: String) {
-        if (uiState.value.streamConfig.mode == RemoteMode.VNC && vncSessionClient.isInputReady()) {
-            vncSessionClient.sendText(text)
-            logEvent("VNC", "Sent text input")
-            return
+        when (uiState.value.streamConfig.mode) {
+            RemoteMode.MOONLIGHT -> if (moonlightSessionClient.state.value.isStreaming) {
+                moonlightSessionClient.sendText(text)
+                logEvent("MOONLIGHT", "Sent text input")
+            }
+            RemoteMode.VNC -> if (vncSessionClient.isInputReady()) {
+                vncSessionClient.sendText(text)
+                logEvent("VNC", "Sent text input")
+            }
+            RemoteMode.RDP -> if (freeRdpSessionClient.isInputReady()) {
+                freeRdpSessionClient.sendText(text)
+                logEvent("FREERDP", "Sent text input")
+            }
+            RemoteMode.STEAM_REMOTE, RemoteMode.CHROME_REMOTE,
+            RemoteMode.RUSTDESK, RemoteMode.XPRA, RemoteMode.SELKIES,
+            RemoteMode.NOMACHINE, RemoteMode.DESKFLOW -> Unit
+            else -> {
+                scrcpyClient.sendText(text)
+                logEvent("SCRCPY", "Sent text input")
+            }
         }
-        if (uiState.value.streamConfig.mode == RemoteMode.RDP && freeRdpSessionClient.isInputReady()) {
-            freeRdpSessionClient.sendText(text)
-            logEvent("FREERDP", "Sent text input")
-            return
-        }
-        scrcpyClient.sendText(text)
-        logEvent("SCRCPY", "Sent text input")
+    }
+
+    private fun hidModsToMetaState(hidMods: Int): Int {
+        var meta = 0
+        if ((hidMods and 0x01) != 0 || (hidMods and 0x10) != 0) meta = meta or android.view.KeyEvent.META_CTRL_ON or android.view.KeyEvent.META_CTRL_LEFT_ON
+        if ((hidMods and 0x02) != 0 || (hidMods and 0x20) != 0) meta = meta or android.view.KeyEvent.META_SHIFT_ON or android.view.KeyEvent.META_SHIFT_LEFT_ON
+        if ((hidMods and 0x04) != 0 || (hidMods and 0x40) != 0) meta = meta or android.view.KeyEvent.META_ALT_ON or android.view.KeyEvent.META_ALT_LEFT_ON
+        if ((hidMods and 0x08) != 0 || (hidMods and 0x80) != 0) meta = meta or android.view.KeyEvent.META_META_ON or android.view.KeyEvent.META_META_LEFT_ON
+        return meta
+    }
+
+    private fun metaStateToHidMods(metaState: Int): Int {
+        var mods = 0
+        if ((metaState and android.view.KeyEvent.META_CTRL_ON) != 0) mods = mods or 0x01
+        if ((metaState and android.view.KeyEvent.META_SHIFT_ON) != 0) mods = mods or 0x02
+        if ((metaState and android.view.KeyEvent.META_ALT_ON) != 0) mods = mods or 0x04
+        if ((metaState and android.view.KeyEvent.META_META_ON) != 0) mods = mods or 0x08
+        return mods
+    }
+
+    private fun androidKeyToSimpleHidUsage(keyCode: Int): Int? = when (keyCode) {
+        in android.view.KeyEvent.KEYCODE_A..android.view.KeyEvent.KEYCODE_Z -> 0x04 + (keyCode - android.view.KeyEvent.KEYCODE_A)
+        in android.view.KeyEvent.KEYCODE_1..android.view.KeyEvent.KEYCODE_9 -> 0x1E + (keyCode - android.view.KeyEvent.KEYCODE_1)
+        android.view.KeyEvent.KEYCODE_0 -> 0x27
+        android.view.KeyEvent.KEYCODE_ENTER -> 0x28
+        android.view.KeyEvent.KEYCODE_ESCAPE -> 0x29
+        android.view.KeyEvent.KEYCODE_DEL -> 0x2A
+        android.view.KeyEvent.KEYCODE_TAB -> 0x2B
+        android.view.KeyEvent.KEYCODE_SPACE -> 0x2C
+        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 0x4F
+        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> 0x50
+        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> 0x51
+        android.view.KeyEvent.KEYCODE_DPAD_UP -> 0x52
+        else -> null
     }
 
     fun toggleTargetScreenPower(on: Boolean) {
+        if (_uiState.value.streamConfig.mode.isPcRemote) return
         viewModelScope.launch(Dispatchers.IO) {
             if (!on) {
                 displayRecovery.markDisplayDirtyBeforeModification(adbClient.connectedEndpoint.value)
@@ -2097,6 +2314,12 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             showBanner(if (enabled) "Remote destructive Link commands enabled" else "Remote destructive Link commands blocked")
         }
     }
+
+    fun trustedLinkPeerCount(): Int =
+        deviceLink.transportRouter.securityPolicy.trustedPeerCount()
+
+    fun trustedTlsPinCount(): Int =
+        deviceLink.transportRouter.securityPolicy.tlsPinCount()
 
     fun clearTrustedLinkPeers() {
         deviceLink.transportRouter.securityPolicy.clearTrustedPeers()
@@ -2909,6 +3132,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setLinkLiveAutoSyncEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferences.setLinkLiveAutoSyncEnabled(enabled)
+        }
+        logEvent("LINK", if (enabled) "Live auto-sync enabled" else "Live auto-sync paused")
+    }
+
     fun resolveTelemetryPermissionPrompt(allowed: Boolean) =
         fleetTelemetry.resolveTelemetryPermissionPrompt(allowed)
 
@@ -2968,6 +3198,18 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetAllSettingsToDefaults() {
         viewModelScope.launch(Dispatchers.IO) {
+            settings.value.resolvedCustomHeroBannerPaths().forEach { oldPath ->
+                runCatching { java.io.File(oldPath).delete() }
+            }
+            deviceLink.transportRouter.securityPolicy.allowDestructiveRemoteCommands = false
+            com.example.ui.components.ControllerSkinState.update(
+                getApplication(),
+                com.example.ui.components.ControllerSkin.DOCK
+            )
+            com.example.ui.components.ControllerSkinState.updateTactilePress(
+                getApplication(),
+                true
+            )
             preferences.resetSettingsToDefaults()
             val defaultRatio = _uiState.value.aspectRatioOptions.firstOrNull { it.isNative }
                 ?: AspectRatioOption.DEFAULT_16_9

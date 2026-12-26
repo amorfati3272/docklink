@@ -142,6 +142,7 @@ class DockPreferences(private val context: Context) {
             lastLinkTransportId = prefs[KEY_LAST_LINK_TRANSPORT_ID] ?: "auto",
             autoConnectLinkPeer = prefs[KEY_AUTO_CONNECT_LINK_PEER] ?: true,
             linkHostServerEnabled = prefs[KEY_LINK_HOST_SERVER_ENABLED] ?: true,
+            linkLiveAutoSyncEnabled = prefs[KEY_LINK_LIVE_AUTO_SYNC] ?: true,
             lastLinkedPeerKey = prefs[KEY_LAST_LINKED_PEER_KEY] ?: "",
             pinnedHeaderDeviceKey = prefs[KEY_PINNED_HEADER_DEVICE_KEY] ?: "",
             savedDeviceProfiles = run {
@@ -436,6 +437,10 @@ class DockPreferences(private val context: Context) {
 
     suspend fun setLinkHostServerEnabled(enabled: Boolean) {
         context.dockDataStore.edit { it[KEY_LINK_HOST_SERVER_ENABLED] = enabled }
+    }
+
+    suspend fun setLinkLiveAutoSyncEnabled(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_LINK_LIVE_AUTO_SYNC] = enabled }
     }
 
     suspend fun setLastLinkedPeerKey(peerKey: String) {
@@ -1018,6 +1023,7 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_LAST_LINK_TRANSPORT_ID] = "auto"
             prefs[KEY_AUTO_CONNECT_LINK_PEER] = true
             prefs[KEY_LINK_HOST_SERVER_ENABLED] = true
+            prefs[KEY_LINK_LIVE_AUTO_SYNC] = true
             prefs[KEY_WATCH_QUICK_CARD_COUNT] = 6
             prefs[KEY_WATCH_QUICK_SHORTCUTS] = com.example.core.wear.WatchQuickShortcut.serializeSlots(
                 com.example.core.wear.WatchQuickShortcut.DEFAULT_NINE
@@ -1036,6 +1042,10 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_PAUSE_POLLING_IN_BG] = true
             prefs[KEY_POWER_SUBSYSTEM_OVERRIDES] = ""
             prefs[KEY_BACKGROUND_TELEMETRY_INTERVAL_MIN] = 5
+            prefs[KEY_ALLOW_REMOTE_ADB_SHELL] = false
+            prefs[KEY_ALLOW_DESTRUCTIVE_LINK_OPS] = false
+            prefs[KEY_SHARE_TELEMETRY_WITH_PEERS] = true
+            prefs[KEY_BACKGROUND_TELEMETRY_ENABLED] = true
         }
     }
 
@@ -1456,6 +1466,7 @@ class DockPreferences(private val context: Context) {
         private val KEY_LAST_LINK_TRANSPORT_ID = stringPreferencesKey("last_link_transport_id")
         private val KEY_AUTO_CONNECT_LINK_PEER = booleanPreferencesKey("auto_connect_link_peer")
         private val KEY_LINK_HOST_SERVER_ENABLED = booleanPreferencesKey("link_host_server_enabled")
+        private val KEY_LINK_LIVE_AUTO_SYNC = booleanPreferencesKey("link_live_auto_sync")
         private val KEY_LAST_LINKED_PEER_KEY = stringPreferencesKey("last_linked_peer_key")
         private val KEY_PINNED_HEADER_DEVICE_KEY = stringPreferencesKey("pinned_header_device_key")
         private val KEY_SAVED_DEVICE_PROFILES = stringPreferencesKey("saved_device_profiles")

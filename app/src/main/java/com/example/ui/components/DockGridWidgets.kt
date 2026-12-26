@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.cast.CastReceiverState
 import com.example.core.link.DarkModeState
 import com.example.core.link.DeviceLinkState
 import com.example.core.link.DndMode
@@ -47,6 +48,7 @@ import com.example.ui.icons.filled.BatterySaver
 import com.example.ui.icons.filled.BatteryStd
 import com.example.ui.icons.filled.Bluetooth
 import com.example.ui.icons.filled.BrightnessAuto
+import com.example.ui.icons.filled.Cast
 import com.example.ui.icons.filled.CenterFocusStrong
 import com.example.ui.icons.filled.DarkMode
 import com.example.ui.icons.filled.DoNotDisturbOn
@@ -54,11 +56,14 @@ import com.example.ui.icons.filled.Memory
 import com.example.ui.icons.filled.NightlightRound
 import com.example.ui.icons.filled.NotificationsActive
 import com.example.ui.icons.filled.Pause
+import com.example.ui.icons.filled.Public
 import com.example.ui.icons.filled.ScreenLockRotation
 import com.example.ui.icons.filled.SkipNext
 import com.example.ui.icons.filled.SkipPrevious
 import com.example.ui.icons.filled.Speed
+import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.Thermostat
+import com.example.ui.icons.filled.Tv
 import com.example.ui.icons.filled.VolumeOff
 import com.example.ui.icons.filled.VolumeUp
 import com.example.ui.icons.filled.Wifi
@@ -580,6 +585,252 @@ private fun HardwareMetricBlock(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+fun DockCastControlWidget(
+    castReceiverState: CastReceiverState,
+    orientation: DockTileOrientation,
+    accent: Color,
+    onCastAction: (String) -> Unit,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    val active = castReceiverState.activeMedia
+    val isRunning = castReceiverState.running
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_cast_controls"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (orientation != DockTileOrientation.COMPACT) {
+            val subtitle = when {
+                active != null -> "${active.protocol.displayName} · ${active.title}"
+                isRunning -> castReceiverState.webCasterUrl ?: "Receiver ready on LAN"
+                else -> "Receiver standby · Tap Start or Web Caster"
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (active != null || isRunning) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+        }
+
+        if (active != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DockTransportButton(
+                    icon = if (active.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    label = if (orientation == DockTileOrientation.HORIZONTAL) {
+                        if (active.isPlaying) "Pause" else "Play"
+                    } else null,
+                    contentDescription = if (active.isPlaying) "Pause Cast media" else "Play Cast media",
+                    selected = active.isPlaying,
+                    accent = accent,
+                    onClick = { onCastAction("play_pause") },
+                    testTag = "${testTagPrefix}_cast_play_pause_btn",
+                    modifier = Modifier.weight(1f)
+                )
+                DockTransportButton(
+                    icon = Icons.Filled.Tv,
+                    label = if (orientation == DockTileOrientation.HORIZONTAL) "Stage" else null,
+                    contentDescription = "Open Cast Stage",
+                    selected = true,
+                    accent = accent,
+                    onClick = { onCastAction("open_stage") },
+                    testTag = "${testTagPrefix}_cast_stage_btn",
+                    modifier = Modifier.weight(1f)
+                )
+                DockTransportButton(
+                    icon = Icons.Filled.Stop,
+                    label = null,
+                    contentDescription = "Stop Cast media",
+                    selected = false,
+                    accent = MaterialTheme.colorScheme.error,
+                    onClick = { onCastAction("stop_cast") },
+                    testTag = "${testTagPrefix}_cast_stop_btn",
+                    modifier = Modifier.weight(0.85f)
+                )
+            }
+            if (orientation != DockTileOrientation.COMPACT) {
+                DockTransportButton(
+                    icon = Icons.Filled.Public,
+                    label = "Web Caster",
+                    contentDescription = "Open Web Caster",
+                    selected = false,
+                    accent = accent,
+                    onClick = { onCastAction("web_caster") },
+                    testTag = "${testTagPrefix}_cast_web_caster_btn",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DockTransportButton(
+                    icon = if (isRunning) Icons.Filled.Stop else Icons.Filled.Cast,
+                    label = if (orientation == DockTileOrientation.HORIZONTAL) {
+                        if (isRunning) "Stop" else "Start"
+                    } else null,
+                    contentDescription = if (isRunning) "Stop Cast Receiver" else "Start Cast Receiver",
+                    selected = isRunning,
+                    accent = accent,
+                    onClick = { onCastAction("toggle_receiver") },
+                    testTag = "${testTagPrefix}_cast_toggle_btn",
+                    modifier = Modifier.weight(1f)
+                )
+                DockTransportButton(
+                    icon = Icons.Filled.Tv,
+                    label = if (orientation == DockTileOrientation.HORIZONTAL) "Stage" else null,
+                    contentDescription = "Open Cast Stage",
+                    selected = false,
+                    accent = accent,
+                    onClick = { onCastAction("open_stage") },
+                    testTag = "${testTagPrefix}_cast_stage_btn",
+                    modifier = Modifier.weight(1f)
+                )
+                DockTransportButton(
+                    icon = Icons.Filled.Public,
+                    label = if (orientation == DockTileOrientation.HORIZONTAL) "Web Cast" else null,
+                    contentDescription = "Open Web Caster",
+                    selected = false,
+                    accent = MaterialTheme.colorScheme.primary,
+                    onClick = { onCastAction("web_caster") },
+                    testTag = "${testTagPrefix}_cast_web_caster_btn",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DockCastLiveStrip(
+    castReceiverState: CastReceiverState,
+    onCastAction: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val active = castReceiverState.activeMedia
+    val accent = MaterialTheme.colorScheme.secondary
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (active != null) accent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("dock_cast_live_strip")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Cast,
+                    contentDescription = "Cast Receiver",
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = active?.title?.takeIf { it.isNotBlank() } ?: "Cast Receiver Live",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = when {
+                            active != null -> "${active.protocol.displayName} · ${if (active.isPlaying) "Playing" else "Paused"}"
+                            else -> castReceiverState.webCasterUrl ?: "AirPlay · Cast/DIAL · DLNA ready"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TelemetryPill(
+                    label = if (active != null) {
+                        if (active.isPlaying) "CASTING" else "PAUSED"
+                    } else {
+                        "RECEIVER ON"
+                    },
+                    dotColor = accent
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (active != null) {
+                    DockTransportButton(
+                        icon = if (active.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        label = if (active.isPlaying) "Pause" else "Play",
+                        contentDescription = if (active.isPlaying) "Pause Cast media" else "Play Cast media",
+                        selected = active.isPlaying,
+                        accent = accent,
+                        onClick = { onCastAction("play_pause") },
+                        testTag = "dock_cast_strip_play_pause_btn",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                DockTransportButton(
+                    icon = Icons.Filled.Tv,
+                    label = "Stage",
+                    contentDescription = "Open Cast Stage",
+                    selected = false,
+                    accent = accent,
+                    onClick = { onCastAction("open_stage") },
+                    testTag = "dock_cast_strip_stage_btn",
+                    modifier = Modifier.weight(1f)
+                )
+                DockTransportButton(
+                    icon = Icons.Filled.Public,
+                    label = "Web Caster",
+                    contentDescription = "Open Web Caster",
+                    selected = false,
+                    accent = MaterialTheme.colorScheme.primary,
+                    onClick = { onCastAction("web_caster") },
+                    testTag = "dock_cast_strip_web_caster_btn",
+                    modifier = Modifier.weight(1.1f)
+                )
+                DockTransportButton(
+                    icon = Icons.Filled.Stop,
+                    label = null,
+                    contentDescription = if (active != null) "Stop Cast media" else "Stop Cast Receiver",
+                    selected = false,
+                    accent = MaterialTheme.colorScheme.error,
+                    onClick = { onCastAction(if (active != null) "stop_cast" else "toggle_receiver") },
+                    testTag = "dock_cast_strip_stop_btn",
+                    modifier = Modifier.weight(0.6f)
+                )
+            }
         }
     }
 }

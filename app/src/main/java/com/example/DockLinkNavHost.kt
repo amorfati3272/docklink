@@ -24,6 +24,7 @@ import com.example.core.link.DeviceLinkState
 import com.example.core.link.VolumeStreamType
 import com.example.core.link.WifiAudioConfig
 import com.example.core.link.transports.LinkTransportState
+import com.example.core.link.transports.LinkTransportType
 import com.example.core.model.AdbConnectionState
 import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.DiscoveredAdbService
@@ -334,6 +335,7 @@ internal fun DockLinkNavHost(
     val moonlightHostState by viewModel.moonlightHostState.collectAsStateWithLifecycle()
     val castReceiverState by viewModel.castReceiverState.collectAsStateWithLifecycle()
     val wifiAudioState by viewModel.wifiAudioState.collectAsStateWithLifecycle()
+    val builtInBrowserSession by viewModel.builtInBrowserSession.collectAsStateWithLifecycle()
     val sndcpyRemoteStatus by viewModel.sndcpyRemoteStatus.collectAsStateWithLifecycle()
     val hostVolumeState by viewModel.hostVolumeState.collectAsStateWithLifecycle()
     val vncSessionState by viewModel.vncSessionState.collectAsStateWithLifecycle()
@@ -506,7 +508,10 @@ internal fun DockLinkNavHost(
                         fallbackWg = settings.wireguardConfig.peerIp
                     ).trim(),
                     castReceiverRunning = castReceiverState.running,
-                    castReceiverEndpoint = castReceiverState.webCasterUrl ?: castReceiverState.lanIp.takeIf { it.isNotBlank() }
+                    castReceiverEndpoint = castReceiverState.webCasterUrl ?: castReceiverState.lanIp.takeIf { it.isNotBlank() },
+                    homeServerConfigured = settings.homeServerUrl.isNotBlank() || settings.sunshineHost.isNotBlank(),
+                    watchPeerConnected = linkTransportState.connectedPeer?.transport == LinkTransportType.WEAR_DATA_LAYER ||
+                        linkTransportState.discoveredPeers.any { it.transport == LinkTransportType.WEAR_DATA_LAYER }
                 ),
                 onUseCaseStepAction = { action ->
                     when (action) {
@@ -702,14 +707,32 @@ internal fun DockLinkNavHost(
                             onNavigateTo(DockDestination.WEB_HUB.route)
                         }
                         com.example.ui.components.DockUseCasePreset.PRO_STREAM_STUDIO -> {
-                            viewModel.startWifiAudioMicSender(
-                                com.example.core.link.WifiAudioConfig(
-                                    role = com.example.core.link.WifiAudioRole.SEND,
-                                    source = com.example.core.link.WifiAudioSource.MICROPHONE,
-                                    delayMs = 20,
-                                    lowLatency = true
+                            val resolvedAudioTarget = listOfNotNull(
+                                linkTransportState.connectedPeer?.address?.substringBefore(':'),
+                                connectedEndpoint?.substringBefore(':'),
+                                uiState.selectedDevice?.host,
+                                settings.sunshineHost,
+                                savedDevices.firstOrNull()?.host
+                            ).map { it.trim() }
+                                .firstOrNull { host ->
+                                    host.isNotBlank() &&
+                                        host != "127.0.0.1" &&
+                                        !host.equals("localhost", ignoreCase = true) &&
+                                        host != "::1"
+                                }
+                            if (resolvedAudioTarget != null) {
+                                viewModel.startWifiAudioMicSender(
+                                    com.example.core.link.WifiAudioConfig(
+                                        role = com.example.core.link.WifiAudioRole.SEND,
+                                        targetHost = resolvedAudioTarget,
+                                        source = com.example.core.link.WifiAudioSource.MICROPHONE,
+                                        delayMs = 20,
+                                        lowLatency = true
+                                    )
                                 )
-                            )
+                            } else {
+                                viewModel.showBanner("Connect or select a target device for Wi-Fi Mic; starting Remote Camera")
+                            }
                             viewModel.updateStreamConfig {
                                 it.copy(
                                     mode = RemoteMode.REMOTE_CAM,
@@ -736,15 +759,14 @@ internal fun DockLinkNavHost(
                                 enableAirPlay = true,
                                 enableGoogleCast = true,
                                 enableDlna = true,
-                                enableMiracast = true,
                                 autoOpenIncomingMedia = true
                             )
                             viewModel.castReceiverDelegate.start(overrideConfig = nextCfg, openStage = true)
                         }
-                        com.example.ui.components.DockUseCasePreset.WEB_VIDEO_CASTER -> {
+                        com.example.ui.components.DockUseCasePreset.WEB_CASTER -> {
                             viewModel.openInBuiltInBrowser(
-                                url = "https://www.youtube.com",
-                                title = "Web Video Caster"
+                                url = "https://duckduckgo.com",
+                                title = "Web Caster"
                             )
                         }
                         com.example.ui.components.DockUseCasePreset.AIRPLAY_MEDIA_SPEAKER -> {
@@ -763,6 +785,98 @@ internal fun DockLinkNavHost(
                                 autoOpenIncomingMedia = true
                             )
                             viewModel.castReceiverDelegate.start(overrideConfig = nextCfg, openStage = true)
+                        }
+                        com.example.ui.components.DockUseCasePreset.HOME_MEDIA_CASTER -> {
+                            val serverHost = settings.sunshineHost.trim()
+                                .ifBlank { settings.moonlightVPlusConfig.tailnetHost.trim() }
+                            val targetUrl = when {
+                                settings.homeServerUrl.isNotBlank() -> settings.homeServerUrl.trim()
+                                serverHost.isNotBlank() -> "http://$serverHost:8096"
+                                else -> "https://duckduckgo.com"
+                            }
+                            viewModel.openInBuiltInBrowser(
+                                url = targetUrl,
+                                title = if (settings.homeServerUrl.isNotBlank() || serverHost.isNotBlank()) {
+                                    "Home Media Caster"
+                                } else {
+                                    "Web Caster"
+                                }
+                            )
+                        }
+                        com.example.ui.components.DockUseCasePreset.ADB_TV_PUSH -> {
+                            viewModel.openInBuiltInBrowser(
+                                url = "https://duckduckgo.com",
+                                title = "Web Caster · TV Push"
+                            )
+                            if (adbState != AdbConnectionState.CONNECTED) {
+                                viewModel.showBanner("Web Caster open — connect ADB TV in Link or pick a Cast target")
+                            }
+                        }
+                        com.example.ui.components.DockUseCasePreset.DUAL_DEVICE_CINEMA -> {
+                            val nextCfg = castReceiverState.config.copy(
+                                enableAirPlay = true,
+                                enableGoogleCast = true,
+                                enableDlna = true,
+                                autoOpenIncomingMedia = true
+                            )
+                            viewModel.castReceiverDelegate.start(overrideConfig = nextCfg, openStage = true)
+                            viewModel.startWifiAudioReceiver(
+                                com.example.core.link.WifiAudioConfig(
+                                    role = com.example.core.link.WifiAudioRole.RECEIVE,
+                                    delayMs = 35,
+                                    lowLatency = true
+                                )
+                            )
+                        }
+                        com.example.ui.components.DockUseCasePreset.WEB_CASTER_REMOTE -> {
+                            val nextCfg = castReceiverState.config.copy(
+                                enableAirPlay = true,
+                                enableGoogleCast = true,
+                                enableDlna = true,
+                                autoOpenIncomingMedia = true
+                            )
+                            if (!castReceiverState.running) {
+                                viewModel.castReceiverDelegate.start(overrideConfig = nextCfg, openStage = false)
+                            }
+                            viewModel.setLastControlInputMode("media")
+                            onSetPendingControlMode("media")
+                            onNavigateTo(DockDestination.CONTROL.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.AMBIENT_CAST_KIOSK -> {
+                            val nextCfg = castReceiverState.config.copy(
+                                enableAirPlay = true,
+                                enableGoogleCast = true,
+                                enableDlna = true,
+                                autoOpenIncomingMedia = true
+                            )
+                            viewModel.castReceiverDelegate.start(overrideConfig = nextCfg, openStage = true)
+                        }
+                        com.example.ui.components.DockUseCasePreset.SECOND_SCREEN_DESK -> {
+                            viewModel.updateStreamConfig {
+                                it.copy(
+                                    mode = RemoteMode.VIRTUAL_DISPLAY,
+                                    width = 1920,
+                                    height = 1080,
+                                    maxFps = 60,
+                                    enableAudioWithVideo = true,
+                                    vdDesktopMode = true,
+                                    inputSubset = com.example.core.model.InputSubset.ALL,
+                                    cursorMode = com.example.core.model.CursorMode.ANDROID_UHID
+                                )
+                            }
+                            onSetPendingAutoStartStream(true)
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.WATCH_WRIST_REMOTE -> {
+                            val watchPeer = linkTransportState.discoveredPeers.firstOrNull {
+                                it.transport == LinkTransportType.WEAR_DATA_LAYER
+                            }
+                            if (watchPeer != null && linkTransportState.connectedPeer?.id != watchPeer.id) {
+                                viewModel.deviceLink.connectPeer(watchPeer)
+                            } else if (watchPeer == null) {
+                                viewModel.showBanner("Open Link and scan to pair your Wear OS watch")
+                            }
+                            onNavigateTo(DockDestination.LINK.route)
                         }
                     }
                 },
@@ -954,7 +1068,23 @@ internal fun DockLinkNavHost(
                 onTogglePeerTelemetryPermission = viewModel::setPeerTelemetryPermission,
                 onTogglePeerClipboardPermission = viewModel::setPeerClipboardPermission,
                 onSavePeerAsProfile = viewModel::saveDockLinkPeerAsProfile,
-                onSaveDiscoveredPeerAsProfile = viewModel::saveDiscoveredLinkPeerAsProfile
+                onSaveDiscoveredPeerAsProfile = viewModel::saveDiscoveredLinkPeerAsProfile,
+                castReceiverState = castReceiverState,
+                onCastControlAction = { action ->
+                    when (action) {
+                        "open_stage" -> viewModel.castReceiverDelegate.openStage(autoStartIfStopped = true)
+                        "web_caster" -> viewModel.openInBuiltInBrowser(
+                            url = "https://duckduckgo.com",
+                            title = "Web Caster"
+                        )
+                        "toggle_receiver" -> viewModel.castReceiverDelegate.toggle()
+                        "play_pause" -> viewModel.castReceiverDelegate.togglePlayPause()
+                        "stop_cast" -> viewModel.castReceiverDelegate.stopActiveMedia()
+                    }
+                },
+                isWifiAudioActive = wifiAudioState.isActive,
+                isWebHubRunning = isWebHubRunning,
+                isBuiltInBrowserOpen = builtInBrowserSession != null
             )
         }
 
@@ -990,6 +1120,7 @@ internal fun DockLinkNavHost(
                     .map { it.host.lowercase() }
                     .toSet()
             }
+            val latestScreenshot by viewModel.deviceLink.latestScreenshot.collectAsStateWithLifecycle()
             LinkScreen(
                 state = deviceLinkState,
                 transportState = linkTransportState,
@@ -1028,6 +1159,8 @@ internal fun DockLinkNavHost(
                 },
                 autoConnectLinkEnabled = settings.autoConnectLinkPeer,
                 onSetAutoConnectLink = viewModel.deviceLink::setAutoConnectEnabled,
+                liveAutoSyncEnabled = settings.linkLiveAutoSyncEnabled,
+                onSetLiveAutoSyncEnabled = viewModel::setLinkLiveAutoSyncEnabled,
                 onToggleLinkHostServer = viewModel.deviceLink::setHostServerEnabled,
                 onRequestLinkPermissions = {
                     val perms = (viewModel.deviceLink.transportRouter.requiredNearbyPermissions() +
@@ -1064,7 +1197,9 @@ internal fun DockLinkNavHost(
                 isPrivilegedShellActive = remember(
                     shizukuStatus.isReady,
                     adbState,
-                    deviceLinkState.soundMedia.perAppVolumeSupported
+                    linkTransportState.isControllingLocalDevice,
+                    linkTransportState.connectedPeer,
+                    deviceLinkState.targetPrivilegedShell
                 ) {
                     viewModel.deviceLink.hasPrivilegedShell()
                 },
@@ -1114,7 +1249,8 @@ internal fun DockLinkNavHost(
                 onLoadRunningServices = viewModel.deviceLink::loadRunningServices,
                 isInstallingSelf = uiState.isInstallingSelf,
                 wearInstallStatus = uiState.wearInstallStatus,
-                adbShellOutput = uiState.terminalOutputByContext[DockTerminalContext.LINK] ?: uiState.adbShellOutput,
+                shizukuStatus = shizukuStatus,
+                shizukuApkInstallStatus = uiState.shizukuApkInstallStatus,
                 onInstallSelfToTarget = viewModel::installSelfOnConnectedTarget,
                 onDownloadAndInstallWearApk = viewModel::downloadAndInstallLatestWearApk,
                 onOpenWatchPlayStore = viewModel::openWatchPlayStore,
@@ -1125,10 +1261,18 @@ internal fun DockLinkNavHost(
                         arrayOf("application/vnd.android.package-archive", "application/octet-stream")
                     )
                 },
-                onRunShellCommand = { cmd -> viewModel.runTerminalCommand(DockTerminalContext.LINK, cmd) },
+                onPickApkForLocalDevice = {
+                    shizukuApkPickerLauncher.launch(
+                        arrayOf("application/vnd.android.package-archive", "application/octet-stream")
+                    )
+                },
+                onRunLocalAdbShell = viewModel::runLocalAdbShell,
                 onRunRemoteAdbShell = viewModel::runRemoteAdbShell,
-                termuxInstalled = uiState.installedStatus.termuxInstalled,
-                onOpenTermux = viewModel::openExternalTermux,
+                onRequestShizukuPermission = viewModel::requestShizukuPermission,
+                onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
+                onPairEmbeddedLocalAdb = viewModel::pairEmbeddedLocalAdb,
+                onConnectEmbeddedLocalAdb = viewModel::connectEmbeddedLocalAdb,
+                onDisconnectEmbeddedLocalAdb = viewModel::disconnectEmbeddedLocalAdb,
                 clipboardAllowedForTarget = remember(
                     settings.savedDeviceProfiles,
                     linkTransportState.connectedPeer,
@@ -1142,6 +1286,10 @@ internal fun DockLinkNavHost(
                 onPullClipboard = viewModel::pullLinkClipboard,
                 onOpenUrlOnTarget = viewModel.deviceLink::openUrlOnTarget,
                 onTakeRemoteScreenshot = viewModel.deviceLink::takeRemoteScreenshot,
+                latestScreenshot = latestScreenshot,
+                onDismissScreenshot = viewModel.deviceLink::dismissScreenshotPreview,
+                onSaveScreenshot = { viewModel.deviceLink.saveLatestScreenshot(context) },
+                onShareScreenshot = { viewModel.deviceLink.shareLatestScreenshot(context) },
                 onLockRemoteScreen = viewModel.deviceLink::lockRemoteScreen,
                 canModifyLocalSettings = viewModel.deviceLink::canModifyLocalSettings,
                 onOpenWriteSettings = viewModel.deviceLink::openWriteSettingsPermission
@@ -1169,6 +1317,8 @@ internal fun DockLinkNavHost(
                 onSetAllowRemoteAdbShell = viewModel::setAllowRemoteAdbShell,
                 onSetAllowDestructiveLinkOps = viewModel::setAllowDestructiveLinkOps,
                 onClearTrustedLinkPeers = viewModel::clearTrustedLinkPeers,
+                trustedPeerCount = viewModel.trustedLinkPeerCount(),
+                trustedTlsPinCount = viewModel.trustedTlsPinCount(),
                 powerBudgetState = powerBudgetState,
                 onSetBatteryPowerMode = viewModel::setBatteryPowerMode,
                 onSetPowerSubsystemOverrides = viewModel::setPowerSubsystemOverrides,
@@ -1271,6 +1421,7 @@ internal fun DockLinkNavHost(
                     },
                     onAdbSwipe = viewModel::sendRemoteSwipe,
                     onAdbKey = viewModel::sendRemoteKey,
+                    onAdbKeyWithMeta = viewModel::sendRemoteKeyWithMeta,
                     onAdbKeyAction = viewModel::sendRemoteKeyAction,
                     onAdbText = viewModel::sendRemoteText,
                     onSetGamepadAppearance = viewModel::setGamepadAppearance,
@@ -1374,6 +1525,10 @@ internal fun DockLinkNavHost(
                 onSendSwipe = viewModel::sendRemoteSwipe,
                 onSendKey = viewModel::sendRemoteKey,
                 onSendKeyAction = viewModel::sendRemoteKeyAction,
+                onSendHidKey = viewModel::sendRemoteHidKey,
+                onSendMediaAction = viewModel::sendRemoteMediaAction,
+                onSendMouseButton = viewModel::sendRemoteMouseButton,
+                onSendWheel = viewModel::sendRemoteWheel,
                 onSendText = viewModel::sendRemoteText,
                 onTogglePower = viewModel::toggleTargetScreenPower,
                 showKeyboardModifiers = settings.showKeyboardModifiers,
@@ -1565,7 +1720,6 @@ internal fun DockLinkNavHost(
                 activePort = webHubActivePort,
                 clientCount = webHubClientCount,
                 lastError = webHubLastError,
-                sessionLogs = sessionLogs,
                 shortcuts = shortcuts,
                 onToggleHub = {
                     if (!isWebHubRunning && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1575,7 +1729,6 @@ internal fun DockLinkNavHost(
                     }
                 },
                 onRotatePin = viewModel::rotateWebHubPin,
-                onClearLogs = viewModel::clearLogs,
                 onLaunchShortcut = viewModel::launchShortcut,
                 onProbeHost = viewModel::probeShortcutHost,
                 onUpdateSunshineEndpoint = viewModel::updateSunshineEndpoint,
@@ -1600,7 +1753,6 @@ internal fun DockLinkNavHost(
                 moonlightSessionState = moonlightSessionState,
                 onInstallFeatureModule = viewModel::installFeatureModule,
                 onSetFeatureModuleEnabled = viewModel::setFeatureModuleEnabled,
-                onLaunchInstalledMoonlightApp = viewModel::launchInstalledMoonlightApp,
                 onSetMoonlightRoutingPreference = viewModel::setMoonlightRoutingPreference,
                 onUpdateMoonlightVPlusConfig = viewModel::updateMoonlightVPlusConfig,
                 onSetMoonlightSyncedBrightness = viewModel::setMoonlightSyncedBrightness,

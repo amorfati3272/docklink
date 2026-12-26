@@ -124,7 +124,7 @@ fun ExtraRemoteSetupSection(
         else -> false
     }
     val preferExternal = protocol.hasExternalApp &&
-        config.routingPreference == ClientRoutingPreference.EXTERNAL_APP
+        config.routingFor(protocol) == ClientRoutingPreference.EXTERNAL_APP
 
     Column(
         modifier = modifier
@@ -134,7 +134,7 @@ fun ExtraRemoteSetupSection(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((-10).dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             // Row 1: Client Routing Chips (for hybrid App + Embed modes) + LAN/Tailnet/WireGuard route chips
             val hasEmbeddedClient = protocol.hasWebClient || protocol == ExtraRemoteProtocol.STEAM_REMOTE
@@ -149,8 +149,8 @@ fun ExtraRemoteSetupSection(
                 ) {
                     if (showRoutingChips && (hasEmbeddedClient || protocol.hasExternalApp)) {
                         PipelineRoutingChips(
-                            selected = config.routingPreference,
-                            onSelect = { pref -> onUpdateConfig { it.copy(routingPreference = pref) } },
+                            selected = config.routingFor(protocol),
+                            onSelect = { pref -> onUpdateConfig { it.withRoutingFor(protocol, pref) } },
                             testTagPrefix = "extra_remote_routing",
                             embeddedLabel = protocol.label,
                             externalLabel = protocol.label,
@@ -357,7 +357,7 @@ fun ExtraRemoteSetupSection(
                                 testTag = "extra_remote_stream_steam_pair_btn"
                             )
                             if (showRoutingChips) {
-                                if (config.routingPreference != ClientRoutingPreference.EXTERNAL_APP) {
+                                if (config.routingFor(protocol) != ClientRoutingPreference.EXTERNAL_APP) {
                                     PipelineActionChip(
                                         label = "Big Picture",
                                         icon = Icons.Filled.PlayArrow,
@@ -403,7 +403,8 @@ fun ExtraRemoteSetupSection(
                     if (protocol != ExtraRemoteProtocol.DESKFLOW && !preferExternal) {
                         FilterChip(
                             selected = false,
-                            enabled = !(state.isBusy && stateMatches) && resolvedHost.isNotBlank() && moduleState.isReady,
+                            enabled = !(state.isBusy && stateMatches) && resolvedHost.isNotBlank() &&
+                                (moduleState.isReady || protocol == ExtraRemoteProtocol.XPRA || protocol == ExtraRemoteProtocol.SELKIES),
                             onClick = { onProbeOrConnect(protocol) },
                             leadingIcon = {
                                 if (state.isBusy && stateMatches) {
@@ -625,7 +626,7 @@ fun ExtraRemoteDisplaySettingsSection(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((-8).dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             when (protocol) {
                 ExtraRemoteProtocol.RUSTDESK -> {

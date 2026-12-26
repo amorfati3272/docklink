@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -9,8 +12,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,7 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,7 +42,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -50,7 +49,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,13 +57,8 @@ import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.ControllerVibrationEngine
 import com.example.data.GamepadStyle
-import com.example.ui.icons.filled.Bolt
 import com.example.ui.theme.MonoTextStyle
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 @Composable
 internal fun AbxyCluster(
@@ -370,29 +363,53 @@ internal fun AbxyCluster(
         }
 
         val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-        val topAccent = when (gamepadStyle) {
-            GamepadStyle.DUALSENSE -> if (isDark) Color(0xFF46D3A5) else Color(0xFF0E9F74)
-            GamepadStyle.NINTENDO -> MaterialTheme.colorScheme.primary
-            GamepadStyle.XBOX -> MaterialTheme.colorScheme.tertiary
+        val skin = LocalControllerSkin.current
+        val surface = LocalControllerSurface.current
+        val isReal = skin.isReal && !surface.isAmoled
+        val cs = MaterialTheme.colorScheme
+        // Authentic hardware face button colors apply ONLY under the Real controller theme;
+        // Dock stays clean Material 3 theme colors.
+        val topAccent = if (isReal) {
+            when (gamepadStyle) {
+                GamepadStyle.DUALSENSE -> if (isDark) Color(0xFF22D39F) else Color(0xFF0E9F74) // PS Triangle Teal
+                GamepadStyle.NINTENDO -> if (isDark) Color(0xFFFF4538) else Color(0xFFDC2626)  // Switch Joy-Con Red highlight
+                GamepadStyle.XBOX -> if (isDark) Color(0xFFF5C518) else Color(0xFFD99B00)      // Xbox Y Gold/Yellow
+            }
+        } else {
+            cs.tertiary
         }
-        val leftAccent = when (gamepadStyle) {
-            GamepadStyle.DUALSENSE -> if (isDark) Color(0xFFEC7BB3) else Color(0xFFC44586)
-            GamepadStyle.NINTENDO -> MaterialTheme.colorScheme.tertiary
-            GamepadStyle.XBOX -> MaterialTheme.colorScheme.primary
+        val leftAccent = if (isReal) {
+            when (gamepadStyle) {
+                GamepadStyle.DUALSENSE -> if (isDark) Color(0xFFF482B9) else Color(0xFFC44586) // PS Square Pink
+                GamepadStyle.NINTENDO -> if (isDark) Color(0xFFFF4538) else Color(0xFFDC2626)
+                GamepadStyle.XBOX -> if (isDark) Color(0xFF2B9BFF) else Color(0xFF1565C0)      // Xbox X Blue
+            }
+        } else {
+            cs.secondary
         }
-        val rightAccent = when (gamepadStyle) {
-            GamepadStyle.DUALSENSE -> if (isDark) Color(0xFFFF6B6B) else Color(0xFFD63B48)
-            else -> MaterialTheme.colorScheme.error
+        val rightAccent = if (isReal) {
+            when (gamepadStyle) {
+                GamepadStyle.DUALSENSE -> if (isDark) Color(0xFFFF5C6C) else Color(0xFFD63B48) // PS Circle Red
+                GamepadStyle.NINTENDO -> if (isDark) Color(0xFFFF4538) else Color(0xFFDC2626)
+                GamepadStyle.XBOX -> if (isDark) Color(0xFFEF4444) else Color(0xFFC62828)      // Xbox B Red
+            }
+        } else {
+            cs.error
         }
-        val bottomAccent = when (gamepadStyle) {
-            GamepadStyle.DUALSENSE -> if (isDark) Color(0xFF6FA0FF) else Color(0xFF2D65D8)
-            GamepadStyle.NINTENDO -> MaterialTheme.colorScheme.secondary
-            GamepadStyle.XBOX -> MaterialTheme.colorScheme.secondary
+        val bottomAccent = if (isReal) {
+            when (gamepadStyle) {
+                GamepadStyle.DUALSENSE -> if (isDark) Color(0xFF5C9DFF) else Color(0xFF2563EB) // PS Cross Blue
+                GamepadStyle.NINTENDO -> if (isDark) Color(0xFFFF4538) else Color(0xFFDC2626)
+                GamepadStyle.XBOX -> if (isDark) Color(0xFF10C45C) else Color(0xFF107C10)      // Xbox A Green
+            }
+        } else {
+            cs.primary
         }
 
         AbxyFaceVisual(
             label = gamepadStyle.topLabel,
             psSymbol = if (gamepadStyle == GamepadStyle.DUALSENSE) PsFaceSymbol.TRIANGLE else null,
+            gamepadStyle = gamepadStyle,
             active = yActive,
             latched = holdLockEnabled && yLatched,
             accent = topAccent,
@@ -404,6 +421,7 @@ internal fun AbxyCluster(
         AbxyFaceVisual(
             label = gamepadStyle.leftLabel,
             psSymbol = if (gamepadStyle == GamepadStyle.DUALSENSE) PsFaceSymbol.SQUARE else null,
+            gamepadStyle = gamepadStyle,
             active = xActive,
             latched = holdLockEnabled && xLatched,
             accent = leftAccent,
@@ -415,6 +433,7 @@ internal fun AbxyCluster(
         AbxyFaceVisual(
             label = gamepadStyle.rightLabel,
             psSymbol = if (gamepadStyle == GamepadStyle.DUALSENSE) PsFaceSymbol.CIRCLE else null,
+            gamepadStyle = gamepadStyle,
             active = bActive,
             latched = holdLockEnabled && bLatched,
             accent = rightAccent,
@@ -426,6 +445,7 @@ internal fun AbxyCluster(
         AbxyFaceVisual(
             label = gamepadStyle.bottomLabel,
             psSymbol = if (gamepadStyle == GamepadStyle.DUALSENSE) PsFaceSymbol.CROSS else null,
+            gamepadStyle = gamepadStyle,
             active = aActive,
             latched = holdLockEnabled && aLatched,
             accent = bottomAccent,
@@ -448,352 +468,233 @@ private enum class PsFaceSymbol {
 private fun AbxyFaceVisual(
     label: String,
     psSymbol: PsFaceSymbol? = null,
+    gamepadStyle: GamepadStyle = LocalGamepadStyle.current,
     active: Boolean,
     latched: Boolean = false,
     accent: Color,
     modifier: Modifier = Modifier
 ) {
-    val activeLabelColor = if (accent.luminance() > 0.55f) MaterialTheme.colorScheme.onSurface else Color.White
-    val symbolColor = if (active) activeLabelColor else accent
-    val abxyFillAlpha = surfaceActiveFillAlpha(0.52f)
+    val skin = LocalControllerSkin.current
+    val surface = LocalControllerSurface.current
+    val tactilePress = LocalControllerTactilePress.current
+    val isReal = skin.isReal && !surface.isAmoled
+    val isKeycapSkinned = skin.isKeycapSkinned && !surface.isAmoled
+    val keycap = skin.resolvedKeycapTheme
+    val isOverlay = surface == ControllerSurface.STREAM_OVERLAY
+    val isLit = active || latched
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val latchRingColor = if (isDark) Color.White else MaterialTheme.colorScheme.tertiary
-    Surface(
-        shape = CircleShape,
-        color = when {
-            latched -> accent.copy(alpha = (abxyFillAlpha + 0.16f).coerceAtMost(0.85f))
-            active -> accent.copy(alpha = abxyFillAlpha)
-            else -> surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
-        },
-        border = BorderStroke(
-            width = when {
-                latched -> 3.dp
-                active -> 2.dp
-                else -> 1.2.dp
-            },
-            color = when {
-                latched -> latchRingColor
-                active -> accent
-                else -> surfaceIdleBorder(MaterialTheme.colorScheme.outline.copy(alpha = 0.8f))
-            }
+
+    val travelY by animateDpAsState(
+        targetValue = if (tactilePress && isLit) (if (isReal || isKeycapSkinned) 3.dp else 2.dp) else 0.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessHigh
         ),
+        label = "abxyTravel"
+    )
+
+    val abxyFillAlpha = surfaceActiveFillAlpha(
+        when {
+            isReal && gamepadStyle == GamepadStyle.XBOX -> 0.86f
+            isReal -> 0.72f
+            else -> 0.42f
+        }
+    )
+    val latchRingColor = if (isDark) Color.White else MaterialTheme.colorScheme.tertiary
+
+    val activeLabelColor = when {
+        isKeycapSkinned -> keycap.accentInk
+        isReal && accent.luminance() > 0.55f -> Color(0xFF14181F)
+        isReal -> Color.White
+        accent.luminance() > 0.55f -> MaterialTheme.colorScheme.onSurface
+        else -> Color.White
+    }
+    val symbolColor = when {
+        isLit && isKeycapSkinned -> keycap.accentInk
+        isLit -> activeLabelColor
+        isReal && gamepadStyle == GamepadStyle.NINTENDO -> Color.White
+        isKeycapSkinned -> keycap.alphaInk
+        else -> accent
+    }
+
+    val realSkirt = when (gamepadStyle) {
+        GamepadStyle.XBOX -> Color(0xFF0B0E12)
+        GamepadStyle.DUALSENSE -> if (isDark) Color(0xFF181C24) else Color(0xFFBDC5D1)
+        GamepadStyle.NINTENDO -> Color(0xFF121418)
+    }
+    val realIdleFace = when (gamepadStyle) {
+        GamepadStyle.XBOX -> Color(0xFF1B2027)       // Glossy carbon black Xbox jewel cap
+        GamepadStyle.DUALSENSE -> if (isDark) Color(0xFF282D38) else Color(0xFFF3F5F8) // Frosty DualSense cap
+        GamepadStyle.NINTENDO -> Color(0xFF2A2E35)   // Matte charcoal Switch cap
+    }
+    val showSkirt = tactilePress && (isReal || isKeycapSkinned)
+    val skirtColor = when {
+        !showSkirt -> Color.Transparent
+        isLit && isKeycapSkinned -> if (isOverlay) keycap.accentSkirt.copy(alpha = 0.72f) else keycap.accentSkirt
+        isLit -> accent.copy(alpha = 0.68f)
+        isKeycapSkinned -> if (isOverlay) keycap.alphaSkirt.copy(alpha = 0.56f) else keycap.alphaSkirt
+        else -> if (isOverlay) realSkirt.copy(alpha = 0.55f) else realSkirt
+    }
+    val faceFillColor = when {
+        surface.isAmoled && isLit -> accent.copy(alpha = abxyFillAlpha)
+        surface.isAmoled -> Color.Black
+        isLit && isKeycapSkinned -> if (isOverlay) keycap.accentFace.copy(alpha = 0.88f) else keycap.accentFace
+        isLit && isReal -> accent.copy(alpha = abxyFillAlpha)
+        isLit -> accent.copy(alpha = abxyFillAlpha)
+        isKeycapSkinned -> if (isOverlay) keycap.alphaFace.copy(alpha = 0.64f) else keycap.alphaFace
+        isReal -> if (isOverlay) realIdleFace.copy(alpha = 0.58f) else realIdleFace
+        else -> surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+    }
+    val faceBorder = BorderStroke(
+        width = when {
+            latched -> 3.dp
+            active -> 2.dp
+            isReal && gamepadStyle == GamepadStyle.XBOX -> 1.8.dp
+            isReal && gamepadStyle == GamepadStyle.DUALSENSE -> 1.4.dp
+            else -> 1.2.dp
+        },
+        color = when {
+            latched -> latchRingColor
+            isLit && isKeycapSkinned -> keycap.accentFace
+            isLit -> accent
+            isReal && gamepadStyle == GamepadStyle.XBOX -> accent.copy(alpha = 0.88f)
+            isReal && gamepadStyle == GamepadStyle.DUALSENSE -> if (isDark) Color(0xFFB8C7DC).copy(alpha = 0.55f) else Color(0xFF94A3B8).copy(alpha = 0.7f)
+            isReal && gamepadStyle == GamepadStyle.NINTENDO -> Color(0xFF4B525E)
+            isKeycapSkinned -> keycap.alphaSkirt.copy(alpha = 0.45f)
+            else -> surfaceIdleBorder(accent.copy(alpha = 0.65f))
+        }
+    )
+
+    Box(
         modifier = modifier
+            .then(
+                if (showSkirt) {
+                    Modifier
+                        .clip(CircleShape)
+                        .background(skirtColor)
+                        .padding(start = 1.5.dp, end = 1.5.dp, top = 1.dp, bottom = 5.dp)
+                } else {
+                    Modifier
+                }
+            )
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (psSymbol != null) {
-                Canvas(modifier = Modifier.size(20.dp)) {
-                    val strokeW = 2.4.dp.toPx()
-                    val stroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val r = size.minDimension * 0.38f
-                    when (psSymbol) {
-                        PsFaceSymbol.TRIANGLE -> {
-                            val p = Path().apply {
-                                moveTo(cx, cy - r * 0.96f)
-                                lineTo(cx + r * 1.04f, cy + r * 0.84f)
-                                lineTo(cx - r * 1.04f, cy + r * 0.84f)
-                                close()
-                            }
-                            drawPath(p, color = symbolColor, style = stroke)
-                        }
-                        PsFaceSymbol.SQUARE -> {
-                            val side = r * 1.72f
-                            drawRoundRect(
-                                color = symbolColor,
-                                topLeft = Offset(cx - side / 2f, cy - side / 2f),
-                                size = Size(side, side),
-                                cornerRadius = CornerRadius(1.5.dp.toPx()),
-                                style = stroke
-                            )
-                        }
-                        PsFaceSymbol.CIRCLE -> {
+        Surface(
+            shape = CircleShape,
+            color = faceFillColor,
+            border = faceBorder,
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(y = travelY)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                // Distinct physical cap surface sheen ONLY under the Real controller theme
+                if (isReal && (gamepadStyle == GamepadStyle.XBOX || gamepadStyle == GamepadStyle.DUALSENSE)) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val r = size.minDimension / 2f
+                        if (gamepadStyle == GamepadStyle.XBOX) {
+                            // Glossy domed resin highlight on real Xbox jewel buttons
                             drawCircle(
-                                color = symbolColor,
-                                radius = r * 0.94f,
-                                center = Offset(cx, cy),
-                                style = stroke
+                                brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = if (isLit) 0.30f else 0.20f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width * 0.36f, size.height * 0.28f),
+                                    radius = r * 0.85f
+                                ),
+                                radius = r * 0.86f,
+                                center = Offset(size.width / 2f, size.height / 2f)
                             )
-                        }
-                        PsFaceSymbol.CROSS -> {
-                            val k = r * 0.88f
-                            drawLine(
-                                color = symbolColor,
-                                start = Offset(cx - k, cy - k),
-                                end = Offset(cx + k, cy + k),
-                                strokeWidth = strokeW,
-                                cap = StrokeCap.Round
-                            )
-                            drawLine(
-                                color = symbolColor,
-                                start = Offset(cx + k, cy - k),
-                                end = Offset(cx - k, cy + k),
-                                strokeWidth = strokeW,
-                                cap = StrokeCap.Round
+                        } else {
+                            // Crisp frosty crystal top-arc specular reflection for DualSense
+                            drawArc(
+                                color = Color.White.copy(alpha = if (isDark) 0.22f else 0.45f),
+                                startAngle = 210f,
+                                sweepAngle = 120f,
+                                useCenter = false,
+                                topLeft = Offset(size.width * 0.14f, size.height * 0.14f),
+                                size = Size(size.width * 0.72f, size.height * 0.72f),
+                                style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
                             )
                         }
                     }
                 }
-            } else {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = symbolColor
-                )
-            }
-            if (latched) {
-                Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = null,
-                    tint = activeLabelColor,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 4.dp)
-                        .size(10.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun HoldablePadButton(
-    label: String,
-    pressed: Boolean,
-    accent: Color,
-    onPressChanged: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
-    isCircle: Boolean = false,
-    cornerRadiusDp: Int = 14,
-    hapticsEnabled: Boolean = true,
-    isTrigger: Boolean = false,
-    turbo: Boolean = false,
-    stickyLocked: Boolean = false
-) {
-    val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    val vibIntensity by rememberUpdatedState(LocalControllerVibrationIntensity.current)
-    val scope = rememberCoroutineScope()
-    val latestCallback by rememberUpdatedState(onPressChanged)
-    val latestTurbo by rememberUpdatedState(turbo)
-    val shape = if (isCircle) CircleShape else RoundedCornerShape(cornerRadiusDp.dp)
-    val isLit = pressed || stickyLocked
-    val activeFillAlpha = surfaceActiveFillAlpha(if (isTrigger) 0.48f else 0.28f)
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val stickyBorderColor = if (isDark) Color.White else MaterialTheme.colorScheme.tertiary
-    val borderWidth = when {
-        stickyLocked -> 2.8.dp
-        pressed && isTrigger -> 2.5.dp
-        pressed -> 2.dp
-        else -> 1.dp
-    }
-
-    Surface(
-        shape = shape,
-        color = if (isLit) accent.copy(alpha = activeFillAlpha) else surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh),
-        border = BorderStroke(
-            width = borderWidth,
-            color = when {
-                stickyLocked -> stickyBorderColor
-                pressed -> accent
-                else -> surfaceIdleBorder(MaterialTheme.colorScheme.outline)
-            }
-        ),
-        modifier = modifier.pointerInput(label, turbo) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                down.consume()
-                if (hapticsEnabled) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    ControllerVibrationEngine.quickPulse(context, true, vibIntensity, heavy = isTrigger)
-                }
-                var turboJob: Job? = null
-                if (latestTurbo) {
-                    turboJob = scope.launch {
-                        while (true) {
-                            latestCallback(true)
-                            delay(45L)
-                            latestCallback(false)
-                            delay(45L)
+                if (psSymbol != null) {
+                    Canvas(modifier = Modifier.size(20.dp)) {
+                        val strokeW = 2.6.dp.toPx()
+                        val stroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val r = size.minDimension * 0.38f
+                        when (psSymbol) {
+                            PsFaceSymbol.TRIANGLE -> {
+                                val p = Path().apply {
+                                    moveTo(cx, cy - r * 0.96f)
+                                    lineTo(cx + r * 1.04f, cy + r * 0.84f)
+                                    lineTo(cx - r * 1.04f, cy + r * 0.84f)
+                                    close()
+                                }
+                                drawPath(p, color = symbolColor, style = stroke)
+                            }
+                            PsFaceSymbol.SQUARE -> {
+                                val side = r * 1.72f
+                                drawRoundRect(
+                                    color = symbolColor,
+                                    topLeft = Offset(cx - side / 2f, cy - side / 2f),
+                                    size = Size(side, side),
+                                    cornerRadius = CornerRadius(1.5.dp.toPx()),
+                                    style = stroke
+                                )
+                            }
+                            PsFaceSymbol.CIRCLE -> {
+                                drawCircle(
+                                    color = symbolColor,
+                                    radius = r * 0.94f,
+                                    center = Offset(cx, cy),
+                                    style = stroke
+                                )
+                            }
+                            PsFaceSymbol.CROSS -> {
+                                val k = r * 0.88f
+                                drawLine(
+                                    color = symbolColor,
+                                    start = Offset(cx - k, cy - k),
+                                    end = Offset(cx + k, cy + k),
+                                    strokeWidth = strokeW,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = symbolColor,
+                                    start = Offset(cx + k, cy - k),
+                                    end = Offset(cx - k, cy + k),
+                                    strokeWidth = strokeW,
+                                    cap = StrokeCap.Round
+                                )
+                            }
                         }
                     }
                 } else {
-                    latestCallback(true)
-                }
-                try {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val stillDown = event.changes.any { it.id == down.id && it.pressed }
-                        event.changes.forEach { if (it.id == down.id) it.consume() }
-                        if (!stillDown) break
-                    }
-                } finally {
-                    turboJob?.cancel()
-                    latestCallback(false)
-                }
-            }
-        }
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-            if (isTrigger && pressed) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth(0.72f)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
-                        .background(accent)
-                )
-            }
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = if (pressed) MaterialTheme.colorScheme.onSurface else accent,
-                    modifier = Modifier.size(22.dp)
-                )
-            } else if (turbo) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Bolt,
-                        contentDescription = null,
-                        tint = if (pressed) MaterialTheme.colorScheme.onSurface else accent,
-                        modifier = Modifier.size(14.dp)
-                    )
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (pressed) MaterialTheme.colorScheme.onSurface else accent,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = if (gamepadStyle == GamepadStyle.XBOX) 16.sp else 14.sp
+                        ),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = symbolColor
                     )
                 }
-            } else {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = if (pressed) MaterialTheme.colorScheme.onSurface else accent
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun AnalogTriggerSlider(
-    label: String,
-    value: Float,
-    fillFromRight: Boolean,
-    accent: Color,
-    hapticsEnabled: Boolean,
-    onValueChanged: (Float) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val clamped = value.coerceIn(0f, 1f)
-    val active = clamped > 0.02f
-    val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    val vibIntensity by rememberUpdatedState(LocalControllerVibrationIntensity.current)
-    val latestCallback by rememberUpdatedState(onValueChanged)
-    val baseColor = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
-    val outlineColor = if (active) accent else surfaceIdleBorder(MaterialTheme.colorScheme.outline)
-    val pct = (clamped * 100f).roundToInt()
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = baseColor,
-        border = BorderStroke(if (active) 2.5.dp else 1.dp, outlineColor),
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .pointerInput(label, fillFromRight) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    val widthPx = size.width.coerceAtLeast(1).toFloat()
-
-                    fun computeFraction(x: Float): Float {
-                        val raw = if (fillFromRight) (widthPx - x) / widthPx else x / widthPx
-                        return raw.coerceIn(0f, 1f)
-                    }
-
-                    if (hapticsEnabled) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        ControllerVibrationEngine.quickPulse(context, true, vibIntensity, heavy = true)
-                    }
-                    latestCallback(computeFraction(down.position.x))
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            change.consume()
-                            if (!change.pressed) break
-                            latestCallback(computeFraction(change.position.x))
-                        }
-                    } finally {
-                        latestCallback(0f)
-                    }
-                }
-            }
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val fillW = size.width * clamped
-                if (fillW > 0.5f) {
-                    val startX = if (fillFromRight) size.width - fillW else 0f
-                    drawRect(
-                        color = accent.copy(alpha = 0.38f),
-                        topLeft = Offset(startX, 0f),
-                        size = Size(fillW, size.height)
-                    )
-                    val indicatorX = if (fillFromRight) startX else fillW
-                    drawLine(
-                        color = accent,
-                        start = Offset(indicatorX, 0f),
-                        end = Offset(indicatorX, size.height),
-                        strokeWidth = 3.dp.toPx()
-                    )
-                }
-                val cueColor = accent.copy(alpha = if (active) 0.45f else 0.32f)
-                val cy = size.height / 2f
-                val step = 5.dp.toPx()
-                val base = if (fillFromRight) size.width - 10.dp.toPx() else 10.dp.toPx()
-                val dir = if (fillFromRight) -1f else 1f
-                if (!active) {
-                    drawLine(
-                        color = cueColor,
-                        start = Offset(base, cy - 5.dp.toPx()),
-                        end = Offset(base + dir * step, cy),
-                        strokeWidth = 1.6.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = cueColor,
-                        start = Offset(base, cy + 5.dp.toPx()),
-                        end = Offset(base + dir * step, cy),
-                        strokeWidth = 1.6.dp.toPx(),
-                        cap = StrokeCap.Round
+                if (latched) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = activeLabelColor,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 4.dp)
+                            .size(10.dp)
                     )
                 }
             }
-
-            val labelColor = if (clamped > 0.6f && accent.luminance() < 0.55f) Color.White else accent
-            Text(
-                text = if (active) "$label $pct%" else label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = labelColor,
-                maxLines = 1,
-                modifier = Modifier.align(Alignment.Center)
-            )
         }
     }
 }

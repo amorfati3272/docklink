@@ -99,7 +99,7 @@ fun MoonlightDisplaySettingsSection(
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy((-8).dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 // Row 1: Frame Pacing + Stretch Mode + Video/Decode Fork Features
                 Row(

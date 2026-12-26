@@ -69,11 +69,11 @@ private const val TARGET_LOCAL_STAGE = "__local_stage__"
 private const val TARGET_ADB_TV = "__adb_tv__"
 
 /**
- * Web Video Caster modal sheet for inspecting detected video/audio/subtitle streams,
+ * Web Caster modal sheet for inspecting detected video/audio/subtitle streams,
  * discovering LAN DLNA/AirPlay/DIAL/DockLink receivers, managing a cast queue, and casting.
  */
 @Composable
-fun WebVideoCasterSheet(
+fun WebCasterSheet(
     detectedVideos: List<DetectedWebMedia>,
     detectedSubtitles: List<DetectedWebMedia>,
     castQueue: List<DetectedWebMedia>,
@@ -85,7 +85,7 @@ fun WebVideoCasterSheet(
     onAddToQueue: (DetectedWebMedia) -> Unit,
     onRemoveFromQueue: (String) -> Unit,
     onClearDetected: () -> Unit,
-    onCastToLocalStage: (url: String, title: String, mimeType: String) -> Unit,
+    onCastToLocalStage: (url: String, title: String, mimeType: String, referer: String?) -> Unit,
     onCastToAdbDevice: (url: String, mimeType: String) -> Unit,
     onStatusMessage: (String) -> Unit,
     onDismiss: () -> Unit
@@ -117,10 +117,10 @@ fun WebVideoCasterSheet(
         scanLanReceivers()
     }
 
-    fun dispatchCast(url: String, title: String, mimeType: String) {
+    fun dispatchCast(url: String, title: String, mimeType: String, referer: String? = currentPageUrl.ifBlank { null }) {
         when (selectedTargetKey) {
             TARGET_LOCAL_STAGE -> {
-                onCastToLocalStage(url, title, mimeType)
+                onCastToLocalStage(url, title, mimeType, referer)
                 castingStatus = "Playing on DockLink Cast Stage"
                 onDismiss()
             }
@@ -132,7 +132,7 @@ fun WebVideoCasterSheet(
             else -> {
                 val target = lanTargets.firstOrNull { it.id == selectedTargetKey }
                 if (target == null) {
-                    onCastToLocalStage(url, title, mimeType)
+                    onCastToLocalStage(url, title, mimeType, referer)
                     onDismiss()
                 } else {
                     castingStatus = "Casting to ${target.name}..."
@@ -142,7 +142,8 @@ fun WebVideoCasterSheet(
                             mediaUrl = url,
                             title = title,
                             mimeType = mimeType,
-                            subtitleUrl = selectedSubtitleUrl
+                            subtitleUrl = selectedSubtitleUrl,
+                            referer = referer
                         )
                         val msg = result.fold(
                             onSuccess = { it },
@@ -168,7 +169,7 @@ fun WebVideoCasterSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 20.dp)
                 .widthIn(max = 620.dp)
-                .testTag("web_video_caster_sheet")
+                .testTag("web_caster_sheet")
         ) {
             Column(
                 modifier = Modifier
@@ -190,7 +191,7 @@ fun WebVideoCasterSheet(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Web Video Caster",
+                            text = "Web Caster",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -202,15 +203,15 @@ fun WebVideoCasterSheet(
                     }
                     IconButton(
                         onClick = onRescanPage,
-                        modifier = Modifier.testTag("wvc_rescan_page_btn")
+                        modifier = Modifier.testTag("wc_rescan_page_btn")
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Rescan page for videos")
                     }
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.testTag("wvc_close_btn")
+                        modifier = Modifier.testTag("wc_close_btn")
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close Web Video Caster")
+                        Icon(Icons.Filled.Close, contentDescription = "Close Web Caster")
                     }
                 }
 
@@ -231,7 +232,7 @@ fun WebVideoCasterSheet(
                             enabled = !isScanningTargets,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag("wvc_scan_tvs_btn")
+                                .testTag("wc_scan_tvs_btn")
                         ) {
                             if (isScanningTargets) {
                                 CircularProgressIndicator(
@@ -259,7 +260,7 @@ fun WebVideoCasterSheet(
                             onClick = { selectedTargetKey = TARGET_LOCAL_STAGE },
                             leadingIcon = { Icon(Icons.Filled.Tv, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             label = { Text("This Screen") },
-                            modifier = Modifier.testTag("wvc_target_local")
+                            modifier = Modifier.testTag("wc_target_local")
                         )
                         if (adbDeviceConnected) {
                             FilterChip(
@@ -267,7 +268,7 @@ fun WebVideoCasterSheet(
                                 onClick = { selectedTargetKey = TARGET_ADB_TV },
                                 leadingIcon = { Icon(Icons.Filled.Cast, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                 label = { Text(adbDeviceLabel?.take(18) ?: "Linked ADB TV") },
-                                modifier = Modifier.testTag("wvc_target_adb")
+                                modifier = Modifier.testTag("wc_target_adb")
                             )
                         }
                         lanTargets.forEach { target ->
@@ -276,7 +277,7 @@ fun WebVideoCasterSheet(
                                 onClick = { selectedTargetKey = target.id },
                                 leadingIcon = { Icon(Icons.Filled.Tv, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                 label = { Text("${target.name.take(18)} (${target.kind.label.substringBefore(' ')})") },
-                                modifier = Modifier.testTag("wvc_target_${target.host}")
+                                modifier = Modifier.testTag("wc_target_${target.host}")
                             )
                         }
                     }
@@ -338,7 +339,7 @@ fun WebVideoCasterSheet(
                             onClick = onClearDetected,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag("wvc_clear_detected_btn")
+                                .testTag("wc_clear_detected_btn")
                         ) {
                             Text("Clear")
                         }
@@ -365,14 +366,15 @@ fun WebVideoCasterSheet(
                                     dispatchCast(
                                         url = currentPageUrl,
                                         title = currentPageTitle,
-                                        mimeType = "video/mp4"
+                                        mimeType = "video/mp4",
+                                        referer = currentPageUrl.ifBlank { null }
                                     )
                                 },
                                 enabled = currentPageUrl.isNotBlank(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .testTag("wvc_cast_page_url_btn")
+                                    .testTag("wc_cast_page_url_btn")
                             ) {
                                 Icon(Icons.Filled.Cast, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -386,7 +388,14 @@ fun WebVideoCasterSheet(
                             DetectedMediaRowCard(
                                 item = item,
                                 index = index,
-                                onCast = { dispatchCast(item.url, item.title, item.mimeType) },
+                                onCast = {
+                                    dispatchCast(
+                                        url = item.url,
+                                        title = item.title,
+                                        mimeType = item.mimeType,
+                                        referer = item.referer ?: currentPageUrl.ifBlank { null }
+                                    )
+                                },
                                 onQueue = {
                                     onAddToQueue(item)
                                     onStatusMessage("Added to cast queue")
@@ -452,7 +461,14 @@ fun WebVideoCasterSheet(
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
-                                    IconButton(onClick = { dispatchCast(qItem.url, qItem.title, qItem.mimeType) }) {
+                                    IconButton(onClick = {
+                                        dispatchCast(
+                                            url = qItem.url,
+                                            title = qItem.title,
+                                            mimeType = qItem.mimeType,
+                                            referer = qItem.referer ?: currentPageUrl.ifBlank { null }
+                                        )
+                                    }) {
                                         Icon(Icons.Filled.PlayArrow, contentDescription = "Cast queued item")
                                     }
                                     IconButton(onClick = { onRemoveFromQueue(qItem.url) }) {
@@ -478,20 +494,20 @@ fun WebVideoCasterSheet(
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("wvc_manual_url_input")
+                            .testTag("wc_manual_url_input")
                     )
                     Button(
                         onClick = {
                             val clean = manualUrlDraft.trim()
                             if (clean.isNotBlank()) {
-                                dispatchCast(clean, "Manual Stream", "video/mp4")
+                                dispatchCast(clean, "Manual Stream", "video/mp4", currentPageUrl.ifBlank { null })
                                 manualUrlDraft = ""
                             }
                         },
                         enabled = manualUrlDraft.isNotBlank(),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .testTag("wvc_manual_cast_btn")
+                            .testTag("wc_manual_cast_btn")
                     ) {
                         Text("Cast")
                     }
@@ -569,7 +585,7 @@ private fun DetectedMediaRowCard(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
-                        .testTag("wvc_cast_stream_$index")
+                        .testTag("wc_cast_stream_$index")
                 ) {
                     Icon(Icons.Filled.Cast, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -577,19 +593,19 @@ private fun DetectedMediaRowCard(
                 }
                 IconButton(
                     onClick = onQueue,
-                    modifier = Modifier.testTag("wvc_queue_stream_$index")
+                    modifier = Modifier.testTag("wc_queue_stream_$index")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = "Add to cast queue")
                 }
                 IconButton(
                     onClick = onCopy,
-                    modifier = Modifier.testTag("wvc_copy_stream_$index")
+                    modifier = Modifier.testTag("wc_copy_stream_$index")
                 ) {
                     Icon(Icons.Filled.ContentCopy, contentDescription = "Copy stream URL", modifier = Modifier.size(18.dp))
                 }
                 IconButton(
                     onClick = onOpenExternal,
-                    modifier = Modifier.testTag("wvc_external_stream_$index")
+                    modifier = Modifier.testTag("wc_external_stream_$index")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in external player", modifier = Modifier.size(18.dp))
                 }

@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Context
-import android.view.KeyEvent
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -34,29 +31,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
 import com.example.core.hid.DsuServerStatus
 import com.example.core.hid.HidControllerProfile
 import com.example.core.model.AdbConnectionState
-import com.example.core.model.MediaMacroActionType
 import com.example.core.model.MediaRemoteMacro
 import com.example.core.model.RemoteMode
 import com.example.core.model.StreamConfig
@@ -65,497 +55,25 @@ import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
 import com.example.core.terminal.DockTerminalContext
 import com.example.core.vnc.VncSessionState
-import com.example.core.wear.AirMouseSensorController
 import com.example.data.DockSettings
 import com.example.data.GamepadControlOffset
-import com.example.data.GamepadGenrePreset
-import com.example.data.GamepadGeometryLayout
-import com.example.data.GamepadGyroTarget
-import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
-import com.example.data.GamepadTouchpadVisibility
 import com.example.data.TrackpadAccelCurve
 import com.example.data.VolumeKeyClickMode
 import com.example.ui.components.DockKeyboardMode
 import com.example.ui.components.DockTerminalOverlay
-import com.example.ui.components.LocalIsAndroidTv
 import com.example.ui.components.GamepadQuickSlot
-import com.example.ui.components.GamepadQuickSlotsDialog
 import com.example.ui.components.KeyboardLayoutVariant
+import com.example.ui.components.LocalIsAndroidTv
 import com.example.ui.components.MechKeycapTheme
 import com.example.ui.components.MechSwitchSound
 import com.example.ui.components.MediaLayoutVariant
 import com.example.ui.components.MouseLayoutVariant
-import com.example.ui.components.RadialShortcutAction
-import com.example.ui.components.RadialShortcutDialog
 import com.example.ui.components.StandardTransportCycleTile
 import com.example.ui.components.StripChoice
 import com.example.ui.components.T9Language
 import com.example.ui.components.VirtualGamepadControllerState
-import com.example.ui.components.saveGamepadQuickSlots
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
-@Composable
-internal fun ControlRotationAndSensorEffects(
-    activePane: ControlPane,
-    airMouseMode: Boolean,
-    isFullScreen: Boolean,
-    lastObservedLandscape: Boolean?,
-    onLastObservedLandscapeChange: (Boolean?) -> Unit,
-    enteredFullScreenByRotation: Boolean,
-    onEnteredFullScreenByRotationChange: (Boolean) -> Unit,
-    onFullScreenLandscapeLockedChange: (Boolean) -> Unit,
-    onFullScreenChanged: (Boolean, Boolean) -> Unit,
-    sensorController: AirMouseSensorController,
-    airMouseSensitivity: Float,
-    settings: DockSettings,
-    effectiveTransport: ControlTransport,
-    effectiveRdMode: RemoteMode,
-    onReleaseAllHidInputs: () -> Unit,
-    onResetTrackpadHoldState: () -> Unit,
-    onHidMouseClick: (Int) -> Unit,
-    onSetHidMouseButton: (Int, Boolean) -> Unit,
-    onScrcpyMouseClick: (Int) -> Unit,
-    onSetScrcpyMouseButton: (Int, Boolean) -> Unit,
-    onDispatchRemoteDesktopInput: (RemoteMode, String) -> Unit,
-    onVolumeLeftPressedChange: (Boolean) -> Unit,
-    onVolumeRightPressedChange: (Boolean) -> Unit,
-    onAirMouseLeftHeldChange: (Boolean) -> Unit,
-    onVolumeMouseHandlerChanged: (((keyCode: Int, isDown: Boolean) -> Boolean)?) -> Unit
-) {
-    val hostRootView = LocalView.current
-    val latestActivePane by rememberUpdatedState(activePane)
-    val latestAirMouseMode by rememberUpdatedState(airMouseMode)
-    val latestIsFullScreen by rememberUpdatedState(isFullScreen)
-    val latestOnFullScreenChanged by rememberUpdatedState(onFullScreenChanged)
-    val latestLastObservedLandscape by rememberUpdatedState(lastObservedLandscape)
-    val latestEnteredByRotation by rememberUpdatedState(enteredFullScreenByRotation)
-
-    DisposableEffect(hostRootView) {
-        val listener = android.view.View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            if (v.width <= 0 || v.height <= 0) return@OnLayoutChangeListener
-            val isLandscape = v.width > v.height
-            val prev = latestLastObservedLandscape
-            if (prev == null) {
-                onLastObservedLandscapeChange(isLandscape)
-                return@OnLayoutChangeListener
-            }
-            if (prev != isLandscape) {
-                onLastObservedLandscapeChange(isLandscape)
-                if (isLandscape &&
-                    latestActivePane == ControlPane.TRACKPAD &&
-                    !latestAirMouseMode &&
-                    !latestIsFullScreen
-                ) {
-                    onEnteredFullScreenByRotationChange(true)
-                    onFullScreenLandscapeLockedChange(false)
-                    latestOnFullScreenChanged(true, false)
-                } else if (!isLandscape && latestIsFullScreen && latestEnteredByRotation) {
-                    onEnteredFullScreenByRotationChange(false)
-                    onFullScreenLandscapeLockedChange(false)
-                    latestOnFullScreenChanged(false, false)
-                }
-            }
-        }
-        hostRootView.addOnLayoutChangeListener(listener)
-        if (hostRootView.width > 0 && hostRootView.height > 0 && latestLastObservedLandscape == null) {
-            onLastObservedLandscapeChange(hostRootView.width > hostRootView.height)
-        }
-        onDispose {
-            hostRootView.removeOnLayoutChangeListener(listener)
-        }
-    }
-
-    if (isFullScreen) {
-        BackHandler {
-            onEnteredFullScreenByRotationChange(false)
-            onFullScreenLandscapeLockedChange(false)
-            onFullScreenChanged(false, false)
-        }
-    }
-
-    LaunchedEffect(airMouseMode, airMouseSensitivity, settings.pinchThresholdMs2, settings.pinchGyroGate) {
-        sensorController.airMouseEnabled = airMouseMode
-        sensorController.pinchClickEnabled = false
-        sensorController.pointerSensitivity = (airMouseSensitivity * 10f).coerceIn(6f, 36f)
-        sensorController.setThresholdMs2(settings.pinchThresholdMs2)
-        sensorController.setMaxGyroGate(settings.pinchGyroGate)
-    }
-
-    val controlScope = rememberCoroutineScope()
-    val volumeState = remember {
-        object {
-            var holdActive = false
-            var leftHeld = false
-            var holdJob: Job? = null
-        }
-    }
-
-    DisposableEffect(activePane, airMouseMode) {
-        volumeState.holdActive = false
-        volumeState.leftHeld = false
-        volumeState.holdJob?.cancel()
-        volumeState.holdJob = null
-        onResetTrackpadHoldState()
-        onReleaseAllHidInputs()
-        if (activePane == ControlPane.TRACKPAD && airMouseMode) {
-            sensorController.start()
-        } else {
-            sensorController.stop()
-        }
-        onDispose {
-            sensorController.stop()
-            volumeState.holdJob?.cancel()
-            volumeState.holdJob = null
-            volumeState.holdActive = false
-            volumeState.leftHeld = false
-            onResetTrackpadHoldState()
-            onReleaseAllHidInputs()
-        }
-    }
-
-    val latestTransport by rememberUpdatedState(effectiveTransport)
-    val latestOnHidClick by rememberUpdatedState(onHidMouseClick)
-    val latestOnSetHidBtn by rememberUpdatedState(onSetHidMouseButton)
-    val latestOnScrcpyClick by rememberUpdatedState(onScrcpyMouseClick)
-    val latestOnSetScrcpyBtn by rememberUpdatedState(onSetScrcpyMouseButton)
-    val latestActiveRdMode by rememberUpdatedState(effectiveRdMode)
-    val latestOnDispatchRdInput by rememberUpdatedState(onDispatchRemoteDesktopInput)
-    val latestVolumeClickMode by rememberUpdatedState(settings.volumeKeyClickMode)
-
-    DisposableEffect(activePane, settings.volumeKeyClickMode) {
-        val handler: ((keyCode: Int, isDown: Boolean) -> Boolean)? =
-            if (activePane == ControlPane.TRACKPAD && settings.volumeKeyClickMode != VolumeKeyClickMode.OFF) {
-                { keyCode, isDown ->
-                    val mode = latestVolumeClickMode
-                    val triggerLeft = (mode == VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT && keyCode == KeyEvent.KEYCODE_VOLUME_UP) ||
-                        (mode == VolumeKeyClickMode.UP_RIGHT_DOWN_LEFT && keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
-                    val triggerRight = (mode == VolumeKeyClickMode.UP_LEFT_DOWN_RIGHT && keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) ||
-                        (mode == VolumeKeyClickMode.UP_RIGHT_DOWN_LEFT && keyCode == KeyEvent.KEYCODE_VOLUME_UP)
-                    when {
-                        triggerLeft -> {
-                            onVolumeLeftPressedChange(isDown)
-                            when (latestTransport) {
-                                ControlTransport.BLUETOOTH_HID -> {
-                                    if (isDown) {
-                                        volumeState.holdJob?.cancel()
-                                        volumeState.holdActive = false
-                                        volumeState.holdJob = controlScope.launch {
-                                            delay(280L)
-                                            volumeState.holdActive = true
-                                            volumeState.leftHeld = true
-                                            onAirMouseLeftHeldChange(true)
-                                            latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, true)
-                                        }
-                                    } else {
-                                        volumeState.holdJob?.cancel()
-                                        volumeState.holdJob = null
-                                        if (volumeState.holdActive) {
-                                            volumeState.holdActive = false
-                                            volumeState.leftHeld = false
-                                            onAirMouseLeftHeldChange(false)
-                                            latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
-                                        } else {
-                                            latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
-                                        }
-                                    }
-                                }
-                                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> {
-                                    if (isDown) {
-                                        volumeState.holdJob?.cancel()
-                                        volumeState.holdActive = false
-                                        volumeState.holdJob = controlScope.launch {
-                                            delay(280L)
-                                            volumeState.holdActive = true
-                                            volumeState.leftHeld = true
-                                            onAirMouseLeftHeldChange(true)
-                                            latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, true)
-                                        }
-                                    } else {
-                                        volumeState.holdJob?.cancel()
-                                        volumeState.holdJob = null
-                                        if (volumeState.holdActive) {
-                                            volumeState.holdActive = false
-                                            volumeState.leftHeld = false
-                                            onAirMouseLeftHeldChange(false)
-                                            latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, false)
-                                        } else {
-                                            latestOnScrcpyClick(BluetoothHidController.MOUSE_LEFT)
-                                        }
-                                    }
-                                }
-                                ControlTransport.REMOTE_DESKTOP -> if (isDown) {
-                                    latestOnDispatchRdInput(latestActiveRdMode, "Mouse left click")
-                                }
-                            }
-                            true
-                        }
-                        triggerRight -> {
-                            onVolumeRightPressedChange(isDown)
-                            if (isDown) {
-                                when (latestTransport) {
-                                    ControlTransport.BLUETOOTH_HID -> latestOnHidClick(BluetoothHidController.MOUSE_RIGHT)
-                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> latestOnScrcpyClick(BluetoothHidController.MOUSE_RIGHT)
-                                    ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse right click")
-                                }
-                            }
-                            true
-                        }
-                        else -> false
-                    }
-                }
-            } else {
-                null
-            }
-        onVolumeMouseHandlerChanged(handler)
-        onDispose {
-            volumeState.holdJob?.cancel()
-            volumeState.holdJob = null
-            if (volumeState.holdActive || volumeState.leftHeld) {
-                volumeState.holdActive = false
-                volumeState.leftHeld = false
-                onAirMouseLeftHeldChange(false)
-                if (latestTransport == ControlTransport.BLUETOOTH_HID) {
-                    latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
-                } else if (latestTransport == ControlTransport.SCRCPY || latestTransport == ControlTransport.SHARE_INPUT || latestTransport == ControlTransport.ALL) {
-                    latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, false)
-                }
-            }
-            onVolumeLeftPressedChange(false)
-            onVolumeRightPressedChange(false)
-            onVolumeMouseHandlerChanged(null)
-        }
-    }
-}
-
-@Composable
-internal fun ControlDialogsHost(
-    context: Context,
-    pendingHidProfileSwitch: HidControllerProfile?,
-    onDismissHidProfileSwitch: () -> Unit,
-    onConfirmHidProfileSwitch: (HidControllerProfile) -> Unit,
-    showGamepadCustomize: Boolean,
-    onDismissGamepadCustomize: () -> Unit,
-    vnc: Boolean,
-    bluetooth: Boolean,
-    analog: Boolean,
-    moonPad: Boolean,
-    dock: com.example.DockLinkApplication?,
-    hidState: BluetoothHidState,
-    settings: DockSettings,
-    moonlightVPlusConfig: MoonlightVPlusConfig,
-    dsuServerStatus: DsuServerStatus,
-    activeControllerProfileName: String?,
-    onSetGamepadAppearance: (Float, Float, Boolean) -> Unit,
-    onSetGamepadVibrationIntensity: (Float) -> Unit,
-    onTestGamepadVibration: (Float) -> Unit,
-    onSetGamepadStyle: (GamepadStyle) -> Unit,
-    onSetGamepadLayoutConfig: (GamepadLayoutMode, GamepadTouchpadVisibility, Boolean) -> Unit,
-    onSetGamepadGyro: (Boolean, Float) -> Unit,
-    onSetGamepadGyroTarget: (GamepadGyroTarget) -> Unit,
-    onSetGamepadAnalogTriggers: (Boolean) -> Unit,
-    onSetGamepadDigitalTriggerButtons: (Boolean) -> Unit,
-    onSetGamepadReportIntervalMs: (Int) -> Unit,
-    onSetGamepadFreeSticks: (Boolean) -> Unit,
-    onSetGamepadAbxyHoldLock: (Boolean) -> Unit,
-    onSetGamepadStickClickL3R3: (Boolean) -> Unit,
-    onSetGamepadDsuServerEnabled: (Boolean) -> Unit,
-    onSetGamepadHidProfile: (HidControllerProfile) -> Unit,
-    onPromptHidProfileSwitch: (HidControllerProfile) -> Unit,
-    onSetGamepadButtonBoxCount: (Int) -> Unit,
-    onSetGamepadShowReadouts: (Boolean) -> Unit,
-    onAddGamepadMacro: (String, Int, List<Int>, Boolean) -> Unit,
-    onRenameGamepadMacro: (String, String) -> Unit,
-    onToggleGamepadMacroTurbo: (String) -> Unit,
-    onDeleteGamepadMacro: (String) -> Unit,
-    onApplyGamepadGenrePreset: (GamepadGenrePreset) -> Unit,
-    onSetGamepadGeometryLayout: (GamepadGeometryLayout) -> Unit,
-    onSaveGamepadSpecialistSubModes: (Int, Boolean, Boolean) -> Unit,
-    onEnterEditLayoutMode: () -> Unit,
-    onResetGamepadCustomization: () -> Unit,
-    showMediaMacrosDialog: Boolean,
-    onDismissMediaMacrosDialog: () -> Unit,
-    onAddMediaMacro: (String, MediaMacroActionType, String) -> Unit,
-    onUpdateMediaMacro: (MediaRemoteMacro) -> Unit,
-    onDeleteMediaMacro: (String) -> Unit,
-    onResetMediaMacros: () -> Unit,
-    showMediaQuickKeyboard: Boolean,
-    onDismissMediaQuickKeyboard: () -> Unit,
-    effectiveTransport: ControlTransport,
-    effectiveRdMode: RemoteMode,
-    onHidText: (String) -> Unit,
-    onDispatchRemoteDesktopInput: (RemoteMode, String) -> Unit,
-    onAdbText: (String) -> Unit,
-    onSendKeyWithStickyMods: (Byte, Int?) -> Unit,
-    showRadialMenu: Boolean,
-    onDismissRadialMenu: () -> Unit,
-    octagonalStickGate: Boolean,
-    onToggleOctagonalStickGate: () -> Unit,
-    onHidKeyTap: (Byte, Byte) -> Unit,
-    onAdbKey: (Int) -> Unit,
-    showGamepadSlotsDialog: Boolean,
-    gamepadQuickSlots: List<GamepadQuickSlot>,
-    onSaveGamepadQuickSlots: (List<GamepadQuickSlot>) -> Unit,
-    onDismissGamepadSlotsDialog: () -> Unit,
-    showKeyboardSlotsDialog: Boolean = false,
-    keyboardQuickSlots: List<KeyboardLayoutVariant> = KeyboardLayoutVariant.DEFAULT_SLOTS,
-    onSaveKeyboardQuickSlots: (List<KeyboardLayoutVariant>) -> Unit = {},
-    onDismissKeyboardSlotsDialog: () -> Unit = {},
-    showMediaSlotsDialog: Boolean = false,
-    mediaQuickSlots: List<MediaLayoutVariant> = MediaLayoutVariant.DEFAULT_SLOTS,
-    onSaveMediaQuickSlots: (List<MediaLayoutVariant>) -> Unit = {},
-    onDismissMediaSlotsDialog: () -> Unit = {}
-) {
-    ControlScreenDialogs(
-        pendingHidProfileSwitch = pendingHidProfileSwitch,
-        onDismissHidProfileSwitch = onDismissHidProfileSwitch,
-        onConfirmHidProfileSwitch = onConfirmHidProfileSwitch,
-        showGamepadCustomize = showGamepadCustomize,
-        onDismissGamepadCustomize = onDismissGamepadCustomize,
-        vnc = vnc,
-        bluetooth = bluetooth,
-        analog = analog,
-        moonPad = moonPad,
-        dock = dock,
-        hidState = hidState,
-        settings = settings,
-        moonlightVPlusConfig = moonlightVPlusConfig,
-        dsuServerStatus = dsuServerStatus,
-        activeControllerProfileName = activeControllerProfileName,
-        onSetGamepadAppearance = onSetGamepadAppearance,
-        onSetGamepadVibrationIntensity = onSetGamepadVibrationIntensity,
-        onTestGamepadVibration = onTestGamepadVibration,
-        onSetGamepadStyle = onSetGamepadStyle,
-        onSetGamepadLayoutConfig = onSetGamepadLayoutConfig,
-        onSetGamepadGyro = onSetGamepadGyro,
-        onSetGamepadGyroTarget = onSetGamepadGyroTarget,
-        onSetGamepadAnalogTriggers = onSetGamepadAnalogTriggers,
-        onSetGamepadDigitalTriggerButtons = onSetGamepadDigitalTriggerButtons,
-        onSetGamepadReportIntervalMs = onSetGamepadReportIntervalMs,
-        onSetGamepadFreeSticks = onSetGamepadFreeSticks,
-        onSetGamepadAbxyHoldLock = onSetGamepadAbxyHoldLock,
-        onSetGamepadStickClickL3R3 = onSetGamepadStickClickL3R3,
-        onSetGamepadDsuServerEnabled = onSetGamepadDsuServerEnabled,
-        onSetGamepadHidProfile = onSetGamepadHidProfile,
-        onPromptHidProfileSwitch = onPromptHidProfileSwitch,
-        onSetGamepadButtonBoxCount = onSetGamepadButtonBoxCount,
-        onSetGamepadShowReadouts = onSetGamepadShowReadouts,
-        onAddGamepadMacro = onAddGamepadMacro,
-        onRenameGamepadMacro = onRenameGamepadMacro,
-        onToggleGamepadMacroTurbo = onToggleGamepadMacroTurbo,
-        onDeleteGamepadMacro = onDeleteGamepadMacro,
-        onApplyGamepadGenrePreset = onApplyGamepadGenrePreset,
-        onSetGamepadGeometryLayout = onSetGamepadGeometryLayout,
-        onSaveGamepadSpecialistSubModes = onSaveGamepadSpecialistSubModes,
-        onEnterEditLayoutMode = onEnterEditLayoutMode,
-        onResetGamepadCustomization = onResetGamepadCustomization,
-        showMediaMacrosDialog = showMediaMacrosDialog,
-        onDismissMediaMacrosDialog = onDismissMediaMacrosDialog,
-        onAddMediaMacro = onAddMediaMacro,
-        onUpdateMediaMacro = onUpdateMediaMacro,
-        onDeleteMediaMacro = onDeleteMediaMacro,
-        onResetMediaMacros = onResetMediaMacros,
-        showMediaQuickKeyboard = showMediaQuickKeyboard,
-        onDismissMediaQuickKeyboard = onDismissMediaQuickKeyboard,
-        transport = effectiveTransport,
-        activeRdMode = effectiveRdMode,
-        onHidText = onHidText,
-        onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
-        onAdbText = onAdbText,
-        onSendKeyWithStickyMods = onSendKeyWithStickyMods
-    )
-
-    val radialActions = remember(effectiveTransport, effectiveRdMode, octagonalStickGate) {
-        val ctrl = BluetoothHidController.MOD_CTRL.toInt()
-        val alt = BluetoothHidController.MOD_ALT.toInt()
-        val shift = BluetoothHidController.MOD_SHIFT.toInt()
-        val meta = BluetoothHidController.MOD_META.toInt()
-        fun sendCombo(usage: Byte, mod: Byte, adbKey: Int?) {
-            when (effectiveTransport) {
-                ControlTransport.BLUETOOTH_HID -> onHidKeyTap(usage, mod)
-                ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(
-                    effectiveRdMode,
-                    "Key usage=${usage.toInt() and 0xFF} mod=${mod.toInt() and 0xFF}"
-                )
-                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> {
-                    if (adbKey != null) onAdbKey(adbKey)
-                }
-            }
-        }
-        listOf(
-            RadialShortcutAction("cad", "Ctrl+Alt+Del", emphasized = true) {
-                sendCombo(com.example.core.hid.HidKeyMap.KEY_DELETE, (ctrl or alt).toByte(), 112)
-            },
-            RadialShortcutAction("taskmgr", "TaskMgr") {
-                sendCombo(com.example.core.hid.HidKeyMap.KEY_ESC, (ctrl or shift).toByte(), 111)
-            },
-            RadialShortcutAction("alttab", "Alt+Tab") {
-                sendCombo(com.example.core.hid.HidKeyMap.KEY_TAB, alt.toByte(), 187)
-            },
-            RadialShortcutAction("osd", "OS+D") {
-                sendCombo(0x07.toByte(), meta.toByte(), 3)
-            },
-            RadialShortcutAction("copy", "Copy") {
-                sendCombo(0x06.toByte(), ctrl.toByte(), 278)
-            },
-            RadialShortcutAction("paste", "Paste") {
-                sendCombo(0x19.toByte(), ctrl.toByte(), 279)
-            },
-            RadialShortcutAction(
-                "gate",
-                if (octagonalStickGate) "8-Gate ON" else "8-Gate",
-                emphasized = octagonalStickGate
-            ) {
-                onToggleOctagonalStickGate()
-            },
-            RadialShortcutAction("esc", "Esc") {
-                sendCombo(com.example.core.hid.HidKeyMap.KEY_ESC, 0, 111)
-            }
-        )
-    }
-
-    RadialShortcutDialog(
-        visible = showRadialMenu,
-        actions = radialActions,
-        onDismiss = onDismissRadialMenu
-    )
-
-    if (showGamepadSlotsDialog) {
-        GamepadQuickSlotsDialog(
-            selectedSlots = gamepadQuickSlots,
-            onSave = { nextSlots ->
-                onSaveGamepadQuickSlots(nextSlots)
-                saveGamepadQuickSlots(context, nextSlots)
-                onDismissGamepadSlotsDialog()
-            },
-            onDismiss = onDismissGamepadSlotsDialog
-        )
-    }
-    if (showKeyboardSlotsDialog) {
-        com.example.ui.components.KeyboardQuickSlotsDialog(
-            selectedSlots = keyboardQuickSlots,
-            onSave = { nextSlots ->
-                onSaveKeyboardQuickSlots(nextSlots)
-                com.example.ui.components.saveKeyboardQuickSlots(context, nextSlots)
-                onDismissKeyboardSlotsDialog()
-            },
-            onDismiss = onDismissKeyboardSlotsDialog
-        )
-    }
-    if (showMediaSlotsDialog) {
-        com.example.ui.components.MediaQuickSlotsDialog(
-            selectedSlots = mediaQuickSlots,
-            onSave = { nextSlots ->
-                onSaveMediaQuickSlots(nextSlots)
-                com.example.ui.components.saveMediaQuickSlots(context, nextSlots)
-                onDismissMediaSlotsDialog()
-            },
-            onDismiss = onDismissMediaSlotsDialog
-        )
-    }
-}
 
 @Composable
 internal fun ControlMainDeckShell(
@@ -635,6 +153,7 @@ internal fun ControlMainDeckShell(
     onSetTrackpadAccelCurve: (TrackpadAccelCurve) -> Unit = {},
     onRecenterAirMouse: () -> Unit,
     dragLocked: Boolean,
+    onDragLockedChange: (Boolean) -> Unit = {},
     onUnlockDrag: () -> Unit,
     longPressHeld: Boolean,
     onLongPressHeldChange: (Boolean) -> Unit,
@@ -728,9 +247,11 @@ internal fun ControlMainDeckShell(
     onSelectMediaLayout: (MediaLayoutVariant) -> Unit = {},
     mediaQuickSlots: List<MediaLayoutVariant> = MediaLayoutVariant.DEFAULT_SLOTS,
     onCycleMediaSlot: () -> Unit = {},
-    onOpenMediaSlots: () -> Unit = {}
+    onOpenMediaSlots: () -> Unit = {},
+    touchpadButtonLayout: com.example.ui.components.TouchpadButtonLayout = com.example.ui.components.TouchpadButtonLayout.THREE,
+    onTouchpadButtonLayoutChange: (com.example.ui.components.TouchpadButtonLayout) -> Unit = {}
 ) {
-    val uhidShareActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share")
+    val uhidShareActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID")
     val isLiveConnected = when (transport) {
         ControlTransport.ALL -> (hidState.connectedHostName != null) || (adbState == AdbConnectionState.CONNECTED) || moonlightSessionState.enetConnected || (vncSessionState.isConnected && vncSessionState.inputReady) || sharing || uhidShareActive
         ControlTransport.REMOTE_DESKTOP -> when (effectiveRdMode) {
@@ -1206,6 +727,7 @@ internal fun ControlMainDeckShell(
                 onSetTrackpadAccelCurve = onSetTrackpadAccelCurve,
                 onRecenterAirMouse = onRecenterAirMouse,
                 dragLocked = dragLocked,
+                onDragLockedChange = onDragLockedChange,
                 onUnlockDrag = onUnlockDrag,
                 longPressHeld = longPressHeld,
                 onLongPressHeldChange = onLongPressHeldChange,
@@ -1264,7 +786,9 @@ internal fun ControlMainDeckShell(
                 mouseLayout = mouseLayout,
                 onSelectMouseLayout = onSelectMouseLayout,
                 keyboardLayout = keyboardLayout,
-                mediaLayout = mediaLayout
+                mediaLayout = mediaLayout,
+                buttonLayout = touchpadButtonLayout,
+                onButtonLayoutChange = onTouchpadButtonLayoutChange
             )
         }
 

@@ -1,8 +1,5 @@
 package com.example.ui.components
 
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -57,8 +54,7 @@ import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.HidKeyMap
 import com.example.ui.icons.filled.OrientationSwitch
 import com.example.ui.theme.MonoTextStyle
-import kotlin.math.exp
-import kotlin.math.sin
+import androidx.compose.ui.platform.LocalContext
 
 enum class DockKeyboardMode {
     LIVE,
@@ -97,6 +93,12 @@ enum class MechKeycapTheme(
     val accentSkirt: Color,
     val accentInk: Color
 ) {
+    DOCK(
+        "Dock",
+        Color(0xFF1E222A), Color(0xFF101318), Color(0xFFEAF0F6),
+        Color(0xFF14181F), Color(0xFF0A0C10), Color(0xFFC5D0DC),
+        Color(0xFF39D2FF), Color(0xFF168CB3), Color(0xFF07131A)
+    ),
     BLUSH(
         "Blush",
         Color(0xFFF2ECEB), Color(0xFFCBBDBB), Color(0xFF3E3131),
@@ -120,7 +122,73 @@ enum class MechKeycapTheme(
         Color(0xFF31353D), Color(0xFF1B1E24), Color(0xFFE5EAF2),
         Color(0xFF22252B), Color(0xFF121418), Color(0xFFAAB4C4),
         Color(0xFF4F8FF7), Color(0xFF2B59AD), Color(0xFFFFFFFF)
+    ),
+    TERMINAL(
+        "Terminal",
+        Color(0xFF141A15), Color(0xFF0A0E0B), Color(0xFF4ADE80),
+        Color(0xFF1C261D), Color(0xFF0D130E), Color(0xFF86EFAC),
+        Color(0xFF22C55E), Color(0xFF15803D), Color(0xFF052E16)
+    ),
+    BOTANICAL(
+        "Botanical",
+        Color(0xFFEBEFE9), Color(0xFFC2CCC0), Color(0xFF263329),
+        Color(0xFF3B5241), Color(0xFF223026), Color(0xFFE8F0E9),
+        Color(0xFF7FA98F), Color(0xFF4E785E), Color(0xFF122117)
+    ),
+    OCEAN(
+        "Ocean",
+        Color(0xFFE6EEF4), Color(0xFFB7C9D6), Color(0xFF172936),
+        Color(0xFF1C3B52), Color(0xFF0F2331), Color(0xFFE0EEF7),
+        Color(0xFF38BDF8), Color(0xFF0284C7), Color(0xFF082F49)
+    ),
+    SUNSET(
+        "Sunset",
+        Color(0xFFF6EBE5), Color(0xFFD2B9AC), Color(0xFF3E261E),
+        Color(0xFF56322B), Color(0xFF331B16), Color(0xFFF9EAE4),
+        Color(0xFFFB7185), Color(0xFFBE123C), Color(0xFFFFFFFF)
     )
+}
+
+data class ResolvedKeycapColors(
+    val alphaFace: Color,
+    val alphaSkirt: Color,
+    val alphaInk: Color,
+    val modFace: Color,
+    val modSkirt: Color,
+    val modInk: Color,
+    val accentFace: Color,
+    val accentSkirt: Color,
+    val accentInk: Color
+)
+
+@Composable
+fun MechKeycapTheme.resolveColors(): ResolvedKeycapColors {
+    return if (this == MechKeycapTheme.DOCK) {
+        val cs = MaterialTheme.colorScheme
+        ResolvedKeycapColors(
+            alphaFace = cs.surfaceContainerHigh,
+            alphaSkirt = cs.outlineVariant,
+            alphaInk = cs.onSurface,
+            modFace = cs.surfaceContainer,
+            modSkirt = cs.surfaceContainerLowest,
+            modInk = cs.onSurfaceVariant,
+            accentFace = cs.primary,
+            accentSkirt = cs.primaryContainer,
+            accentInk = cs.onPrimary
+        )
+    } else {
+        ResolvedKeycapColors(
+            alphaFace = alphaFace,
+            alphaSkirt = alphaSkirt,
+            alphaInk = alphaInk,
+            modFace = modFace,
+            modSkirt = modSkirt,
+            modInk = modInk,
+            accentFace = accentFace,
+            accentSkirt = accentSkirt,
+            accentInk = accentInk
+        )
+    }
 }
 
 private enum class MechKeyRole { ALPHA, MOD, ACCENT }
@@ -134,70 +202,6 @@ private data class MechKey(
     val role: MechKeyRole = MechKeyRole.ALPHA,
     val modKind: String? = null
 )
-
-/** Zero-permission synthesized mechanical switch click/thock player. */
-private class MechSwitchAudioPlayer {
-    private val sampleRate = 22050
-    private val cache = mutableMapOf<MechSwitchSound, ShortArray>()
-
-    private fun synth(sound: MechSwitchSound): ShortArray {
-        cache[sound]?.let { return it }
-        val durationMs = if (sound.clicky) 26 else 22
-        val count = (sampleRate * durationMs) / 1000
-        val pcm = ShortArray(count)
-        for (i in 0 until count) {
-            val t = i.toDouble() / sampleRate
-            val env = exp(-t * (if (sound.clicky) 170.0 else 210.0))
-            val body = sin(2.0 * Math.PI * sound.freqHz * t) * env
-            val click = if (sound.clicky && i < count / 5) {
-                sin(2.0 * Math.PI * 3400.0 * t) * exp(-t * 950.0) * 0.75
-            } else {
-                0.0
-            }
-            val thock = if (sound.heavy) sin(2.0 * Math.PI * 140.0 * t) * exp(-t * 140.0) * 0.45 else 0.0
-            pcm[i] = ((body * 0.65 + click + thock) * 16000.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-        }
-        cache[sound] = pcm
-        return pcm
-    }
-
-    fun play(sound: MechSwitchSound) {
-        if (sound == MechSwitchSound.OFF) return
-        val pcm = synth(sound)
-        runCatching {
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(pcm.size * 2)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-            track.write(pcm, 0, pcm.size)
-            track.play()
-            track.setNotificationMarkerPosition(pcm.size)
-            track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
-                override fun onMarkerReached(t: AudioTrack?) {
-                    runCatching { t?.release() }
-                }
-                override fun onPeriodicNotification(t: AudioTrack?) = Unit
-            })
-        }
-    }
-
-    fun release() {
-        cache.clear()
-    }
-}
 
 /**
  * Physical 3D-keycap mechanical keyboard mode plus T9 dialpad mode.
@@ -217,14 +221,17 @@ fun MechanicalKeyboardDeck(
     onSwitchSoundChange: ((MechSwitchSound) -> Unit)? = null,
     keycapTheme: MechKeycapTheme? = null,
     onKeycapThemeChange: ((MechKeycapTheme) -> Unit)? = null,
+    keypadInputSystem: KeypadInputSystem? = null,
+    onKeypadInputSystemChange: ((KeypadInputSystem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    val audioPlayer = remember { MechSwitchAudioPlayer() }
-    DisposableEffect(Unit) { onDispose { audioPlayer.release() } }
 
     var localT9Language by remember { mutableStateOf(t9Language) }
     val activeT9Language = if (onT9LanguageChange != null) t9Language else localT9Language
+    var localInputSystem by remember { mutableStateOf(loadKeypadInputSystem(context)) }
+    val activeInputSystem = keypadInputSystem ?: localInputSystem
     var t9ShiftState by remember { mutableStateOf(T9ShiftState.OFF) }
     var layout by remember { mutableStateOf(MechLayout.COMPACT_75) }
     var localSwitchSound by remember { mutableStateOf(MechSwitchSound.MX_BROWN) }
@@ -255,7 +262,7 @@ fun MechanicalKeyboardDeck(
 
     fun handleKey(key: MechKey) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        audioPlayer.play(activeSound)
+        MechanicalSoundEngine.play(activeSound)
         when (key.modKind) {
             "CTRL" -> { ctrlHeld = !ctrlHeld; return }
             "SHIFT" -> { shiftHeld = !shiftHeld; return }
@@ -334,13 +341,14 @@ fun MechanicalKeyboardDeck(
                         val entries = T9Language.entries
                         val next = entries[(entries.indexOf(activeT9Language) + 1) % entries.size]
                         localT9Language = next
+                        saveT9Language(context, next)
                         onT9LanguageChange?.invoke(next)
                     },
                     shiftState = t9ShiftState,
                     onShiftStateChange = { t9ShiftState = it },
                     onKeyClickFeedback = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        audioPlayer.play(activeSound)
+                        MechanicalSoundEngine.play(activeSound)
                     },
                     onCommitText = { text ->
                         if (onSendText != null) {
@@ -353,6 +361,13 @@ fun MechanicalKeyboardDeck(
                         }
                     },
                     onSendKey = onSendKey,
+                    inputSystem = activeInputSystem,
+                    onInputSystemChange = { next ->
+                        localInputSystem = next
+                        saveKeypadInputSystem(context, next)
+                        onKeypadInputSystemChange?.invoke(next)
+                    },
+                    theme = activeTheme,
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
             }
@@ -442,7 +457,7 @@ fun MechanicalKeyboardDeck(
                                         localSwitchSound = opt
                                         onSwitchSoundChange?.invoke(opt)
                                         soundMenuOpen = false
-                                        audioPlayer.play(opt)
+                                        MechanicalSoundEngine.play(opt)
                                     }
                                 )
                             }
@@ -467,9 +482,10 @@ fun MechanicalKeyboardDeck(
             }
 
             // Outer mechanical frame: tactile Numpad in portrait, full ANSI keyboard in landscape
+            val resolvedTheme = activeTheme.resolveColors()
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = activeTheme.modSkirt,
+                color = resolvedTheme.modSkirt,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -567,11 +583,11 @@ fun MechanicalKeyboardTunePanel(
     onSelectKeyboardMode: ((DockKeyboardMode) -> Unit)? = null,
     t9Language: T9Language = T9Language.EN,
     onSelectT9Language: ((T9Language) -> Unit)? = null,
+    keypadInputSystem: KeypadInputSystem = KeypadInputSystem.T9,
+    onSelectKeypadInputSystem: ((KeypadInputSystem) -> Unit)? = null,
+    onOpenImeSetup: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val audioPlayer = remember { MechSwitchAudioPlayer() }
-    DisposableEffect(Unit) { onDispose { audioPlayer.release() } }
-
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -596,22 +612,44 @@ fun MechanicalKeyboardTunePanel(
                     text = stringResource(R.string.kbd_sound_and_theme),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
                 )
-                androidx.compose.material3.FilterChip(
-                    selected = showModifiers,
-                    onClick = { onToggleShowModifiers(!showModifiers) },
-                    label = {
-                        Text(
-                            text = stringResource(
-                                if (showModifiers) R.string.kbd_modifiers_on else R.string.kbd_modifiers
-                            ),
-                            style = MonoTextStyle.copy(fontSize = 11.sp),
-                            maxLines = 1
-                        )
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("mech_tune_modifiers_chip")
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onOpenImeSetup != null) {
+                        androidx.compose.material3.FilledTonalButton(
+                            onClick = onOpenImeSetup,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("mech_tune_open_ime_btn")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ime_open_setup_short),
+                                style = MonoTextStyle.copy(fontSize = 11.sp),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    androidx.compose.material3.FilterChip(
+                        selected = showModifiers,
+                        onClick = { onToggleShowModifiers(!showModifiers) },
+                        label = {
+                            Text(
+                                text = stringResource(
+                                    if (showModifiers) R.string.kbd_modifiers_on else R.string.kbd_modifiers
+                                ),
+                                style = MonoTextStyle.copy(fontSize = 11.sp),
+                                maxLines = 1
+                            )
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("mech_tune_modifiers_chip")
+                    )
+                }
             }
             if (onSelectKeyboardMode != null) {
                 Row(
@@ -659,10 +697,10 @@ fun MechanicalKeyboardTunePanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "T9",
+                        text = stringResource(R.string.control_mode_t9),
                         style = MonoTextStyle.copy(fontSize = 10.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(42.dp)
+                        modifier = Modifier.width(48.dp)
                     )
                     T9Language.entries.forEach { lang ->
                         androidx.compose.material3.FilterChip(
@@ -679,6 +717,38 @@ fun MechanicalKeyboardTunePanel(
                                 .heightIn(min = 48.dp)
                                 .testTag("mech_tune_t9_lang_${lang.code.lowercase()}")
                         )
+                    }
+                }
+                if (onSelectKeypadInputSystem != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.kbd_system_short),
+                            style = MonoTextStyle.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(42.dp)
+                        )
+                        KeypadInputSystem.entries.forEach { sys ->
+                            androidx.compose.material3.FilterChip(
+                                selected = keypadInputSystem == sys,
+                                onClick = { onSelectKeypadInputSystem(sys) },
+                                label = {
+                                    Text(
+                                        text = sys.shortLabel,
+                                        style = MonoTextStyle.copy(fontSize = 11.sp),
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("mech_tune_sys_${sys.id}")
+                            )
+                        }
                     }
                 }
             }
@@ -705,7 +775,7 @@ fun MechanicalKeyboardTunePanel(
                         selected = switchSound == option,
                         onClick = {
                             onSelectSound(option)
-                            audioPlayer.play(option)
+                            MechanicalSoundEngine.play(option)
                         },
                         label = {
                             Text(
@@ -746,7 +816,10 @@ fun MechanicalKeyboardTunePanel(
                                     modifier = Modifier
                                         .size(10.dp)
                                         .clip(CircleShape)
-                                        .background(option.accentFace)
+                                        .background(
+                                            if (option == MechKeycapTheme.DOCK) MaterialTheme.colorScheme.primary
+                                            else option.accentFace
+                                        )
                                 )
                                 Text(
                                     text = option.label,
@@ -801,22 +874,23 @@ private fun MechKeycap(
     val pressed by interactionSource.collectIsPressedAsState()
     val travelY by animateDpAsState(targetValue = if (pressed || latched) 2.dp else 0.dp, label = "keyTravel")
 
+    val resolved = theme.resolveColors()
     val skirt = when (key.role) {
-        MechKeyRole.ACCENT -> theme.accentSkirt
-        MechKeyRole.MOD -> theme.modSkirt
-        MechKeyRole.ALPHA -> theme.alphaSkirt
+        MechKeyRole.ACCENT -> resolved.accentSkirt
+        MechKeyRole.MOD -> resolved.modSkirt
+        MechKeyRole.ALPHA -> resolved.alphaSkirt
     }
     val face = when {
-        latched -> theme.accentFace
-        key.role == MechKeyRole.ACCENT -> theme.accentFace
-        key.role == MechKeyRole.MOD -> theme.modFace
-        else -> theme.alphaFace
+        latched -> resolved.accentFace
+        key.role == MechKeyRole.ACCENT -> resolved.accentFace
+        key.role == MechKeyRole.MOD -> resolved.modFace
+        else -> resolved.alphaFace
     }
     val ink = when {
-        latched -> theme.accentInk
-        key.role == MechKeyRole.ACCENT -> theme.accentInk
-        key.role == MechKeyRole.MOD -> theme.modInk
-        else -> theme.alphaInk
+        latched -> resolved.accentInk
+        key.role == MechKeyRole.ACCENT -> resolved.accentInk
+        key.role == MechKeyRole.MOD -> resolved.modInk
+        else -> resolved.alphaInk
     }
 
     Box(

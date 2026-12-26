@@ -287,7 +287,7 @@ fun EmbeddedTailnetCard(
                     DockCompactOutlinedButton(
                         onClick = onInstallModule,
                         enabled = !moduleState.isInstalling,
-                        modifier = Modifier.testTag("tailnet_install_module_btn")
+                        modifier = Modifier.testTag("tailnet_install_module_secondary_btn")
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -311,7 +311,7 @@ fun EmbeddedTailnetCard(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("tailnet_install_module_btn")
+                        .testTag("tailnet_install_module_primary_btn")
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))

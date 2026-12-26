@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.cast.CastReceiverState
 import com.example.core.link.DeviceLinkState
 import com.example.core.link.PeerDeviceTelemetry
 import com.example.core.model.AdbConnectionState
@@ -74,6 +75,7 @@ internal fun iconForFreeformFeature(feature: FreeformDeckFeature): ImageVector =
     FreeformDeckFeature.STREAM_SHORTCUT -> Icons.Filled.Cast
     FreeformDeckFeature.TERMINAL_ACTION -> Icons.Filled.Terminal
     FreeformDeckFeature.LINK_JUMP -> Icons.Filled.Link
+    FreeformDeckFeature.CAST_CONTROL -> Icons.Filled.Cast
 }
 
 internal fun freeformLiveStatusLabel(
@@ -82,7 +84,8 @@ internal fun freeformLiveStatusLabel(
     adbTelemetry: DeviceTelemetry,
     localTelemetry: PeerDeviceTelemetry?,
     streamTelemetry: StreamTelemetry,
-    adbState: AdbConnectionState
+    adbState: AdbConnectionState,
+    castReceiverState: CastReceiverState = CastReceiverState()
 ): Pair<String, Boolean> = when (deck.feature) {
     FreeformDeckFeature.MEDIA_DECK -> {
         val media = linkDeviceState.soundMedia.activeMedia
@@ -116,6 +119,13 @@ internal fun freeformLiveStatusLabel(
         val ringing = deck.actionKey == "ring" && linkDeviceState.soundMedia.isFindingDevice
         (if (ringing) "RINGING" else "LINK") to ringing
     }
+    FreeformDeckFeature.CAST_CONTROL -> when {
+        castReceiverState.activeMedia != null -> {
+            (if (castReceiverState.activeMedia!!.isPlaying) "CASTING" else "PAUSED") to true
+        }
+        castReceiverState.running -> "RECEIVER ON" to true
+        else -> "CAST" to false
+    }
 }
 
 internal fun freeformActionButtonLabel(deck: FreeformDockDeck): String {
@@ -140,6 +150,7 @@ internal fun freeformActionButtonLabel(deck: FreeformDockDeck): String {
         FreeformDeckFeature.STREAM_SHORTCUT -> "Start ${activeOpt.label}"
         FreeformDeckFeature.TERMINAL_ACTION -> if (activeOpt.key == "open_console") "Console" else "Run ${activeOpt.label}"
         FreeformDeckFeature.LINK_JUMP -> activeOpt.label
+        FreeformDeckFeature.CAST_CONTROL -> activeOpt.label
     }
 }
 
@@ -158,6 +169,7 @@ fun FreeformDeckBanner(
     onCycleOption: () -> Unit,
     onEditDeck: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    castReceiverState: CastReceiverState = CastReceiverState(),
     modifier: Modifier = Modifier
 ) {
     val accent = freeformAccentColor(deck.accentKey)
@@ -171,7 +183,8 @@ fun FreeformDeckBanner(
         adbTelemetry = adbTelemetry,
         localTelemetry = localTelemetry,
         streamTelemetry = streamTelemetry,
-        adbState = adbState
+        adbState = adbState,
+        castReceiverState = castReceiverState
     )
     val options = remember(deck.feature) { deck.resolvedOptions() }
     val activeOption = remember(deck.actionKey, options) {
@@ -185,6 +198,10 @@ fun FreeformDeckBanner(
                 linkDeviceState.soundMedia.activeMedia.title.ifBlank { deck.feature.description }
             FreeformDeckFeature.HARDWARE_MONITOR ->
                 localTelemetry?.compactSummary() ?: deck.feature.description
+            FreeformDeckFeature.CAST_CONTROL ->
+                castReceiverState.activeMedia?.title?.takeIf { it.isNotBlank() }
+                    ?: castReceiverState.webCasterUrl
+                    ?: deck.feature.description
             else -> deck.feature.description
         }
     }

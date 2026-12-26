@@ -26,9 +26,19 @@ data class DlnaSoapCommand(
     val volumePercent: Int? = null
 )
 
+data class RaopStreamParams(
+    val payloadType: Int = 96,
+    val codecType: Int = 0,
+    val codecName: String = "L16",
+    val sampleRate: Int = 44100,
+    val channels: Int = 2,
+    val sampleSizeBits: Int = 16,
+    val encryptionType: Int = 0
+)
+
 /**
  * Pure-Kotlin stateless protocol builders & parsers for DockLink's Multi-Protocol Cast Receiver
- * (AirPlay 1 / RAOP, Chromecast DIAL + LAN Web Caster, DLNA / UPnP MediaRenderer, Miracast WFD RTSP).
+ * (AirPlay 1 / RAOP, Chromecast DIAL + LAN Web Caster, DLNA / UPnP MediaRenderer).
  */
 object CastReceiverProtocolHandlers {
 
@@ -129,9 +139,9 @@ object CastReceiverProtocolHandlers {
     fun buildAirPlayPlaybackInfoPlist(media: IncomingCastMedia?): String {
         val ready = media != null && media.protocol == CastProtocol.AIRPLAY &&
             (media.type == CastMediaType.VIDEO || media.type == CastMediaType.AUDIO)
-        val duration = if (ready) media?.durationSeconds?.coerceAtLeast(1f) ?: 0f else 0f
-        val position = if (ready) media?.positionSeconds?.coerceAtLeast(0f) ?: 0f else 0f
-        val rate = if (ready && media?.isPlaying == true) 1f else 0f
+        val duration = if (ready) media.durationSeconds.coerceAtLeast(1f) else 0f
+        val position = if (ready) media.positionSeconds.coerceAtLeast(0f) else 0f
+        val rate = if (ready && media.isPlaying) 1f else 0f
         return buildString {
             append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
             append("<plist version=\"1.0\"><dict>\n")
@@ -297,38 +307,83 @@ object CastReceiverProtocolHandlers {
             "USN: $usn\r\n" +
             "\r\n"
 
-    // --- Miracast / WFD RTSP Sink ---
+    // --- AirPlay RAOP Audio SDP / RTSP Helpers ---
 
-    fun buildMiracastRtspResponse(method: String, cseq: String, body: String): String {
-        val normalized = method.uppercase(Locale.US)
-        val payload = when (normalized) {
-            "OPTIONS" -> ""
-            "GET_PARAMETER" -> buildString {
-                if (body.contains("wfd_video_formats", ignoreCase = true) || body.isBlank()) {
-                    append("wfd_video_formats: 00 00 01 01 0001DEFF 157C7FFF 00000FFF 00 0000 0000 00 none none\r\n")
+    fun parseRaopAnnounceSdp(bodyText: String): RaopStreamParams {
+        var payloadType = 96
+        var codecName = "L16"
+        var sampleRate = 44100
+        var channels = 2
+        var sampleSizeBits = 16
+        var codecType = 0
+        var encryptionType = 0
+
+        bodyText.lines().forEach { rawLine ->
+            val line = rawLine.trim()
+            when {
+                line.startsWith("m=audio", ignoreCase = true) -> {
+                    val tokens = line.split(Regex("\\s+"))
+                    tokens.lastOrNull()?.toIntOrNull()?.let { payloadType = it }
                 }
-                if (body.contains("wfd_audio_codecs", ignoreCase = true) || body.isBlank()) {
-                    append("wfd_audio_codecs: LPCM 00000003 00, AAC 00000007 00\r\n")
+                line.startsWith("a=rtpmap:", ignoreCase = true) -> {
+                    val spec = line.substringAfter(':').trim()
+                    val parts = spec.split(Regex("\\s+"), limit = 2)
+                    parts.getOrNull(0)?.toIntOrNull()?.let { payloadType = it }
+                    val codecTokens = parts.getOrNull(1)?.split('/') ?: emptyList()
+                    codecTokens.getOrNull(0)?.takeIf { it.isNotBlank() }?.let { name ->
+                        codecName = name.uppercase(Locale.US)
+                        codecType = if (codecName.contains("L16")) 0 else 1
+                    }
+                    codecTokens.getOrNull(1)?.toIntOrNull()?.let { sampleRate = it }
+                    codecTokens.getOrNull(2)?.toIntOrNull()?.let { channels = it }
                 }
-                if (body.contains("wfd_client_rtp_ports", ignoreCase = true) || body.isBlank()) {
-                    append("wfd_client_rtp_ports: RTP/AVP/UDP;unicast 1028 0 mode=play\r\n")
+                line.startsWith("a=fmtp:", ignoreCase = true) -> {
+                    val fmtTokens = line.substringAfter(' ', "").trim().split(Regex("\\s+"))
+                    // fmtp format for AppleLossless/RAOP often uses positional ints or key=value pairs
+                    fmtTokens.forEach { token ->
+                        if (token.contains('=')) {
+                            val k = token.substringBefore('=').lowercase(Locale.US)
+                            val v = token.substringAfter('=')
+                            when (k) {
+                                "cn" -> v.toIntOrNull()?.let { codecType = it }
+                                "sr" -> v.toIntOrNull()?.let { sampleRate = it }
+                                "ss" -> v.toIntOrNull()?.let { sampleSizeBits = it }
+                                "ch" -> v.toIntOrNull()?.let { channels = it }
+                                "et" -> v.toIntOrNull()?.let { encryptionType = it }
+                            }
+                        }
+                    }
+                }
+                line.startsWith("a=rsaaeskey:", ignoreCase = true) -> {
+                    encryptionType = maxOf(encryptionType, 1)
                 }
             }
-            else -> ""
         }
-        val extraHeaders = when (normalized) {
-            "OPTIONS" -> "Public: org.wfa.wfd1.0, GET_PARAMETER, SET_PARAMETER, SETUP, PLAY, TEARDOWN\r\n"
-            "SETUP" -> "Session: DOCKLINKWFD1\r\nTransport: RTP/AVP/UDP;unicast;client_port=1028\r\n"
-            "PLAY" -> "Session: DOCKLINKWFD1\r\n"
-            else -> ""
-        }
-        return "RTSP/1.0 200 OK\r\n" +
-            "CSeq: $cseq\r\n" +
-            extraHeaders +
-            "Content-Length: ${payload.toByteArray(Charsets.UTF_8).size}\r\n" +
-            "\r\n" +
-            payload
+        return RaopStreamParams(
+            payloadType = payloadType,
+            codecType = codecType,
+            codecName = codecName,
+            sampleRate = sampleRate.coerceIn(8000, 192000),
+            channels = channels.coerceIn(1, 2),
+            sampleSizeBits = sampleSizeBits,
+            encryptionType = encryptionType
+        )
     }
+
+    fun parseRtspClientPorts(transportHeader: String?): Pair<Int?, Int?> {
+        if (transportHeader.isNullOrBlank()) return null to null
+        val control = Regex("control_port=(\\d+)", RegexOption.IGNORE_CASE)
+            .find(transportHeader)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val timing = Regex("timing_port=(\\d+)", RegexOption.IGNORE_CASE)
+            .find(transportHeader)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return control to timing
+    }
+
+    fun buildRaopSetupTransportHeader(
+        serverPort: Int,
+        controlPort: Int,
+        timingPort: Int
+    ): String = "RTP/AVP/UDP;unicast;mode=record;server_port=$serverPort;control_port=$controlPort;timing_port=$timingPort"
 
     // --- Built-in LAN Web Caster Page (GET / on port 8008) ---
 

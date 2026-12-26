@@ -48,7 +48,7 @@ data class DetectedWebMedia(
 )
 
 /**
- * Pure-Kotlin Web Video Caster stream detector & popup/ad URL filter.
+ * Pure-Kotlin Web Caster stream detector & popup/ad URL filter.
  */
 object WebVideoStreamSniffer {
 
@@ -228,7 +228,8 @@ object LanCastSender {
         val nsdManager = runCatching {
             context.getSystemService(Context.NSD_SERVICE) as? NsdManager
         }.getOrNull()
-        val airPlayDiscovery = startAirPlayNsdScan(nsdManager, found)
+        val airPlayDiscovery = startNsdScan(nsdManager, "_airplay._tcp.", LanCastTargetKind.AIRPLAY, 7000, found)
+        val googleCastDiscovery = startNsdScan(nsdManager, "_googlecast._tcp.", LanCastTargetKind.DIAL, 8008, found)
 
         try {
             val locations = scanSsdpLocations(timeoutMs = (timeoutMs * 0.7f).toLong().coerceAtLeast(1000L))
@@ -242,6 +243,9 @@ object LanCastSender {
             if (airPlayDiscovery != null && nsdManager != null) {
                 runCatching { nsdManager.stopServiceDiscovery(airPlayDiscovery) }
             }
+            if (googleCastDiscovery != null && nsdManager != null) {
+                runCatching { nsdManager.stopServiceDiscovery(googleCastDiscovery) }
+            }
             runCatching { if (lock?.isHeld == true) lock.release() }
         }
 
@@ -253,13 +257,14 @@ object LanCastSender {
         mediaUrl: String,
         title: String,
         mimeType: String = "video/mp4",
-        subtitleUrl: String? = null
+        subtitleUrl: String? = null,
+        referer: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             when (target.kind) {
                 LanCastTargetKind.DLNA -> castViaDlnaSoap(target, mediaUrl, title, mimeType, subtitleUrl)
                 LanCastTargetKind.AIRPLAY -> castViaAirPlay(target, mediaUrl)
-                LanCastTargetKind.DOCKLINK_RECEIVER -> castViaDockLinkApi(target, mediaUrl, title)
+                LanCastTargetKind.DOCKLINK_RECEIVER -> castViaDockLinkApi(target, mediaUrl, title, referer)
                 LanCastTargetKind.DIAL -> castViaDial(target, mediaUrl, title)
             }
         }
@@ -315,8 +320,19 @@ object LanCastSender {
         return "Casting to ${target.name} (AirPlay)"
     }
 
-    private fun castViaDockLinkApi(target: LanCastTarget, mediaUrl: String, title: String): String {
-        val body = "url=${URLEncoder.encode(mediaUrl, "UTF-8")}&title=${URLEncoder.encode(title, "UTF-8")}"
+    private fun castViaDockLinkApi(
+        target: LanCastTarget,
+        mediaUrl: String,
+        title: String,
+        referer: String? = null
+    ): String {
+        val body = buildString {
+            append("url=").append(URLEncoder.encode(mediaUrl, "UTF-8"))
+            append("&title=").append(URLEncoder.encode(title, "UTF-8"))
+            if (!referer.isNullOrBlank()) {
+                append("&referer=").append(URLEncoder.encode(referer, "UTF-8"))
+            }
+        }
         val code = postHttp(
             url = "http://${target.host}:${target.port}/api/cast",
             contentType = "application/x-www-form-urlencoded",
@@ -472,8 +488,11 @@ object LanCastSender {
     }.getOrNull()
 
     @Suppress("DEPRECATION")
-    private fun startAirPlayNsdScan(
+    private fun startNsdScan(
         nsdManager: NsdManager?,
+        serviceType: String,
+        defaultKind: LanCastTargetKind,
+        defaultPort: Int,
         found: ConcurrentHashMap<String, LanCastTarget>
     ): NsdManager.DiscoveryListener? {
         if (nsdManager == null) return null
@@ -489,14 +508,32 @@ object LanCastSender {
                         override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
                         override fun onServiceResolved(info: NsdServiceInfo) {
                             val host = info.host?.hostAddress ?: return
-                            val port = info.port.takeIf { it > 0 } ?: 7000
-                            val name = info.serviceName.ifBlank { host }
-                            found["airplay:$host:$port"] = LanCastTarget(
-                                id = "airplay:$host:$port",
-                                name = name,
-                                host = host,
-                                port = port,
-                                kind = LanCastTargetKind.AIRPLAY
+                            val port = info.port.takeIf { it > 0 } ?: defaultPort
+                            val attrs = info.attributes
+                            val fn = attrs["fn"]?.let { runCatching { String(it, Charsets.UTF_8) }.getOrNull() }
+                            val md = attrs["md"]?.let { runCatching { String(it, Charsets.UTF_8) }.getOrNull() }
+                            val isDockLink = md?.contains("DockLink", ignoreCase = true) == true
+                            val kind = if (defaultKind == LanCastTargetKind.DIAL && isDockLink) {
+                                LanCastTargetKind.DOCKLINK_RECEIVER
+                            } else defaultKind
+                            val prefix = when (kind) {
+                                LanCastTargetKind.AIRPLAY -> "airplay"
+                                LanCastTargetKind.DOCKLINK_RECEIVER -> "docklink"
+                                LanCastTargetKind.DIAL -> "dial"
+                                LanCastTargetKind.DLNA -> "dlna"
+                            }
+                            val key = "$prefix:$host:$port"
+                            val name = fn?.takeIf { it.isNotBlank() } ?: info.serviceName.ifBlank { host }
+                            found.putIfAbsent(
+                                key,
+                                LanCastTarget(
+                                    id = key,
+                                    name = name,
+                                    host = host,
+                                    port = port,
+                                    kind = kind,
+                                    controlUrl = if (kind == LanCastTargetKind.DIAL) "http://$host:$port/apps/YouTube" else null
+                                )
                             )
                         }
                     })
@@ -504,7 +541,7 @@ object LanCastSender {
             }
         }
         return runCatching {
-            nsdManager.discoverServices("_airplay._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+            nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
             listener
         }.getOrNull()
     }

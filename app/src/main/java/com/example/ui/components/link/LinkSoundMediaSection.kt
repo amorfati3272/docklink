@@ -2,6 +2,7 @@ package com.example.ui.components.link
 
 import android.graphics.BitmapFactory
 import android.os.SystemClock
+import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -117,12 +118,18 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import kotlin.math.roundToInt
 
+private val artworkBitmapCache = LruCache<String, ImageBitmap>(12)
+
 @Composable
 private fun rememberRemoteArtworkBitmap(uri: String?): ImageBitmap? {
-    var bitmap by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(uri) { mutableStateOf(uri?.let { artworkBitmapCache.get(it) }) }
     LaunchedEffect(uri) {
         if (uri.isNullOrBlank() || (!uri.startsWith("http://", true) && !uri.startsWith("https://", true))) {
             bitmap = null
+            return@LaunchedEffect
+        }
+        artworkBitmapCache.get(uri)?.let { cached ->
+            bitmap = cached
             return@LaunchedEffect
         }
         bitmap = withContext(Dispatchers.IO) {
@@ -132,7 +139,18 @@ private fun rememberRemoteArtworkBitmap(uri: String?): ImageBitmap? {
                     if (!resp.isSuccessful) return@use null
                     val bytes = resp.body?.bytes() ?: return@use null
                     if (bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) return@use null
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    val targetPx = 220
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    var sample = 1
+                    val largest = maxOf(bounds.outWidth, bounds.outHeight)
+                    while (largest / (sample * 2) >= targetPx && sample < 16) {
+                        sample *= 2
+                    }
+                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()?.also {
+                        artworkBitmapCache.put(uri, it)
+                    }
                 }
             }.getOrNull()
         }
@@ -180,6 +198,7 @@ fun LinkSoundMediaSection(
     onToggleSndcpyHiddenOnTv: (Boolean) -> Unit = {},
     onToggleSndcpyAutoHide: (Boolean) -> Unit = {},
     onUninstallSndcpyFromTv: () -> Unit = {},
+    showSndcpySection: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -311,7 +330,9 @@ fun LinkSoundMediaSection(
                         selected = state.dndMode == dnd,
                         onClick = { onSetDndMode(dnd) },
                         label = { Text(dnd.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.testTag("link_dnd_${dnd.name.lowercase()}")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_dnd_${dnd.name.lowercase()}")
                     )
                 }
             }
@@ -329,7 +350,9 @@ fun LinkSoundMediaSection(
                 FilledTonalButton(
                     onClick = onOpenAudioOutputSwitcher,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.testTag("link_open_audio_switcher")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_open_audio_switcher")
                 ) {
                     Text(
                         text = stringResource(R.string.link_audio_switcher_btn),
@@ -365,7 +388,9 @@ fun LinkSoundMediaSection(
                             leadingIcon = {
                                 Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
-                            modifier = Modifier.testTag("link_audio_route_${route.id}")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("link_audio_route_${route.id}")
                         )
                     }
                 }
@@ -392,7 +417,8 @@ fun LinkSoundMediaSection(
             onPickSndcpyApk = onPickSndcpyApk,
             onToggleSndcpyHiddenOnTv = onToggleSndcpyHiddenOnTv,
             onToggleSndcpyAutoHide = onToggleSndcpyAutoHide,
-            onUninstallSndcpyFromTv = onUninstallSndcpyFromTv
+            onUninstallSndcpyFromTv = onUninstallSndcpyFromTv,
+            showSndcpySection = showSndcpySection
         )
 
         // 5. Find Device (Audible Ringing)
@@ -423,7 +449,7 @@ internal fun NowPlayingCard(
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(media.positionMs, media.capturedAtElapsedMs, media.isPlaying, media.durationMs) {
-        if (!media.isPlaying) {
+        if (!media.isPlaying || media.capturedAtElapsedMs <= 0L) {
             livePositionMs = media.positionMs
             return@LaunchedEffect
         }
@@ -435,13 +461,12 @@ internal fun NowPlayingCard(
         }
     }
 
-    val effectiveDuration = media.durationMs.coerceAtLeast(
-        if (livePositionMs > 0L) (livePositionMs + 60_000L) else 180_000L
-    )
-    val currentFraction = if (isDraggingSeek) {
-        dragFraction
-    } else {
-        (livePositionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
+    val canSeek = media.durationMs > 0L
+    val effectiveDuration = if (canSeek) media.durationMs else 180_000L
+    val currentFraction = when {
+        !canSeek -> 0f
+        isDraggingSeek -> dragFraction
+        else -> (livePositionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
     }
 
     CollapsibleLinkCard(
@@ -547,14 +572,19 @@ internal fun NowPlayingCard(
         // Seek bar & playback position
         Slider(
             value = currentFraction,
+            enabled = canSeek,
             onValueChange = {
-                isDraggingSeek = true
-                dragFraction = it
+                if (canSeek) {
+                    isDraggingSeek = true
+                    dragFraction = it
+                }
             },
             onValueChangeFinished = {
                 isDraggingSeek = false
-                val targetMs = (dragFraction * effectiveDuration).toLong()
-                onSeekMedia(targetMs)
+                if (canSeek) {
+                    val targetMs = (dragFraction * effectiveDuration).toLong()
+                    onSeekMedia(targetMs)
+                }
             },
             modifier = Modifier
                 .fillMaxWidth()
@@ -564,9 +594,9 @@ internal fun NowPlayingCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val shownPos = if (isDraggingSeek) (dragFraction * effectiveDuration).toLong() else livePositionMs
+            val shownPos = if (isDraggingSeek && canSeek) (dragFraction * effectiveDuration).toLong() else livePositionMs
             Text(
-                text = formatPlaybackTime(shownPos),
+                text = if (canSeek || livePositionMs > 0L) formatPlaybackTime(shownPos) else "--:--",
                 style = MonoTextStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -820,6 +850,7 @@ private fun MediaSleepTimerCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PerAppVolumeCard(
     appVolumes: List<AppAudioState>,
@@ -851,28 +882,80 @@ private fun PerAppVolumeCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 appVolumes.forEach { app ->
-                    var localVol by remember(app.packageName, app.volumePercent, app.isMuted) {
-                        mutableFloatStateOf(if (app.isMuted) 0f else app.volumePercent.toFloat())
-                    }
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            IconButton(
-                                onClick = { onToggleAppMute(app.packageName, !app.isMuted) },
-                                modifier = Modifier.testTag("link_app_mute_${app.packageName}")
+                    if (app.supportsFineVolume) {
+                        var isDragging by remember(app.packageName) { mutableStateOf(false) }
+                        var localVol by remember(app.packageName) {
+                            mutableFloatStateOf(if (app.isMuted) 0f else app.volumePercent.toFloat())
+                        }
+                        LaunchedEffect(app.volumePercent, app.isMuted, isDragging) {
+                            if (!isDragging) {
+                                localVol = if (app.isMuted) 0f else app.volumePercent.toFloat()
+                            }
+                        }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (app.isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                                    contentDescription = stringResource(R.string.cd_link_mute_app, app.label),
-                                    tint = if (app.isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                IconButton(
+                                    onClick = { onToggleAppMute(app.packageName, !app.isMuted) },
+                                    modifier = Modifier.testTag("link_app_mute_${app.packageName}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (app.isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                        contentDescription = stringResource(R.string.cd_link_mute_app, app.label),
+                                        tint = if (app.isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = app.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (app.isPlaying) {
+                                        Text(
+                                            text = "Playing",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${localVol.roundToInt()}%",
+                                    style = MonoTextStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Slider(
+                                value = localVol.coerceIn(0f, 100f),
+                                onValueChange = {
+                                    isDragging = true
+                                    localVol = it
+                                },
+                                onValueChangeFinished = {
+                                    isDragging = false
+                                    onSetAppVolume(app.packageName, localVol.roundToInt())
+                                },
+                                valueRange = 0f..100f,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("link_app_vol_${app.packageName}")
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     text = app.label,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -880,35 +963,50 @@ private fun PerAppVolumeCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (app.isPlaying) {
-                                    Text(
-                                        text = "Playing",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.secondary
-                                    )
-                                }
+                                Text(
+                                    text = if (app.isPlaying) "Playing · Mute toggle only" else "Mute toggle only",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (app.isPlaying) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            Text(
-                                text = "${localVol.roundToInt()}%",
-                                style = MonoTextStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                FilterChip(
+                                    selected = !app.isMuted,
+                                    onClick = { onToggleAppMute(app.packageName, false) },
+                                    label = { Text("Unmuted (100%)", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("link_app_unmute_${app.packageName}")
+                                )
+                                FilterChip(
+                                    selected = app.isMuted,
+                                    onClick = { onToggleAppMute(app.packageName, !app.isMuted) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.VolumeOff,
+                                            contentDescription = stringResource(R.string.cd_link_mute_app, app.label),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("Muted", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("link_app_mute_${app.packageName}")
+                                )
+                            }
                         }
-                        Slider(
-                            value = localVol.coerceIn(0f, 100f),
-                            onValueChange = { localVol = it },
-                            onValueChangeFinished = { onSetAppVolume(app.packageName, localVol.roundToInt()) },
-                            valueRange = 0f..100f,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("link_app_vol_${app.packageName}")
-                        )
                     }
                 }
                 Text(
-                    text = stringResource(R.string.link_app_volumes_gain_note),
+                    text = if (appVolumes.any { !it.supportsFineVolume }) {
+                        "Needs Shizuku / ADB on target for fine per-app gain; audioop mute chips shown."
+                    } else {
+                        stringResource(R.string.link_app_volumes_gain_note)
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -925,7 +1023,13 @@ private fun VolumeSliderRow(
     max: Int,
     onValueCommit: (Int) -> Unit
 ) {
-    var localValue by remember(current, max) { mutableFloatStateOf(current.toFloat()) }
+    var isDragging by remember(streamType) { mutableStateOf(false) }
+    var localValue by remember(streamType) { mutableFloatStateOf(current.toFloat()) }
+    LaunchedEffect(current, max, isDragging) {
+        if (!isDragging) {
+            localValue = current.toFloat()
+        }
+    }
     val icon: ImageVector = when (streamType) {
         VolumeStreamType.MEDIA -> Icons.Filled.MusicNote
         VolumeStreamType.RING -> Icons.Filled.RingVolume
@@ -969,8 +1073,14 @@ private fun VolumeSliderRow(
         }
         Slider(
             value = localValue.coerceIn(min.toFloat(), max.coerceAtLeast(1).toFloat()),
-            onValueChange = { localValue = it },
-            onValueChangeFinished = { onValueCommit(localValue.roundToInt()) },
+            onValueChange = {
+                isDragging = true
+                localValue = it
+            },
+            onValueChangeFinished = {
+                isDragging = false
+                onValueCommit(localValue.roundToInt())
+            },
             valueRange = min.toFloat()..max.coerceAtLeast(1).toFloat(),
             modifier = Modifier
                 .fillMaxWidth()

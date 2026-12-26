@@ -855,7 +855,7 @@
     <!-- Control Modes & Keyboard / T9 -->
     <string name="control_mode_live">Direct</string>
     <string name="control_mode_mechanical">Mécanique</string>
-    <string name="control_mode_t9">T9</string>
+    <string name="control_mode_t9">Pavé</string>
     <string name="control_mode_remote">Télécommande</string>
     <string name="control_mode_multimedia">Multimédia</string>
     <string name="control_slots_more">Profils…</string>
@@ -865,7 +865,7 @@
     <string name="kbd_theme">Thème</string>
     <string name="kbd_modifiers">Modificateurs</string>
     <string name="kbd_modifiers_on">Modificateurs actifs</string>
-    <string name="kbd_t9_keypad_title">Clavier T9</string>
+    <string name="kbd_t9_keypad_title">Pavé num.</string>
     <string name="kbd_t9_hint">Tapez pour prédire ou changer de lettre</string>
     <string name="kbd_t9_caps_on">VERR MAJ</string>
     <string name="kbd_t9_caps">Shift</string>
@@ -1223,7 +1223,7 @@
     <!-- Local & Remote ADB Experimental Features (20-Tool Toolbox) -->
     <string name="local_adb_experimental_title">Fonctions expérimentales</string>
     <string name="local_adb_experimental_subtitle">20 outils système ADB local et distant</string>
-    <string name="remote_adb_experimental_title">Fonctions expérimentales ADB distant</string>
+    <string name="remote_adb_experimental_title">ADB Experimental</string>
     <string name="remote_adb_experimental_subtitle">20 outils système sur l\'appareil ADB connecté</string>
     <string name="local_adb_experimental_search_hint">Rechercher parmi 20 outils ADB…</string>
     <string name="local_adb_target_chip">ADB local</string>

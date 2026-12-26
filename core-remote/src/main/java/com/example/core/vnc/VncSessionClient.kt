@@ -247,7 +247,8 @@ class VncSessionClient {
     fun sendNormalizedTouch(action: Int, normX: Float, normY: Float): Boolean {
         if (!isInputReady()) return false
         val mask = when (action) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> activeButtonMask or 0x01
+            MotionEvent.ACTION_DOWN -> activeButtonMask or 0x01
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_MOVE -> activeButtonMask
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> activeButtonMask and 0x01.inv()
             else -> activeButtonMask
         }
@@ -343,9 +344,11 @@ class VncSessionClient {
             "VolDown" -> 0x1008FF11
             "VolUp" -> 0x1008FF13
             "Mute" -> 0x1008FF12
+            "Stop" -> 0x1008FF15
             "Back" -> 0x1008FF26
             "Home" -> 0x1008FF18
             "Power" -> 0x1008FF2A
+            "Input" -> 0x1008FF59
             else -> return false
         }
         val ok = sendKeyTap(keysym)

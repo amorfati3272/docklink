@@ -111,7 +111,7 @@ fun RdpPipelinePanel(
         // Rows 1-2: Client routing + merged LAN/Tailnet/WireGuard route chips + actions
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((-10).dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             // Row 1: Client Routing Chip + Merged IP Route Chips (embedded mode only)
             if (showRoutingChips || !preferExternal) {
@@ -242,7 +242,6 @@ fun RdpPipelinePanel(
                         )
                     }
                 } else {
-                    val hasEmbeddedEngine = true
                     if (rdpState.isConnected) {
                         PipelineActionChip(
                             label = "Disconnect",
@@ -256,7 +255,7 @@ fun RdpPipelinePanel(
                         PipelineActionChip(
                             label = if (rdpState.isConnecting) "Connecting…" else "RDP",
                             icon = Icons.Filled.PlayArrow,
-                            emphasized = hasEmbeddedEngine && !rdpState.isConnecting,
+                            emphasized = !rdpState.isConnecting,
                             enabled = !rdpState.isConnecting,
                             onClick = onConnectEmbedded,
                             testTag = "rdp_connect_freerdp_btn"
@@ -468,7 +467,7 @@ fun FreeRdpDisplaySettingsSection(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((-8).dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             // Row 1: Color Depth + GFX/AVC444, Resize, ClearType, Multi-Mon
             Row(

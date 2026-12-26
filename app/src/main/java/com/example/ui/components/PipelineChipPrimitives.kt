@@ -121,6 +121,7 @@ fun StandardTransportCycleTile(
     borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
     onClick: () -> Unit,
     testTag: String,
+    trailingIcon: ImageVector? = Icons.Filled.SwapHoriz,
     stripChoices: List<StripChoice> = emptyList(),
     modifier: Modifier = Modifier
 ) {
@@ -149,12 +150,14 @@ fun StandardTransportCycleTile(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Icon(
-                imageVector = Icons.Filled.SwapHoriz,
-                contentDescription = null,
-                tint = contentColor.copy(alpha = 0.72f),
-                modifier = Modifier.size(14.dp)
-            )
+            if (trailingIcon != null) {
+                Icon(
+                    imageVector = trailingIcon,
+                    contentDescription = null,
+                    tint = contentColor.copy(alpha = 0.72f),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
     }
     if (stripChoices.isNotEmpty()) {

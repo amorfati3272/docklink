@@ -1,5 +1,13 @@
 package com.example.ui
 
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.media.MediaScannerConnection
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import com.example.core.adb.AdbTcpClient
 import com.example.core.link.AudioOutputRoute
 import com.example.core.link.DarkModeState
@@ -8,6 +16,7 @@ import com.example.core.link.DeviceLinkState
 import com.example.core.link.DndMode
 import com.example.core.link.ForcedOrientation
 import com.example.core.link.LinkCategory
+import com.example.core.link.LinkScreenshotPreview
 import com.example.core.link.RingerMode
 import com.example.core.link.VolumeStreamType
 import com.example.core.link.transports.DiscoveredLinkPeer
@@ -18,7 +27,6 @@ import com.example.core.link.transports.TransportLinkStatus
 import com.example.core.model.DeviceProfileMatcher
 import com.example.data.DockPreferences
 import com.example.data.local.TargetDeviceEntity
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,9 +34,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * ViewModel delegate owning remote device Link controls (Sound & Media, Display, Power & System)
@@ -53,10 +65,14 @@ class DeviceLinkDelegate(
     private val _state = MutableStateFlow(DeviceLinkState())
     val state: StateFlow<DeviceLinkState> = _state.asStateFlow()
 
+    private val _latestScreenshot = MutableStateFlow<LinkScreenshotPreview?>(null)
+    val latestScreenshot: StateFlow<LinkScreenshotPreview?> = _latestScreenshot.asStateFlow()
+
     val transportState: StateFlow<LinkTransportState> = transportRouter.state
 
     private var findDeviceJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private val localSyncMutex = Mutex()
     private var savedRingerBeforeFind: RingerMode? = null
     private var savedNotifVolBeforeFind: Int? = null
     private var savedMediaVolBeforeFind: Int? = null
@@ -139,29 +155,48 @@ class DeviceLinkDelegate(
 
     private suspend fun syncLocalStateQuietly() {
         if (!transportRouter.state.value.isControllingLocalDevice) return
-        controller.fetchQuickTogglesState(_state.value.quickToggles).onSuccess { qt ->
-            _state.update { it.copy(quickToggles = qt) }
-        }
-        controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
+        if (!localSyncMutex.tryLock()) return
+        try {
+            controller.fetchQuickTogglesState(_state.value.quickToggles).onSuccess { qt ->
+                _state.update { it.copy(quickToggles = qt) }
+            }
+            controller.fetchSoundMediaState(_state.value.soundMedia).onSuccess { sm ->
+                _state.update {
+                    it.copy(
+                        soundMedia = sm.copy(
+                            isFindingDevice = it.soundMedia.isFindingDevice,
+                            sleepTimerEndEpochMs = it.soundMedia.sleepTimerEndEpochMs
+                        )
+                    )
+                }
+            }
+            controller.fetchDisplayState(_state.value.display).onSuccess { disp ->
+                _state.update { it.copy(display = disp) }
+            }
+            controller.fetchPowerSystemState(_state.value.powerSystem).onSuccess { pwr ->
+                _state.update { it.copy(powerSystem = pwr) }
+            }
             _state.update {
                 it.copy(
-                    soundMedia = sm.copy(
-                        isFindingDevice = it.soundMedia.isFindingDevice,
-                        sleepTimerEndEpochMs = it.soundMedia.sleepTimerEndEpochMs
-                    )
+                    targetPrivilegedShell = controller.hasPrivilegedShell(),
+                    targetSdkInt = Build.VERSION.SDK_INT
                 )
             }
-        }
-        controller.fetchDisplayState(_state.value.display).onSuccess { disp ->
-            _state.update { it.copy(display = disp) }
-        }
-        controller.fetchPowerSystemState(_state.value.powerSystem).onSuccess { pwr ->
-            _state.update { it.copy(powerSystem = pwr) }
+        } finally {
+            localSyncMutex.unlock()
         }
     }
 
-    fun hasPrivilegedShell(): Boolean =
-        controller.hasPrivilegedShell() || transportRouter.isUsingDirectPeerTransport() && _state.value.soundMedia.perAppVolumeSupported
+    fun hasPrivilegedShell(): Boolean {
+        val tState = transportRouter.state.value
+        if (tState.isControllingLocalDevice) {
+            return controller.hasPrivilegedShell()
+        }
+        if (transportRouter.isUsingDirectPeerTransport()) {
+            return _state.value.targetPrivilegedShell || controller.targetPrivilegedShell
+        }
+        return adbClient.isConnected()
+    }
 
     fun canModifyLocalSettings(): Boolean = transportRouter.agent.canModifySystemSettings()
 
@@ -349,6 +384,8 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             transportRouter.connectPeer(peer)
                 .onSuccess {
+                    controller.resetTargetMetadata()
+                    _state.update { it.copy(targetPrivilegedShell = false, targetSdkInt = 0) }
                     rememberConnectedLinkPeer(peer)
                     preferences.setLastLinkedPeerKey(peer.id)
                     logEvent("LINK", "Linked to ${peer.name} via ${peer.transport.title}")
@@ -367,6 +404,8 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             transportRouter.connectManualTailscalePeer(host, label)
                 .onSuccess {
+                    controller.resetTargetMetadata()
+                    _state.update { it.copy(targetPrivilegedShell = false, targetSdkInt = 0) }
                     val peer = transportRouter.state.value.connectedPeer ?: DiscoveredLinkPeer(
                         id = "wifi:${host.trim()}",
                         name = label.ifBlank { host.trim() },
@@ -392,6 +431,8 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             transportRouter.switchActiveLinkToWatch()
                 .onSuccess {
+                    controller.resetTargetMetadata()
+                    _state.update { it.copy(targetPrivilegedShell = false, targetSdkInt = 0) }
                     val peer = transportRouter.state.value.connectedWatchPeer
                     if (peer != null) {
                         rememberConnectedLinkPeer(peer)
@@ -407,7 +448,14 @@ class DeviceLinkDelegate(
 
     fun selectLocalDevice() {
         userManuallyDisconnected = true
+        controller.resetTargetMetadata()
         transportRouter.connectLocalDevice()
+        _state.update {
+            it.copy(
+                targetPrivilegedShell = controller.hasPrivilegedShell(),
+                targetSdkInt = Build.VERSION.SDK_INT
+            )
+        }
         logEvent("LINK", "Switched Link to This Device (local settings)")
         showBanner("Controlling This Device")
         refreshCategory(LinkCategory.QUICK_TOOLS, force = true)
@@ -487,18 +535,26 @@ class DeviceLinkDelegate(
                     if (qtRes.isSuccess || smRes.isSuccess || dispRes.isSuccess) {
                         Result.success(Unit)
                     } else {
-                        qtRes.map { Unit }
+                        Result.failure(qtRes.exceptionOrNull() ?: IllegalStateException("Sync failed"))
                     }
                 }
             }
             _state.update { cur ->
                 val errorMsg = result.exceptionOrNull()?.message
+                val resolvedPriv = controller.hasPrivilegedShell()
+                val resolvedSdk = if (transportRouter.state.value.isControllingLocalDevice) {
+                    Build.VERSION.SDK_INT
+                } else {
+                    controller.targetSdkInt
+                }
                 cur.copy(
                     isRefreshing = false,
                     lastSyncedAtMs = if (result.isSuccess) System.currentTimeMillis() else cur.lastSyncedAtMs,
-                    isPartialSync = false,
-                    syncSummary = if (result.isSuccess) "Synced" else (errorMsg ?: "Sync failed"),
-                    lastError = errorMsg
+                    isPartialSync = if (result.isSuccess) cur.isPartialSync else false,
+                    syncSummary = if (result.isSuccess && cur.isPartialSync) cur.syncSummary else if (result.isSuccess) "Synced" else (errorMsg ?: "Sync failed"),
+                    lastError = if (result.isSuccess && cur.isPartialSync) cur.lastError else errorMsg,
+                    targetPrivilegedShell = resolvedPriv,
+                    targetSdkInt = resolvedSdk
                 )
             }
         }
@@ -531,12 +587,20 @@ class DeviceLinkDelegate(
 
             val summary = summarizeSyncOutcomes(results)
             _state.update { cur ->
+                val resolvedPriv = controller.hasPrivilegedShell()
+                val resolvedSdk = if (transportRouter.state.value.isControllingLocalDevice) {
+                    Build.VERSION.SDK_INT
+                } else {
+                    controller.targetSdkInt
+                }
                 cur.copy(
                     isRefreshing = false,
                     lastSyncedAtMs = if (summary.allSucceeded) System.currentTimeMillis() else cur.lastSyncedAtMs,
                     isPartialSync = summary.isPartial,
                     syncSummary = summary.summaryText,
-                    lastError = summary.errorText
+                    lastError = summary.errorText,
+                    targetPrivilegedShell = resolvedPriv,
+                    targetSdkInt = resolvedSdk
                 )
             }
         }
@@ -648,10 +712,16 @@ class DeviceLinkDelegate(
             return
         }
         scope.launch(Dispatchers.IO) {
-            controller.pullClipboard()
-                .onSuccess { pulled ->
+            controller.pullClipboardDetailed()
+                .onSuccess { (pulled, blockedHint) ->
                     if (pulled.isBlank()) {
-                        showBanner("Remote clipboard is empty")
+                        showBanner(
+                            if (blockedHint) {
+                                "Target clipboard blocked in background on Android 10+ (open DockLink on target or enable Shizuku)"
+                            } else {
+                                "Remote clipboard is empty"
+                            }
+                        )
                     } else {
                         _state.update { it.copy(lastClipboardPreview = pulled.take(240)) }
                         onPulled(pulled)
@@ -696,13 +766,103 @@ class DeviceLinkDelegate(
         }
         scope.launch(Dispatchers.IO) {
             controller.takeRemoteScreenshot()
-                .onSuccess { msg ->
-                    logEvent("LINK", msg)
-                    showBanner(msg)
+                .onSuccess { res ->
+                    _latestScreenshot.value = res.preview
+                    logEvent("LINK", res.message)
+                    showBanner(res.message)
                 }
                 .onFailure { err ->
                     showBanner(err.message ?: "Failed to trigger screenshot")
                 }
+        }
+    }
+
+    fun dismissScreenshotPreview() {
+        _latestScreenshot.value = null
+    }
+
+    fun saveLatestScreenshot(context: Context) {
+        val preview = _latestScreenshot.value ?: return
+        val appCtx = context.applicationContext
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val isPng = preview.bytes.size >= 4 &&
+                    preview.bytes[0] == 0x89.toByte() &&
+                    preview.bytes[1] == 0x50.toByte()
+                val mime = if (isPng) "image/png" else "image/jpeg"
+                val outName = if (!isPng && preview.fileName.endsWith(".png", ignoreCase = true)) {
+                    preview.fileName.dropLast(4) + ".jpg"
+                } else {
+                    preview.fileName
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, outName)
+                        put(MediaStore.Images.Media.MIME_TYPE, mime)
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/DockLink")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val resolver = appCtx.contentResolver
+                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: error("MediaStore rejected image insert")
+                    resolver.openOutputStream(uri)?.use { out ->
+                        out.write(preview.bytes)
+                    } ?: error("Unable to open image output stream")
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } else {
+                    val dir = File(appCtx.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "DockLink").apply {
+                        mkdirs()
+                    }
+                    val outFile = File(dir, outName)
+                    outFile.writeBytes(preview.bytes)
+                    MediaScannerConnection.scanFile(appCtx, arrayOf(outFile.absolutePath), arrayOf(mime), null)
+                }
+                outName
+            }.onSuccess { savedName ->
+                logEvent("LINK", "Saved screenshot preview -> Pictures/DockLink/$savedName")
+                showBanner("Saved $savedName to Pictures/DockLink")
+            }.onFailure { err ->
+                showBanner(err.message ?: "Failed to save screenshot")
+            }
+        }
+    }
+
+    fun shareLatestScreenshot(context: Context) {
+        val preview = _latestScreenshot.value ?: return
+        val appCtx = context.applicationContext
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val isPng = preview.bytes.size >= 4 &&
+                    preview.bytes[0] == 0x89.toByte() &&
+                    preview.bytes[1] == 0x50.toByte()
+                val mime = if (isPng) "image/png" else "image/jpeg"
+                val outName = if (!isPng && preview.fileName.endsWith(".png", ignoreCase = true)) {
+                    preview.fileName.dropLast(4) + ".jpg"
+                } else {
+                    preview.fileName
+                }
+                val cacheDir = File(appCtx.cacheDir, "screenshots").apply { mkdirs() }
+                val file = File(cacheDir, outName)
+                file.writeBytes(preview.bytes)
+                val uri = FileProvider.getUriForFile(appCtx, "${appCtx.packageName}.fileprovider", file)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mime
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                Intent.createChooser(shareIntent, "Share Screenshot").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }.onSuccess { chooser ->
+                withContext(Dispatchers.Main) {
+                    runCatching { context.startActivity(chooser) }
+                        .onFailure { appCtx.startActivity(chooser) }
+                }
+            }.onFailure { err ->
+                showBanner(err.message ?: "Unable to share screenshot")
+            }
         }
     }
 
@@ -843,6 +1003,7 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             controller.toggleShuffle(media.packageName)
             logEvent("LINK", "Media shuffle -> ${if (next) "ON" else "OFF"}")
+            showBanner("Sent shuffle broadcast (supported players only)")
         }
     }
 
@@ -855,6 +1016,7 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             controller.cycleRepeat(media.packageName)
             logEvent("LINK", "Media repeat -> ${when (next) { 1 -> "One"; 2 -> "All"; else -> "Off" }}")
+            showBanner("Sent repeat broadcast (supported players only)")
         }
     }
 
@@ -1237,7 +1399,14 @@ class DeviceLinkDelegate(
         }
     }
 
+    private fun requireDestructiveOpsAllowed(actionLabel: String): Boolean {
+        if (transportRouter.securityPolicy.allowDestructiveRemoteCommands) return true
+        showBanner("Enable Reboot/Wipe in Link Settings or Privacy to $actionLabel")
+        return false
+    }
+
     fun rebootDevice(mode: String = "") {
+        if (!requireDestructiveOpsAllowed("reboot devices")) return
         scope.launch(Dispatchers.IO) {
             controller.rebootDevice(mode)
                 .onSuccess {
@@ -1250,6 +1419,7 @@ class DeviceLinkDelegate(
     }
 
     fun shutdownDevice() {
+        if (!requireDestructiveOpsAllowed("shut down devices")) return
         scope.launch(Dispatchers.IO) {
             controller.shutdownDevice()
                 .onSuccess {
@@ -1305,6 +1475,7 @@ class DeviceLinkDelegate(
     }
 
     fun clearAppData(packageName: String) {
+        if (!requireDestructiveOpsAllowed("clear app data")) return
         scope.launch(Dispatchers.IO) {
             controller.clearAppData(packageName)
                 .onSuccess {
@@ -1337,6 +1508,7 @@ class DeviceLinkDelegate(
     }
 
     fun uninstallApp(packageName: String) {
+        if (!requireDestructiveOpsAllowed("uninstall apps")) return
         scope.launch(Dispatchers.IO) {
             controller.uninstallPackage(packageName)
                 .onSuccess { out ->
@@ -1377,8 +1549,17 @@ class DeviceLinkDelegate(
 
     fun resetOnDisconnect() {
         stopFindDeviceRinging()
+        controller.resetTargetMetadata()
+        _latestScreenshot.value = null
         if (!hasControlBackend()) {
             _state.value = DeviceLinkState()
+        } else {
+            _state.update {
+                it.copy(
+                    targetPrivilegedShell = controller.hasPrivilegedShell(),
+                    targetSdkInt = if (transportRouter.state.value.isControllingLocalDevice) Build.VERSION.SDK_INT else 0
+                )
+            }
         }
     }
 

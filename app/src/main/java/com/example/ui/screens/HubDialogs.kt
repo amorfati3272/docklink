@@ -68,7 +68,7 @@ fun MoonlightAppPickerDialog(
     onSelectPackage: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val trimmedQuery = searchQuery.trim()
     val filteredApps = remember(installedApps, trimmedQuery) {
         if (trimmedQuery.isBlank()) installedApps
@@ -310,11 +310,11 @@ fun ConfigureHomeServerDialog(
     val scope = rememberCoroutineScope()
     val client = remember { HomeServerClient() }
 
-    var url by remember { mutableStateOf(initialUrl) }
-    var mac by remember { mutableStateOf(initialMac) }
-    var broadcast by remember { mutableStateOf(initialBroadcast) }
-    var wolPort by remember { mutableStateOf(initialWolPort.toString()) }
-    var showWolOptions by remember { mutableStateOf(initialMac.isNotBlank()) }
+    var url by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialUrl) }
+    var mac by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialMac) }
+    var broadcast by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialBroadcast) }
+    var wolPort by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialWolPort.toString()) }
+    var showWolOptions by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialMac.isNotBlank()) }
     var isTesting by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<HomeServerClient.ConnectionTestResult?>(null) }
 
@@ -541,8 +541,8 @@ fun ConfigureSunshineDialog(
     onSave: (String, Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var host by remember { mutableStateOf(initialHost) }
-    var port by remember { mutableStateOf(initialPort.toString()) }
+    var host by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialHost) }
+    var port by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialPort.toString()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Configure Sunshine Host", style = MaterialTheme.typography.headlineSmall) },
@@ -594,9 +594,9 @@ fun AddHubShortcutDialog(
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
-    var title by remember { mutableStateOf("") }
-    var subtitle by remember { mutableStateOf("") }
-    var target by remember { mutableStateOf("") }
+    var title by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var subtitle by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var target by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add Hub Shortcut", style = MaterialTheme.typography.headlineSmall) },

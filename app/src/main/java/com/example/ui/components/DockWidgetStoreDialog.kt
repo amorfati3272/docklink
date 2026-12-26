@@ -273,6 +273,26 @@ private val DOCK_WIDGET_TEMPLATES = listOf(
                 isVisible = true
             )
         }
+    ),
+    DockStoreTemplate(
+        id = "cast_controller",
+        title = "Cast & Web Caster",
+        subtitle = "Toggle Cast Receiver, open Stage, launch Web Caster & control playback",
+        icon = Icons.Filled.Cast,
+        buildDeck = { style ->
+            FreeformDockDeck(
+                id = "ff_cast_${System.currentTimeMillis()}",
+                title = "Cast & Web Caster",
+                subtitle = "Receiver · Stage · Web Caster",
+                feature = FreeformDeckFeature.CAST_CONTROL,
+                actionKey = "open_stage",
+                tapToChangeEnabled = style == DockDeckLayoutStyle.CLASSIC_BANNERS,
+                orientation = DockTileOrientation.HORIZONTAL,
+                widgetStyle = DockTileWidgetStyle.CAST_CONTROLS,
+                accentKey = "secondary",
+                isVisible = true
+            )
+        }
     )
 )
 

@@ -487,7 +487,7 @@ internal fun StreamViewportCard(
                             if (onOpenTerminal != null) {
                                 IconButton(
                                     onClick = onOpenTerminal,
-                                    modifier = Modifier.testTag("stream_header_terminal_btn")
+                                    modifier = Modifier.testTag("viewport_terminal_btn")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Terminal,
@@ -626,23 +626,29 @@ internal fun StreamViewportCard(
                                             ((pos.y - offY) / drawH.coerceAtLeast(1f)).coerceIn(0f, 1f)
 
                                     val (dx, dy) = toNorm(down.position)
+                                    val activePointerId = down.id
+                                    down.consume()
                                     latestOnSendTouch(MotionEvent.ACTION_DOWN, dx, dy)
                                     var lastX = dx
                                     var lastY = dy
+                                    var sentUp = false
                                     while (true) {
                                         val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull() ?: break
+                                        val change = event.changes.firstOrNull { it.id == activePointerId } ?: break
                                         val (nx, ny) = toNorm(change.position)
                                         lastX = nx
                                         lastY = ny
                                         if (change.pressed) {
+                                            change.consume()
                                             latestOnSendTouch(MotionEvent.ACTION_MOVE, nx, ny)
                                         } else {
+                                            change.consume()
                                             latestOnSendTouch(MotionEvent.ACTION_UP, nx, ny)
+                                            sentUp = true
                                             break
                                         }
                                     }
-                                    if (!currentEvent.changes.any { it.pressed }) {
+                                    if (!sentUp) {
                                         latestOnSendTouch(MotionEvent.ACTION_UP, lastX, lastY)
                                     }
                                 }
@@ -694,23 +700,29 @@ internal fun StreamViewportCard(
                                             ((pos.y - offY) / drawH.coerceAtLeast(1f)).coerceIn(0f, 1f)
 
                                     val (dx, dy) = toNorm(down.position)
+                                    val activePointerId = down.id
+                                    down.consume()
                                     latestOnSendTouch(MotionEvent.ACTION_DOWN, dx, dy)
                                     var lastX = dx
                                     var lastY = dy
+                                    var sentUp = false
                                     while (true) {
                                         val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull() ?: break
+                                        val change = event.changes.firstOrNull { it.id == activePointerId } ?: break
                                         val (nx, ny) = toNorm(change.position)
                                         lastX = nx
                                         lastY = ny
                                         if (change.pressed) {
+                                            change.consume()
                                             latestOnSendTouch(MotionEvent.ACTION_MOVE, nx, ny)
                                         } else {
+                                            change.consume()
                                             latestOnSendTouch(MotionEvent.ACTION_UP, nx, ny)
+                                            sentUp = true
                                             break
                                         }
                                     }
-                                    if (!currentEvent.changes.any { it.pressed }) {
+                                    if (!sentUp) {
                                         latestOnSendTouch(MotionEvent.ACTION_UP, lastX, lastY)
                                     }
                                 }
@@ -786,16 +798,39 @@ internal fun StreamViewportCard(
                                     val drawH: Float
                                     val offsetX: Float
                                     val offsetY: Float
-                                    if (viewAspect > videoAspect) {
-                                        drawH = vh
-                                        drawW = vh * videoAspect
-                                        offsetX = (vw - drawW) * 0.5f
-                                        offsetY = 0f
-                                    } else {
-                                        drawW = vw
-                                        drawH = vw / videoAspect
-                                        offsetX = 0f
-                                        offsetY = (vh - drawH) * 0.5f
+                                    when (activeStretchMode) {
+                                        MoonlightVideoStretchMode.STRETCH -> {
+                                            drawW = vw
+                                            drawH = vh
+                                            offsetX = 0f
+                                            offsetY = 0f
+                                        }
+                                        MoonlightVideoStretchMode.FILL -> {
+                                            if (viewAspect > videoAspect) {
+                                                drawW = vw
+                                                drawH = vw / videoAspect
+                                                offsetX = 0f
+                                                offsetY = (vh - drawH) * 0.5f
+                                            } else {
+                                                drawH = vh
+                                                drawW = vh * videoAspect
+                                                offsetX = (vw - drawW) * 0.5f
+                                                offsetY = 0f
+                                            }
+                                        }
+                                        MoonlightVideoStretchMode.FIT -> {
+                                            if (viewAspect > videoAspect) {
+                                                drawH = vh
+                                                drawW = vh * videoAspect
+                                                offsetX = (vw - drawW) * 0.5f
+                                                offsetY = 0f
+                                            } else {
+                                                drawW = vw
+                                                drawH = vw / videoAspect
+                                                offsetX = 0f
+                                                offsetY = (vh - drawH) * 0.5f
+                                            }
+                                        }
                                     }
                                     val ux = ((event.x - offsetX) / drawW.coerceAtLeast(1f)).coerceIn(0f, 1f)
                                     val uy = ((event.y - offsetY) / drawH.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -1716,7 +1751,7 @@ internal fun StreamViewportCard(
                                 else -> false
                             }
                             val preferExternal = extraProto.hasExternalApp &&
-                                extraRemoteConfig.routingPreference == ClientRoutingPreference.EXTERNAL_APP
+                                extraRemoteConfig.routingFor(extraProto) == ClientRoutingPreference.EXTERNAL_APP
                             if (isDisabled) {
                                 Button(
                                     onClick = { onToggleRemoteAppDisabled(uiState.streamConfig.mode) },
@@ -1847,7 +1882,7 @@ internal fun StreamViewportCard(
                                             }
                                         }
                                         ExtraRemoteProtocol.STEAM_REMOTE -> {
-                                            val preferExternalSteam = extraRemoteConfig.routingPreference == ClientRoutingPreference.EXTERNAL_APP
+                                            val preferExternalSteam = extraRemoteConfig.routingFor(ExtraRemoteProtocol.STEAM_REMOTE) == ClientRoutingPreference.EXTERNAL_APP
                                             if (isSteamLinkClientStreaming) {
                                                 Button(
                                                     onClick = onDisconnectSteamClient,

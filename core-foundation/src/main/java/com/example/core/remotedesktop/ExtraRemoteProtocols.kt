@@ -177,7 +177,8 @@ data class ExtraRemoteConfig(
     val chromeRemoteFullScreen: Boolean = true,
     val chromeRemoteAudio: Boolean = true,
     val disabledProtocols: Set<String> = DEFAULT_DISABLED_PROTOCOLS,
-    val hiddenProtocols: Set<String> = emptySet()
+    val hiddenProtocols: Set<String> = emptySet(),
+    val routingByProtocol: Map<String, ClientRoutingPreference> = emptyMap()
 ) {
     companion object {
         val DEFAULT_DISABLED_PROTOCOLS: Set<String> = setOf(
@@ -188,6 +189,15 @@ data class ExtraRemoteConfig(
             ExtraRemoteProtocol.DESKFLOW.id
         )
     }
+    fun routingFor(proto: ExtraRemoteProtocol = protocol): ClientRoutingPreference =
+        routingByProtocol[proto.id] ?: routingPreference
+
+    fun withRoutingFor(proto: ExtraRemoteProtocol, pref: ClientRoutingPreference): ExtraRemoteConfig =
+        copy(
+            routingByProtocol = routingByProtocol + (proto.id to pref),
+            routingPreference = if (proto == protocol) pref else routingPreference
+        )
+
     fun isProtocolDisabled(proto: ExtraRemoteProtocol = protocol): Boolean = proto.id in disabledProtocols
     fun isProtocolHidden(proto: ExtraRemoteProtocol = protocol): Boolean = proto.id in hiddenProtocols
 

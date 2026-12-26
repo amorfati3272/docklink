@@ -184,7 +184,9 @@ internal fun DeckHeroBannerPickerSection(
                                 text = "Pick 5 Deck Banner Photos",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (hasCustomPhotos) {

@@ -110,6 +110,14 @@ internal class DeskflowAndRemoteInputDelegate(
                     summary.startsWith("Media ") -> {
                         vncSessionClient.sendMediaAction(summary.removePrefix("Media ").trim())
                     }
+                    summary.startsWith("Macro ") -> {
+                        val payload = extractMacroPayload(summary)
+                        val mappedMedia = mapMacroPayloadToMediaName(payload)
+                        if (mappedMedia != null) vncSessionClient.sendMediaAction(mappedMedia) else {
+                            logEvent("RD_CONTROL", "VNC macro unsupported: $summary")
+                            false
+                        }
+                    }
                     summary.startsWith("Special ") -> {
                         val action = summary.removePrefix("Special ").trim()
                         if (vncSessionClient.isInputReady()) {
@@ -172,6 +180,20 @@ internal class DeskflowAndRemoteInputDelegate(
                         val w = summary.removePrefix("Mouse wheel ").trim().toIntOrNull() ?: 0
                         extraRemoteClient.sendDeskflowMouseWheel(0, w * 120)
                     }
+                    summary.startsWith("Mouse zoom wheel=") -> {
+                        val w = summary.removePrefix("Mouse zoom wheel=").trim().toIntOrNull() ?: 0
+                        extraRemoteClient.sendDeskflowKey(0xEFE3, pressed = true) &&
+                            extraRemoteClient.sendDeskflowMouseWheel(0, w * 120) &&
+                            extraRemoteClient.sendDeskflowKey(0xEFE3, pressed = false)
+                    }
+                    summary.startsWith("Key usage=") -> {
+                        val m = Regex("""Key usage=(\d+)\s+mod=(\d+)""").find(summary)
+                        if (m != null) {
+                            val usage = m.groupValues[1].toIntOrNull() ?: 0
+                            val mods = m.groupValues[2].toIntOrNull() ?: 0
+                            sendDeskflowHidKey(usage, mods)
+                        } else false
+                    }
                     summary.startsWith("Key adb=") -> {
                         val code = summary.removePrefix("Key adb=").trim().toIntOrNull() ?: 0
                         val deskflowKey = androidKeyToDeskflowKeyId(code)
@@ -179,6 +201,16 @@ internal class DeskflowAndRemoteInputDelegate(
                             extraRemoteClient.sendDeskflowKey(deskflowKey, pressed = true)
                             extraRemoteClient.sendDeskflowKey(deskflowKey, pressed = false)
                         } else false
+                    }
+                    summary.startsWith("Media ") -> {
+                        sendDeskflowMediaAction(summary.removePrefix("Media ").trim())
+                    }
+                    summary.startsWith("Macro ") -> {
+                        val mappedMedia = mapMacroPayloadToMediaName(extractMacroPayload(summary))
+                        if (mappedMedia != null) sendDeskflowMediaAction(mappedMedia) else false
+                    }
+                    summary.startsWith("Special ") -> {
+                        sendDeskflowSpecialAction(summary.removePrefix("Special ").trim())
                     }
                     else -> false
                 }
@@ -193,6 +225,117 @@ internal class DeskflowAndRemoteInputDelegate(
                 logEvent("RD_CONTROL", "${mode.title} → $summary")
             }
         }
+    }
+
+    private fun extractMacroPayload(summary: String): String =
+        Regex("""\(([^)]+)\)$""").find(summary)?.groupValues?.get(1)?.trim().orEmpty()
+
+    private fun mapMacroPayloadToMediaName(payload: String): String? = when (payload.uppercase()) {
+        "PLAY_PAUSE", "MEDIA_PLAY_PAUSE" -> "PlayPause"
+        "NEXT_TRACK", "MEDIA_NEXT" -> "NextTrack"
+        "PREV_TRACK", "MEDIA_PREV" -> "PrevTrack"
+        "VOL_UP", "VOLUME_UP" -> "VolUp"
+        "VOL_DOWN", "VOLUME_DOWN" -> "VolDown"
+        "MUTE" -> "Mute"
+        "STOP" -> "Stop"
+        "BACK" -> "Back"
+        "HOME" -> "Home"
+        "POWER" -> "Power"
+        "TV_INPUT", "INPUT" -> "Input"
+        else -> null
+    }
+
+    private fun sendDeskflowHidKey(usage: Int, mods: Int): Boolean {
+        val shifted = (mods and 0x02) != 0 || (mods and 0x20) != 0
+        val keyId = hidUsageToDeskflowKeyId(usage, shifted) ?: return false
+        val ctrl = (mods and 0x01) != 0 || (mods and 0x10) != 0
+        val alt = (mods and 0x04) != 0 || (mods and 0x40) != 0
+        val meta = (mods and 0x08) != 0 || (mods and 0x80) != 0
+        var ok = true
+        if (ctrl) ok = extraRemoteClient.sendDeskflowKey(0xEFE3, pressed = true) && ok
+        if (alt) ok = extraRemoteClient.sendDeskflowKey(0xEFE9, pressed = true) && ok
+        if (meta) ok = extraRemoteClient.sendDeskflowKey(0xEFEB, pressed = true) && ok
+        if (shifted) ok = extraRemoteClient.sendDeskflowKey(0xEFE1, pressed = true) && ok
+        ok = extraRemoteClient.sendDeskflowKey(keyId, pressed = true) && ok
+        ok = extraRemoteClient.sendDeskflowKey(keyId, pressed = false) && ok
+        if (shifted) ok = extraRemoteClient.sendDeskflowKey(0xEFE1, pressed = false) && ok
+        if (meta) ok = extraRemoteClient.sendDeskflowKey(0xEFEB, pressed = false) && ok
+        if (alt) ok = extraRemoteClient.sendDeskflowKey(0xEFE9, pressed = false) && ok
+        if (ctrl) ok = extraRemoteClient.sendDeskflowKey(0xEFE3, pressed = false) && ok
+        return ok
+    }
+
+    private fun hidUsageToDeskflowKeyId(usage: Int, shifted: Boolean): Int? = when (usage) {
+        in 0x04..0x1D -> (if (shifted) 'A' else 'a').code + (usage - 0x04)
+        in 0x1E..0x26 -> (if (shifted) "!@#$%^&*(" else "123456789")[usage - 0x1E].code
+        0x27 -> if (shifted) ')'.code else '0'.code
+        0x28 -> 0xEF0D // Return
+        0x29 -> 0xEF1B // Escape
+        0x2A -> 0xEF08 // Backspace
+        0x2B -> 0xEF09 // Tab
+        0x2C -> 0x0020 // Space
+        0x2D -> if (shifted) '_'.code else '-'.code
+        0x2E -> if (shifted) '+'.code else '='.code
+        0x2F -> if (shifted) '{'.code else '['.code
+        0x30 -> if (shifted) '}'.code else ']'.code
+        0x31 -> if (shifted) '|'.code else '\\'.code
+        0x33 -> if (shifted) ':'.code else ';'.code
+        0x34 -> if (shifted) '"'.code else '\''.code
+        0x35 -> if (shifted) '~'.code else '`'.code
+        0x36 -> if (shifted) '<'.code else ','.code
+        0x37 -> if (shifted) '>'.code else '.'.code
+        0x38 -> if (shifted) '?'.code else '/'.code
+        in 0x3A..0x45 -> 0xEFBE + (usage - 0x3A) // F1..F12
+        0x49 -> 0xEF63 // Insert
+        0x4A -> 0xEF50 // Home
+        0x4B -> 0xEF55 // Page Up
+        0x4C -> 0xEFFF // Delete
+        0x4D -> 0xEF57 // End
+        0x4E -> 0xEF56 // Page Down
+        0x4F -> 0xEF53 // Right
+        0x50 -> 0xEF51 // Left
+        0x51 -> 0xEF54 // Down
+        0x52 -> 0xEF52 // Up
+        else -> null
+    }
+
+    private fun sendDeskflowMediaAction(name: String): Boolean {
+        val keyId = when (name) {
+            "PrevTrack" -> 0x1008FF16
+            "PlayPause" -> 0x1008FF14
+            "NextTrack" -> 0x1008FF17
+            "VolDown" -> 0x1008FF11
+            "VolUp" -> 0x1008FF13
+            "Mute" -> 0x1008FF12
+            "Stop" -> 0x1008FF15
+            "Back" -> 0xEF1B
+            "Home" -> 0xEFEB
+            "Power" -> 0x1008FF2A
+            "Input" -> 0x1008FF59
+            else -> return false
+        }
+        return extraRemoteClient.sendDeskflowKey(keyId, pressed = true) &&
+            extraRemoteClient.sendDeskflowKey(keyId, pressed = false)
+    }
+
+    private fun sendDeskflowSpecialAction(action: String): Boolean = when (action.lowercase()) {
+        "ctrl+alt+del", "ctrl_alt_del" ->
+            extraRemoteClient.sendDeskflowKey(0xEFE3, pressed = true) &&
+                extraRemoteClient.sendDeskflowKey(0xEFE9, pressed = true) &&
+                extraRemoteClient.sendDeskflowKey(0xEFFF, pressed = true) &&
+                extraRemoteClient.sendDeskflowKey(0xEFFF, pressed = false) &&
+                extraRemoteClient.sendDeskflowKey(0xEFE9, pressed = false) &&
+                extraRemoteClient.sendDeskflowKey(0xEFE3, pressed = false)
+        "alt+tab", "alt_tab" ->
+            extraRemoteClient.sendDeskflowKey(0xEFE9, pressed = true) &&
+                extraRemoteClient.sendDeskflowKey(0xEF09, pressed = true) &&
+                extraRemoteClient.sendDeskflowKey(0xEF09, pressed = false) &&
+                extraRemoteClient.sendDeskflowKey(0xEFE9, pressed = false)
+        "esc" -> extraRemoteClient.sendDeskflowKey(0xEF1B, pressed = true) && extraRemoteClient.sendDeskflowKey(0xEF1B, pressed = false)
+        "tab" -> extraRemoteClient.sendDeskflowKey(0xEF09, pressed = true) && extraRemoteClient.sendDeskflowKey(0xEF09, pressed = false)
+        "win", "super" -> extraRemoteClient.sendDeskflowKey(0xEFEB, pressed = true) && extraRemoteClient.sendDeskflowKey(0xEFEB, pressed = false)
+        "enter" -> extraRemoteClient.sendDeskflowKey(0xEF0D, pressed = true) && extraRemoteClient.sendDeskflowKey(0xEF0D, pressed = false)
+        else -> false
     }
 
     private fun handleIncomingDeskflowEvent(event: DeskflowInputEvent) {

@@ -58,7 +58,9 @@ data class UseCaseReadiness(
     val tailnetOrVpnReady: Boolean = false,
     val rdpHost: String = "",
     val castReceiverRunning: Boolean = false,
-    val castReceiverEndpoint: String? = null
+    val castReceiverEndpoint: String? = null,
+    val homeServerConfigured: Boolean = false,
+    val watchPeerConnected: Boolean = false
 )
 
 enum class UseCaseStepAction {
@@ -124,10 +126,20 @@ fun isUseCasePresetReady(
         readiness.bluetoothHostConnected || readiness.adbConnected
     DockUseCasePreset.CAST_RECEIVER_TV,
     DockUseCasePreset.AIRPLAY_MEDIA_SPEAKER,
-    DockUseCasePreset.WIRELESS_PRESENTATION_HUB ->
+    DockUseCasePreset.WIRELESS_PRESENTATION_HUB,
+    DockUseCasePreset.DUAL_DEVICE_CINEMA,
+    DockUseCasePreset.AMBIENT_CAST_KIOSK,
+    DockUseCasePreset.WEB_CASTER_REMOTE ->
         readiness.castReceiverRunning
-    DockUseCasePreset.WEB_VIDEO_CASTER ->
+    DockUseCasePreset.WEB_CASTER,
+    DockUseCasePreset.HOME_MEDIA_CASTER ->
         true
+    DockUseCasePreset.ADB_TV_PUSH ->
+        readiness.adbConnected || readiness.castReceiverRunning
+    DockUseCasePreset.SECOND_SCREEN_DESK ->
+        readiness.adbConnected
+    DockUseCasePreset.WATCH_WRIST_REMOTE ->
+        readiness.watchPeerConnected
 }
 
 fun buildUseCaseChecklist(
@@ -515,10 +527,10 @@ fun buildUseCaseChecklist(
         )
     )
 
-    DockUseCasePreset.WEB_VIDEO_CASTER -> listOf(
+    DockUseCasePreset.WEB_CASTER -> listOf(
         UseCaseChecklistStep(
-            titleRes = R.string.use_case_setup_web_video_caster_title,
-            detailRes = R.string.use_case_setup_web_video_caster_desc,
+            titleRes = R.string.use_case_setup_web_caster_title,
+            detailRes = R.string.use_case_setup_web_caster_desc,
             isReady = true,
             isRequired = false
         ),
@@ -527,6 +539,127 @@ fun buildUseCaseChecklist(
             detailRes = R.string.use_case_setup_cast_wifi_desc,
             isReady = true,
             isRequired = false
+        )
+    )
+
+    DockUseCasePreset.HOME_MEDIA_CASTER -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_home_server_title,
+            detailRes = R.string.use_case_setup_home_server_desc,
+            isReady = readiness.homeServerConfigured || readiness.sunshineHost.isNotBlank(),
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_hub,
+            actionTarget = UseCaseStepAction.OPEN_HUB
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_web_caster_title,
+            detailRes = R.string.use_case_setup_web_caster_desc,
+            isReady = true,
+            isRequired = false
+        )
+    )
+
+    DockUseCasePreset.ADB_TV_PUSH -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_adb_tv_title,
+            detailRes = R.string.use_case_setup_adb_tv_desc,
+            isReady = readiness.adbConnected,
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_link,
+            actionTarget = UseCaseStepAction.OPEN_LINK
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_web_caster_title,
+            detailRes = R.string.use_case_setup_web_caster_desc,
+            isReady = true,
+            isRequired = false
+        )
+    )
+
+    DockUseCasePreset.DUAL_DEVICE_CINEMA -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_cast_receiver_title,
+            detailRes = R.string.use_case_setup_cast_receiver_desc,
+            isReady = readiness.castReceiverRunning,
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_hub,
+            actionTarget = UseCaseStepAction.OPEN_HUB
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_wifi_audio_title,
+            detailRes = R.string.use_case_setup_wifi_audio_desc,
+            isReady = readiness.wifiAudioRunning,
+            isRequired = false
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_headphones_title,
+            detailRes = R.string.use_case_setup_headphones_desc,
+            isReady = true,
+            isRequired = false
+        )
+    )
+
+    DockUseCasePreset.WEB_CASTER_REMOTE -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_cast_receiver_title,
+            detailRes = R.string.use_case_setup_cast_receiver_desc,
+            isReady = readiness.castReceiverRunning,
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_hub,
+            actionTarget = UseCaseStepAction.OPEN_HUB
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_bt_or_adb_title,
+            detailRes = R.string.use_case_setup_bt_or_adb_desc,
+            isReady = readiness.bluetoothHostConnected || readiness.adbConnected,
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_control,
+            actionTarget = UseCaseStepAction.OPEN_CONTROL
+        )
+    )
+
+    DockUseCasePreset.AMBIENT_CAST_KIOSK -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_ambient_kiosk_title,
+            detailRes = R.string.use_case_setup_ambient_kiosk_desc,
+            isReady = readiness.castReceiverRunning,
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_hub,
+            actionTarget = UseCaseStepAction.OPEN_HUB
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_cast_wifi_title,
+            detailRes = R.string.use_case_setup_cast_wifi_desc,
+            isReady = true,
+            isRequired = false
+        )
+    )
+
+    DockUseCasePreset.SECOND_SCREEN_DESK -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_tablet_adb_title,
+            detailRes = R.string.use_case_setup_tablet_adb_desc,
+            isReady = readiness.adbConnected,
+            isRequired = true,
+            actionLabelRes = R.string.use_case_setup_open_link,
+            actionTarget = UseCaseStepAction.OPEN_LINK
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_dev_uhid_title,
+            detailRes = R.string.use_case_setup_dev_uhid_desc,
+            isReady = readiness.adbConnected,
+            isRequired = false
+        )
+    )
+
+    DockUseCasePreset.WATCH_WRIST_REMOTE -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_watch_wear_title,
+            detailRes = R.string.use_case_setup_watch_wear_desc,
+            isReady = readiness.watchPeerConnected,
+            isRequired = true,
+            actionLabelRes = R.string.use_case_setup_open_link,
+            actionTarget = UseCaseStepAction.OPEN_LINK
         )
     )
 }
@@ -568,6 +701,7 @@ fun UseCaseSetupDialog(
         DockUseCasePreset.SCREEN_MIRROR,
         DockUseCasePreset.ZERO_SETUP_KVM,
         DockUseCasePreset.SECOND_SCREEN,
+        DockUseCasePreset.SECOND_SCREEN_DESK,
         DockUseCasePreset.SILENT_TV,
         DockUseCasePreset.REMOTE_WEBCAM,
         DockUseCasePreset.WIRELESS_MIC ->
@@ -587,11 +721,20 @@ fun UseCaseSetupDialog(
                 ?: readiness.adbEndpoint?.takeIf { readiness.adbConnected && it.isNotBlank() }
         DockUseCasePreset.CAST_RECEIVER_TV,
         DockUseCasePreset.AIRPLAY_MEDIA_SPEAKER,
-        DockUseCasePreset.WIRELESS_PRESENTATION_HUB ->
+        DockUseCasePreset.WIRELESS_PRESENTATION_HUB,
+        DockUseCasePreset.AMBIENT_CAST_KIOSK,
+        DockUseCasePreset.DUAL_DEVICE_CINEMA,
+        DockUseCasePreset.WEB_CASTER_REMOTE ->
             readiness.castReceiverEndpoint?.takeIf { readiness.castReceiverRunning && it.isNotBlank() }
-        DockUseCasePreset.WEB_VIDEO_CASTER ->
+        DockUseCasePreset.WEB_CASTER,
+        DockUseCasePreset.ADB_TV_PUSH ->
             readiness.castReceiverEndpoint?.takeIf { readiness.castReceiverRunning && it.isNotBlank() }
                 ?: readiness.adbEndpoint?.takeIf { readiness.adbConnected && it.isNotBlank() }
+        DockUseCasePreset.HOME_MEDIA_CASTER ->
+            readiness.sunshineHost.takeIf { it.isNotBlank() }
+                ?: readiness.castReceiverEndpoint?.takeIf { readiness.castReceiverRunning && it.isNotBlank() }
+        DockUseCasePreset.WATCH_WRIST_REMOTE ->
+            if (readiness.watchPeerConnected) "Wear OS Watch" else null
     }
 
     Dialog(

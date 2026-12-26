@@ -140,4 +140,48 @@ class DeviceLinkProtocolTest {
         assertTrue(MediaSessionInfo(title = "Track A").hasActiveTrack)
         assertTrue(MediaSessionInfo(packageName = "com.spotify.music").hasActiveTrack)
     }
+
+    @Test
+    fun linkDisplayPresetHelper_selectsTargetAppropriatePresets() {
+        assertEquals(
+            LinkDisplayFormFactor.WATCH,
+            LinkDisplayPresetHelper.detectFormFactor("454x454")
+        )
+        assertEquals(
+            LinkDisplayFormFactor.WATCH,
+            LinkDisplayPresetHelper.detectFormFactor("1080x2400", isWatchHint = true)
+        )
+        assertEquals(
+            LinkDisplayFormFactor.TV,
+            LinkDisplayPresetHelper.detectFormFactor("1920x1080")
+        )
+        assertEquals(
+            LinkDisplayFormFactor.TV,
+            LinkDisplayPresetHelper.detectFormFactor("", isTvHint = true)
+        )
+        assertEquals(
+            LinkDisplayFormFactor.PHONE,
+            LinkDisplayPresetHelper.detectFormFactor("1080x2400")
+        )
+
+        assertTrue(LinkDisplayPresetHelper.presetsFor(LinkDisplayFormFactor.WATCH).isEmpty())
+        assertTrue(
+            LinkDisplayPresetHelper.presetsFor(LinkDisplayFormFactor.TV)
+                .any { it.resolution == "3840x2160" }
+        )
+        assertTrue(
+            LinkDisplayPresetHelper.presetsFor(LinkDisplayFormFactor.PHONE)
+                .any { it.resolution == "1080x2400" }
+        )
+    }
+
+    @Test
+    fun linkScreenshotPreview_equalityUsesContentBytes() {
+        val a = LinkScreenshotPreview("shot.png", byteArrayOf(1, 2, 3), "/sdcard/shot.png", 100L)
+        val b = LinkScreenshotPreview("shot.png", byteArrayOf(1, 2, 3), "/sdcard/shot.png", 100L)
+        val c = LinkScreenshotPreview("shot.png", byteArrayOf(9, 2, 3), "/sdcard/shot.png", 100L)
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+        assertFalse(a == c)
+    }
 }

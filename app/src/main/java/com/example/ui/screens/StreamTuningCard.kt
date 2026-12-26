@@ -299,7 +299,7 @@ internal fun StreamTuningCard(
         val isMoonlightMode = config.mode == RemoteMode.MOONLIGHT
         val isExternalPcMode = when {
             isMoonlightMode -> moonlightRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
-            isSteamLinkMode -> extraRemoteConfig.routingPreference == ClientRoutingPreference.EXTERNAL_APP
+            isSteamLinkMode -> extraRemoteConfig.routingFor(ExtraRemoteProtocol.STEAM_REMOTE) == ClientRoutingPreference.EXTERNAL_APP
             config.mode == RemoteMode.RDP -> freeRdpRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
             config.mode == RemoteMode.VNC -> vncRoutingPreference == ClientRoutingPreference.EXTERNAL_APP
             config.mode == RemoteMode.CHROME_REMOTE -> extraRemoteConfig.chromeRemoteRouting == ClientRoutingPreference.EXTERNAL_APP
@@ -311,7 +311,7 @@ internal fun StreamTuningCard(
                         !hasEmbedded && proto.hasExternalApp -> true
                         hasEmbedded && !proto.hasExternalApp -> false
                         !hasEmbedded && !proto.hasExternalApp -> true
-                        else -> extraRemoteConfig.routingPreference == ClientRoutingPreference.EXTERNAL_APP
+                        else -> extraRemoteConfig.routingFor(proto) == ClientRoutingPreference.EXTERNAL_APP
                     }
                 } else {
                     true
@@ -577,7 +577,7 @@ internal fun StreamTuningCard(
         // Mode chip stack: tight 8dp visual rhythm (keeps 48dp touch targets via -8dp layout overlap)
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((-8).dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
         if (showScrcpyModes) {
         Row(
@@ -815,7 +815,7 @@ internal fun StreamTuningCard(
                         RemoteMode.RDP -> freeRdpRoutingPreference
                         RemoteMode.VNC -> vncRoutingPreference
                         RemoteMode.CHROME_REMOTE -> extraRemoteConfig.chromeRemoteRouting
-                        else -> extraRemoteConfig.routingPreference
+                        else -> extraProto?.let { extraRemoteConfig.routingFor(it) } ?: extraRemoteConfig.routingPreference
                     }
                     val onSelectRouting: (ClientRoutingPreference) -> Unit = when (mode) {
                         RemoteMode.MOONLIGHT -> onSetMoonlightRoutingPreference
@@ -825,7 +825,10 @@ internal fun StreamTuningCard(
                             onUpdateExtraRemoteConfig { it.copy(chromeRemoteRouting = pref) }
                         }
                         else -> { pref ->
-                            onUpdateExtraRemoteConfig { it.copy(routingPreference = pref) }
+                            onUpdateExtraRemoteConfig { cfg ->
+                                if (extraProto != null) cfg.withRoutingFor(extraProto, pref)
+                                else cfg.copy(routingPreference = pref)
+                            }
                         }
                     }
                     val chipSelected = (isCreatingCustomMode || activeCustomModeId == null) && config.mode == mode
@@ -1064,13 +1067,18 @@ internal fun StreamTuningCard(
                                             )
                                         },
                                         trailingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Filled.Close,
-                                                contentDescription = "Remove ${game.displayLabel()}",
+                                            Box(
                                                 modifier = Modifier
-                                                    .size(14.dp)
-                                                    .clickable { onDeleteSteamGame(game.appId) }
-                                            )
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable { onDeleteSteamGame(game.appId) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Close,
+                                                    contentDescription = "Remove ${game.displayLabel()}",
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
                                         },
                                         modifier = Modifier.testTag("stream_moonlight_saved_steam_${game.appId}")
                                     )
@@ -1304,13 +1312,18 @@ internal fun StreamTuningCard(
                                                 )
                                             },
                                             trailingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Close,
-                                                    contentDescription = "Remove ${game.displayLabel()}",
+                                                Box(
                                                     modifier = Modifier
-                                                        .size(14.dp)
-                                                        .clickable { onDeleteSteamGame(game.appId) }
-                                                )
+                                                        .minimumInteractiveComponentSize()
+                                                        .clickable { onDeleteSteamGame(game.appId) },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Close,
+                                                        contentDescription = "Remove ${game.displayLabel()}",
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
                                             },
                                             modifier = Modifier.testTag("stream_steamlink_saved_steam_${game.appId}")
                                         )
@@ -1687,7 +1700,7 @@ internal fun StreamTuningCard(
             // Display geometry chip stack (tight 8dp visual rhythm)
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy((-8).dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
             // Base Resolution Tiers (labeled according to Settings: 480p-2160p, SD-UHD, or 1K-4K)
             Row(
@@ -1774,7 +1787,7 @@ internal fun StreamTuningCard(
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy((-8).dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 // FPS Presets
                 Row(

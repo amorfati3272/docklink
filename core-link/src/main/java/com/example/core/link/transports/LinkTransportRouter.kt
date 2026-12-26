@@ -348,13 +348,7 @@ class LinkTransportRouter(
                 ).onFailure { activeTcpTransport = null }
             }
             LinkTransportType.BT_RFCOMM -> rfcomm.connect(peer.address)
-            LinkTransportType.WEAR_DATA_LAYER -> {
-                if (wearDataLayer.connectedNodeId.value == peer.address) {
-                    Result.success(Unit)
-                } else {
-                    wearDataLayer.connect(peer.address)
-                }
-            }
+            LinkTransportType.WEAR_DATA_LAYER -> wearDataLayer.connect(peer.address)
             LinkTransportType.WIRELESS_ADB, LinkTransportType.AUTO ->
                 Result.failure(IllegalArgumentException("Use ADB connection flow for Wireless ADB"))
         }
@@ -370,11 +364,12 @@ class LinkTransportRouter(
                 )
             }
             recomputeState()
-        }.onFailure {
+        }.onFailure { err ->
             _state.update {
                 it.copy(
                     status = TransportLinkStatus.ERROR,
-                    lastError = "Failed to connect (${peer.transport.shortLabel})"
+                    lastError = err.message?.takeIf { msg -> msg.isNotBlank() }
+                        ?: "Failed to connect (${peer.transport.shortLabel})"
                 )
             }
             recomputeState()
@@ -388,6 +383,7 @@ class LinkTransportRouter(
     suspend fun switchActiveLinkToWatch(): Result<Unit> {
         val watchPeer = _state.value.connectedWatchPeer
             ?: wearDataLayer.peers.value.firstOrNull()
+            ?: wearDataLayer.refreshConnectedNodes().firstOrNull()
             ?: return Result.failure(IllegalStateException("No paired Wear OS watch available"))
         return connectPeer(watchPeer)
     }
@@ -474,7 +470,7 @@ class LinkTransportRouter(
             return if (response.ok) {
                 Result.success(response)
             } else {
-                Result.failure(IllegalStateException(response.error ?: "Local device command failed"))
+                Result.failure(IllegalStateException(response.error.ifBlank { "Local device command failed" }))
             }
         }
         return when (currentLiveDirectTransport()) {

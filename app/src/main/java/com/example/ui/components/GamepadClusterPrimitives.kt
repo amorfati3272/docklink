@@ -1,10 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -26,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -55,25 +60,38 @@ internal data class GamepadStylePalette(
 
 @Composable
 internal fun rememberGamepadStylePalette(style: GamepadStyle): GamepadStylePalette {
-    val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.5f
+    val activeSkin = ControllerSkinState.current(LocalContext.current)
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    if (!activeSkin.isReal) {
+        val cs = MaterialTheme.colorScheme
+        return GamepadStylePalette(
+            leftAccent = cs.primary,
+            rightAccent = cs.secondary,
+            stageBorderTint = cs.outlineVariant,
+            dpadCornerDp = when (style) {
+                GamepadStyle.XBOX -> 8
+                GamepadStyle.DUALSENSE -> 16
+                GamepadStyle.NINTENDO -> 24
+            }
+        )
+    }
     return when (style) {
         GamepadStyle.XBOX -> GamepadStylePalette(
-            leftAccent = scheme.primary,
-            rightAccent = scheme.tertiary,
-            stageBorderTint = scheme.primary,
-            dpadCornerDp = 10
+            leftAccent = if (isDark) Color(0xFF10B956) else Color(0xFF0E8F43),
+            rightAccent = if (isDark) Color(0xFF22D068) else Color(0xFF107C10),
+            stageBorderTint = Color(0xFF10B956),
+            dpadCornerDp = 8
         )
         GamepadStyle.DUALSENSE -> GamepadStylePalette(
-            leftAccent = scheme.primary,
-            rightAccent = scheme.secondary,
-            stageBorderTint = scheme.secondary,
+            leftAccent = if (isDark) Color(0xFF5C9DFF) else Color(0xFF2563EB),
+            rightAccent = if (isDark) Color(0xFF7AB1FF) else Color(0xFF1D4ED8),
+            stageBorderTint = Color(0xFF4C8BFF),
             dpadCornerDp = 16
         )
         GamepadStyle.NINTENDO -> GamepadStylePalette(
-            leftAccent = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
-            rightAccent = if (isDark) Color(0xFFFB7185) else Color(0xFFE11D48),
-            stageBorderTint = scheme.tertiary,
+            leftAccent = if (isDark) Color(0xFF0AB9E6) else Color(0xFF0284C7),
+            rightAccent = if (isDark) Color(0xFFFF4538) else Color(0xFFDC2626),
+            stageBorderTint = Color(0xFFFF4538),
             dpadCornerDp = 24
         )
     }
@@ -131,14 +149,58 @@ internal fun DpadCluster(
         hat == BluetoothHidController.GAMEPAD_HAT_DOWN_LEFT ||
         hat == BluetoothHidController.GAMEPAD_HAT_UP_LEFT
 
-    val crossFill = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
-    val crossStroke = surfaceIdleBorder(MaterialTheme.colorScheme.outline.copy(alpha = 0.72f))
-    val pivotBg = surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHighest)
-    val pivotStroke = surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
-    val diagColor = MaterialTheme.colorScheme.tertiary
+    val skin = LocalControllerSkin.current
+    val surface = LocalControllerSurface.current
+    val tactilePress = LocalControllerTactilePress.current
+    val isSkinned = skin.isKeycapSkinned && !surface.isAmoled
+    val isReal = skin.isReal && !surface.isAmoled
+    val keycap = skin.resolvedKeycapTheme
+    val isOverlay = surface == ControllerSurface.STREAM_OVERLAY
+    val showSkirt = tactilePress && (isSkinned || isReal)
+    val dpadPressSpec = spring<Dp>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessHigh
+    )
+    val upTravel by animateDpAsState(if (tactilePress && upActive) 2.5.dp else 0.dp, dpadPressSpec, label = "dpadUpTravel")
+    val downTravel by animateDpAsState(if (tactilePress && downActive) 2.5.dp else 0.dp, dpadPressSpec, label = "dpadDownTravel")
+    val leftTravel by animateDpAsState(if (tactilePress && leftActive) 2.5.dp else 0.dp, dpadPressSpec, label = "dpadLeftTravel")
+    val rightTravel by animateDpAsState(if (tactilePress && rightActive) 2.5.dp else 0.dp, dpadPressSpec, label = "dpadRightTravel")
+    val crossTravel by animateDpAsState(
+        if (tactilePress && (upActive || downActive || leftActive || rightActive)) 1.6.dp else 0.dp,
+        dpadPressSpec,
+        label = "dpadCrossTravel"
+    )
+
     val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val activeArrowInk = if (accent.luminance() > 0.55f) MaterialTheme.colorScheme.onSurface else Color.White
-    val inactiveArrowInk = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDarkSurface) 0.75f else 0.8f)
+    val crossSkirt = when {
+        !showSkirt -> Color.Transparent
+        isSkinned -> if (isOverlay) keycap.modSkirt.copy(alpha = 0.60f) else keycap.modSkirt
+        else -> Color(0xFF101318).copy(alpha = if (isOverlay) 0.58f else 0.85f)
+    }
+    val activeSkirt = when {
+        !showSkirt -> Color.Transparent
+        isSkinned -> if (isOverlay) keycap.accentSkirt.copy(alpha = 0.72f) else keycap.accentSkirt
+        else -> accent.copy(alpha = if (isOverlay) 0.62f else 0.74f)
+    }
+    val crossStroke = when {
+        isSkinned -> keycap.alphaSkirt.copy(alpha = 0.56f)
+        isReal && gamepadStyle == GamepadStyle.XBOX -> surfaceIdleBorder(if (isDarkSurface) Color(0xFF3E4754) else Color(0xFF9AA5B4))
+        isReal && gamepadStyle == GamepadStyle.DUALSENSE -> surfaceIdleBorder(if (isDarkSurface) Color(0xFF4B5568) else Color(0xFFBFC8D8))
+        isReal -> surfaceIdleBorder(Color(0xFF434952))
+        else -> surfaceIdleBorder(MaterialTheme.colorScheme.outline.copy(alpha = 0.72f))
+    }
+    val pivotBg = when {
+        isSkinned -> if (isOverlay) keycap.modSkirt.copy(alpha = 0.72f) else keycap.modSkirt
+        isReal && gamepadStyle == GamepadStyle.XBOX -> surfaceIdleFill(if (isDarkSurface) Color(0xFF171B21) else Color(0xFFC2CAD4))
+        isReal && gamepadStyle == GamepadStyle.NINTENDO -> surfaceIdleFill(Color(0xFF1C1F25))
+        else -> surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHighest)
+    }
+    val pivotStroke = if (isSkinned) {
+        keycap.alphaSkirt.copy(alpha = 0.62f)
+    } else {
+        surfaceIdleBorder(MaterialTheme.colorScheme.outlineVariant)
+    }
+    val diagColor = if (isSkinned) keycap.accentFace else MaterialTheme.colorScheme.tertiary
 
     Box(
         contentAlignment = Alignment.Center,
@@ -200,16 +262,41 @@ internal fun DpadCluster(
                 }
             }
     ) {
-        val activeFill = accent.copy(alpha = surfaceActiveFillAlpha(0.56f))
+        val styleCrossFill = when {
+            isSkinned -> if (isOverlay) keycap.modFace.copy(alpha = 0.62f) else keycap.modFace
+            isReal && gamepadStyle == GamepadStyle.XBOX -> surfaceIdleFill(if (isDarkSurface) Color(0xFF20252C) else Color(0xFFD8DEE6))
+            isReal && gamepadStyle == GamepadStyle.DUALSENSE -> surfaceIdleFill(if (isDarkSurface) Color(0xFF262A33) else Color(0xFFEBEEF3))
+            isReal -> surfaceIdleFill(if (isDarkSurface) Color(0xFF25282E) else Color(0xFF32363E))
+            else -> surfaceIdleFill(MaterialTheme.colorScheme.surfaceContainerHigh)
+        }
+        val styleActiveArrowInk = when {
+            isSkinned -> keycap.accentInk
+            isReal && gamepadStyle == GamepadStyle.NINTENDO -> Color.White
+            accent.luminance() > 0.55f -> MaterialTheme.colorScheme.onSurface
+            else -> Color.White
+        }
+        val styleInactiveArrowInk = when {
+            isSkinned -> keycap.modInk.copy(alpha = 0.88f)
+            isReal && gamepadStyle == GamepadStyle.NINTENDO -> Color.White.copy(alpha = 0.78f)
+            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDarkSurface) 0.78f else 0.82f)
+        }
+        val activeFill = if (isSkinned) {
+            if (isOverlay) keycap.accentFace.copy(alpha = 0.84f) else keycap.accentFace
+        } else {
+            accent.copy(alpha = surfaceActiveFillAlpha(if (isReal && gamepadStyle == GamepadStyle.NINTENDO) 0.78f else 0.56f))
+        }
+        val activeBorderColor = if (isSkinned) keycap.accentFace else accent
         Canvas(modifier = Modifier.fillMaxSize()) {
             val d = size.minDimension
             val cx = size.width / 2f
             val cy = size.height / 2f
             val anyActive = hat != BluetoothHidController.GAMEPAD_HAT_CENTER
-            val activeBorder = if (isDiagonal) diagColor else accent
+            val activeBorder = if (isDiagonal) diagColor else activeBorderColor
             val activeStrokeW = 1.8.dp.toPx()
             val idleStrokeW = 1.2.dp.toPx()
             val reach = d * 0.475f
+            val skirtDepthPx = 3.5.dp.toPx()
+            val crossShiftPx = crossTravel.toPx()
 
             when (gamepadStyle) {
                 GamepadStyle.DUALSENSE -> {
@@ -219,18 +306,25 @@ internal fun DpadCluster(
                     val shoulder = d * 0.145f
                     val cornerR = d * 0.048f
 
-                    fun drawPsWedge(isActive: Boolean, build: Path.() -> Unit) {
+                    fun drawPsWedge(isActive: Boolean, travelDp: Dp, build: Path.() -> Unit) {
                         val p = Path().apply(build)
-                        drawPath(p, color = if (isActive) activeFill else crossFill)
-                        drawPath(
-                            p,
-                            color = if (isActive) activeBorder else crossStroke,
-                            style = Stroke(width = if (isActive) activeStrokeW else idleStrokeW, join = StrokeJoin.Round)
-                        )
+                        if (showSkirt) {
+                            translate(top = skirtDepthPx) {
+                                drawPath(p, color = if (isActive) activeSkirt else crossSkirt)
+                            }
+                        }
+                        translate(top = travelDp.toPx()) {
+                            drawPath(p, color = if (isActive) activeFill else styleCrossFill)
+                            drawPath(
+                                p,
+                                color = if (isActive) activeBorder else crossStroke,
+                                style = Stroke(width = if (isActive) activeStrokeW else idleStrokeW, join = StrokeJoin.Round)
+                            )
+                        }
                     }
 
                     // UP wedge
-                    drawPsWedge(upActive) {
+                    drawPsWedge(upActive, upTravel) {
                         moveTo(cx - armW + cornerR, cy - reach)
                         lineTo(cx + armW - cornerR, cy - reach)
                         quadraticTo(cx + armW, cy - reach, cx + armW, cy - reach + cornerR)
@@ -242,7 +336,7 @@ internal fun DpadCluster(
                         close()
                     }
                     // DOWN wedge
-                    drawPsWedge(downActive) {
+                    drawPsWedge(downActive, downTravel) {
                         moveTo(cx - armW, cy + gap + shoulder)
                         lineTo(cx, cy + gap)
                         lineTo(cx + armW, cy + gap + shoulder)
@@ -253,7 +347,7 @@ internal fun DpadCluster(
                         close()
                     }
                     // LEFT wedge
-                    drawPsWedge(leftActive) {
+                    drawPsWedge(leftActive, leftTravel) {
                         moveTo(cx - reach + cornerR, cy - armW)
                         lineTo(cx - gap - shoulder, cy - armW)
                         lineTo(cx - gap, cy)
@@ -265,7 +359,7 @@ internal fun DpadCluster(
                         close()
                     }
                     // RIGHT wedge
-                    drawPsWedge(rightActive) {
+                    drawPsWedge(rightActive, rightTravel) {
                         moveTo(cx + gap + shoulder, cy - armW)
                         lineTo(cx + reach - cornerR, cy - armW)
                         quadraticTo(cx + reach, cy - armW, cx + reach, cy - armW + cornerR)
@@ -288,7 +382,7 @@ internal fun DpadCluster(
                         }
                         close()
                     }
-                    drawPath(octPath, color = crossFill.copy(alpha = (crossFill.alpha * 0.65f).coerceIn(0f, 1f)))
+                    drawPath(octPath, color = styleCrossFill.copy(alpha = (styleCrossFill.alpha * 0.65f).coerceIn(0f, 1f)))
                     drawPath(
                         octPath,
                         color = crossStroke.copy(alpha = (crossStroke.alpha * 0.62f).coerceIn(0f, 1f)),
@@ -324,7 +418,13 @@ internal fun DpadCluster(
                         lineTo(cx - armHalf, cy - dishReach + chamfer)
                         close()
                     }
-                    drawPath(crossPath, color = crossFill)
+                    if (showSkirt) {
+                        translate(top = skirtDepthPx) {
+                            drawPath(crossPath, color = crossSkirt)
+                        }
+                    }
+                    translate(top = crossShiftPx) {
+                        drawPath(crossPath, color = styleCrossFill)
 
                     // Strictly non-overlapping arm fills stopping cleanly outside center pivot square
                     val seam = armHalf + 1.5.dp.toPx()
@@ -390,6 +490,7 @@ internal fun DpadCluster(
                         center = Offset(cx, cy),
                         style = Stroke(width = 1.dp.toPx())
                     )
+                    }
                 }
                 GamepadStyle.NINTENDO -> {
                     // Nintendo Switch / Pro: crisp classic flat square-cornered "+" cross with non-overlapping arms
@@ -419,7 +520,13 @@ internal fun DpadCluster(
                         quadraticTo(cx - armHalf, cy - reach, cx - armHalf + c, cy - reach)
                         close()
                     }
-                    drawPath(crossPath, color = crossFill)
+                    if (showSkirt) {
+                        translate(top = skirtDepthPx) {
+                            drawPath(crossPath, color = crossSkirt)
+                        }
+                    }
+                    translate(top = crossShiftPx) {
+                        drawPath(crossPath, color = styleCrossFill)
 
                     // Strictly bounded outside center square (armHalf + inset) so diagonals NEVER overlap
                     val inset = 2.dp.toPx()
@@ -453,11 +560,16 @@ internal fun DpadCluster(
                         center = Offset(cx, cy),
                         style = Stroke(width = 1.dp.toPx())
                     )
+                    }
                 }
             }
         }
 
         val arrowSize = (buttonSize * 0.42f).coerceIn(18.dp, 24.dp)
+        val upArrowY = if (gamepadStyle == GamepadStyle.DUALSENSE) upTravel else crossTravel
+        val downArrowY = if (gamepadStyle == GamepadStyle.DUALSENSE) downTravel else crossTravel
+        val leftArrowY = if (gamepadStyle == GamepadStyle.DUALSENSE) leftTravel else crossTravel
+        val rightArrowY = if (gamepadStyle == GamepadStyle.DUALSENSE) rightTravel else crossTravel
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -468,8 +580,10 @@ internal fun DpadCluster(
             Icon(
                 imageVector = Icons.Filled.KeyboardArrowUp,
                 contentDescription = "D-Pad Up",
-                tint = if (upActive) activeArrowInk else inactiveArrowInk,
-                modifier = Modifier.size(arrowSize)
+                tint = if (upActive) styleActiveArrowInk else styleInactiveArrowInk,
+                modifier = Modifier
+                    .offset(y = upArrowY)
+                    .size(arrowSize)
             )
         }
         Box(
@@ -482,8 +596,10 @@ internal fun DpadCluster(
             Icon(
                 imageVector = Icons.Filled.KeyboardArrowDown,
                 contentDescription = "D-Pad Down",
-                tint = if (downActive) activeArrowInk else inactiveArrowInk,
-                modifier = Modifier.size(arrowSize)
+                tint = if (downActive) styleActiveArrowInk else styleInactiveArrowInk,
+                modifier = Modifier
+                    .offset(y = downArrowY)
+                    .size(arrowSize)
             )
         }
         Box(
@@ -496,8 +612,10 @@ internal fun DpadCluster(
             Icon(
                 imageVector = Icons.Filled.KeyboardArrowLeft,
                 contentDescription = "D-Pad Left",
-                tint = if (leftActive) activeArrowInk else inactiveArrowInk,
-                modifier = Modifier.size(arrowSize)
+                tint = if (leftActive) styleActiveArrowInk else styleInactiveArrowInk,
+                modifier = Modifier
+                    .offset(y = leftArrowY)
+                    .size(arrowSize)
             )
         }
         Box(
@@ -510,8 +628,10 @@ internal fun DpadCluster(
             Icon(
                 imageVector = Icons.Filled.KeyboardArrowRight,
                 contentDescription = "D-Pad Right",
-                tint = if (rightActive) activeArrowInk else inactiveArrowInk,
-                modifier = Modifier.size(arrowSize)
+                tint = if (rightActive) styleActiveArrowInk else styleInactiveArrowInk,
+                modifier = Modifier
+                    .offset(y = rightArrowY)
+                    .size(arrowSize)
             )
         }
     }

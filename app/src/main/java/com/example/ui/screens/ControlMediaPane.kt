@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -177,17 +179,22 @@ internal fun ControlMediaPane(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Pointer", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
+                            ) {
                                 speedSteps.forEach { speed ->
                                     val selected = kotlin.math.abs(pointerSpeed - speed) < 0.05f
                                     androidx.compose.material3.FilterChip(
                                         selected = selected,
                                         onClick = { onPointerSpeedChange(speed) },
-                                        label = { Text("${speed}x", maxLines = 1) },
+                                        label = { Text("${speed}x", maxLines = 1, softWrap = false) },
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     )
                                 }
@@ -195,17 +202,22 @@ internal fun ControlMediaPane(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Scroll", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
+                            ) {
                                 speedSteps.forEach { speed ->
                                     val selected = kotlin.math.abs(scrollSpeed - speed) < 0.05f
                                     androidx.compose.material3.FilterChip(
                                         selected = selected,
                                         onClick = { onScrollSpeedChange(speed) },
-                                        label = { Text("${speed}x", maxLines = 1) },
+                                        label = { Text("${speed}x", maxLines = 1, softWrap = false) },
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     )
                                 }
@@ -744,8 +756,14 @@ internal fun ControlMediaPane(
                                 }
                             }
                         }
+                        val hintText = when {
+                            transport == ControlTransport.REMOTE_DESKTOP && activeRdMode == RemoteMode.MOONLIGHT ->
+                                stringResource(R.string.media_hold_power_hint)
+                            else ->
+                                "${stringResource(R.string.media_hold_input_hint)}  •  ${stringResource(R.string.media_hold_power_hint)}"
+                        }
                         Text(
-                            text = "${stringResource(R.string.media_hold_input_hint)}  •  ${stringResource(R.string.media_hold_power_hint)}",
+                            text = hintText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                             textAlign = TextAlign.Center,

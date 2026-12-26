@@ -47,8 +47,10 @@ import com.example.ui.components.TelemetryPill
 import com.example.ui.icons.filled.BatterySaver
 import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
+import androidx.compose.material3.TextButton
 import com.example.ui.icons.filled.RestartAlt
 import com.example.ui.theme.MonoTextStyle
+import java.util.Locale
 
 /**
  * Detailed Battery & Power Management card:
@@ -64,7 +66,8 @@ internal fun SettingsPowerManagementCard(
     onSetPowerSubsystemOverrides: (PowerSubsystemOverrides) -> Unit,
     onResetPowerSubsystemOverrides: () -> Unit,
     onSetBackgroundTelemetryIntervalMinutes: (Int) -> Unit,
-    onSetPausePollingInBackground: (Boolean) -> Unit
+    onSetPausePollingInBackground: (Boolean) -> Unit,
+    onOpenPrivacyTab: () -> Unit = {}
 ) {
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
     val overrides = settings.powerSubsystemOverrides
@@ -144,13 +147,18 @@ internal fun SettingsPowerManagementCard(
                 modifier = Modifier.padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
+                fun fmtMs(ms: Long): String = if (ms < 1000L) {
+                    String.format(Locale.US, "%.1fs", ms / 1000f)
+                } else {
+                    "${ms / 1000L}s"
+                }
                 Text(
-                    text = "ADB ${powerBudgetState.adbTelemetryIntervalMs / 1000}s · Net ${powerBudgetState.networkRefreshIntervalMs / 1000}s · Home PC ${powerBudgetState.homePerfPollIntervalMs / 1000}s",
+                    text = "ADB ${fmtMs(powerBudgetState.adbTelemetryIntervalMs)} · Net ${fmtMs(powerBudgetState.networkRefreshIntervalMs)} · Home PC ${fmtMs(powerBudgetState.homePerfPollIntervalMs)}",
                     style = MonoTextStyle,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Scan ${powerBudgetState.discoveryTimeoutMs / 1000}s · Wear Hub ${powerBudgetState.wearHubPollIntervalMs / 1000}s · ABR ${String.format("%.1fs", powerBudgetState.moonlightAbrIntervalMs / 1000f)}",
+                    text = "Scan ${fmtMs(powerBudgetState.discoveryTimeoutMs)} · Wear Hub ${fmtMs(powerBudgetState.wearHubPollIntervalMs)} · ABR ${String.format(Locale.US, "%.1fs", powerBudgetState.moonlightAbrIntervalMs / 1000f)}",
                     style = MonoTextStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -280,15 +288,34 @@ internal fun SettingsPowerManagementCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(2.dp))
-        Text(
-            text = if (settings.backgroundTelemetryEnabled) {
-                "Refreshes fleet battery & network status every ${settings.backgroundTelemetryIntervalMinutes} min"
-            } else {
-                "Background telemetry sync is paused — toggle Background Sync under Privacy"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (!settings.backgroundTelemetryEnabled) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Background telemetry sync is paused.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onOpenPrivacyTab,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_power_open_privacy_btn")
+                ) {
+                    Text("Open Privacy", maxLines = 1, softWrap = false)
+                }
+            }
+        } else {
+            Text(
+                text = "Refreshes fleet battery & network status every ${settings.backgroundTelemetryIntervalMinutes} min",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier
@@ -299,6 +326,7 @@ internal fun SettingsPowerManagementCard(
             TELEMETRY_INTERVAL_MINUTES_PRESETS.forEach { minutes ->
                 FilterChip(
                     selected = settings.backgroundTelemetryIntervalMinutes == minutes,
+                    enabled = settings.backgroundTelemetryEnabled,
                     onClick = { onSetBackgroundTelemetryIntervalMinutes(minutes) },
                     label = { Text("${minutes}m", style = MonoTextStyle, maxLines = 1, softWrap = false) },
                     modifier = Modifier

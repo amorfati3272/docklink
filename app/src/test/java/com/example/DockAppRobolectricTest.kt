@@ -1124,7 +1124,7 @@ class DockAppRobolectricTest {
     }
 
     @Test
-    fun `linkScreen hides Disconnect on This Device, removes Terminal chip, removes 2-of-5 badge, moves Open URL to System, and updates Orientation chips`() {
+    fun `linkScreen hides Disconnect and Clipboard on This Device, removes Terminal chip, keeps Open URL in Quick, and updates Orientation chips`() {
         var lastOrientation: com.example.core.link.ForcedOrientation? = null
         var lastAutoRotation: Boolean? = null
         composeRule.setContent {
@@ -1197,11 +1197,12 @@ class DockAppRobolectricTest {
         assertEquals(0, composeRule.onAllNodesWithTag("link_header_terminal_btn").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("link_connection_drawer_toggle").performClick()
 
-        // Quick Toggles card is collapsible and has no "2/5 ON" pill; Open URL is absent from Quick
+        // Quick Toggles card is collapsible, Clipboard is hidden on This Device, Open URL lives in Quick
         composeRule.onNodeWithTag("link_quick_card_toggles_toggle").assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag("link_quick_url_input").fetchSemanticsNodes().size)
-        assertTrue(composeRule.onAllNodesWithTag("link_quick_card_toggles").fetchSemanticsNodes().isNotEmpty())
+        assertEquals(0, composeRule.onAllNodesWithTag("link_card_clipboard").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodes(androidx.compose.ui.test.hasText("2/5 ON")).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("link_card_open_url_toggle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("link_quick_url_input").assertIsDisplayed()
 
         // Display -> Orientation chips: Auto, -90°, +90°, Flip, Reset
         composeRule.onNodeWithTag("link_category_display").performClick()
@@ -1217,11 +1218,11 @@ class DockAppRobolectricTest {
         composeRule.onNodeWithTag("link_auto_rotation_switch").performScrollTo().performClick()
         assertEquals(true, lastAutoRotation)
 
-        // System -> Open URL card lives here
+        // System -> Clipboard and Open URL no longer duplicated here
         composeRule.onNodeWithTag("link_category_power_system").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("link_card_open_url_toggle").performScrollTo().performClick()
-        composeRule.onNodeWithTag("link_quick_url_input").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("link_card_open_url").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("link_card_clipboard").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -1330,5 +1331,336 @@ class DockAppRobolectricTest {
 
         composeRule.onNodeWithTag("link_app_mute_com.spotify.music").performScrollTo().performClick()
         assertEquals("com.spotify.music", mutedPkg)
+    }
+
+    @Test
+    fun `castControl widget and live strip encode decode and dispatch actions cleanly`() {
+        val castDeck = FreeformDockDeck(
+            id = "ff_cast",
+            title = "Cast Deck",
+            feature = FreeformDeckFeature.CAST_CONTROL,
+            actionKey = "open_stage",
+            orientation = DockTileOrientation.HORIZONTAL,
+            widgetStyle = DockTileWidgetStyle.CAST_CONTROLS,
+            accentKey = "secondary",
+            isVisible = true
+        )
+        val roundTripped = FreeformDockDeck.decodeList(FreeformDockDeck.encodeList(listOf(castDeck))).first()
+        assertEquals(FreeformDeckFeature.CAST_CONTROL, roundTripped.feature)
+        assertEquals(DockTileWidgetStyle.CAST_CONTROLS, roundTripped.widgetStyle)
+
+        val recorded = mutableListOf<String>()
+        var receiverState by mutableStateOf(
+            com.example.core.cast.CastReceiverState(
+                running = true,
+                activeMedia = com.example.core.cast.IncomingCastMedia(
+                    protocol = com.example.core.cast.CastProtocol.AIRPLAY,
+                    type = com.example.core.cast.CastMediaType.VIDEO,
+                    title = "Sample Stream",
+                    isPlaying = true
+                )
+            )
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    com.example.ui.components.DockCastControlWidget(
+                        castReceiverState = receiverState,
+                        orientation = DockTileOrientation.HORIZONTAL,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        onCastAction = { recorded += it },
+                        testTagPrefix = "test_tile"
+                    )
+                    com.example.ui.components.DockCastLiveStrip(
+                        castReceiverState = receiverState,
+                        onCastAction = { recorded += "strip_$it" }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("test_tile_cast_controls").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_tile_cast_play_pause_btn").performClick()
+        composeRule.onNodeWithTag("test_tile_cast_stage_btn").performClick()
+        composeRule.onNodeWithTag("test_tile_cast_web_caster_btn").performClick()
+        composeRule.onNodeWithTag("dock_cast_live_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_cast_strip_stop_btn").performClick()
+        assertEquals(listOf("play_pause", "open_stage", "web_caster", "strip_stop_cast"), recorded)
+
+        // When media stops but receiver remains on, toggle/start controls remain available
+        receiverState = com.example.core.cast.CastReceiverState(running = false, activeMedia = null)
+        composeRule.onNodeWithTag("test_tile_cast_toggle_btn").performClick()
+        assertEquals("toggle_receiver", recorded.last())
+    }
+
+    @Test
+    fun `dockScreen renders live cast strip when running and updates active preset dynamically`() {
+        var castRunning by mutableStateOf(true)
+        var appliedCount = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                DockScreen(
+                    uiState = DockUiState(),
+                    savedDevices = emptyList(),
+                    adbState = AdbConnectionState.DISCONNECTED,
+                    connectedEndpoint = null,
+                    adbLastError = null,
+                    streamTelemetry = StreamTelemetry(),
+                    isMdnsScanning = false,
+                    discoveredServices = emptyList(),
+                    dirtyDisplaySession = false,
+                    castReceiverState = com.example.core.cast.CastReceiverState(
+                        running = castRunning,
+                        lanIp = "192.168.1.25"
+                    ),
+                    onApplyUseCasePreset = { appliedCount++ },
+                    onSelectMode = {},
+                    onOpenStream = {},
+                    onToggleMdnsScan = {},
+                    onPairDevice = { _, _, _ -> },
+                    onClearPairingFeedback = {},
+                    onAddDevice = { _, _, _, _ -> },
+                    onImportDiscovered = { _, _ -> },
+                    onConnectDevice = {},
+                    onDisconnectAdb = {},
+                    onDeleteDevice = {},
+                    onResetTargetDisplay = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        // Live Cast Strip appears automatically on DockScreen when Cast Receiver is running
+        composeRule.onNodeWithTag("dock_lazy_column")
+            .performScrollToNode(hasTestTag("dock_cast_live_strip"))
+        composeRule.onNodeWithTag("dock_cast_live_strip").assertIsDisplayed()
+
+        // Scroll UseCases row horizontally to Cast Receiver TV preset and tap it
+        composeRule.onNodeWithTag("dock_lazy_column")
+            .performScrollToNode(hasTestTag("use_cases_row"))
+        composeRule.onNodeWithTag("use_cases_row")
+            .performScrollToNode(hasTestTag("use_case_preset_cast_receiver_tv"))
+        composeRule.onNodeWithTag("use_case_preset_cast_receiver_tv").performClick()
+        assertEquals(1, appliedCount)
+
+        // Stopping receiver removes the live cast strip cleanly
+        castRunning = false
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("dock_cast_live_strip").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `linkAndroidSupportMatrix shows green ready count matching granted capabilities`() {
+        val grantedReport = com.example.core.link.LinkAndroidCompatibilityResolver.resolveForDevice(
+            sdkInt = android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            releaseLabel = "14",
+            privilegedShellActive = false,
+            canWriteSettings = true,
+            hasDndPolicyAccess = true,
+            hasBluetoothConnect = true
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    com.example.ui.components.link.LinkAndroidSupportMatrixCard(report = grantedReport)
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("link_quick_card_os_matrix").assertIsDisplayed()
+        composeRule.onNodeWithText("${grantedReport.grantedReadyCount}/${grantedReport.features.size} Ready").assertIsDisplayed()
+        composeRule.onNodeWithTag("link_quick_card_os_matrix_toggle").performClick()
+        composeRule.onNodeWithTag("link_os_matrix_row_brightness_display").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `linkScreen remote target supports Live Sync toggle, Quick Clipboard, Screenshot preview actions, TV presets, and safe self service row`() {
+        var liveSync = true
+        var savedShot = false
+        var sharedShot = false
+        var dismissedShot = false
+        var previewState by mutableStateOf<com.example.core.link.LinkScreenshotPreview?>(
+            com.example.core.link.LinkScreenshotPreview(
+                fileName = "remote_cap.png",
+                bytes = byteArrayOf(1, 2, 3, 4)
+            )
+        )
+        val selfPkg = ApplicationProvider.getApplicationContext<android.content.Context>().packageName
+
+        composeRule.setContent {
+            MaterialTheme {
+                LinkScreen(
+                    state = DeviceLinkState(
+                        targetSdkInt = 34,
+                        display = com.example.core.link.DisplayControlState(
+                            physicalResolution = "1920x1080"
+                        ),
+                        powerSystem = com.example.core.link.PowerSystemState(
+                            runningServices = listOf(
+                                com.example.core.link.RunningServiceInfo(
+                                    packageName = selfPkg,
+                                    serviceClass = "LinkHostService",
+                                    processName = selfPkg,
+                                    pid = 1234,
+                                    isForeground = true
+                                )
+                            )
+                        )
+                    ),
+                    transportState = LinkTransportState(
+                        activeTransport = com.example.core.link.transports.LinkTransportType.WEAR_DATA_LAYER,
+                        connectedPeer = com.example.core.link.transports.DiscoveredLinkPeer(
+                            id = "wear:pixelwatch",
+                            name = "Pixel Watch",
+                            transport = com.example.core.link.transports.LinkTransportType.WEAR_DATA_LAYER,
+                            address = "AA:BB:CC:DD:EE:FF",
+                            detail = "Wear"
+                        ),
+                        status = com.example.core.link.transports.TransportLinkStatus.CONNECTED
+                    ),
+                    adbState = AdbConnectionState.DISCONNECTED,
+                    connectedEndpoint = null,
+                    activeDeviceName = "Pixel Watch",
+                    savedDevices = emptyList(),
+                    liveAutoSyncEnabled = liveSync,
+                    onSetLiveAutoSyncEnabled = { liveSync = it },
+                    latestScreenshot = previewState,
+                    onDismissScreenshot = {
+                        dismissedShot = true
+                        previewState = null
+                    },
+                    onSaveScreenshot = { savedShot = true },
+                    onShareScreenshot = { sharedShot = true },
+                    onConnectPeer = {},
+                    onConnectDevice = {},
+                    onDisconnectLink = {},
+                    onRefreshCategory = { _, _ -> },
+                    onSetVolume = { _, _ -> },
+                    onSetRingerMode = {},
+                    onSetDndMode = {},
+                    onMediaAction = {},
+                    onSeekMedia = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onSelectMediaApp = {},
+                    onSelectAudioOutput = {},
+                    onOpenAudioOutputSwitcher = {},
+                    onToggleFindDevice = {},
+                    onSetBrightness = {},
+                    onSetAutoBrightness = {},
+                    onSetScreenTimeout = {},
+                    onSetAutoRotation = {},
+                    onSetForcedOrientation = {},
+                    onSetDarkMode = {},
+                    onSetNightLight = {},
+                    onSetResolution = {},
+                    onSetDensity = {},
+                    onSetRefreshRate = {},
+                    onSetScreenAwake = {},
+                    onSetKeepScreenAwake = {},
+                    onSetExtraDim = { _, _ -> },
+                    onSetAlwaysOnDisplay = {},
+                    onSetBatterySaver = {},
+                    onReboot = {},
+                    onShutdown = {},
+                    onLoadManagedApps = {},
+                    onLaunchApp = {},
+                    onForceStopApp = {},
+                    onClearAppData = {},
+                    onToggleAppEnabled = { _, _ -> },
+                    onUninstallApp = {},
+                    onLoadRunningServices = {}
+                )
+            }
+        }
+
+        // Screenshot Preview dialog shows Save, Share, Close
+        composeRule.onNodeWithTag("link_screenshot_preview_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("screenshot_preview_save_btn").performClick()
+        composeRule.onNodeWithTag("screenshot_preview_share_btn").performClick()
+        assertTrue(savedShot)
+        assertTrue(sharedShot)
+        composeRule.onNodeWithTag("screenshot_preview_close_btn").performClick()
+        assertTrue(dismissedShot)
+        composeRule.waitForIdle()
+
+        // Header drawer + Settings -> Live Sync toggle works
+        composeRule.onNodeWithTag("link_connection_drawer_toggle").performClick()
+        composeRule.onNodeWithTag("link_open_settings_btn").performClick()
+        composeRule.onNodeWithTag("settings_link_live_sync_switch").performClick()
+        assertFalse(liveSync)
+        composeRule.onNodeWithTag("link_connection_drawer_toggle").performClick()
+
+        // Remote peer shows Clipboard card in Quick
+        composeRule.onNodeWithTag("link_card_clipboard").performScrollTo().assertIsDisplayed()
+
+        // Sound tab -> Wear peer hides sndcpy section
+        composeRule.onNodeWithTag("link_category_sound_media").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("wifi_audio_sndcpy_section").fetchSemanticsNodes().size)
+
+        // Display tab -> Watch peer hides phone presets
+        composeRule.onNodeWithTag("link_category_display").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("link_card_geometry_refresh_toggle").performScrollTo().performClick()
+        assertEquals(0, composeRule.onAllNodesWithTag("link_res_1080x2400").fetchSemanticsNodes().size)
+
+        // System tab -> Running Services shows "This App" badge instead of Force Stop on self package
+        composeRule.onNodeWithTag("link_category_power_system").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("link_card_running_services_toggle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("link_service_self_badge").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `linkDisplaySection shows TV landscape presets and WifiAudioCard auto-fills mDNS IP cleanly`() {
+        var appliedRes: String? = null
+        composeRule.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    com.example.ui.components.link.LinkDisplaySection(
+                        state = com.example.core.link.DisplayControlState(
+                            physicalResolution = "1920x1080"
+                        ),
+                        isTvTarget = true,
+                        onSetBrightness = {},
+                        onSetAutoBrightness = {},
+                        onSetScreenTimeout = {},
+                        onSetAutoRotation = {},
+                        onSetForcedOrientation = {},
+                        onSetDarkMode = {},
+                        onSetNightLight = {},
+                        onSetResolution = { appliedRes = it },
+                        onSetDensity = {},
+                        onSetRefreshRate = {},
+                        onSetScreenAwake = {},
+                        onSetKeepScreenAwake = {},
+                        onSetExtraDim = { _, _ -> },
+                        onSetAlwaysOnDisplay = {}
+                    )
+                    com.example.ui.components.link.WifiAudioCard(
+                        state = com.example.core.link.WifiAudioState(),
+                        suggestedPeerIp = "192.168.1.77",
+                        showSndcpySection = true,
+                        onStartReceiver = {},
+                        onStartSender = {},
+                        onStop = {},
+                        onSetMuted = {},
+                        onSetGainPct = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("link_card_geometry_refresh_toggle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("link_res_3840x2160").performScrollTo().performClick()
+        assertEquals("3840x2160", appliedRes)
+        composeRule.onNodeWithTag("wifi_audio_role_send").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wifi_audio_target_ip_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("192.168.1.77").assertExists()
     }
 }

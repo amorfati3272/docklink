@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -98,6 +96,7 @@ internal fun ControlTrackpadPane(
     onSetTrackpadAccelCurve: (TrackpadAccelCurve) -> Unit = {},
     onRecenterAirMouse: () -> Unit,
     dragLocked: Boolean,
+    onDragLockedChange: (Boolean) -> Unit = {},
     onUnlockDrag: () -> Unit,
     longPressHeld: Boolean,
     onLongPressHeldChange: (Boolean) -> Unit,
@@ -133,7 +132,12 @@ internal fun ControlTrackpadPane(
     onSendKeyWithStickyMods: (hidUsage: Byte, adbKeyCode: Int?) -> Unit = { _, adb -> if (adb != null) onAdbKey(adb) },
     onOpenRadialMenu: () -> Unit = {},
     mouseLayout: com.example.ui.components.MouseLayoutVariant = com.example.ui.components.MouseLayoutVariant.TRACKPAD,
-    onSelectMouseLayout: (com.example.ui.components.MouseLayoutVariant) -> Unit = {}
+    onSelectMouseLayout: (com.example.ui.components.MouseLayoutVariant) -> Unit = {},
+    buttonLayout: TouchpadButtonLayout = when (mouseLayout) {
+        com.example.ui.components.MouseLayoutVariant.CLICKPAD -> TouchpadButtonLayout.NONE
+        else -> if (showPhysicalButtons) TouchpadButtonLayout.THREE else TouchpadButtonLayout.NONE
+    },
+    onButtonLayoutChange: (TouchpadButtonLayout) -> Unit = {}
 ) {
     val effectiveTrackpadSensitivity = if (mouseLayout == com.example.ui.components.MouseLayoutVariant.PRECISION) {
         (trackpadSensitivity * 0.45f).coerceAtLeast(0.2f)
@@ -150,13 +154,8 @@ internal fun ControlTrackpadPane(
         )
     }
     var numpadVisible by remember { mutableStateOf(false) }
-    var buttonLayout by remember(showPhysicalButtons, mouseLayout) {
-        mutableStateOf(
-            when (mouseLayout) {
-                com.example.ui.components.MouseLayoutVariant.CLICKPAD -> TouchpadButtonLayout.NONE
-                else -> if (showPhysicalButtons) TouchpadButtonLayout.THREE else TouchpadButtonLayout.NONE
-            }
-        )
+    var localButtonLayout by remember(buttonLayout, showPhysicalButtons, mouseLayout) {
+        mutableStateOf(buttonLayout)
     }
     val haptics = LocalHapticFeedback.current
     val latestNaturalScroll by rememberUpdatedState(settings.naturalScroll)
@@ -372,16 +371,17 @@ internal fun ControlTrackpadPane(
                         )
                         if (!airMouseMode) {
                             FilterChip(
-                                selected = buttonLayout != TouchpadButtonLayout.NONE,
+                                selected = localButtonLayout != TouchpadButtonLayout.NONE,
                                 onClick = {
-                                    val next = buttonLayout.next()
-                                    buttonLayout = next
+                                    val next = localButtonLayout.next()
+                                    localButtonLayout = next
+                                    onButtonLayoutChange(next)
                                     val shouldShow = next != TouchpadButtonLayout.NONE
                                     if (shouldShow != showPhysicalButtons) onTogglePhysicalButtons()
                                 },
                                 label = {
                                     Text(
-                                        text = buttonLayout.label,
+                                        text = localButtonLayout.label,
                                         style = MonoTextStyle,
                                         maxLines = 1,
                                         softWrap = false
@@ -427,10 +427,13 @@ internal fun ControlTrackpadPane(
                             onClick = {
                                 if (dragLocked) {
                                     effectiveSetMouseButton(BluetoothHidController.MOUSE_LEFT, false)
+                                    onDragLockedChange(false)
+                                    onLongPressHeldChange(false)
                                     onUnlockDrag()
                                 } else {
-                                    effectiveSetMouseButton(BluetoothHidController.MOUSE_LEFT, true)
+                                    onDragLockedChange(true)
                                     onLongPressHeldChange(true)
+                                    effectiveSetMouseButton(BluetoothHidController.MOUSE_LEFT, true)
                                 }
                             },
                             label = {
@@ -543,12 +546,13 @@ internal fun ControlTrackpadPane(
                                     if (rawSteps != 0) {
                                         scrollAccum -= rawSteps * 28f
                                         val wheelSteps = if (latestNaturalScroll) -rawSteps else rawSteps
-                                        if (latestTransport == ControlTransport.BLUETOOTH_HID) {
-                                            latestOnHidMove(0, 0, wheelSteps.coerceIn(-6, 6))
-                                        } else if (latestTransport == ControlTransport.SCRCPY) {
-                                            latestOnScrcpyMove(0, 0, wheelSteps.coerceIn(-6, 6))
-                                        } else {
-                                            latestOnDispatchRdInput(latestActiveRdMode, "Mouse wheel ${wheelSteps.coerceIn(-6, 6)}")
+                                        val steps = wheelSteps.coerceIn(-6, 6)
+                                        when (latestTransport) {
+                                            ControlTransport.BLUETOOTH_HID -> latestOnHidMove(0, 0, steps)
+                                            ControlTransport.SCRCPY,
+                                            ControlTransport.SHARE_INPUT,
+                                            ControlTransport.ALL -> latestOnScrcpyMove(0, 0, steps)
+                                            ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse wheel $steps")
                                         }
                                     }
                                 }
@@ -691,26 +695,6 @@ internal fun ControlTrackpadPane(
             }
 
             // Bottom buttons for Air Mouse matched 1:1 with Trackpad (52.dp height, 26.dp pill corners)
-            val rightScale by animateFloatAsState(
-                targetValue = if (volumeRightPressed) 0.95f else 1f,
-                label = "air_mouse_right_scale"
-            )
-            val rightContainerColor by animateColorAsState(
-                targetValue = if (volumeRightPressed) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-                label = "air_mouse_right_bg"
-            )
-            val rightContentColor by animateColorAsState(
-                targetValue = if (volumeRightPressed) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                label = "air_mouse_right_fg"
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -267,6 +267,153 @@ class EnetUdpInputClient {
         }
     }
 
+    fun sendBinaryKeyEvent(keyCode: Int, pressed: Boolean, modifiers: Int = 0): Boolean {
+        val sock = socket
+        val target = remoteAddress
+        if (!_state.value.isConnected || sock == null || target == null || sock.isClosed) {
+            recordSendFailure("ENet not connected")
+            return false
+        }
+        return runCatching {
+            val payload = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN)
+            payload.put(INPUT_MAGIC_KEY)
+            payload.put(if (pressed) 1 else 0)
+            payload.putInt(keyCode)
+            payload.putInt(modifiers)
+            val packet = buildEnetCommandPacket(
+                command = (CMD_SEND_RELIABLE or CMD_FLAG_ACKNOWLEDGE),
+                channelId = CHANNEL_CONTROL,
+                reliableSequence = reliableSeq.incrementAndGet(),
+                payload = payload.array()
+            )
+            sock.send(DatagramPacket(packet, packet.size, target))
+            _state.update { it.copy(packetsSent = sentCount.incrementAndGet()) }
+            true
+        }.getOrElse { err ->
+            recordSendFailure(err.message)
+            false
+        }
+    }
+
+    fun sendBinaryMouseAbs(action: Int, normX: Float, normY: Float): Boolean {
+        val sock = socket
+        val target = remoteAddress
+        if (!_state.value.isConnected || sock == null || target == null || sock.isClosed) {
+            recordSendFailure("ENet not connected")
+            return false
+        }
+        return runCatching {
+            val qx = (normX.coerceIn(0f, 1f) * 65535f).toInt().coerceIn(0, 65535)
+            val qy = (normY.coerceIn(0f, 1f) * 65535f).toInt().coerceIn(0, 65535)
+            val seqGroup = seqVal(unseqGroup.incrementAndGet())
+            val payload = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+            payload.put(INPUT_MAGIC_MOUSE)
+            payload.put((action and 0xFF).toByte())
+            payload.putShort(qx.toShort())
+            payload.putShort(qy.toShort())
+            payload.putShort(seqGroup.toShort())
+            val packet = buildEnetCommandPacket(
+                command = CMD_SEND_UNSEQUENCED,
+                channelId = CHANNEL_INPUT,
+                reliableSequence = reliableSeq.get(),
+                payload = payload.array(),
+                unsequencedGroup = seqGroup
+            )
+            sock.send(DatagramPacket(packet, packet.size, target))
+            val sent = sentCount.incrementAndGet()
+            if (sent == 1L || sent % 20L == 0L) {
+                _state.update { it.copy(packetsSent = sent) }
+            }
+            true
+        }.getOrElse { err ->
+            recordSendFailure(err.message)
+            false
+        }
+    }
+
+    fun sendBinaryMouseButton(buttonBit: Int, pressed: Boolean): Boolean {
+        val sock = socket
+        val target = remoteAddress
+        if (!_state.value.isConnected || sock == null || target == null || sock.isClosed) {
+            recordSendFailure("ENet not connected")
+            return false
+        }
+        return runCatching {
+            val payload = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+            payload.put(INPUT_MAGIC_BUTTON)
+            payload.put((buttonBit and 0xFF).toByte())
+            payload.put(if (pressed) 1 else 0)
+            payload.put(0)
+            val packet = buildEnetCommandPacket(
+                command = (CMD_SEND_RELIABLE or CMD_FLAG_ACKNOWLEDGE),
+                channelId = CHANNEL_CONTROL,
+                reliableSequence = reliableSeq.incrementAndGet(),
+                payload = payload.array()
+            )
+            sock.send(DatagramPacket(packet, packet.size, target))
+            _state.update { it.copy(packetsSent = sentCount.incrementAndGet()) }
+            true
+        }.getOrElse { err ->
+            recordSendFailure(err.message)
+            false
+        }
+    }
+
+    fun sendBinaryMouseWheel(delta: Int): Boolean {
+        val sock = socket
+        val target = remoteAddress
+        if (!_state.value.isConnected || sock == null || target == null || sock.isClosed) {
+            recordSendFailure("ENet not connected")
+            return false
+        }
+        return runCatching {
+            val payload = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+            payload.put(INPUT_MAGIC_WHEEL)
+            payload.put(delta.coerceIn(-12, 12).toByte())
+            payload.putShort(0)
+            val packet = buildEnetCommandPacket(
+                command = (CMD_SEND_RELIABLE or CMD_FLAG_ACKNOWLEDGE),
+                channelId = CHANNEL_CONTROL,
+                reliableSequence = reliableSeq.incrementAndGet(),
+                payload = payload.array()
+            )
+            sock.send(DatagramPacket(packet, packet.size, target))
+            _state.update { it.copy(packetsSent = sentCount.incrementAndGet()) }
+            true
+        }.getOrElse { err ->
+            recordSendFailure(err.message)
+            false
+        }
+    }
+
+    fun sendBinaryText(text: String): Boolean {
+        val sock = socket
+        val target = remoteAddress
+        if (!_state.value.isConnected || sock == null || target == null || sock.isClosed || text.isEmpty()) {
+            recordSendFailure("ENet not connected")
+            return false
+        }
+        return runCatching {
+            val bytes = text.take(160).toByteArray(Charsets.UTF_8)
+            val payload = ByteBuffer.allocate(3 + bytes.size).order(ByteOrder.LITTLE_ENDIAN)
+            payload.put(INPUT_MAGIC_TEXT)
+            payload.putShort(bytes.size.toShort())
+            payload.put(bytes)
+            val packet = buildEnetCommandPacket(
+                command = (CMD_SEND_RELIABLE or CMD_FLAG_ACKNOWLEDGE),
+                channelId = CHANNEL_CONTROL,
+                reliableSequence = reliableSeq.incrementAndGet(),
+                payload = payload.array()
+            )
+            sock.send(DatagramPacket(packet, packet.size, target))
+            _state.update { it.copy(packetsSent = sentCount.incrementAndGet()) }
+            true
+        }.getOrElse { err ->
+            recordSendFailure(err.message)
+            false
+        }
+    }
+
     fun sendReliableAction(summary: String): Boolean {
         val sock = socket
         val target = remoteAddress
@@ -545,7 +692,12 @@ class EnetUdpInputClient {
         private const val CMD_SEND_UNSEQUENCED = 8
         private const val CHANNEL_CONTROL = 0
         private const val CHANNEL_INPUT = 1
+        private const val INPUT_MAGIC_BUTTON: Byte = 0x42 // 'B'
         private const val INPUT_MAGIC_CONTROLLER: Byte = 0x44 // 'D'
         private const val INPUT_MAGIC_EVENT: Byte = 0x45 // 'E'
+        private const val INPUT_MAGIC_KEY: Byte = 0x4B // 'K'
+        private const val INPUT_MAGIC_MOUSE: Byte = 0x4D // 'M'
+        private const val INPUT_MAGIC_TEXT: Byte = 0x54 // 'T'
+        private const val INPUT_MAGIC_WHEEL: Byte = 0x57 // 'W'
     }
 }

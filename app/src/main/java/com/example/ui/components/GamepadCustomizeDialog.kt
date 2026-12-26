@@ -1,7 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -168,6 +170,7 @@ fun GamepadCustomizeDialog(
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val resetContext = androidx.compose.ui.platform.LocalContext.current
     var tune by remember(controllerState?.tuning) { mutableStateOf(controllerState?.tuning ?: com.example.core.hid.PadTuning()) }
     var activeSection by remember { mutableStateOf(GamepadTuneSection.LAYOUT) }
     var scale by remember(initialScale) { mutableFloatStateOf(initialScale) }
@@ -678,6 +681,61 @@ fun GamepadCustomizeDialog(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                        // Controller Skin selector (Dock stays clean M3 default, Real enables console hardware visuals)
+                        val skinContext = androidx.compose.ui.platform.LocalContext.current
+                        val activeSkin = ControllerSkinState.current(skinContext)
+                        val tactilePressEnabled = ControllerSkinState.tactilePressEnabled(skinContext)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Controller Skin",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ControllerSkin.entries.forEach { skin ->
+                                    val swatchModifier = Modifier
+                                        .size(10.dp)
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .let { base ->
+                                            when (skin) {
+                                                ControllerSkin.DOCK -> base.background(MaterialTheme.colorScheme.primary)
+                                                ControllerSkin.REAL -> base.background(
+                                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                                        listOf(
+                                                            androidx.compose.ui.graphics.Color(0xFF10C45C),
+                                                            androidx.compose.ui.graphics.Color(0xFF4C8BFF),
+                                                            androidx.compose.ui.graphics.Color(0xFFFF4538)
+                                                        )
+                                                    )
+                                                )
+                                                else -> base.background(skin.resolvedKeycapTheme.accentFace)
+                                            }
+                                        }
+                                    FilterChip(
+                                        selected = activeSkin == skin,
+                                        onClick = { ControllerSkinState.update(skinContext, skin) },
+                                        leadingIcon = { Box(modifier = swatchModifier) },
+                                        label = {
+                                            Text(
+                                                text = skin.label,
+                                                maxLines = 1
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("gamepad_skin_${skin.name.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+
                         // Merged Look controls (Scale, Opacity, Vibration, Readouts)
                         val scalePresets = listOf(0.8f, 0.9f, 1.0f, 1.1f, 1.25f)
                         SettingOptionChipStrip(
@@ -707,6 +765,12 @@ fun GamepadCustomizeDialog(
                                     onToggle = { haptics = it },
                                     testTag = "gamepad_haptics_switch",
                                     icon = Icons.Filled.Vibration
+                                ),
+                                ToggleChipSpec(
+                                    label = "Tactile press",
+                                    selected = tactilePressEnabled,
+                                    onToggle = { ControllerSkinState.updateTactilePress(skinContext, it) },
+                                    testTag = "gamepad_tactile_press_switch"
                                 ),
                                 ToggleChipSpec(
                                     label = stringResource(R.string.gamepad_hide_readouts_title),
@@ -1275,6 +1339,8 @@ fun GamepadCustomizeDialog(
                 }
                 TextButton(
                     onClick = {
+                        ControllerSkinState.update(resetContext, ControllerSkin.DOCK)
+                        ControllerSkinState.updateTactilePress(resetContext, true)
                         onResetAll()
                         scale = 1.0f
                         opacity = 1.0f

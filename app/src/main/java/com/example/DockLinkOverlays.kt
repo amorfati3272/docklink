@@ -233,7 +233,7 @@ internal fun BuiltInBrowserOverlayHost(
     embeddedWireGuardState: EmbeddedWireGuardState,
     adbDeviceConnected: Boolean = false,
     adbDeviceLabel: String? = null,
-    onCastToLocalStage: (url: String, title: String, mimeType: String) -> Unit = { _, _, _ -> },
+    onCastToLocalStage: (url: String, title: String, mimeType: String, referer: String?) -> Unit = { _, _, _, _ -> },
     onCastToAdbDevice: (url: String, mimeType: String) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit = {},
     resolveHomeServerHost: () -> String,

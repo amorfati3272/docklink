@@ -137,7 +137,6 @@ import com.example.ui.components.CastReceiverCard
 import com.example.ui.components.MoonlightHostServerCard
 import com.example.ui.components.hub.WebHubSharingCard
 import com.example.ui.components.ShizukuStatusCard
-import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Apps
 import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.Dns
@@ -184,11 +183,9 @@ fun HubScreen(
     activePort: Int,
     clientCount: Int,
     lastError: String?,
-    sessionLogs: List<SessionLogEntity>,
     shortcuts: List<AppShortcutEntity>,
     onToggleHub: () -> Unit,
     onRotatePin: () -> Unit,
-    onClearLogs: () -> Unit,
     onLaunchShortcut: (AppShortcutEntity) -> Unit,
     onProbeHost: (AppShortcutEntity) -> Unit,
     onUpdateSunshineEndpoint: (String, Int) -> Unit,
@@ -213,7 +210,6 @@ fun HubScreen(
     moonlightSessionState: MoonlightSessionState = MoonlightSessionState(),
     onInstallFeatureModule: (String) -> Unit = {},
     onSetFeatureModuleEnabled: (String, Boolean) -> Unit = { _, _ -> },
-    onLaunchInstalledMoonlightApp: () -> Unit = {},
     onSetMoonlightRoutingPreference: (ClientRoutingPreference) -> Unit = {},
     onUpdateMoonlightVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit = {},
     onSetMoonlightSyncedBrightness: (Int) -> Unit = {},
@@ -341,10 +337,15 @@ fun HubScreen(
     modifier: Modifier = Modifier
 ) {
     val hubContext = LocalContext.current
-    val copyToClipboard: (String) -> Unit = remember(hubContext) {
-        { text ->
-            val cm = hubContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            cm?.setPrimaryClip(ClipData.newPlainText("DockLink", text))
+    val copyToClipboard: (String, String) -> Unit = remember(hubContext, onNotify) {
+        { text, label ->
+            if (text.isBlank()) {
+                onNotify("Nothing to copy")
+            } else {
+                val cm = hubContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("DockLink", text))
+                onNotify("Copied $label")
+            }
         }
     }
 
@@ -354,22 +355,25 @@ fun HubScreen(
     var networkingExpanded by rememberSaveable { mutableStateOf(false) }
     var remoteDesktopExpanded by rememberSaveable { mutableStateOf(false) }
     var filesExpanded by rememberSaveable { mutableStateOf(false) }
-    var servicesExpanded by rememberSaveable { mutableStateOf(true) }
+    var servicesExpanded by rememberSaveable { mutableStateOf(false) }
     var adminExpanded by rememberSaveable { mutableStateOf(false) }
     var toysExpanded by rememberSaveable { mutableStateOf(false) }
     var showWebHubDetails by rememberSaveable { mutableStateOf(false) }
     var webHubPortDraft by remember(settings.webHubPort) { mutableStateOf(settings.webHubPort.toString()) }
+    var webHubPortError by remember { mutableStateOf(false) }
     var moonlightSettingsExpanded by rememberSaveable { mutableStateOf(false) }
-    var showMoonlightPicker by remember { mutableStateOf(false) }
-    var showSunshineDialog by remember { mutableStateOf(false) }
-    var showAddShortcutDialog by remember { mutableStateOf(false) }
-    var editingShortcut by remember { mutableStateOf<AppShortcutEntity?>(null) }
-    var showHomeServerDialog by remember { mutableStateOf(false) }
+    var showMoonlightPicker by rememberSaveable { mutableStateOf(false) }
+    var showSunshineDialog by rememberSaveable { mutableStateOf(false) }
+    var showAddShortcutDialog by rememberSaveable { mutableStateOf(false) }
+    var editingShortcutId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showHomeServerDialog by rememberSaveable { mutableStateOf(false) }
     var showQrCard by rememberSaveable { mutableStateOf(false) }
 
     val activeMoonlightPkg = settings.preferredMoonlightPackage
         .ifBlank { uiState.installedStatus.moonlightPackage }
-    val activeMoonlightEntry = uiState.installedStatus.moonlightForks.firstOrNull()
+    val activeMoonlightEntry = uiState.installedStatus.moonlightForks
+        .firstOrNull { it.packageName == activeMoonlightPkg }
+        ?: uiState.installedStatus.moonlightForks.firstOrNull()
     val isMoonlightInstalled = uiState.installedStatus.moonlightInstalled
     val moonlightDisplayName = if (isMoonlightInstalled) {
         activeMoonlightEntry?.name?.takeIf { it.isNotBlank() } ?: "Moonlight"
@@ -403,13 +407,20 @@ fun HubScreen(
         )
     }
 
+    val builtIn = remember(shortcuts) { shortcuts.filter { it.isBuiltIn } }
+    val sunshineShortcut = remember(builtIn) { builtIn.firstOrNull { it.category == "SUNSHINE" } }
+    val custom = remember(shortcuts) { shortcuts.filterNot { it.isBuiltIn } }
+    val editingShortcut = remember(editingShortcutId, custom) {
+        editingShortcutId?.let { id -> custom.firstOrNull { it.id == id } }
+    }
+
     editingShortcut?.let { targetShortcut ->
         EditHubShortcutDialog(
             shortcut = targetShortcut,
             onSave = { title, subtitle, target ->
                 onUpdateCustomShortcut(targetShortcut, title, subtitle, target)
             },
-            onDismiss = { editingShortcut = null }
+            onDismiss = { editingShortcutId = null }
         )
     }
 
@@ -423,11 +434,6 @@ fun HubScreen(
             onDismiss = { showHomeServerDialog = false }
         )
     }
-
-    val builtIn = remember(shortcuts) { shortcuts.filter { it.isBuiltIn } }
-    val moonlightShortcut = remember(builtIn) { builtIn.firstOrNull { it.category == "MOONLIGHT" } }
-    val sunshineShortcut = remember(builtIn) { builtIn.firstOrNull { it.category == "SUNSHINE" } }
-    val custom = remember(shortcuts) { shortcuts.filterNot { it.isBuiltIn } }
 
     val lanUrl = uiState.networkSnapshot.lanIp?.let { "http://$it:$activePort" }
     val tailscaleUrl = uiState.networkSnapshot.tailscaleIp?.let { "http://$it:$activePort" }
@@ -468,14 +474,6 @@ fun HubScreen(
                 activePort = activePort,
                 hiddenStreamModesCount = hiddenStreamModesCount,
                 onSelectViewMode = { mode -> viewMode = mode },
-                onCycleRightTile = {
-                    if (viewMode == HubViewMode.DECKS) {
-                        viewMode = HubViewMode.TABS
-                    } else {
-                        val nextIdx = (tabEntries.indexOf(resolvedActiveTab) + 1) % tabEntries.size
-                        activeTab = tabEntries[nextIdx]
-                    }
-                },
                 onOpenBuiltInBrowser = { onOpenBuiltInBrowser(defaultBrowserUrl, "Built-in Browser") },
                 onRefreshHub = {
                     onRefreshEnvironment()
@@ -747,7 +745,7 @@ fun HubScreen(
                                     badgeColor = MaterialTheme.colorScheme.primary,
                                     url = lanUrl ?: "Connect Wi-Fi to expose LAN Hub",
                                     canCopy = lanUrl != null,
-                                    onCopy = { lanUrl?.let { copyToClipboard(it) } },
+                                    onCopy = { lanUrl?.let { copyToClipboard(it, "LAN URL") } },
                                     testTag = "copy_lan_url_button"
                                 )
                                 if (tailscaleUrl != null) {
@@ -757,7 +755,7 @@ fun HubScreen(
                                         badgeColor = MaterialTheme.colorScheme.secondary,
                                         url = tailscaleUrl,
                                         canCopy = true,
-                                        onCopy = { copyToClipboard(tailscaleUrl) },
+                                        onCopy = { copyToClipboard(tailscaleUrl, "Tailscale URL") },
                                         testTag = "copy_tailscale_url_button"
                                     )
                                 }
@@ -768,7 +766,7 @@ fun HubScreen(
                                         badgeColor = if (pcOnline) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
                                         url = settings.homeServerUrl,
                                         canCopy = true,
-                                        onCopy = { copyToClipboard(settings.homeServerUrl) },
+                                        onCopy = { copyToClipboard(settings.homeServerUrl, "Home PC URL") },
                                         testTag = "copy_hub_home_url_button"
                                     )
                                 }
@@ -801,7 +799,8 @@ fun HubScreen(
                                         }
                                         Row {
                                             IconButton(
-                                                onClick = { copyToClipboard(settings.webHubPin) },
+                                                onClick = { copyToClipboard(settings.webHubPin, "PIN") },
+                                                enabled = settings.webHubPin.isNotBlank(),
                                                 modifier = Modifier.testTag("copy_pin_button")
                                             ) {
                                                 Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.cd_copy_token), tint = MaterialTheme.colorScheme.primary)
@@ -847,9 +846,14 @@ fun HubScreen(
                                 Spacer(Modifier.height(8.dp))
                                 OutlinedButton(
                                     onClick = {
-                                        val url = lanUrl ?: "http://127.0.0.1:$activePort"
-                                        copyToClipboard("$url?pin=${settings.webHubPin}")
+                                        val url = lanUrl ?: tailscaleUrl
+                                        if (url == null || settings.webHubPin.isBlank()) {
+                                            onNotify("Start Web Hub on LAN/Tailscale with a PIN first")
+                                        } else {
+                                            copyToClipboard("$url?pin=${settings.webHubPin}", "Auto-PIN link")
+                                        }
                                     },
+                                    enabled = (lanUrl != null || tailscaleUrl != null) && settings.webHubPin.isNotBlank(),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp)
@@ -885,8 +889,12 @@ fun HubScreen(
                                 ) {
                                     OutlinedTextField(
                                         value = webHubPortDraft,
-                                        onValueChange = { webHubPortDraft = it.filter(Char::isDigit).take(5) },
+                                        onValueChange = {
+                                            webHubPortDraft = it.filter(Char::isDigit).take(5)
+                                            webHubPortError = false
+                                        },
                                         label = { Text(stringResource(R.string.hub_webhub_port)) },
+                                        isError = webHubPortError,
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         modifier = Modifier
@@ -894,7 +902,17 @@ fun HubScreen(
                                             .testTag("hub_inline_webhub_port_input")
                                     )
                                     OutlinedButton(
-                                        onClick = { onUpdateWebHubPort(webHubPortDraft.toIntOrNull() ?: 8765) },
+                                        onClick = {
+                                            val parsed = webHubPortDraft.toIntOrNull()
+                                            if (parsed == null || parsed !in 1024..65535) {
+                                                webHubPortError = true
+                                                onNotify("Enter a valid port (1024–65535)")
+                                            } else {
+                                                webHubPortError = false
+                                                onUpdateWebHubPort(parsed)
+                                                onNotify("Web Hub port saved ($parsed)")
+                                            }
+                                        },
                                         modifier = Modifier
                                             .heightIn(min = 50.dp)
                                             .testTag("hub_inline_webhub_port_save")
@@ -943,7 +961,7 @@ fun HubScreen(
                         altIps = settings.selfHostedAltIps,
                         fallbackLanIp = settings.sunshineHost,
                         fallbackTailnetIp = settings.moonlightVPlusConfig.tailnetHost,
-                        fallbackWireGuardIp = settings.wireguardConfig.peerIp,
+                        fallbackWireGuardIp = fallbackWg,
                         onUpdateAltIps = onUpdateSelfHostedAltIps,
                         onOpenUrl = { url, title -> onOpenBuiltInBrowser(url, title) },
                         onPinShortcut = { name, url -> onAddCustomShortcut(name, url, "") },
@@ -981,7 +999,7 @@ fun HubScreen(
                                             Text("Open")
                                         }
                                         IconButton(
-                                            onClick = { editingShortcut = shortcut },
+                                            onClick = { editingShortcutId = shortcut.id },
                                             modifier = Modifier.testTag("edit_custom_${shortcut.id}")
                                         ) {
                                             Icon(
@@ -1187,7 +1205,7 @@ fun HubScreen(
                                 onUpdateConfig = onUpdateMoonlightHostConfig
                             )
 
-                            // Multi-Protocol Cast Receiver (AirPlay, Chromecast/DIAL, DLNA/UPnP, Miracast/WFD)
+                            // Multi-Protocol Cast Receiver (AirPlay, Chromecast/DIAL, DLNA/UPnP, Web Caster)
                             CastReceiverCard(
                                 state = castReceiverState,
                                 onStartReceiver = onStartCastReceiver,
@@ -1195,8 +1213,8 @@ fun HubScreen(
                                 onOpenStage = onOpenCastReceiverStage,
                                 onCastManualUrl = onCastManualUrl,
                                 onUpdateConfig = onUpdateCastReceiverConfig,
-                                onOpenWebVideoCaster = {
-                                    onOpenBuiltInBrowser("https://www.youtube.com", "Web Video Caster")
+                                onOpenWebCaster = {
+                                    onOpenBuiltInBrowser(defaultBrowserUrl, "Web Caster")
                                 },
                                 onNotify = onNotify
                             )
@@ -1410,8 +1428,13 @@ fun HubScreen(
                         adbConnected = adbState == AdbConnectionState.CONNECTED,
                         onPickApkForAdb = onPickApkForAdb,
                         onOpenFilesCategory = {
-                            viewMode = HubViewMode.TABS
-                            activeTab = HubDomainFilter.FILES
+                            if (viewMode == HubViewMode.TABS && activeTab == HubDomainFilter.FILES) {
+                                onNotify("Already viewing Files")
+                            } else {
+                                viewMode = HubViewMode.TABS
+                                activeTab = HubDomainFilter.FILES
+                                filesExpanded = true
+                            }
                         },
                         onNotify = onNotify
                     )
@@ -1552,51 +1575,54 @@ private fun HubCollapsibleSection(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 58.dp)
+                            .heightIn(min = 82.dp)
                             .background(
                                 if (expanded) accentColor.copy(alpha = 0.08f)
                                 else Color.Transparent
                             )
                             .clickable(onClick = onToggle)
                             .testTag(testTag)
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(accentColor.copy(alpha = if (expanded) 0.2f else 0.12f))
                             ) {
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = null,
                                     tint = accentColor,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
                                 Text(
                                     text = title.uppercase(),
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.6.sp,
+                                    letterSpacing = 0.5.sp,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = summary,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }

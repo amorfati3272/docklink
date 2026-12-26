@@ -1,9 +1,13 @@
 package com.example.ui.components
 
+import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
@@ -128,7 +132,73 @@ internal data class ControllerSurfaceSpec(
     val activeFillAlphaBoost: Float
 )
 
+/**
+ * Controller visual themes:
+ * - [DOCK]: clean Material 3 default Dock appearance (no hardcoded console colors or keycap skins).
+ * - [REAL]: authentic console hardware finishes, legends, and textures (Xbox, DualSense, Switch).
+ * - Keycap themes: mechanical keyboard color palettes shared with [MechKeycapTheme].
+ */
+enum class ControllerSkin(
+    val id: String,
+    val label: String,
+    val keycapTheme: MechKeycapTheme? = null
+) {
+    DOCK("DOCK", "Dock (Default)", MechKeycapTheme.DOCK),
+    REAL("REAL", "Real", null),
+    BLUSH("BLUSH", "Blush", MechKeycapTheme.BLUSH),
+    ESPRESSO("ESPRESSO", "Espresso", MechKeycapTheme.ESPRESSO),
+    CLASSIC("CLASSIC", "Classic", MechKeycapTheme.CLASSIC),
+    OBSIDIAN("OBSIDIAN", "Obsidian", MechKeycapTheme.OBSIDIAN),
+    TERMINAL("TERMINAL", "Terminal", MechKeycapTheme.TERMINAL),
+    BOTANICAL("BOTANICAL", "Botanical", MechKeycapTheme.BOTANICAL),
+    OCEAN("OCEAN", "Ocean", MechKeycapTheme.OCEAN),
+    SUNSET("SUNSET", "Sunset", MechKeycapTheme.SUNSET);
+
+    val isDock: Boolean get() = this == DOCK
+    val isReal: Boolean get() = this == REAL
+    val isKeycapSkinned: Boolean get() = keycapTheme != null && keycapTheme != MechKeycapTheme.DOCK
+    val resolvedKeycapTheme: MechKeycapTheme get() = keycapTheme ?: MechKeycapTheme.DOCK
+}
+
+/** Reactive persisted skin & tactile press state shared across all controller surfaces. */
+object ControllerSkinState {
+    private var loaded = false
+    private var activeSkin by mutableStateOf(ControllerSkin.DOCK)
+    private var tactileLoaded = false
+    private var tactilePress by mutableStateOf(true)
+
+    fun current(context: Context): ControllerSkin {
+        if (!loaded) {
+            activeSkin = loadControllerSkin(context)
+            loaded = true
+        }
+        return activeSkin
+    }
+
+    fun update(context: Context, skin: ControllerSkin) {
+        activeSkin = skin
+        loaded = true
+        saveControllerSkin(context, skin)
+    }
+
+    fun tactilePressEnabled(context: Context): Boolean {
+        if (!tactileLoaded) {
+            tactilePress = loadControllerTactilePress(context)
+            tactileLoaded = true
+        }
+        return tactilePress
+    }
+
+    fun updateTactilePress(context: Context, enabled: Boolean) {
+        tactilePress = enabled
+        tactileLoaded = true
+        saveControllerTactilePress(context, enabled)
+    }
+}
+
 internal val LocalControllerSurface = compositionLocalOf { ControllerSurface.STANDARD }
+internal val LocalControllerSkin = compositionLocalOf { ControllerSkin.DOCK }
+internal val LocalControllerTactilePress = compositionLocalOf { true }
 internal val LocalGamepadStyle = compositionLocalOf { GamepadStyle.XBOX }
 internal val LocalGyroDrivenStickLabel = compositionLocalOf<String?> { null }
 
@@ -207,30 +277,42 @@ internal fun ControllerSurface.spec(): ControllerSurfaceSpec = when (this) {
     )
 }
 
-/** Idle container fill tailored to the active surface (solid, glass-translucent, or OLED black). */
+/** Idle container fill tailored to the active surface and optional controller skin (DOCK & REAL keep clean base). */
 @Composable
 internal fun surfaceIdleFill(
     fallback: Color = MaterialTheme.colorScheme.surfaceContainerHigh
 ): Color {
     val surface = LocalControllerSurface.current
+    val skin = LocalControllerSkin.current
+    val keycapSkinned = skin.isKeycapSkinned && surface != ControllerSurface.AMOLED_FULLSCREEN
+    val base = if (!keycapSkinned) fallback else skin.resolvedKeycapTheme.modFace
     return when (surface) {
         ControllerSurface.AMOLED_FULLSCREEN -> Color.Black
-        ControllerSurface.STREAM_OVERLAY -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.40f)
-        ControllerSurface.STREAM_MID_PANEL -> fallback.copy(alpha = 0.94f)
-        else -> fallback
+        ControllerSurface.STREAM_OVERLAY -> {
+            if (!keycapSkinned) MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.40f)
+            else skin.resolvedKeycapTheme.modSkirt.copy(alpha = 0.48f)
+        }
+        ControllerSurface.STREAM_MID_PANEL -> base.copy(alpha = 0.94f)
+        else -> base
     }
 }
 
-/** Idle border color tailored to the active surface (subtle hairline on OLED, crisp rim on glass). */
+/** Idle border color tailored to the active surface and optional controller skin (DOCK & REAL keep clean base). */
 @Composable
 internal fun surfaceIdleBorder(
     fallback: Color = MaterialTheme.colorScheme.outline
 ): Color {
     val surface = LocalControllerSurface.current
+    val skin = LocalControllerSkin.current
+    val keycapSkinned = skin.isKeycapSkinned && surface != ControllerSurface.AMOLED_FULLSCREEN
+    val base = if (!keycapSkinned) fallback else skin.resolvedKeycapTheme.accentFace.copy(alpha = 0.65f)
     return when (surface) {
         ControllerSurface.AMOLED_FULLSCREEN -> MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)
-        ControllerSurface.STREAM_OVERLAY -> MaterialTheme.colorScheme.outline.copy(alpha = 0.62f)
-        else -> fallback
+        ControllerSurface.STREAM_OVERLAY -> {
+            if (!keycapSkinned) MaterialTheme.colorScheme.outline.copy(alpha = 0.62f)
+            else skin.resolvedKeycapTheme.accentFace.copy(alpha = 0.72f)
+        }
+        else -> base
     }
 }
 

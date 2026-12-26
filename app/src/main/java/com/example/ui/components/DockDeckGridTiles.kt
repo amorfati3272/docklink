@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.cast.CastReceiverState
 import com.example.core.integrations.EcosystemLauncher
 import com.example.core.link.DeviceLinkState
 import com.example.core.link.PeerDeviceTelemetry
@@ -310,6 +311,8 @@ internal fun CustomWidgetOverlayForTile(
     onToggleAutoBrightness: () -> Unit,
     onToggleQuickSettingById: (String) -> Unit,
     onExecuteDeviceAction: (String) -> Unit = {},
+    castReceiverState: CastReceiverState = CastReceiverState(),
+    onCastAction: (String) -> Unit = {},
     testTagPrefix: String
 ) {
     val media = linkDeviceState.soundMedia.activeMedia
@@ -464,6 +467,15 @@ internal fun CustomWidgetOverlayForTile(
                 }
             }
         }
+        DockTileWidgetStyle.CAST_CONTROLS -> {
+            DockCastControlWidget(
+                castReceiverState = castReceiverState,
+                orientation = orientation,
+                accent = accent,
+                onCastAction = onCastAction,
+                testTagPrefix = testTagPrefix
+            )
+        }
         DockTileWidgetStyle.AUTO,
         DockTileWidgetStyle.ACTIONS_PAD -> Unit
     }
@@ -490,6 +502,8 @@ fun LinkGridDeckTile(
     onToggleAutoBrightness: () -> Unit = {},
     onToggleQuickSettingById: (String) -> Unit = {},
     onExecuteDeviceAction: (String) -> Unit = {},
+    castReceiverState: CastReceiverState = CastReceiverState(),
+    onCastAction: (String) -> Unit = {},
     isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -610,6 +624,8 @@ fun LinkGridDeckTile(
                 onToggleAutoBrightness = onToggleAutoBrightness,
                 onToggleQuickSettingById = onToggleQuickSettingById,
                 onExecuteDeviceAction = onExecuteDeviceAction,
+                castReceiverState = castReceiverState,
+                onCastAction = onCastAction,
                 testTagPrefix = "link_deck"
             )
             if (orientation == DockTileOrientation.HORIZONTAL && widgetStyle == DockTileWidgetStyle.MEDIA_CONTROLS) {
@@ -760,6 +776,8 @@ fun ControlGridDeckTile(
     onToggleAutoBrightness: () -> Unit = {},
     onToggleQuickSettingById: (String) -> Unit = {},
     onExecuteDeviceAction: (String) -> Unit = {},
+    castReceiverState: CastReceiverState = CastReceiverState(),
+    onCastAction: (String) -> Unit = {},
     isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -816,6 +834,8 @@ fun ControlGridDeckTile(
                 onToggleAutoBrightness = onToggleAutoBrightness,
                 onToggleQuickSettingById = onToggleQuickSettingById,
                 onExecuteDeviceAction = onExecuteDeviceAction,
+                castReceiverState = castReceiverState,
+                onCastAction = onCastAction,
                 testTagPrefix = "control_deck"
             )
             SwipeableGridStepPill(
@@ -919,6 +939,8 @@ fun StreamGridDeckTile(
     onToggleAutoBrightness: () -> Unit = {},
     onToggleQuickSettingById: (String) -> Unit = {},
     onExecuteDeviceAction: (String) -> Unit = {},
+    castReceiverState: CastReceiverState = CastReceiverState(),
+    onCastAction: (String) -> Unit = {},
     isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -1023,6 +1045,8 @@ fun StreamGridDeckTile(
                 onToggleAutoBrightness = onToggleAutoBrightness,
                 onToggleQuickSettingById = onToggleQuickSettingById,
                 onExecuteDeviceAction = onExecuteDeviceAction,
+                castReceiverState = castReceiverState,
+                onCastAction = onCastAction,
                 testTagPrefix = "stream_deck"
             )
         } else {
@@ -1106,6 +1130,8 @@ fun TerminalGridDeckTile(
     onToggleAutoBrightness: () -> Unit = {},
     onToggleQuickSettingById: (String) -> Unit = {},
     onExecuteDeviceAction: (String) -> Unit = {},
+    castReceiverState: CastReceiverState = CastReceiverState(),
+    onCastAction: (String) -> Unit = {},
     isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -1199,6 +1225,8 @@ fun TerminalGridDeckTile(
                 onToggleAutoBrightness = onToggleAutoBrightness,
                 onToggleQuickSettingById = onToggleQuickSettingById,
                 onExecuteDeviceAction = onExecuteDeviceAction,
+                castReceiverState = castReceiverState,
+                onCastAction = onCastAction,
                 testTagPrefix = "terminal_deck"
             )
         } else {
@@ -1287,6 +1315,8 @@ fun AppsGridDeckTile(
     onToggleAutoBrightness: () -> Unit = {},
     onToggleQuickSettingById: (String) -> Unit = {},
     onExecuteDeviceAction: (String) -> Unit = {},
+    castReceiverState: CastReceiverState = CastReceiverState(),
+    onCastAction: (String) -> Unit = {},
     isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -1349,6 +1379,8 @@ fun AppsGridDeckTile(
                 onToggleAutoBrightness = onToggleAutoBrightness,
                 onToggleQuickSettingById = onToggleQuickSettingById,
                 onExecuteDeviceAction = onExecuteDeviceAction,
+                castReceiverState = castReceiverState,
+                onCastAction = onCastAction,
                 testTagPrefix = "apps_deck"
             )
         } else if (quickApps.isNotEmpty()) {

@@ -15,6 +15,7 @@ data class LinkFeatureCompatibility(
     val featureName: String,
     val category: String,
     val tier: LinkSupportTier,
+    val isGrantedReady: Boolean,
     val currentBehavior: String,
     val versionMatrix: String
 )
@@ -27,6 +28,7 @@ data class LinkDeviceCompatibilityReport(
     val appAccessCount: Int,
     val panelCount: Int,
     val privilegedCount: Int,
+    val grantedReadyCount: Int,
     val features: List<LinkFeatureCompatibility>
 )
 
@@ -42,7 +44,8 @@ object LinkAndroidCompatibilityResolver {
         privilegedShellActive: Boolean = false,
         canWriteSettings: Boolean = false,
         hasDndPolicyAccess: Boolean = false,
-        hasBluetoothConnect: Boolean = sdkInt < Build.VERSION_CODES.S
+        hasBluetoothConnect: Boolean = sdkInt < Build.VERSION_CODES.S,
+        isControllingLocalDevice: Boolean = true
     ): LinkDeviceCompatibilityReport {
         val features = listOf(
             LinkFeatureCompatibility(
@@ -54,6 +57,7 @@ object LinkAndroidCompatibilityResolver {
                     sdkInt < Build.VERSION_CODES.Q -> LinkSupportTier.DIRECT_API
                     else -> LinkSupportTier.SYSTEM_PANEL
                 },
+                isGrantedReady = privilegedShellActive || sdkInt < Build.VERSION_CODES.Q,
                 currentBehavior = when {
                     privilegedShellActive -> "Toggles silently via Local ADB (`svc wifi`)"
                     sdkInt < Build.VERSION_CODES.Q -> "Toggles directly via WifiManager (Android < 10)"
@@ -72,6 +76,9 @@ object LinkAndroidCompatibilityResolver {
                     sdkInt < Build.VERSION_CODES.TIRAMISU -> LinkSupportTier.PERMISSION_API
                     else -> LinkSupportTier.SYSTEM_PANEL
                 },
+                isGrantedReady = privilegedShellActive ||
+                    sdkInt < Build.VERSION_CODES.S ||
+                    (sdkInt < Build.VERSION_CODES.TIRAMISU && hasBluetoothConnect),
                 currentBehavior = when {
                     privilegedShellActive -> "Toggles silently via Local ADB (`svc bluetooth`)"
                     sdkInt < Build.VERSION_CODES.S -> "Toggles directly via BluetoothAdapter (Android 7–11)"
@@ -87,9 +94,9 @@ object LinkAndroidCompatibilityResolver {
                 category = "Quick Toggles",
                 tier = when {
                     privilegedShellActive -> LinkSupportTier.PRIVILEGED_BRIDGE
-                    sdkInt >= Build.VERSION_CODES.Q -> LinkSupportTier.SYSTEM_PANEL
                     else -> LinkSupportTier.SYSTEM_PANEL
                 },
+                isGrantedReady = privilegedShellActive,
                 currentBehavior = when {
                     privilegedShellActive -> "Toggles silently via Local ADB (`svc data`)"
                     sdkInt >= Build.VERSION_CODES.Q -> "Opens Internet Connectivity quick panel (Android 10+)"
@@ -101,9 +108,20 @@ object LinkAndroidCompatibilityResolver {
                 id = "flashlight",
                 featureName = "Flashlight Torch",
                 category = "Quick Toggles",
-                tier = LinkSupportTier.DIRECT_API,
-                currentBehavior = "Toggles directly via CameraManager on all supported Android versions",
-                versionMatrix = "Android 7–16+ (API 24+): Direct hardware torch API"
+                tier = if (isControllingLocalDevice || !privilegedShellActive) {
+                    LinkSupportTier.DIRECT_API
+                } else {
+                    LinkSupportTier.LIMITED
+                },
+                isGrantedReady = isControllingLocalDevice || !privilegedShellActive,
+                currentBehavior = if (isControllingLocalDevice) {
+                    "Toggles directly via CameraManager on all supported Android versions"
+                } else if (!privilegedShellActive) {
+                    "Requires DockLink peer app on target to toggle CameraManager torch"
+                } else {
+                    "ADB shell cannot toggle hardware torch directly (use DockLink peer app)"
+                },
+                versionMatrix = "Android 7–16+ (API 24+): Direct hardware torch API (peer app required remotely)"
             ),
             LinkFeatureCompatibility(
                 id = "tether",
@@ -113,6 +131,7 @@ object LinkAndroidCompatibilityResolver {
                     privilegedShellActive && sdkInt >= Build.VERSION_CODES.R -> LinkSupportTier.PRIVILEGED_BRIDGE
                     else -> LinkSupportTier.SYSTEM_PANEL
                 },
+                isGrantedReady = privilegedShellActive && sdkInt >= Build.VERSION_CODES.R,
                 currentBehavior = when {
                     privilegedShellActive && sdkInt >= Build.VERSION_CODES.R ->
                         "Starts SoftAP via Local ADB on Android 11+ (falls back to Tether Settings if OEM blocks)"
@@ -125,6 +144,7 @@ object LinkAndroidCompatibilityResolver {
                 featureName = "Volume & Media Transport",
                 category = "Sound & Media",
                 tier = LinkSupportTier.DIRECT_API,
+                isGrantedReady = true,
                 currentBehavior = "Adjusts all streams & sends Play/Pause/Next/Prev via AudioManager",
                 versionMatrix = "Android 7–16+ (API 24+): Direct native AudioManager API"
             ),
@@ -134,9 +154,9 @@ object LinkAndroidCompatibilityResolver {
                 category = "Sound & Media",
                 tier = when {
                     sdkInt >= Build.VERSION_CODES.S -> LinkSupportTier.DIRECT_API
-                    sdkInt >= Build.VERSION_CODES.Q -> LinkSupportTier.SYSTEM_PANEL
                     else -> LinkSupportTier.SYSTEM_PANEL
                 },
+                isGrantedReady = sdkInt >= Build.VERSION_CODES.S,
                 currentBehavior = when {
                     sdkInt >= Build.VERSION_CODES.S -> "Switches Speaker/BT communication device directly + System Output sheet"
                     sdkInt >= Build.VERSION_CODES.Q -> "Opens Android Volume / Output Panel"
@@ -153,6 +173,7 @@ object LinkAndroidCompatibilityResolver {
                     privilegedShellActive -> LinkSupportTier.PRIVILEGED_BRIDGE
                     else -> LinkSupportTier.PERMISSION_API
                 },
+                isGrantedReady = hasDndPolicyAccess || privilegedShellActive,
                 currentBehavior = when {
                     hasDndPolicyAccess -> "Normal/Vibrate/Silent & DND Filter active via Notification Policy access"
                     privilegedShellActive -> "Normal/Vibrate direct; Silent & DND active via Local ADB"
@@ -169,6 +190,7 @@ object LinkAndroidCompatibilityResolver {
                     privilegedShellActive -> LinkSupportTier.PRIVILEGED_BRIDGE
                     else -> LinkSupportTier.PERMISSION_API
                 },
+                isGrantedReady = canWriteSettings || privilegedShellActive,
                 currentBehavior = when {
                     canWriteSettings -> "Writes brightness, auto-brightness, timeout & rotation directly"
                     privilegedShellActive -> "Writes display settings via Local ADB (`settings put system`)"
@@ -185,6 +207,7 @@ object LinkAndroidCompatibilityResolver {
                     sdkInt >= Build.VERSION_CODES.Q -> LinkSupportTier.PRIVILEGED_BRIDGE
                     else -> LinkSupportTier.LIMITED
                 },
+                isGrantedReady = privilegedShellActive && sdkInt >= Build.VERSION_CODES.Q,
                 currentBehavior = when {
                     privilegedShellActive && sdkInt >= Build.VERSION_CODES.S ->
                         "Dark Mode, Night Light & Extra Dim active via Local ADB"
@@ -200,7 +223,8 @@ object LinkAndroidCompatibilityResolver {
                 id = "display_overrides",
                 featureName = "Resolution, DPI & Refresh Rate",
                 category = "Display",
-                tier = if (privilegedShellActive) LinkSupportTier.PRIVILEGED_BRIDGE else LinkSupportTier.PRIVILEGED_BRIDGE,
+                tier = LinkSupportTier.PRIVILEGED_BRIDGE,
+                isGrantedReady = privilegedShellActive,
                 currentBehavior = if (privilegedShellActive) {
                     "Applies `wm size` / `wm density` & peak refresh rate via Local ADB"
                 } else {
@@ -216,6 +240,7 @@ object LinkAndroidCompatibilityResolver {
                     privilegedShellActive || sdkInt < Build.VERSION_CODES.Q -> LinkSupportTier.DIRECT_API
                     else -> LinkSupportTier.PERMISSION_API
                 },
+                isGrantedReady = privilegedShellActive || sdkInt < Build.VERSION_CODES.Q,
                 currentBehavior = when {
                     sdkInt < Build.VERSION_CODES.Q -> "Full foreground & background clipboard read/write (Android < 10)"
                     privilegedShellActive -> "Full sync active while open + Local ADB `cmd clipboard` support"
@@ -228,6 +253,7 @@ object LinkAndroidCompatibilityResolver {
                 featureName = "Remote Screenshot, Screen Lock & App Control",
                 category = "Power & System",
                 tier = LinkSupportTier.PRIVILEGED_BRIDGE,
+                isGrantedReady = privilegedShellActive,
                 currentBehavior = if (privilegedShellActive) {
                     "Screenshot, Screen Lock, Force-Stop & Battery Saver active via Local ADB"
                 } else {
@@ -245,6 +271,7 @@ object LinkAndroidCompatibilityResolver {
             appAccessCount = features.count { it.tier == LinkSupportTier.PERMISSION_API },
             panelCount = features.count { it.tier == LinkSupportTier.SYSTEM_PANEL },
             privilegedCount = features.count { it.tier == LinkSupportTier.PRIVILEGED_BRIDGE },
+            grantedReadyCount = features.count { it.isGrantedReady },
             features = features
         )
     }

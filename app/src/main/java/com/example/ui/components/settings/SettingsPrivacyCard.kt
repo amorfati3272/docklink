@@ -43,12 +43,16 @@ import com.example.ui.theme.MonoTextStyle
 internal fun SettingsPrivacySecurityCard(
     settings: DockSettings,
     adbKeyFingerprint: String,
+    trustedPeerCount: Int = 0,
+    tlsPinCount: Int = 0,
     onSetShareTelemetryWithPeers: (Boolean) -> Unit,
     onSetBackgroundTelemetryEnabled: (Boolean) -> Unit,
     onSetAllowRemoteAdbShell: (Boolean) -> Unit,
     onSetAllowDestructiveLinkOps: (Boolean) -> Unit,
     onClearTrustedLinkPeers: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val totalTrustEntries = trustedPeerCount + tlsPinCount
     MachinedCard(borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)) {
         SectionHeader(
             title = "Privacy & Security",
@@ -123,25 +127,52 @@ internal fun SettingsPrivacySecurityCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(6.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Surface(
+            onClick = {
+                if (adbKeyFingerprint.isNotBlank()) {
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("ADB Key Fingerprint", adbKeyFingerprint))
+                    android.widget.Toast.makeText(context, "ADB fingerprint copied", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            enabled = adbKeyFingerprint.isNotBlank(),
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("settings_copy_adb_key_btn")
         ) {
-            Icon(
-                imageVector = Icons.Filled.VpnKey,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = "ADB Key: ${adbKeyFingerprint.ifBlank { "Generating..." }}",
-                style = MonoTextStyle,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.VpnKey,
+                    contentDescription = "Copy ADB key fingerprint",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "ADB Key: ${adbKeyFingerprint.ifBlank { "Generating..." }}",
+                    style = MonoTextStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "$trustedPeerCount trusted peer(s) · $tlsPinCount pinned TLS cert(s)",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(6.dp))
         OutlinedButton(
             onClick = onClearTrustedLinkPeers,
+            enabled = totalTrustEntries > 0,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
@@ -153,7 +184,11 @@ internal fun SettingsPrivacySecurityCard(
                 modifier = Modifier.size(17.dp)
             )
             Spacer(Modifier.width(6.dp))
-            Text("Clear Trusted Link Peers", maxLines = 1, softWrap = false)
+            Text(
+                text = if (totalTrustEntries > 0) "Clear Trusted Peers ($totalTrustEntries)" else "No Trusted Peers Saved",
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
         }
     }
 }

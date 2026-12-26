@@ -5,12 +5,17 @@ import com.example.core.link.DisplayControlState
 import com.example.core.link.PowerSystemState
 import com.example.core.link.QuickTogglesState
 import com.example.core.link.SoundMediaState
+import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LinkTransportType
 import com.example.core.link.transports.WearDataLayerTransport
+import com.example.core.link.transports.WearNodeCandidate
 import com.example.core.wear.DoublePinchDetector
 import com.example.core.wear.PinchEvent
 import com.example.core.wear.PinchGestureMode
 import com.example.core.wear.WatchQuickShortcut
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.Status
+import com.google.android.gms.wearable.WearableStatusCodes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -193,5 +198,33 @@ class WearCompanionAndInputTest {
                 connectedPeerName = "Pixel"
             )
         )
+    }
+
+    @Test
+    fun wearDataLayer_nodePriorityAnd4000RecoveryHelpers() {
+        val sorted = WearDataLayerTransport.sortNodeCandidates(
+            listOf(
+                WearNodeCandidate("cloud_only", "Watch Cloud", isNearby = false, hasCapability = true),
+                WearNodeCandidate("stale_node", "Old Watch", isNearby = false, hasCapability = false),
+                WearNodeCandidate("nearby_nocap", "Nearby Watch", isNearby = true, hasCapability = false),
+                WearNodeCandidate("best_node", "Pixel Watch", isNearby = true, hasCapability = true)
+            )
+        )
+        assertEquals(listOf("best_node", "nearby_nocap", "cloud_only", "stale_node"), sorted.map { it.id })
+
+        val api4000 = ApiException(Status(WearableStatusCodes.TARGET_NODE_NOT_CONNECTED, "TARGET_NODE_NOT_CONNECTED"))
+        val wrapped4000 = RuntimeException("Execution failed", api4000)
+        assertTrue(WearDataLayerTransport.isTargetNodeNotConnectedError(api4000))
+        assertTrue(WearDataLayerTransport.isTargetNodeNotConnectedError(wrapped4000))
+        assertTrue(WearDataLayerTransport.isTargetNodeNotConnectedError(IllegalStateException("4000: TARGET_NODE_NOT_CONNECTED")))
+        assertFalse(WearDataLayerTransport.isTargetNodeNotConnectedError(IllegalStateException("Connection timed out")))
+        assertTrue(WearDataLayerTransport.formatWearLinkError(wrapped4000).contains("4000"))
+
+        val peers = listOf(
+            DiscoveredLinkPeer("wear:best", "Best", LinkTransportType.WEAR_DATA_LAYER, "best", "ready"),
+            DiscoveredLinkPeer("wear:stale", "Stale", LinkTransportType.WEAR_DATA_LAYER, "stale", "cloud")
+        )
+        assertEquals(listOf("best"), WearDataLayerTransport.chooseRetryNodeIds(peers, "stale"))
+        assertEquals(listOf("best", "stale"), WearDataLayerTransport.chooseRetryNodeIds(peers, null))
     }
 }

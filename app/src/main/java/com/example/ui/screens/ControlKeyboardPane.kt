@@ -19,8 +19,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -29,12 +34,16 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.components.DockKeyboardMode
 import com.example.ui.components.DockMotion
+import com.example.ui.components.ImeSetupDialog
+import com.example.ui.components.KeypadInputSystem
 import com.example.ui.components.MechKeycapTheme
 import com.example.ui.components.MechSwitchSound
 import com.example.ui.components.MechanicalKeyboardDeck
 import com.example.ui.components.MechanicalKeyboardTunePanel
 import com.example.ui.components.RemoteKeyboardDeck
 import com.example.ui.components.T9Language
+import com.example.ui.components.loadKeypadInputSystem
+import com.example.ui.components.saveKeypadInputSystem
 import com.example.ui.theme.MonoTextStyle
 
 @Composable
@@ -58,6 +67,23 @@ internal fun ControlKeyboardPane(
     onSwitchToLive: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    var keypadInputSystem by remember { mutableStateOf(loadKeypadInputSystem(context)) }
+    var showImeSetupDialog by remember { mutableStateOf(false) }
+
+    if (showImeSetupDialog) {
+        ImeSetupDialog(
+            onDismiss = { showImeSetupDialog = false },
+            onSoundChanged = onSelectSound,
+            onThemeChanged = onSelectTheme,
+            onLanguageChanged = onSelectT9Language,
+            onKeypadSystemChanged = { next ->
+                keypadInputSystem = next
+                saveKeypadInputSystem(context, next)
+            }
+        )
+    }
+
     val activeMode = when {
         !keyboardMechanicalMode -> DockKeyboardMode.LIVE
         keyboardT9Mode -> DockKeyboardMode.T9
@@ -80,7 +106,13 @@ internal fun ControlKeyboardPane(
                     activeKeyboardMode = activeMode,
                     onSelectKeyboardMode = onSelectKeyboardMode,
                     t9Language = t9Language,
-                    onSelectT9Language = onSelectT9Language
+                    onSelectT9Language = onSelectT9Language,
+                    keypadInputSystem = keypadInputSystem,
+                    onSelectKeypadInputSystem = { next ->
+                        keypadInputSystem = next
+                        saveKeypadInputSystem(context, next)
+                    },
+                    onOpenImeSetup = { showImeSetupDialog = true }
                 )
             } else {
                 LiveKeyboardTunePanel(
@@ -106,6 +138,11 @@ internal fun ControlKeyboardPane(
                     onSwitchSoundChange = onSelectSound,
                     keycapTheme = mechKeycapTheme,
                     onKeycapThemeChange = onSelectTheme,
+                    keypadInputSystem = keypadInputSystem,
+                    onKeypadInputSystemChange = { next ->
+                        keypadInputSystem = next
+                        saveKeypadInputSystem(context, next)
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             } else {

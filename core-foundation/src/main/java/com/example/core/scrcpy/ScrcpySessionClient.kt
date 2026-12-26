@@ -1359,6 +1359,24 @@ class ScrcpySessionClient(
         }
     }
 
+    /**
+     * Injects a key tap (ACTION_DOWN + ACTION_UP) with an Android KeyEvent metastate bitmask
+     * (e.g. META_CTRL_ON, META_ALT_ON, META_SHIFT_ON, META_META_ON) over the binary scrcpy socket.
+     * Falls back to plain ADB keyevent injection when no scrcpy control socket is connected.
+     */
+    fun sendKeyEventWithMeta(androidKeyCode: Int, metaState: Int) {
+        if (closed) return
+        scope.launch {
+            val out = controlOut
+            if (out != null && (controlSocket?.isClosed == false || adbControlStream?.isClosed == false)) {
+                sendScrcpyKeyPacket(out, 0, androidKeyCode, metaState)
+                sendScrcpyKeyPacket(out, 1, androidKeyCode, metaState)
+            } else if (adbClient.isConnected()) {
+                adbClient.injectKeyEvent(androidKeyCode)
+            }
+        }
+    }
+
     fun sendText(text: String) {
         if (closed || text.isBlank()) return
         scope.launch {
@@ -2158,7 +2176,7 @@ class ScrcpySessionClient(
         }
     }
 
-    private suspend fun sendScrcpyKeyPacket(out: BufferedOutputStream, action: Int, keyCode: Int) {
+    private suspend fun sendScrcpyKeyPacket(out: BufferedOutputStream, action: Int, keyCode: Int, metaState: Int = 0) {
         controlWriteMutex.withLock {
             runCatching {
                 val bb = ByteBuffer.allocate(14).order(ByteOrder.BIG_ENDIAN)
@@ -2166,7 +2184,7 @@ class ScrcpySessionClient(
                 bb.put(action.toByte())
                 bb.putInt(keyCode)
                 bb.putInt(0) // repeat
-                bb.putInt(0) // metastate
+                bb.putInt(metaState) // metastate
                 out.write(bb.array())
                 out.flush()
             }

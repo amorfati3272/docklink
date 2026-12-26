@@ -97,7 +97,7 @@ data class BrowserBookmark(
 
 /**
  * Built-in browser with streamlined single-row address bar, thumb-friendly bottom toolbar,
- * collapsible bookmarks & route drawer, popup/ad blocker, and integrated Web Video Caster
+ * collapsible bookmarks & route drawer, popup/ad blocker, and integrated Web Caster
  * (live HLS/DASH/MP4/audio/subtitle stream sniffer + LAN DLNA/AirPlay/DIAL/DockLink/ADB casting).
  */
 @Composable
@@ -111,7 +111,7 @@ fun BuiltInWebBrowserOverlay(
     bookmarks: List<BrowserBookmark>,
     adbDeviceConnected: Boolean = false,
     adbDeviceLabel: String? = null,
-    onCastToLocalStage: (url: String, title: String, mimeType: String) -> Unit = { _, _, _ -> },
+    onCastToLocalStage: (url: String, title: String, mimeType: String, referer: String?) -> Unit = { _, _, _, _ -> },
     onCastToAdbDevice: (url: String, mimeType: String) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit = {},
     onClose: () -> Unit
@@ -132,7 +132,7 @@ fun BuiltInWebBrowserOverlay(
     var desktopMode by remember { mutableStateOf(false) }
     var proxyApplied by remember { mutableStateOf(false) }
 
-    // Streamlined layout & Web Video Caster state
+    // Streamlined layout & Web Caster state
     var showBookmarksBar by remember { mutableStateOf(false) }
     var blockPopups by remember { mutableStateOf(true) }
     var blockedPopupsCount by remember { mutableIntStateOf(0) }
@@ -558,7 +558,7 @@ fun BuiltInWebBrowserOverlay(
                 )
             }
 
-            // Ergonomic Bottom Navigation & Web Video Caster Toolbar
+            // Ergonomic Bottom Navigation & Web Caster Toolbar
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -597,7 +597,7 @@ fun BuiltInWebBrowserOverlay(
                         )
                     }
 
-                    // Primary Web Video Caster Pill CTA
+                    // Primary Web Caster Pill CTA
                     val streamCount = detectedVideos.size
                     FilledTonalButton(
                         onClick = {
@@ -698,7 +698,7 @@ fun BuiltInWebBrowserOverlay(
     }
 
     if (showCasterSheet) {
-        WebVideoCasterSheet(
+        WebCasterSheet(
             detectedVideos = detectedVideos,
             detectedSubtitles = detectedSubtitles,
             castQueue = castQueue,

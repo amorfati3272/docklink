@@ -109,6 +109,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.cast.CastReceiverState
 import com.example.core.hid.BondedBtHost
 import com.example.core.link.DeviceLinkState
 import com.example.core.link.transports.DiscoveredLinkPeer
@@ -145,6 +146,7 @@ import com.example.ui.components.ControlGridDeckTile
 import com.example.ui.components.CustomModeEditorDialog
 import com.example.ui.components.DockAddWidgetTileCard
 import com.example.ui.components.DockAmbientHeader
+import com.example.ui.components.DockCastLiveStrip
 import com.example.ui.components.DockGridEditRestoreStrip
 import com.example.ui.components.DockHeroBanner
 import com.example.ui.components.DockTabAmbientBackground
@@ -342,6 +344,11 @@ fun DockScreen(
     onSelectDiscoveredRemoteHost: (com.example.core.network.RemoteDiscoveryService, com.example.core.network.DiscoveredRemoteHost) -> Unit = { _, _ -> },
     scrollToTopNonce: Int = 0,
     onConsumeScrollToTop: () -> Unit = {},
+    castReceiverState: CastReceiverState = CastReceiverState(),
+    onCastControlAction: (String) -> Unit = {},
+    isWifiAudioActive: Boolean = false,
+    isWebHubRunning: Boolean = false,
+    isBuiltInBrowserOpen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var devicesPanelExpanded by rememberSaveable { mutableStateOf(false) }
@@ -612,6 +619,9 @@ fun DockScreen(
                 "battery_saver" -> onLinkToggleQuickSettingById(LinkQuickToggleOption.BATTERY_SAVER.id)
                 "wake_pc" -> onWakeHomePc()
                 else -> onOpenLink()
+            }
+            FreeformDeckFeature.CAST_CONTROL -> {
+                onCastControlAction(deck.actionKey.ifBlank { "open_stage" })
             }
         }
     }
@@ -1171,7 +1181,8 @@ fun DockScreen(
                                             editingFreeformDeck = ffDeck
                                             showFreeformEditorDialog = true
                                         },
-                                        onLongClick = null
+                                        onLongClick = null,
+                                        castReceiverState = castReceiverState
                                     )
                                 }
                             }
@@ -1201,7 +1212,8 @@ fun DockScreen(
                                     editingFreeformDeck = ffDeck
                                     showFreeformEditorDialog = true
                                 },
-                                onLongClick = null
+                                onLongClick = null,
+                                castReceiverState = castReceiverState
                             )
                         }
                     }
@@ -1301,6 +1313,8 @@ fun DockScreen(
                                                 onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
                                                 onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
                                                 onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                                castReceiverState = castReceiverState,
+                                                onCastAction = { act -> if (!isEditingDecks) onCastControlAction(act) },
                                                 isTv = isTv,
                                                 modifier = tileFillMod
                                             )
@@ -1326,6 +1340,8 @@ fun DockScreen(
                                                 onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
                                                 onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
                                                 onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                                castReceiverState = castReceiverState,
+                                                onCastAction = { act -> if (!isEditingDecks) onCastControlAction(act) },
                                                 isTv = isTv,
                                                 modifier = tileFillMod
                                             )
@@ -1358,6 +1374,8 @@ fun DockScreen(
                                                 onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
                                                 onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
                                                 onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                                castReceiverState = castReceiverState,
+                                                onCastAction = { act -> if (!isEditingDecks) onCastControlAction(act) },
                                                 isTv = isTv,
                                                 modifier = tileFillMod
                                             )
@@ -1396,6 +1414,8 @@ fun DockScreen(
                                                 onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
                                                 onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
                                                 onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                                castReceiverState = castReceiverState,
+                                                onCastAction = { act -> if (!isEditingDecks) onCastControlAction(act) },
                                                 isTv = isTv,
                                                 modifier = tileFillMod
                                             )
@@ -1420,6 +1440,8 @@ fun DockScreen(
                                                 onToggleAutoBrightness = { if (!isEditingDecks) onLinkToggleAutoBrightness() },
                                                 onToggleQuickSettingById = { id -> if (!isEditingDecks) onLinkToggleQuickSettingById(id) },
                                                 onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                                castReceiverState = castReceiverState,
+                                                onCastAction = { act -> if (!isEditingDecks) onCastControlAction(act) },
                                                 isTv = isTv,
                                                 modifier = tileFillMod
                                             )
@@ -1471,6 +1493,8 @@ fun DockScreen(
                                                 }
                                             },
                                             onExecuteDeviceAction = { act -> if (!isEditingDecks) executeDeviceAction(act) },
+                                            castReceiverState = castReceiverState,
+                                            onCastAction = { act -> if (!isEditingDecks) onCastControlAction(act) },
                                             isTv = isTv,
                                             modifier = tileFillMod
                                         )
@@ -1492,14 +1516,88 @@ fun DockScreen(
             }
         }
 
+        if (castReceiverState.running || castReceiverState.activeMedia != null) {
+            item(key = "dock_cast_live_strip") {
+                DockCastLiveStrip(
+                    castReceiverState = castReceiverState,
+                    onCastAction = onCastControlAction,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+        }
+
         item(key = "dock_use_cases_deck") {
-            var activeUseCasePresetId by rememberSaveable { mutableStateOf<String?>(null) }
+            var lastSelectedUseCasePresetId by rememberSaveable { mutableStateOf<String?>(null) }
+            val effectiveActivePresetId = remember(
+                lastSelectedUseCasePresetId,
+                castReceiverState.running,
+                castReceiverState.activeMedia,
+                streamTelemetry.isStreaming,
+                isWifiAudioActive,
+                isWebHubRunning,
+                isBuiltInBrowserOpen,
+                adbState,
+                linkTransportState.isDirectPeerConnected,
+                useCaseReadiness.bluetoothHostConnected
+            ) {
+                val id = lastSelectedUseCasePresetId ?: return@remember null
+                val preset = com.example.ui.components.DockUseCasePreset.entries.firstOrNull { it.id == id }
+                    ?: return@remember null
+                val isActive = when (preset) {
+                    com.example.ui.components.DockUseCasePreset.CAST_RECEIVER_TV,
+                    com.example.ui.components.DockUseCasePreset.AIRPLAY_MEDIA_SPEAKER,
+                    com.example.ui.components.DockUseCasePreset.WIRELESS_PRESENTATION_HUB,
+                    com.example.ui.components.DockUseCasePreset.AMBIENT_CAST_KIOSK ->
+                        castReceiverState.running || castReceiverState.activeMedia != null
+                    com.example.ui.components.DockUseCasePreset.DUAL_DEVICE_CINEMA ->
+                        castReceiverState.running || isWifiAudioActive
+                    com.example.ui.components.DockUseCasePreset.WEB_CASTER,
+                    com.example.ui.components.DockUseCasePreset.HOME_MEDIA_CASTER,
+                    com.example.ui.components.DockUseCasePreset.ADB_TV_PUSH ->
+                        isBuiltInBrowserOpen || castReceiverState.running
+                    com.example.ui.components.DockUseCasePreset.WEB_CASTER_REMOTE ->
+                        castReceiverState.running
+                    com.example.ui.components.DockUseCasePreset.WEB_BRIDGE_STUDIO ->
+                        isWebHubRunning
+                    com.example.ui.components.DockUseCasePreset.COUCH_PLAY,
+                    com.example.ui.components.DockUseCasePreset.COUCH_LISTEN,
+                    com.example.ui.components.DockUseCasePreset.POCKET_REMOTE,
+                    com.example.ui.components.DockUseCasePreset.AIR_CINEMA_SUITE,
+                    com.example.ui.components.DockUseCasePreset.PRO_STREAM_STUDIO ->
+                        isWifiAudioActive || streamTelemetry.isStreaming
+                    com.example.ui.components.DockUseCasePreset.SCREEN_MIRROR,
+                    com.example.ui.components.DockUseCasePreset.ZERO_SETUP_KVM,
+                    com.example.ui.components.DockUseCasePreset.SECOND_SCREEN,
+                    com.example.ui.components.DockUseCasePreset.SECOND_SCREEN_DESK,
+                    com.example.ui.components.DockUseCasePreset.SILENT_TV,
+                    com.example.ui.components.DockUseCasePreset.REMOTE_WEBCAM,
+                    com.example.ui.components.DockUseCasePreset.WIRELESS_MIC,
+                    com.example.ui.components.DockUseCasePreset.MOBILE_DEV_WORKSTATION,
+                    com.example.ui.components.DockUseCasePreset.PC_GAME_HUB,
+                    com.example.ui.components.DockUseCasePreset.DESKTOP_HUB,
+                    com.example.ui.components.DockUseCasePreset.REMOTE_PC_COMMAND ->
+                        streamTelemetry.isStreaming
+                    com.example.ui.components.DockUseCasePreset.WIRELESS_KEYBOARD,
+                    com.example.ui.components.DockUseCasePreset.WIRELESS_GAMEPAD,
+                    com.example.ui.components.DockUseCasePreset.MEDIA_REMOTE,
+                    com.example.ui.components.DockUseCasePreset.BEDSIDE_TRACKPAD,
+                    com.example.ui.components.DockUseCasePreset.PRESENTER_CLICKER ->
+                        adbState == AdbConnectionState.CONNECTED ||
+                            linkTransportState.isDirectPeerConnected ||
+                            useCaseReadiness.bluetoothHostConnected
+                    com.example.ui.components.DockUseCasePreset.WATCH_WRIST_REMOTE ->
+                        useCaseReadiness.watchPeerConnected
+                    com.example.ui.components.DockUseCasePreset.QUICK_SHARE ->
+                        linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
+                }
+                if (isActive) id else null
+            }
             com.example.ui.components.UseCasesDeck(
-                activePresetId = activeUseCasePresetId,
+                activePresetId = effectiveActivePresetId,
                 readiness = useCaseReadiness,
                 onStepAction = onUseCaseStepAction,
                 onApplyPreset = { preset ->
-                    activeUseCasePresetId = preset.id
+                    lastSelectedUseCasePresetId = preset.id
                     onApplyUseCasePreset(preset)
                 }
             )
@@ -1936,30 +2034,6 @@ fun DockScreen(
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
-
-                // RSA Key Fingerprint Strip (full card width so it never crowds the status pill)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.VpnKey,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "RSA ${uiState.adbKeyFingerprint.ifBlank { "Generating..." }}",
-                        style = MonoTextStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
                 AnimatedVisibility(
                     visible = adbState == AdbConnectionState.AWAITING_AUTHORIZATION,
                     enter = DockMotion.rowEnter,
@@ -2262,6 +2336,31 @@ fun DockScreen(
                         showEmptyHint = false,
                         modifier = Modifier.padding(top = 12.dp)
                     )
+                }
+
+                if (uiState.adbKeyFingerprint.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VpnKey,
+                            contentDescription = "ADB RSA key fingerprint",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "ADB RSA · ${uiState.adbKeyFingerprint}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }

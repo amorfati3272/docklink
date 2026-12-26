@@ -58,6 +58,7 @@ data class ControlScreenCallbacks(
     val onAdbTap: (Float, Float) -> Unit,
     val onAdbSwipe: (Float, Float, Float, Float) -> Unit,
     val onAdbKey: (Int) -> Unit,
+    val onAdbKeyWithMeta: (Int, Int) -> Unit = { key, _ -> onAdbKey(key) },
     val onAdbKeyAction: (Int, Boolean) -> Unit = { key, pressed -> if (pressed) onAdbKey(key) },
     val onAdbText: (String) -> Unit,
     val onSetGamepadAppearance: (scale: Float, opacity: Float, haptics: Boolean) -> Unit = { _, _, _ -> },

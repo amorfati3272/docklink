@@ -72,4 +72,41 @@ class LinkAndroidCompatibilityTest {
         )
         assertTrue(uPrivileged.privilegedCount >= 3)
     }
+
+    @Test
+    fun grantedReadyReflectsGrantedPermissionsAndPrivilegedShell() {
+        val restricted14 = LinkAndroidCompatibilityResolver.resolveForDevice(
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            releaseLabel = "14",
+            privilegedShellActive = false,
+            canWriteSettings = false,
+            hasDndPolicyAccess = false,
+            hasBluetoothConnect = false
+        )
+        val brightnessRestricted = restricted14.features.first { it.id == "brightness_display" }
+        val dndRestricted = restricted14.features.first { it.id == "ringer_dnd" }
+        val flashlightRestricted = restricted14.features.first { it.id == "flashlight" }
+        assertEquals(false, brightnessRestricted.isGrantedReady)
+        assertEquals(false, dndRestricted.isGrantedReady)
+        assertEquals(true, flashlightRestricted.isGrantedReady)
+
+        val granted14 = LinkAndroidCompatibilityResolver.resolveForDevice(
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            releaseLabel = "14",
+            privilegedShellActive = false,
+            canWriteSettings = true,
+            hasDndPolicyAccess = true,
+            hasBluetoothConnect = true
+        )
+        assertEquals(true, granted14.features.first { it.id == "brightness_display" }.isGrantedReady)
+        assertEquals(true, granted14.features.first { it.id == "ringer_dnd" }.isGrantedReady)
+        assertTrue(granted14.grantedReadyCount > restricted14.grantedReadyCount)
+
+        val privileged14 = LinkAndroidCompatibilityResolver.resolveForDevice(
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            releaseLabel = "14",
+            privilegedShellActive = true
+        )
+        assertEquals(privileged14.features.size, privileged14.grantedReadyCount)
+    }
 }

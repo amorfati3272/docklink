@@ -65,16 +65,17 @@ fun LinkAdbRemoteInstallCard(
     onOpenGitHubReleases: () -> Unit = {},
     onLaunchSelfOnTarget: () -> Unit,
     onPickCustomApkForTarget: () -> Unit,
+    showWearOptions: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     CollapsibleLinkCard(
-        title = "Install to Watch / TV",
+        title = "Install DockLink to Connected Device",
         icon = Icons.Filled.Download,
         testTag = "link_card_adb_remote_install",
         modifier = modifier,
         initiallyExpanded = true,
         collapsedSummary = if (adbState == AdbConnectionState.CONNECTED) {
-            "One-tap Wear APK, Play Store, or Push .APK"
+            "Auto-detects Watch (Wear OS) vs TV/Phone, installs & launches"
         } else {
             "Open Watch Store or connect ADB"
         },
@@ -90,26 +91,26 @@ fun LinkAdbRemoteInstallCard(
             )
         }
     ) {
-        // Row 1: Fastest Wear OS options (GitHub auto-download + Watch Play Store)
+        // Row 1: Auto-detecting Install DockLink (Wear OS / TV / Phone) + Launch
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             DockCompactPrimaryButton(
-                onClick = onDownloadAndInstallWearApk,
+                onClick = onInstallSelfToTarget,
                 enabled = adbState == AdbConnectionState.CONNECTED && !isInstallingSelf,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.secondary,
                     contentColor = MaterialTheme.colorScheme.onSecondary
                 ),
                 modifier = Modifier
-                    .weight(1.25f)
-                    .testTag("link_download_wear_apk_button")
+                    .weight(1.35f)
+                    .testTag("link_install_docklink_adb_button")
             ) {
                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = if (isInstallingSelf) "Working…" else "Get Wear APK",
+                    text = if (isInstallingSelf) "Installing…" else "Install DockLink",
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,
@@ -117,15 +118,16 @@ fun LinkAdbRemoteInstallCard(
                 )
             }
             DockCompactOutlinedButton(
-                onClick = onOpenWatchPlayStore,
+                onClick = onLaunchSelfOnTarget,
+                enabled = adbState == AdbConnectionState.CONNECTED,
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("link_open_watch_play_store_button")
+                    .weight(0.95f)
+                    .testTag("link_launch_docklink_adb_button")
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = "Watch Store",
+                    text = "Launch",
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
@@ -157,44 +159,45 @@ fun LinkAdbRemoteInstallCard(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        if (showWearOptions) {
+            Spacer(Modifier.height(8.dp))
 
-        // Row 2: Direct phone APK push (for sideload/GitHub builds) & Launch
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            DockCompactOutlinedButton(
-                onClick = onInstallSelfToTarget,
-                enabled = adbState == AdbConnectionState.CONNECTED && !isInstallingSelf,
-                modifier = Modifier
-                    .weight(1.25f)
-                    .testTag("link_install_docklink_adb_button")
+            // Row 2: Wear OS direct options (Get Wear APK + Watch Play Store)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "Install Self",
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            DockCompactOutlinedButton(
-                onClick = onLaunchSelfOnTarget,
-                enabled = adbState == AdbConnectionState.CONNECTED,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("link_launch_docklink_adb_button")
-            ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "Launch",
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+                DockCompactOutlinedButton(
+                    onClick = onDownloadAndInstallWearApk,
+                    enabled = adbState == AdbConnectionState.CONNECTED && !isInstallingSelf,
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .testTag("link_download_wear_apk_button")
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Get Wear APK",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                DockCompactOutlinedButton(
+                    onClick = onOpenWatchPlayStore,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("link_open_watch_play_store_button")
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Watch Store",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -235,37 +238,5 @@ fun LinkAdbRemoteInstallCard(
                 )
             }
         }
-    }
-}
-
-@Composable
-fun LinkAdbShellConsoleCard(
-    adbState: AdbConnectionState,
-    adbShellOutput: List<String>,
-    onRunShellCommand: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    connectedEndpoint: String? = null,
-    termuxInstalled: Boolean = false,
-    onOpenTermux: () -> Unit = {}
-) {
-    CollapsibleLinkCard(
-        title = stringResource(R.string.section_dock_terminal),
-        icon = Icons.Filled.Terminal,
-        testTag = "toggle_adb_shell_expand_button",
-        modifier = modifier,
-        initiallyExpanded = false,
-        collapsedSummary = "Mode CLI, pkg packages & Wireless ADB"
-    ) {
-        com.example.ui.components.DockTerminalConsoleBody(
-            adbState = adbState,
-            connectedEndpoint = connectedEndpoint,
-            terminalLines = adbShellOutput,
-            termuxInstalled = termuxInstalled,
-            onRunCommand = onRunShellCommand,
-            onOpenTermux = onOpenTermux,
-            terminalContext = com.example.core.terminal.DockTerminalContext.LINK,
-            compact = false,
-            testTagPrefix = "adb_shell"
-        )
     }
 }

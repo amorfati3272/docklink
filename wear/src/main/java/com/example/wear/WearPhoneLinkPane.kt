@@ -175,6 +175,7 @@ internal fun LazyListScope.wearStandalonePhoneLinkItems(
                                 deviceLinkState.lastError != null && isLinked -> "${peer?.transport?.badgeTag ?: "LINK"} • Sync error"
                                 peer != null -> "${peer.transport.badgeTag} • Connected"
                                 isScanning -> "Searching phone…"
+                                !linkTransportState.lastError.isNullOrBlank() -> "Watch/Phone offline — tap Connect"
                                 else -> "Tap Connect or turn bezel"
                             },
                             style = WearConsolePalette.MonoStyle,
@@ -182,6 +183,7 @@ internal fun LazyListScope.wearStandalonePhoneLinkItems(
                             color = when {
                                 deviceLinkState.isPartialSync -> WearConsolePalette.TelemetryAmber
                                 deviceLinkState.lastError != null && isLinked -> WearConsolePalette.AlertCoral
+                                !isLinked && !linkTransportState.lastError.isNullOrBlank() -> WearConsolePalette.AlertCoral
                                 isLinked -> WearConsolePalette.MeshEmerald
                                 else -> WearConsolePalette.SubText
                             },

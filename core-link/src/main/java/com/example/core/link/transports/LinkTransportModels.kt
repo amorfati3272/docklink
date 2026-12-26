@@ -214,10 +214,12 @@ object LinkRpcCodec {
             .put("title", state.activeMedia.title)
             .put("artist", state.activeMedia.artist)
             .put("album", state.activeMedia.album)
+            .put("artUri", state.activeMedia.artworkUri.orEmpty())
             .put("playing", state.activeMedia.isPlaying)
             .put("pos", state.activeMedia.positionMs)
             .put("dur", state.activeMedia.durationMs)
             .put("speed", state.activeMedia.playbackSpeed.toDouble())
+            .put("capturedAtElapsedMs", state.activeMedia.capturedAtElapsedMs)
             .put("shuffle", state.activeMedia.shuffleEnabled)
             .put("repeat", state.activeMedia.repeatMode)
 
@@ -278,17 +280,22 @@ object LinkRpcCodec {
         }
         val m = obj.optJSONObject("media")
         val media = if (m != null) {
+            val dur = m.optLong("dur", 0L)
+            val pos = m.optLong("pos", 0L)
+            val playing = m.optBoolean("playing", false)
+            val hasTimeline = m.optLong("capturedAtElapsedMs", -1L).let { it > 0L } || dur > 0L || pos > 0L
             MediaSessionInfo(
                 packageName = m.optString("pkg"),
                 appLabel = m.optString("app"),
                 title = m.optString("title"),
                 artist = m.optString("artist"),
                 album = m.optString("album"),
-                isPlaying = m.optBoolean("playing", false),
-                positionMs = m.optLong("pos", 0L),
-                durationMs = m.optLong("dur", 0L),
+                artworkUri = m.optString("artUri").takeIf { it.isNotBlank() },
+                isPlaying = playing,
+                positionMs = pos,
+                durationMs = dur,
                 playbackSpeed = m.optDouble("speed", 1.0).toFloat(),
-                capturedAtElapsedMs = android.os.SystemClock.elapsedRealtime(),
+                capturedAtElapsedMs = if (playing && hasTimeline) android.os.SystemClock.elapsedRealtime() else 0L,
                 shuffleEnabled = m.optBoolean("shuffle", false),
                 repeatMode = m.optInt("repeat", 0)
             )

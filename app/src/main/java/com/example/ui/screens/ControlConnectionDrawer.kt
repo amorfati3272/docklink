@@ -31,6 +31,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -136,6 +139,7 @@ internal fun ControlConnectionDrawer(
     onOpenTerminal: () -> Unit = {},
     onOpenShareInput: () -> Unit = {}
 ) {
+    val drawerScope = rememberCoroutineScope()
     AnimatedVisibility(
         visible = visible,
         enter = DockMotion.panelEnter,
@@ -153,6 +157,8 @@ internal fun ControlConnectionDrawer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -517,10 +523,7 @@ internal fun ControlConnectionDrawer(
             when (transport) {
                 ControlTransport.ALL -> {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 280.dp)
-                            .verticalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // 1. Bluetooth HID Solution
@@ -631,8 +634,11 @@ internal fun ControlConnectionDrawer(
                                 FilterChip(
                                     selected = false,
                                     onClick = {
-                                        onScrcpyBackOrWake(true)
-                                        onScrcpyBackOrWake(false)
+                                        drawerScope.launch {
+                                            onScrcpyBackOrWake(true)
+                                            delay(50L)
+                                            onScrcpyBackOrWake(false)
+                                        }
                                     },
                                     leadingIcon = { Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp)) },
                                     label = { Text("Back/Wake", style = MonoTextStyle) },
@@ -679,6 +685,16 @@ internal fun ControlConnectionDrawer(
                                         label = { Text("${settings.gamepadStyle.label} → ${moonlightVPlusConfig.controllerSpoof.shortLabel}", style = MonoTextStyle) },
                                         modifier = Modifier.testTag("control_gs_spoof_cycle_layout")
                                     )
+                                }
+                                if (activeRdMode == RemoteMode.VNC) {
+                                    listOf("Ctrl+Alt+Del", "Alt+Tab", "Esc", "Tab", "Win").forEach { combo ->
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { onDispatchRemoteDesktopInput(RemoteMode.VNC, "Special $combo") },
+                                            label = { Text(combo, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                                            modifier = Modifier.testTag("control_vnc_special_${combo.lowercase().replace('+', '_')}")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1081,8 +1097,11 @@ internal fun ControlConnectionDrawer(
                         FilterChip(
                             selected = false,
                             onClick = {
-                                onScrcpyBackOrWake(true)
-                                onScrcpyBackOrWake(false)
+                                drawerScope.launch {
+                                    onScrcpyBackOrWake(true)
+                                    delay(50L)
+                                    onScrcpyBackOrWake(false)
+                                }
                             },
                             leadingIcon = {
                                 Icon(

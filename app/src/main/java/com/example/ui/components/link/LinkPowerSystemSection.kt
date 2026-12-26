@@ -17,15 +17,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Apps
 import com.example.ui.icons.filled.BatteryChargingFull
 import com.example.ui.icons.filled.BatterySaver
 import com.example.ui.icons.filled.BatteryStd
 import com.example.ui.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Close
 import com.example.ui.icons.filled.DeleteOutline
 import com.example.ui.icons.filled.DeveloperBoard
-import com.example.ui.icons.filled.Language
 import com.example.ui.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayArrow
 import com.example.ui.icons.filled.PowerSettingsNew
@@ -63,14 +62,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.adb.ShizukuStatus
 import com.example.core.link.ManagedAppInfo
 import com.example.core.link.PowerSystemState
 import com.example.core.link.RunningServiceInfo
@@ -79,15 +78,19 @@ import com.example.core.model.AdbConnectionState
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SettingToggleChip
+import com.example.ui.components.ShizukuStatusCard
+import com.example.ui.icons.filled.Security
 import com.example.ui.theme.MonoTextStyle
 
 @Composable
 fun LinkPowerSystemSection(
     state: PowerSystemState,
     adbState: AdbConnectionState = AdbConnectionState.DISCONNECTED,
+    isControllingLocalDevice: Boolean = false,
+    shizukuStatus: ShizukuStatus = ShizukuStatus(),
+    shizukuApkInstallStatus: String? = null,
     isInstallingSelf: Boolean = false,
     wearInstallStatus: String? = null,
-    adbShellOutput: List<String> = emptyList(),
     onSetBatterySaver: (Boolean) -> Unit,
     onReboot: (String) -> Unit,
     onShutdown: () -> Unit,
@@ -104,22 +107,26 @@ fun LinkPowerSystemSection(
     onOpenGitHubReleases: () -> Unit = {},
     onLaunchSelfOnTarget: () -> Unit = {},
     onPickCustomApkForTarget: () -> Unit = {},
-    onRunShellCommand: (String) -> Unit = {},
+    onPickApkForLocalDevice: () -> Unit = {},
+    onRunLocalAdbShell: suspend (String) -> Result<String> = {
+        Result.failure(IllegalStateException("Local ADB bridge unavailable"))
+    },
     onRunRemoteAdbShell: suspend (String) -> Result<String> = {
         Result.failure(IllegalStateException("Remote ADB is not connected"))
     },
+    onRequestShizukuPermission: () -> Unit = {},
+    onRefreshShizukuStatus: () -> Unit = {},
+    onPairEmbeddedLocalAdb: (Int, String) -> Unit = { _, _ -> },
+    onConnectEmbeddedLocalAdb: (Int) -> Unit = {},
+    onDisconnectEmbeddedLocalAdb: () -> Unit = {},
     connectedEndpoint: String? = null,
-    termuxInstalled: Boolean = false,
-    onOpenTermux: () -> Unit = {},
-    clipboardAllowedForTarget: Boolean = true,
-    lastClipboardPreview: String = "",
-    onPushClipboard: () -> Unit = {},
-    onPullClipboard: () -> Unit = {},
-    onOpenUrlOnTarget: (String) -> Unit = {},
+    isWatchTarget: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var showRebootDialog by remember { mutableStateOf(false) }
     var showShutdownDialog by remember { mutableStateOf(false) }
+    var pendingForceStopApp by remember { mutableStateOf<ManagedAppInfo?>(null) }
+    var pendingToggleDisableApp by remember { mutableStateOf<ManagedAppInfo?>(null) }
     var pendingClearApp by remember { mutableStateOf<ManagedAppInfo?>(null) }
     var pendingUninstallApp by remember { mutableStateOf<ManagedAppInfo?>(null) }
 
@@ -199,6 +206,62 @@ fun LinkPowerSystemSection(
             },
             dismissButton = {
                 TextButton(onClick = { pendingClearApp = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingForceStopApp?.let { app ->
+        AlertDialog(
+            onDismissRequest = { pendingForceStopApp = null },
+            title = { Text("Force stop ${app.label}?") },
+            text = { Text("Stops ${app.packageName} immediately. Unsaved work in that app may be lost.") },
+            confirmButton = {
+                Button(onClick = {
+                    val pkg = app.packageName
+                    pendingForceStopApp = null
+                    onForceStopApp(pkg)
+                }) { Text("Force Stop") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingForceStopApp = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingToggleDisableApp?.let { app ->
+        val disabling = !app.isDisabled
+        AlertDialog(
+            onDismissRequest = { pendingToggleDisableApp = null },
+            title = { Text(if (disabling) "Disable ${app.label}?" else "Enable ${app.label}?") },
+            text = {
+                Text(
+                    if (app.isSystem && disabling) {
+                        "Warning: ${app.packageName} is a system package. Disabling it can break device features or UI."
+                    } else if (disabling) {
+                        "Disables ${app.packageName} for the current user until you re-enable it."
+                    } else {
+                        "Re-enables ${app.packageName} for the current user."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val pkg = app.packageName
+                        val wasDisabled = app.isDisabled
+                        pendingToggleDisableApp = null
+                        onToggleAppEnabled(pkg, wasDisabled)
+                    },
+                    colors = if (app.isSystem && disabling) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    } else ButtonDefaults.buttonColors()
+                ) { Text(if (disabling) "Disable" else "Enable") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingToggleDisableApp = null }) { Text("Cancel") }
             }
         )
     }
@@ -331,17 +394,6 @@ fun LinkPowerSystemSection(
             }
         }
 
-        // 1b. Clipboard Copy & Paste
-        LinkClipboardCard(
-            clipboardAllowedForTarget = clipboardAllowedForTarget,
-            lastClipboardPreview = lastClipboardPreview,
-            onPushClipboard = onPushClipboard,
-            onPullClipboard = onPullClipboard
-        )
-
-        // 1c. Open URL on Target Browser (moved from Quick)
-        LinkOpenUrlCard(onOpenUrlOnTarget = onOpenUrlOnTarget)
-
         // 2. Storage, RAM, Thermals & Uptime
         val storageFraction = if (state.storageTotalBytes > 0L) {
             (state.storageUsedBytes.toFloat() / state.storageTotalBytes.toFloat()).coerceIn(0f, 1f)
@@ -472,9 +524,9 @@ fun LinkPowerSystemSection(
             isLoading = state.isLoadingApps,
             onLoadApps = onLoadManagedApps,
             onLaunch = onLaunchApp,
-            onForceStop = onForceStopApp,
+            onRequestForceStop = { pendingForceStopApp = it },
             onRequestClearData = { pendingClearApp = it },
-            onToggleEnabled = onToggleAppEnabled,
+            onRequestToggleEnabled = { pendingToggleDisableApp = it },
             onRequestUninstall = { pendingUninstallApp = it }
         )
 
@@ -486,114 +538,107 @@ fun LinkPowerSystemSection(
             onForceStopPackage = onForceStopApp
         )
 
-        // 6. ADB Remote Install (Terminal moved to Dock tab's Terminal Deck)
-        LinkAdbRemoteInstallCard(
-            adbState = adbState,
-            isInstallingSelf = isInstallingSelf,
-            wearInstallStatus = wearInstallStatus,
-            onInstallSelfToTarget = onInstallSelfToTarget,
-            onDownloadAndInstallWearApk = onDownloadAndInstallWearApk,
-            onOpenWatchPlayStore = onOpenWatchPlayStore,
-            onOpenGitHubReleases = onOpenGitHubReleases,
-            onLaunchSelfOnTarget = onLaunchSelfOnTarget,
-            onPickCustomApkForTarget = onPickCustomApkForTarget
-        )
+        // 6. Target DockLink Install (hidden when viewing This Device without remote ADB)
+        if (!isControllingLocalDevice || adbState == AdbConnectionState.CONNECTED) {
+            LinkAdbRemoteInstallCard(
+                adbState = adbState,
+                isInstallingSelf = isInstallingSelf,
+                wearInstallStatus = wearInstallStatus,
+                showWearOptions = isWatchTarget,
+                onInstallSelfToTarget = onInstallSelfToTarget,
+                onDownloadAndInstallWearApk = onDownloadAndInstallWearApk,
+                onOpenWatchPlayStore = onOpenWatchPlayStore,
+                onOpenGitHubReleases = onOpenGitHubReleases,
+                onLaunchSelfOnTarget = onLaunchSelfOnTarget,
+                onPickCustomApkForTarget = onPickCustomApkForTarget
+            )
+        }
 
-        // 7. Remote ADB 20-Tool Experimental Toolbox (same Shizuku-Next feature set over Remote ADB)
+        // 6b. Local ADB / Shizuku bridge controls when controlling This Device inside Link
+        if (isControllingLocalDevice) {
+            CollapsibleLinkCard(
+                title = stringResource(R.string.section_embedded_shizuku),
+                icon = Icons.Filled.Security,
+                testTag = "link_card_local_adb_bridge",
+                initiallyExpanded = !shizukuStatus.isReady,
+                collapsedSummary = shizukuStatus.activeBackendLabel
+            ) {
+                ShizukuStatusCard(
+                    status = shizukuStatus,
+                    onRequestPermission = onRequestShizukuPermission,
+                    onRefresh = onRefreshShizukuStatus,
+                    onPairEmbeddedLocalAdb = onPairEmbeddedLocalAdb,
+                    onConnectEmbeddedLocalAdb = onConnectEmbeddedLocalAdb,
+                    onDisconnectEmbeddedLocalAdb = onDisconnectEmbeddedLocalAdb,
+                    installStatus = shizukuApkInstallStatus,
+                    isInstallingApk = isInstallingSelf,
+                    onPickApkToInstallViaShizuku = onPickApkForLocalDevice,
+                    onRunLocalAdbShell = onRunLocalAdbShell,
+                    showExperimentalToolbox = false
+                )
+            }
+        }
+
+        // 7. ADB Experimental 20-Tool Toolbox (works with Local ADB on This Device or Remote ADB)
+        val experimentalReady = if (isControllingLocalDevice) {
+            shizukuStatus.isReady
+        } else {
+            adbState == AdbConnectionState.CONNECTED
+        }
+        val experimentalShell = if (isControllingLocalDevice) onRunLocalAdbShell else onRunRemoteAdbShell
+        val experimentalPickApk = if (isControllingLocalDevice) onPickApkForLocalDevice else onPickCustomApkForTarget
+        val experimentalInstallStatus = if (isControllingLocalDevice) {
+            shizukuApkInstallStatus ?: wearInstallStatus
+        } else {
+            wearInstallStatus
+        }
+        val experimentalSubtitle = if (isControllingLocalDevice) {
+            if (shizukuStatus.isReady) {
+                "${stringResource(R.string.local_adb_experimental_this_device_subtitle)} • ${shizukuStatus.activeBackendLabel}"
+            } else {
+                stringResource(R.string.local_adb_experimental_this_device_subtitle)
+            }
+        } else {
+            connectedEndpoint?.takeIf { it.isNotBlank() && adbState == AdbConnectionState.CONNECTED }
+                ?.let { "${stringResource(R.string.remote_adb_experimental_subtitle)} • $it" }
+                ?: stringResource(R.string.remote_adb_experimental_subtitle)
+        }
+        val experimentalBadge = if (isControllingLocalDevice) {
+            when {
+                shizukuStatus.isExternalShizukuReady -> "Shizuku"
+                shizukuStatus.embeddedAdbConnected -> "Local ${shizukuStatus.embeddedAdbEndpoint}"
+                else -> stringResource(R.string.this_device_label)
+            }
+        } else {
+            connectedEndpoint?.takeIf { it.isNotBlank() && adbState == AdbConnectionState.CONNECTED }
+                ?.let { "Remote $it" }
+                ?: stringResource(R.string.remote_adb_badge)
+        }
+        val experimentalNotReadyHint = if (isControllingLocalDevice) {
+            stringResource(R.string.local_adb_connect_first_hint)
+        } else {
+            stringResource(R.string.remote_adb_connect_first_hint)
+        }
+
         MachinedCard(
-            borderColor = if (adbState == AdbConnectionState.CONNECTED) {
+            borderColor = if (experimentalReady) {
                 MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
             } else {
                 MaterialTheme.colorScheme.outlineVariant
             }
         ) {
             com.example.ui.components.hub.LocalAdbExperimentalToolboxSection(
-                isReady = adbState == AdbConnectionState.CONNECTED,
+                isReady = experimentalReady,
                 isInstallingApk = isInstallingSelf,
-                installStatus = wearInstallStatus,
-                onPickApkToInstallViaShizuku = onPickCustomApkForTarget,
-                onRunLocalAdbShell = onRunRemoteAdbShell,
+                installStatus = experimentalInstallStatus,
+                onPickApkToInstallViaShizuku = experimentalPickApk,
+                onRunLocalAdbShell = experimentalShell,
                 titleOverride = stringResource(R.string.remote_adb_experimental_title),
-                subtitleOverride = connectedEndpoint?.takeIf { it.isNotBlank() && adbState == AdbConnectionState.CONNECTED }
-                    ?.let { "${stringResource(R.string.remote_adb_experimental_subtitle)} • $it" }
-                    ?: stringResource(R.string.remote_adb_experimental_subtitle),
-                targetBadgeOverride = connectedEndpoint?.takeIf { it.isNotBlank() && adbState == AdbConnectionState.CONNECTED }
-                    ?.let { "Remote $it" }
-                    ?: stringResource(R.string.remote_adb_badge),
-                notReadyHintOverride = stringResource(R.string.remote_adb_connect_first_hint),
-                testTagPrefix = "link_remote_adb"
+                subtitleOverride = experimentalSubtitle,
+                targetBadgeOverride = experimentalBadge,
+                notReadyHintOverride = experimentalNotReadyHint,
+                testTagPrefix = if (isControllingLocalDevice) "link_local_adb" else "link_remote_adb"
             )
-        }
-    }
-}
-
-@Composable
-private fun LinkOpenUrlCard(
-    onOpenUrlOnTarget: (String) -> Unit
-) {
-    var urlDraft by rememberSaveable { mutableStateOf("") }
-
-    CollapsibleLinkCard(
-        title = "Open URL on Target Browser",
-        icon = Icons.Filled.Language,
-        testTag = "link_card_open_url",
-        initiallyExpanded = false,
-        collapsedSummary = "Launch web link"
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedTextField(
-                value = urlDraft,
-                onValueChange = { urlDraft = it },
-                placeholder = { Text("https://example.com") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Language,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Send
-                ),
-                keyboardActions = KeyboardActions(
-                    onSend = {
-                        if (urlDraft.isNotBlank()) {
-                            onOpenUrlOnTarget(urlDraft)
-                            urlDraft = ""
-                        }
-                    }
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("link_quick_url_input")
-            )
-            Button(
-                onClick = {
-                    if (urlDraft.isNotBlank()) {
-                        onOpenUrlOnTarget(urlDraft)
-                        urlDraft = ""
-                    }
-                },
-                enabled = urlDraft.trim().isNotBlank(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier
-                    .heightIn(min = 52.dp)
-                    .testTag("link_quick_open_url_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                    contentDescription = "Open URL on target browser",
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text("Open", maxLines = 1, softWrap = false)
-            }
         }
     }
 }
@@ -693,11 +738,12 @@ private fun ApplicationManagementCard(
     isLoading: Boolean,
     onLoadApps: (Boolean) -> Unit,
     onLaunch: (String) -> Unit,
-    onForceStop: (String) -> Unit,
+    onRequestForceStop: (ManagedAppInfo) -> Unit,
     onRequestClearData: (ManagedAppInfo) -> Unit,
-    onToggleEnabled: (String, Boolean) -> Unit,
+    onRequestToggleEnabled: (ManagedAppInfo) -> Unit,
     onRequestUninstall: (ManagedAppInfo) -> Unit
 ) {
+    val selfPackage = androidx.compose.ui.platform.LocalContext.current.packageName
     var includeSystem by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showAll by remember { mutableStateOf(false) }
@@ -746,7 +792,8 @@ private fun ApplicationManagementCard(
                         includeSystem = false
                         onLoadApps(false)
                     },
-                    label = { Text("User Apps", maxLines = 1, softWrap = false) }
+                    label = { Text("User Apps", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 )
                 FilterChip(
                     selected = includeSystem,
@@ -754,7 +801,8 @@ private fun ApplicationManagementCard(
                         includeSystem = true
                         onLoadApps(true)
                     },
-                    label = { Text("All Packages", maxLines = 1, softWrap = false) }
+                    label = { Text("All Packages", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 )
             }
             if (apps.isNotEmpty()) {
@@ -783,6 +831,16 @@ private fun ApplicationManagementCard(
                 onValueChange = { searchQuery = it },
                 placeholder = { Text(stringResource(R.string.link_search_apps_hint)) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.testTag("link_apps_search_clear_btn")
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear app search")
+                        }
+                    }
+                } else null,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -818,30 +876,49 @@ private fun ApplicationManagementCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = { onLaunch(app.packageName) }) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = "Launch ${app.label}")
                         }
-                        IconButton(onClick = { onForceStop(app.packageName) }) {
-                            Icon(Icons.Filled.StopCircle, contentDescription = "Force stop ${app.label}")
-                        }
-                        IconButton(onClick = { onToggleEnabled(app.packageName, app.isDisabled) }) {
-                            Icon(
-                                imageVector = if (app.isDisabled) Icons.Filled.ToggleOff else Icons.Filled.ToggleOn,
-                                contentDescription = if (app.isDisabled) "Enable ${app.label}" else "Disable ${app.label}",
-                                tint = if (app.isDisabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        IconButton(onClick = { onRequestClearData(app) }) {
-                            Icon(Icons.Filled.CleaningServices, contentDescription = "Clear data for ${app.label}")
-                        }
-                        IconButton(onClick = { onRequestUninstall(app) }) {
-                            Icon(
-                                Icons.Filled.DeleteOutline,
-                                contentDescription = "Uninstall ${app.label}",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        if (app.packageName == selfPackage) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp)
+                                    .testTag("link_app_self_badge")
+                            ) {
+                                Text(
+                                    text = "This App",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(onClick = { onRequestForceStop(app) }) {
+                                Icon(Icons.Filled.StopCircle, contentDescription = "Force stop ${app.label}")
+                            }
+                            IconButton(onClick = { onRequestToggleEnabled(app) }) {
+                                Icon(
+                                    imageVector = if (app.isDisabled) Icons.Filled.ToggleOff else Icons.Filled.ToggleOn,
+                                    contentDescription = if (app.isDisabled) "Enable ${app.label}" else "Disable ${app.label}",
+                                    tint = if (app.isDisabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(onClick = { onRequestClearData(app) }) {
+                                Icon(Icons.Filled.CleaningServices, contentDescription = "Clear data for ${app.label}")
+                            }
+                            IconButton(onClick = { onRequestUninstall(app) }) {
+                                Icon(
+                                    Icons.Filled.DeleteOutline,
+                                    contentDescription = "Uninstall ${app.label}",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
@@ -914,6 +991,7 @@ private fun RunningServicesCard(
             )
             Spacer(Modifier.height(8.dp))
 
+            val selfPackage = LocalContext.current.packageName
             val shown = if (showAll) filtered else filtered.take(8)
             shown.forEachIndexed { idx, svc ->
                 if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -957,12 +1035,28 @@ private fun RunningServicesCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = { onForceStopPackage(svc.packageName) }) {
-                        Icon(
-                            Icons.Filled.StopCircle,
-                            contentDescription = "Force stop ${svc.packageName}",
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                    if (svc.packageName == selfPackage) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.testTag("link_service_self_badge")
+                        ) {
+                            Text(
+                                text = "This App",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = { onForceStopPackage(svc.packageName) }) {
+                            Icon(
+                                Icons.Filled.StopCircle,
+                                contentDescription = "Force stop ${svc.packageName}",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }

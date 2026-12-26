@@ -1,6 +1,8 @@
 package com.example.core.link
 
+import android.os.Build
 import android.os.SystemClock
+import android.util.Base64
 import com.example.core.adb.AdbTcpClient
 import com.example.core.link.transports.LinkRpcCodec
 import com.example.core.link.transports.LinkTransportRouter
@@ -18,17 +20,87 @@ class DeviceLinkController(
     private val transportRouter: LinkTransportRouter? = null,
     private val localShizukuBridge: com.example.core.adb.ShizukuBridge? = null
 ) {
+    @Volatile
+    var targetPrivilegedShell: Boolean = false
+        private set
+
+    @Volatile
+    var targetSdkInt: Int = 0
+        private set
+
+    @Volatile
+    private var cachedAdbEndpoint: String? = null
+
     private fun directRouterOrNull(): LinkTransportRouter? =
         transportRouter?.takeIf { it.isUsingDirectPeerTransport() }
 
     private fun useDirectPeer(): Boolean = directRouterOrNull() != null
 
-    private fun hasShellBackend(): Boolean =
-        adbClient.isConnected() || (localShizukuBridge?.refreshStatus()?.isReady == true)
+    private fun isControllingLocalDevice(): Boolean =
+        transportRouter?.state?.value?.isControllingLocalDevice == true
 
-    fun hasPrivilegedShell(): Boolean = hasShellBackend()
+    private fun isLoopbackAdbConnected(): Boolean {
+        val host = adbClient.connectedEndpoint.value.orEmpty().substringBefore(":")
+        return adbClient.isConnected() && (host == "127.0.0.1" || host == "localhost" || host == "::1")
+    }
+
+    private fun hasShellBackend(): Boolean {
+        if (isControllingLocalDevice()) {
+            return (localShizukuBridge?.refreshStatus()?.isReady == true) || isLoopbackAdbConnected()
+        }
+        return adbClient.isConnected() || (localShizukuBridge?.refreshStatus()?.isReady == true)
+    }
+
+    fun hasPrivilegedShell(): Boolean {
+        val router = transportRouter
+        if (router != null && router.isUsingDirectPeerTransport() && !router.state.value.isControllingLocalDevice) {
+            return targetPrivilegedShell
+        }
+        if (isControllingLocalDevice()) {
+            return (localShizukuBridge?.refreshStatus()?.isReady == true) || isLoopbackAdbConnected()
+        }
+        return hasShellBackend()
+    }
+
+    fun resetTargetMetadata() {
+        targetPrivilegedShell = false
+        targetSdkInt = 0
+        cachedAdbEndpoint = null
+    }
+
+    private fun updateTargetMetadata(data: JSONObject) {
+        targetPrivilegedShell = data.optBoolean("privilegedShell", false)
+        val sdk = data.optInt("sdk", 0)
+        if (sdk > 0) {
+            targetSdkInt = sdk
+        }
+    }
+
+    private suspend fun resolveAdbTargetMetadata() {
+        if (!adbClient.isConnected()) return
+        val endpoint = adbClient.connectedEndpoint.value
+        targetPrivilegedShell = true
+        if (endpoint != cachedAdbEndpoint || targetSdkInt <= 0) {
+            cachedAdbEndpoint = endpoint
+            val sdkRaw = adbClient.shell("getprop ro.build.version.sdk 2>/dev/null", 2_500L).getOrNull()?.trim()
+            val parsed = sdkRaw?.toIntOrNull()
+            if (parsed != null && parsed > 0) {
+                targetSdkInt = parsed
+            }
+        }
+    }
 
     private suspend fun runShell(cmd: String, timeoutMs: Long = 5_000L): Result<String> {
+        if (isControllingLocalDevice()) {
+            val bridge = localShizukuBridge
+            if (bridge != null && bridge.refreshStatus().isReady) {
+                return bridge.runShell(cmd)
+            }
+            if (isLoopbackAdbConnected()) {
+                return adbClient.shell(cmd, timeoutMs)
+            }
+            return Result.failure(IllegalStateException("Local privileged bridge inactive (connect Local ADB or authorize Shizuku)"))
+        }
         if (adbClient.isConnected()) {
             return adbClient.shell(cmd, timeoutMs)
         }
@@ -49,10 +121,12 @@ class DeviceLinkController(
     suspend fun fetchSoundMediaState(previous: SoundMediaState): Result<SoundMediaState> {
         directRouterOrNull()?.let { router ->
             return router.sendRpc("fetch_sound_media").map { resp ->
+                updateTargetMetadata(resp.data)
                 LinkRpcCodec.decodeSoundMedia(resp.data, previous)
             }
         }
         if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
+        resolveAdbTargetMetadata()
 
         val script = buildString {
             append("echo '===VOL==='; ")
@@ -254,7 +328,7 @@ class DeviceLinkController(
         }
         val safePkg = packageName.takeIf { PACKAGE_REGEX.matches(it) }
         val cmd = if (safePkg != null) {
-            "am broadcast -p $safePkg -a com.android.music.musicservicecommand --es command togglesf 2>/dev/null; input keyevent 126 >/dev/null 2>&1 || true"
+            "am broadcast -p $safePkg -a com.android.music.musicservicecommand --es command togglesf 2>/dev/null || true"
         } else {
             "am broadcast -a com.android.music.musicservicecommand --es command togglesf 2>/dev/null || true"
         }
@@ -304,6 +378,8 @@ class DeviceLinkController(
         val cmd = when (route.type) {
             "SPEAKER" -> "cmd audio set-force-use 1 1 2>/dev/null || cmd audio set-communication-device speaker 2>/dev/null || am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
             "BLUETOOTH" -> "cmd audio set-force-use 1 0 2>/dev/null || am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
+            "WIRED" -> "cmd audio set-force-use 1 0 2>/dev/null || am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
+            "USB" -> "cmd audio set-force-use 1 0 2>/dev/null || am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
             else -> "cmd audio set-force-use 1 0 2>/dev/null || am start -a com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
         }
         return runShell(cmd, 4_000L)
@@ -340,10 +416,12 @@ class DeviceLinkController(
     suspend fun fetchDisplayState(previous: DisplayControlState): Result<DisplayControlState> {
         directRouterOrNull()?.let { router ->
             return router.sendRpc("fetch_display").map { resp ->
+                updateTargetMetadata(resp.data)
                 LinkRpcCodec.decodeDisplay(resp.data, previous)
             }
         }
         if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
+        resolveAdbTargetMetadata()
 
         val script = buildString {
             append("echo '===BRIGHT==='; settings get system screen_brightness 2>/dev/null; ")
@@ -556,10 +634,12 @@ class DeviceLinkController(
     suspend fun fetchPowerSystemState(previous: PowerSystemState): Result<PowerSystemState> {
         directRouterOrNull()?.let { router ->
             return router.sendRpc("fetch_power_system").map { resp ->
+                updateTargetMetadata(resp.data)
                 LinkRpcCodec.decodePowerSystem(resp.data, previous)
             }
         }
         if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
+        resolveAdbTargetMetadata()
 
         val script = buildString {
             append("echo '===TV==='; getprop ro.build.characteristics 2>/dev/null; pm list features 2>/dev/null | grep -E 'leanback|television|type\\.watch' | tr '\\n' ' '; echo; getprop ro.product.model 2>/dev/null; ")
@@ -685,10 +765,12 @@ class DeviceLinkController(
     suspend fun fetchQuickTogglesState(previous: QuickTogglesState): Result<QuickTogglesState> {
         directRouterOrNull()?.let { router ->
             return router.sendRpc("fetch_quick_toggles").map { resp ->
+                updateTargetMetadata(resp.data)
                 LinkRpcCodec.decodeQuickToggles(resp.data, previous)
             }
         }
         if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
+        resolveAdbTargetMetadata()
         val script = buildString {
             append("echo '===WIFI==='; settings get global wifi_on 2>/dev/null; ")
             append("echo '===BT==='; settings get global bluetooth_on 2>/dev/null; ")
@@ -754,7 +836,7 @@ class DeviceLinkController(
                     wifiEnabled = if (key == "wifi") enabled else false,
                     bluetoothEnabled = if (key == "bt") enabled else false,
                     mobileDataEnabled = if (key == "mobile_data") enabled else false,
-                    flashlightEnabled = if (key == "flashlight") enabled else false,
+                    flashlightEnabled = false,
                     tetherEnabled = if (key == "tether") enabled else false
                 )
             )
@@ -763,24 +845,34 @@ class DeviceLinkController(
                 "bt" -> "BT ${if (state.bluetoothEnabled) "ON" else "OFF"}"
                 "mobile_data" -> "Data ${if (state.mobileDataEnabled) "ON" else "OFF"}"
                 "tether" -> "Tether ${if (state.tetherEnabled) "ON" else "OFF"}"
-                else -> "Flashlight"
+                else -> "Wireless ADB cannot toggle camera torch directly — opened Quick Settings"
             }
             state to label
         }
     }
 
-    suspend fun pullClipboard(): Result<String> {
+    suspend fun pullClipboardDetailed(): Result<Pair<String, Boolean>> {
         directRouterOrNull()?.let { router ->
             return router.sendRpc("get_clipboard").map { resp ->
-                resp.data.optString("text", "")
+                resp.data.optString("text", "") to resp.data.optBoolean("blockedHint", false)
             }
         }
         if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
-        return runShell("cmd clipboard get-text 2>/dev/null", 3_500L).map { raw ->
+        resolveAdbTargetMetadata()
+        if (targetSdkInt in 1..32) {
+            return Result.failure(IllegalStateException("ADB clipboard requires Android 13+ (or DockLink peer app)"))
+        }
+        return runShell("cmd clipboard get-text 2>&1", 3_500L).mapCatching { raw ->
             val cleaned = raw.trim()
-            if (cleaned.startsWith("Unknown command", ignoreCase = true)) "" else cleaned
+            if (isClipboardShellError(cleaned)) {
+                error("Clipboard read not supported on target ADB shell")
+            }
+            cleaned to false
         }
     }
+
+    suspend fun pullClipboard(): Result<String> =
+        pullClipboardDetailed().map { it.first }
 
     suspend fun pushClipboard(text: String): Result<String> {
         directRouterOrNull()?.let { router ->
@@ -789,10 +881,32 @@ class DeviceLinkController(
             }
         }
         if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
+        resolveAdbTargetMetadata()
+        if (targetSdkInt in 1..32) {
+            return Result.failure(IllegalStateException("ADB clipboard requires Android 13+ (or DockLink peer app)"))
+        }
         val escaped = text.replace("'", "'\"'\"'")
-        return runShell("cmd clipboard set-text '$escaped' 2>/dev/null || am broadcast -a clipper.set -e text '$escaped' >/dev/null 2>&1", 4_000L).map {
+        return runShell("cmd clipboard set-text '$escaped' 2>&1", 4_000L).mapCatching { raw ->
+            val cleaned = raw.trim()
+            if (isClipboardShellError(cleaned)) {
+                error("ADB clipboard write failed (${cleaned.take(60)})")
+            }
             "Pushed ${text.length} chars to target clipboard"
         }
+    }
+
+    private fun isClipboardShellError(raw: String): Boolean {
+        if (raw.isBlank()) return false
+        val lower = raw.lowercase()
+        return lower.startsWith("unknown command") ||
+            lower.startsWith("error:") ||
+            lower.startsWith("exception occurred") ||
+            lower.startsWith("cmd: can't find service") ||
+            lower.startsWith("no shell command implementation") ||
+            lower.startsWith("securityexception:") ||
+            lower.startsWith("illegalargumentexception:") ||
+            lower.startsWith("illegalstateexception:") ||
+            lower.contains("no shell command implementation")
     }
 
     suspend fun openUrlOnTarget(rawUrl: String): Result<String> {
@@ -815,19 +929,52 @@ class DeviceLinkController(
         }
     }
 
-    suspend fun takeRemoteScreenshot(): Result<String> {
+    suspend fun takeRemoteScreenshot(): Result<RemoteScreenshotResult> {
         directRouterOrNull()?.let { router ->
-            return router.sendRpc("take_screenshot").map { resp ->
-                resp.data.optString("output", "Screenshot captured")
+            return router.sendRpc("take_screenshot", timeoutMs = 12_000L).map { resp ->
+                val msg = resp.data.optString("output", "Screenshot captured")
+                val fileName = resp.data.optString("fileName", "DockLink_${System.currentTimeMillis()}.png")
+                val remotePath = resp.data.optString("remotePath").takeIf { it.isNotBlank() }
+                val b64 = resp.data.optString("previewBase64", "")
+                val previewBytes = if (b64.isNotBlank()) {
+                    runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()?.takeIf { it.isNotEmpty() }
+                } else null
+                RemoteScreenshotResult(
+                    message = msg,
+                    preview = previewBytes?.let {
+                        LinkScreenshotPreview(
+                            fileName = fileName,
+                            bytes = it,
+                            remotePath = remotePath
+                        )
+                    }
+                )
             }
         }
         if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
         val fileName = "DockLink_${System.currentTimeMillis()}.png"
         val path = "/sdcard/Pictures/$fileName"
         return runShell(
-            "mkdir -p /sdcard/Pictures && screencap -p $path && am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$path >/dev/null 2>&1 || input keyevent 120",
-            6_000L
-        ).map { "Saved $fileName" }
+            "mkdir -p /sdcard/Pictures && screencap -p $path && [ -s $path ] && { am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$path >/dev/null 2>&1 || true; echo DOCKLINK_CAP_OK; } || echo DOCKLINK_CAP_FAIL",
+            8_000L
+        ).mapCatching { out ->
+            if (!out.contains("DOCKLINK_CAP_OK")) {
+                error("Screenshot failed on target device")
+            }
+            val pulled = if (adbClient.isConnected()) {
+                adbClient.pullFileBytes(path, timeoutMs = 12_000L).getOrNull()?.takeIf { it.isNotEmpty() }
+            } else null
+            RemoteScreenshotResult(
+                message = if (pulled != null) "Captured & pulled $fileName" else "Saved $fileName on target",
+                preview = pulled?.let {
+                    LinkScreenshotPreview(
+                        fileName = fileName,
+                        bytes = it,
+                        remotePath = path
+                    )
+                }
+            )
+        }
     }
 
     suspend fun lockRemoteScreen(): Result<String> {
@@ -884,11 +1031,22 @@ class DeviceLinkController(
         }
         if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
         val flag = if (includeSystem) "" else "-3"
-        val script = "echo '===ALL==='; pm list packages $flag 2>/dev/null; echo '===DIS==='; pm list packages -d $flag 2>/dev/null"
+        val script = buildString {
+            append("echo '===ALL==='; pm list packages $flag 2>/dev/null; ")
+            append("echo '===DIS==='; pm list packages -d $flag 2>/dev/null")
+            if (includeSystem) {
+                append("; echo '===SYS==='; pm list packages -s 2>/dev/null")
+            }
+        }
         val raw = runShell(script, 8_000L).getOrElse { return Result.failure(it) }
         val sections = splitSections(raw)
 
         val disabled = sections["DIS"].orEmpty().lineSequence()
+            .map { it.removePrefix("package:").trim() }
+            .filter { PACKAGE_REGEX.matches(it) }
+            .toSet()
+
+        val systemPackages = sections["SYS"].orEmpty().lineSequence()
             .map { it.removePrefix("package:").trim() }
             .filter { PACKAGE_REGEX.matches(it) }
             .toSet()
@@ -898,10 +1056,16 @@ class DeviceLinkController(
             .filter { PACKAGE_REGEX.matches(it) }
             .distinct()
             .map { pkg ->
+                val isSys = includeSystem && (
+                    pkg in systemPackages ||
+                        pkg == "android" ||
+                        pkg.startsWith("com.android.") ||
+                        pkg.startsWith("com.google.android.")
+                    )
                 ManagedAppInfo(
                     packageName = pkg,
                     label = formatPackageLabel(pkg),
-                    isSystem = includeSystem && pkg.startsWith("com.android."),
+                    isSystem = isSys,
                     isDisabled = pkg in disabled
                 )
             }
@@ -952,31 +1116,31 @@ class DeviceLinkController(
         }
         if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
         val raw = runShell(
-            "dumpsys activity services 2>/dev/null | grep -E 'ServiceRecord\\{|app=ProcessRecord\\{|isForeground=' | head -n 220",
+            "dumpsys activity services 2>/dev/null | grep -E 'ServiceRecord\\{|app=ProcessRecord\\{|isForeground=' | head -n 600",
             7_000L
         ).getOrElse { return Result.failure(it) }
 
-        val result = mutableListOf<RunningServiceInfo>()
+        val result = mutableListOf<Pair<String, RunningServiceInfo>>()
         var curPkg: String? = null
-        var curSvc: String? = null
+        var curFullSvc: String? = null
         var curProc = ""
         var curPid: Int? = null
         var curFg = false
 
         fun flush() {
             val pkg = curPkg ?: return
-            val svc = curSvc ?: return
+            val fullSvc = curFullSvc ?: return
             result.add(
-                RunningServiceInfo(
+                "$pkg/$fullSvc" to RunningServiceInfo(
                     packageName = pkg,
-                    serviceClass = svc,
+                    serviceClass = fullSvc.substringAfterLast('.'),
                     processName = curProc.ifBlank { pkg },
                     pid = curPid,
                     isForeground = curFg
                 )
             )
             curPkg = null
-            curSvc = null
+            curFullSvc = null
             curProc = ""
             curPid = null
             curFg = false
@@ -990,7 +1154,7 @@ class DeviceLinkController(
             if (svcMatch != null) {
                 flush()
                 curPkg = svcMatch.groupValues[1]
-                curSvc = svcMatch.groupValues[2].substringAfterLast('.')
+                curFullSvc = svcMatch.groupValues[2]
                 continue
             }
             val procMatch = procRegex.find(line)
@@ -1006,7 +1170,8 @@ class DeviceLinkController(
         flush()
 
         return Result.success(
-            result.distinctBy { "${it.packageName}/${it.serviceClass}" }
+            result.distinctBy { it.first }
+                .map { it.second }
                 .sortedWith(compareByDescending<RunningServiceInfo> { it.isForeground }.thenBy { it.packageName })
         )
     }
@@ -1102,8 +1267,13 @@ class DeviceLinkController(
             }
         }
 
-        // Split into individual session blocks by `package=`
-        val blocks = mediaRaw.split(Regex("(?=\\s+package=)")).filter { it.contains("package=") }
+        // Split into individual session blocks at start-of-line `package=` markers (avoids splitting metadata values)
+        val lineBlocks = mediaRaw.split(Regex("(?m)(?=^\\s*package=)")).filter { it.contains("package=") }
+        val blocks = if (lineBlocks.isNotEmpty()) {
+            lineBlocks
+        } else {
+            mediaRaw.split(Regex("(?=\\s+package=)")).filter { it.contains("package=") }
+        }
         val activeBlock = blocks.firstOrNull { it.contains("state=3") && it.contains("active=true") }
             ?: blocks.firstOrNull { it.contains("active=true") }
             ?: blocks.firstOrNull { it.contains("description=") }
@@ -1147,7 +1317,7 @@ class DeviceLinkController(
             artworkUri = artUri,
             isPlaying = isPlaying,
             positionMs = positionMs,
-            durationMs = durationMs.coerceAtLeast(if (positionMs > 0L) positionMs else 0L),
+            durationMs = if (durationMs > 0L) durationMs.coerceAtLeast(positionMs) else 0L,
             playbackSpeed = speed,
             capturedAtElapsedMs = SystemClock.elapsedRealtime(),
             shuffleEnabled = previous.shuffleEnabled,
@@ -1158,22 +1328,47 @@ class DeviceLinkController(
 
     private fun parseAudioOutputs(audioSection: String): Pair<List<AudioOutputRoute>, Boolean> {
         val routes = mutableListOf<AudioOutputRoute>()
+        val activeLines = audioSection.lineSequence()
+            .map { it.trim().lowercase() }
+            .filter {
+                it.startsWith("devices:") ||
+                    it.contains("active device") ||
+                    it.contains("mconnecteddevices") ||
+                    it.contains("current:") ||
+                    it.contains("stream_music")
+            }
+            .toList()
+        val combinedActive = activeLines.joinToString("\n")
         val lower = audioSection.lowercase()
 
-        val btActive = lower.contains("bt_a2dp") && (lower.contains("devices: bt_a2dp") || lower.contains("active device"))
-        val wiredActive = lower.contains("wired_headset") || lower.contains("wired_headphone")
-        val usbActive = lower.contains("usb_headset") || lower.contains("usb_device")
-        val speakerActive = !btActive && !wiredActive && !usbActive
+        val hasBt = combinedActive.contains("bt_a2dp") ||
+            combinedActive.contains("ble_headset") ||
+            combinedActive.contains("bt_sco") ||
+            (lower.contains("mconnecteddevices") && lower.contains("a2dp"))
+        val hasWired = combinedActive.contains("wired_headset") || combinedActive.contains("wired_headphone")
+        val hasUsb = combinedActive.contains("usb_headset") || combinedActive.contains("usb_device")
 
-        routes.add(AudioOutputRoute("speaker", "Device Speaker", "SPEAKER", speakerActive))
-        if (lower.contains("a2dp") || lower.contains("bluetooth")) {
-            routes.add(AudioOutputRoute("bluetooth", "Bluetooth Audio", "BLUETOOTH", btActive))
+        val musicDeviceLine = activeLines.firstOrNull { it.contains("devices:") || it.contains("active device") }.orEmpty()
+        val activeType = when {
+            musicDeviceLine.contains("bt_a2dp") || musicDeviceLine.contains("ble_headset") || musicDeviceLine.contains("bt_sco") -> "BLUETOOTH"
+            musicDeviceLine.contains("usb_headset") || musicDeviceLine.contains("usb_device") -> "USB"
+            musicDeviceLine.contains("wired_headset") || musicDeviceLine.contains("wired_headphone") -> "WIRED"
+            musicDeviceLine.contains("speaker") -> "SPEAKER"
+            hasBt -> "BLUETOOTH"
+            hasUsb -> "USB"
+            hasWired -> "WIRED"
+            else -> "SPEAKER"
         }
-        if (wiredActive) {
-            routes.add(AudioOutputRoute("wired", "Wired Headphones", "WIRED", true))
+
+        routes.add(AudioOutputRoute("speaker", "Device Speaker", "SPEAKER", activeType == "SPEAKER"))
+        if (hasBt) {
+            routes.add(AudioOutputRoute("bluetooth", "Bluetooth Audio", "BLUETOOTH", activeType == "BLUETOOTH"))
         }
-        if (usbActive) {
-            routes.add(AudioOutputRoute("usb", "USB Audio", "USB", true))
+        if (hasWired) {
+            routes.add(AudioOutputRoute("wired", "Wired Headphones", "WIRED", activeType == "WIRED"))
+        }
+        if (hasUsb) {
+            routes.add(AudioOutputRoute("usb", "USB Audio", "USB", activeType == "USB"))
         }
 
         val switchingSupported = routes.size > 1 || audioSection.isNotBlank()

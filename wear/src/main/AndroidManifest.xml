@@ -70,6 +70,13 @@
                     android:host="*"
                     android:pathPrefix="/docklink" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CAPABILITY_CHANGED" />
+                <data
+                    android:scheme="wear"
+                    android:host="*"
+                    android:pathPrefix="/docklink_wear_link" />
+            </intent-filter>
         </service>
 
         <service

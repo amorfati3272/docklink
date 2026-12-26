@@ -201,12 +201,89 @@ data class QuickTogglesState(
     val localIp: String = ""
 )
 
+data class LinkScreenshotPreview(
+    val fileName: String,
+    val bytes: ByteArray,
+    val remotePath: String? = null,
+    val capturedAtMs: Long = System.currentTimeMillis()
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is LinkScreenshotPreview) return false
+        return fileName == other.fileName &&
+            remotePath == other.remotePath &&
+            capturedAtMs == other.capturedAtMs &&
+            bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = fileName.hashCode()
+        result = 31 * result + bytes.contentHashCode()
+        result = 31 * result + (remotePath?.hashCode() ?: 0)
+        result = 31 * result + capturedAtMs.hashCode()
+        return result
+    }
+}
+
+data class RemoteScreenshotResult(
+    val message: String,
+    val preview: LinkScreenshotPreview? = null
+)
+
+enum class LinkDisplayFormFactor { PHONE, WATCH, TV }
+
+data class LinkDisplayPreset(
+    val label: String,
+    val resolution: String
+)
+
+object LinkDisplayPresetHelper {
+    val PHONE_PRESETS = listOf(
+        LinkDisplayPreset("720p+", "720x1600"),
+        LinkDisplayPreset("1080p+", "1080x2400"),
+        LinkDisplayPreset("1080p 16:9", "1080x1920"),
+        LinkDisplayPreset("1440p+", "1440x3200")
+    )
+
+    val TV_PRESETS = listOf(
+        LinkDisplayPreset("720p TV", "1280x720"),
+        LinkDisplayPreset("1080p TV", "1920x1080"),
+        LinkDisplayPreset("1440p", "2560x1440"),
+        LinkDisplayPreset("4K UHD", "3840x2160")
+    )
+
+    fun detectFormFactor(
+        physicalResolution: String,
+        isWatchHint: Boolean = false,
+        isTvHint: Boolean = false
+    ): LinkDisplayFormFactor {
+        if (isWatchHint) return LinkDisplayFormFactor.WATCH
+        if (isTvHint) return LinkDisplayFormFactor.TV
+        val match = Regex("(\\d+)x(\\d+)").find(physicalResolution)
+        val w = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val h = match?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+        if (w > 0 && h > 0) {
+            if (w <= 650 && h <= 650) return LinkDisplayFormFactor.WATCH
+            if (w > h) return LinkDisplayFormFactor.TV
+        }
+        return LinkDisplayFormFactor.PHONE
+    }
+
+    fun presetsFor(formFactor: LinkDisplayFormFactor): List<LinkDisplayPreset> = when (formFactor) {
+        LinkDisplayFormFactor.WATCH -> emptyList()
+        LinkDisplayFormFactor.TV -> TV_PRESETS
+        LinkDisplayFormFactor.PHONE -> PHONE_PRESETS
+    }
+}
+
 data class DeviceLinkState(
     val isRefreshing: Boolean = false,
     val lastSyncedAtMs: Long = 0L,
     val isPartialSync: Boolean = false,
     val syncSummary: String = "",
     val lastError: String? = null,
+    val targetPrivilegedShell: Boolean = false,
+    val targetSdkInt: Int = 0,
     val soundMedia: SoundMediaState = SoundMediaState(),
     val display: DisplayControlState = DisplayControlState(),
     val powerSystem: PowerSystemState = PowerSystemState(),

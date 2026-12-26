@@ -63,6 +63,8 @@ internal fun ControlFullScreenStage(
     onSetGamepadGyro: (Boolean, Float) -> Unit,
     onHidMouseMove: (Int, Int, Int) -> Unit,
     onHidMouseClick: (Int) -> Unit,
+    onScrcpyMouseMove: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onScrcpyMouseClick: (Int) -> Unit = {},
     onShowGamepadCustomize: () -> Unit,
     onToggleAmoled: () -> Unit,
     onToggleRotate: () -> Unit,
@@ -106,7 +108,15 @@ internal fun ControlFullScreenStage(
     multimediaScrollSpeed: Float,
     onMultimediaScrollSpeedChange: (Float) -> Unit,
     mediaTuneExpanded: Boolean,
-    onToggleMediaTuneExpanded: () -> Unit
+    onToggleMediaTuneExpanded: () -> Unit,
+    buttonLayout: com.example.ui.components.TouchpadButtonLayout = com.example.ui.components.TouchpadButtonLayout.NONE,
+    onButtonLayoutChange: (com.example.ui.components.TouchpadButtonLayout) -> Unit = {},
+    keyboardLayout: com.example.ui.components.KeyboardLayoutVariant = com.example.ui.components.KeyboardLayoutVariant.LIVE,
+    mediaLayout: com.example.ui.components.MediaLayoutVariant = if (mediaMultimediaMode) {
+        com.example.ui.components.MediaLayoutVariant.MULTIMEDIA
+    } else {
+        com.example.ui.components.MediaLayoutVariant.REMOTE
+    }
 ) {
     val haptics = LocalHapticFeedback.current
     when (activePane) {
@@ -163,16 +173,20 @@ internal fun ControlFullScreenStage(
                     onCycleStyle = onCycleStyle,
                     onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },
                     onTouchpadMove = { dx, dy ->
-                        if (effectiveTransport == ControlTransport.BLUETOOTH_HID) {
-                            onHidMouseMove(dx, dy, 0)
+                        when (effectiveTransport) {
+                            ControlTransport.BLUETOOTH_HID -> onHidMouseMove(dx, dy, 0)
+                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseMove(dx, dy, 0)
+                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse ($dx,$dy)")
                         }
                     },
                     onTouchpadClick = {
-                        if (effectiveTransport == ControlTransport.BLUETOOTH_HID) {
-                            onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
-                        } else {
-                            gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, true)
-                            gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, false)
+                        when (effectiveTransport) {
+                            ControlTransport.BLUETOOTH_HID -> onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
+                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseClick(BluetoothHidController.MOUSE_LEFT)
+                            ControlTransport.REMOTE_DESKTOP -> {
+                                gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, true)
+                                gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, false)
+                            }
                         }
                     },
                     macros = settings.gamepadMacros,
@@ -222,7 +236,9 @@ internal fun ControlFullScreenStage(
                     onPinchZoom = effectiveZoomWheel,
                     accelCurve = settings.trackpadAccelCurve,
                     onAdbTap = onAdbTap,
-                    onAdbSwipe = onAdbSwipe
+                    onAdbSwipe = onAdbSwipe,
+                    buttonLayout = buttonLayout,
+                    onButtonLayoutChange = onButtonLayoutChange
                 )
             }
         }
@@ -264,7 +280,8 @@ internal fun ControlFullScreenStage(
                 onMechSwitchSoundChange = onMechSwitchSoundChange,
                 mechKeycapTheme = mechKeycapTheme,
                 onMechKeycapThemeChange = onMechKeycapThemeChange,
-                onRequestLandscape = onRequestLandscape
+                onRequestLandscape = if (keyboardT9Mode) null else onRequestLandscape,
+                keyboardLayout = keyboardLayout
             )
         }
         ControlPane.MEDIA -> {
@@ -294,7 +311,8 @@ internal fun ControlFullScreenStage(
                 scrollSpeed = multimediaScrollSpeed,
                 onScrollSpeedChange = onMultimediaScrollSpeedChange,
                 tuneExpanded = mediaTuneExpanded,
-                onToggleTuneExpanded = onToggleMediaTuneExpanded
+                onToggleTuneExpanded = onToggleMediaTuneExpanded,
+                mediaLayout = mediaLayout
             )
         }
     }
@@ -349,6 +367,7 @@ internal fun ControlPinnedActiveStage(
     onSetTrackpadAccelCurve: (TrackpadAccelCurve) -> Unit = {},
     onRecenterAirMouse: () -> Unit,
     dragLocked: Boolean,
+    onDragLockedChange: (Boolean) -> Unit = {},
     onUnlockDrag: () -> Unit,
     longPressHeld: Boolean,
     onLongPressHeldChange: (Boolean) -> Unit,
@@ -407,7 +426,9 @@ internal fun ControlPinnedActiveStage(
     mouseLayout: com.example.ui.components.MouseLayoutVariant = com.example.ui.components.MouseLayoutVariant.TRACKPAD,
     onSelectMouseLayout: (com.example.ui.components.MouseLayoutVariant) -> Unit = {},
     keyboardLayout: com.example.ui.components.KeyboardLayoutVariant = com.example.ui.components.KeyboardLayoutVariant.LIVE,
-    mediaLayout: com.example.ui.components.MediaLayoutVariant = com.example.ui.components.MediaLayoutVariant.REMOTE
+    mediaLayout: com.example.ui.components.MediaLayoutVariant = com.example.ui.components.MediaLayoutVariant.REMOTE,
+    buttonLayout: com.example.ui.components.TouchpadButtonLayout = com.example.ui.components.TouchpadButtonLayout.THREE,
+    onButtonLayoutChange: (com.example.ui.components.TouchpadButtonLayout) -> Unit = {}
 ) {
     Box(modifier = modifier) {
         when (activePane) {
@@ -429,6 +450,7 @@ internal fun ControlPinnedActiveStage(
                     onSetTrackpadAccelCurve = onSetTrackpadAccelCurve,
                     onRecenterAirMouse = onRecenterAirMouse,
                     dragLocked = dragLocked,
+                    onDragLockedChange = onDragLockedChange,
                     onUnlockDrag = onUnlockDrag,
                     longPressHeld = longPressHeld,
                     onLongPressHeldChange = onLongPressHeldChange,
@@ -464,7 +486,9 @@ internal fun ControlPinnedActiveStage(
                     onSendKeyWithStickyMods = onSendKeyWithStickyMods,
                     onOpenRadialMenu = onOpenRadialMenu,
                     mouseLayout = mouseLayout,
-                    onSelectMouseLayout = onSelectMouseLayout
+                    onSelectMouseLayout = onSelectMouseLayout,
+                    buttonLayout = buttonLayout,
+                    onButtonLayoutChange = onButtonLayoutChange
                 )
             }
 

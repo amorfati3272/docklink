@@ -30,7 +30,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -271,109 +277,6 @@ internal fun DevicesFleetControlsRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun DockLinkFleetTelemetryCard(
-    localTelemetry: PeerDeviceTelemetry?,
-    peerTelemetryList: List<PeerDeviceTelemetry>,
-    savedDeviceProfiles: List<SavedDeviceProfile>,
-    shareTelemetryEnabled: Boolean,
-    backgroundTelemetryEnabled: Boolean,
-    isRefreshing: Boolean,
-    onRefreshAll: () -> Unit,
-    onSetShareEnabled: (Boolean) -> Unit,
-    onSetBackgroundEnabled: (Boolean) -> Unit,
-    onTogglePeerPermission: (deviceKey: String, allowed: Boolean) -> Unit,
-    onSavePeerAsProfile: (PeerDeviceTelemetry) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val onlineCount = remember(peerTelemetryList) {
-        peerTelemetryList.count { it.isOnline }
-    }
-    val savedKeysAndHosts = remember(savedDeviceProfiles) {
-        buildSet {
-            savedDeviceProfiles.forEach { p ->
-                add(p.profileId)
-                if (p.adbHost.isNotBlank()) add(p.adbHost.lowercase(Locale.US))
-                if (p.tailscaleHost.isNotBlank()) add(p.tailscaleHost.lowercase(Locale.US))
-            }
-        }
-    }
-
-    MachinedCard(modifier = modifier) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.link_devices_title),
-                icon = Icons.Filled.Devices,
-                modifier = Modifier.weight(1f)
-            )
-            TelemetryPill(
-                label = if (peerTelemetryList.isEmpty()) "LOCAL" else "$onlineCount/${peerTelemetryList.size} LIVE",
-                dotColor = if (onlineCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-            )
-        }
-
-        Spacer(Modifier.heightIn(min = 6.dp))
-
-        DevicesFleetControlsRow(
-            isRefreshing = isRefreshing,
-            shareTelemetryEnabled = shareTelemetryEnabled,
-            backgroundTelemetryEnabled = backgroundTelemetryEnabled,
-            onRefreshAll = onRefreshAll,
-            onSetShareEnabled = onSetShareEnabled,
-            onSetBackgroundEnabled = onSetBackgroundEnabled
-        )
-
-        if (localTelemetry != null) {
-            Spacer(Modifier.heightIn(min = 8.dp))
-            FleetDeviceTelemetryRow(
-                telemetry = localTelemetry,
-                isLocal = true,
-                isSavedProfile = true,
-                onTogglePermission = null,
-                onSaveProfile = null
-            )
-        }
-
-        if (peerTelemetryList.isEmpty()) {
-            Spacer(Modifier.heightIn(min = 8.dp))
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "No other devices discovered or saved yet. Pull down or tap Refresh All after pairing a device over Wi-Fi, Tailscale, or ADB.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        } else {
-            Spacer(Modifier.heightIn(min = 8.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(Modifier.heightIn(min = 8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                peerTelemetryList.forEach { peer ->
-                    val alreadySaved = peer.deviceKey in savedKeysAndHosts ||
-                        (peer.ipAddress.isNotBlank() && peer.ipAddress.lowercase(Locale.US) in savedKeysAndHosts)
-                    FleetDeviceTelemetryRow(
-                        telemetry = peer,
-                        isLocal = false,
-                        isSavedProfile = alreadySaved,
-                        onTogglePermission = { allowed -> onTogglePeerPermission(peer.deviceKey, allowed) },
-                        onSaveProfile = if (!alreadySaved) ({ onSavePeerAsProfile(peer) }) else null
-                    )
-                }
-            }
-        }
-    }
-}
-
 @Composable
 internal fun DiscoveredLinkPeerRow(
     peer: DiscoveredLinkPeer,
@@ -565,11 +468,21 @@ internal fun FleetDeviceTelemetryRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        var ageTick by remember(telemetry.updatedAtMs) { mutableLongStateOf(0L) }
+                        LaunchedEffect(telemetry.updatedAtMs) {
+                            if (telemetry.updatedAtMs <= 0L) return@LaunchedEffect
+                            while (isActive) {
+                                delay(10_000L)
+                                ageTick++
+                            }
+                        }
                         Text(
                             text = buildString {
                                 if (telemetry.endpoint.isNotBlank()) append(telemetry.endpoint)
                                 else append(telemetry.role.label)
                                 if (telemetry.updatedAtMs > 0L) {
+                                    @Suppress("UNUSED_EXPRESSION")
+                                    ageTick
                                     append(" · ")
                                     append(PeerDeviceTelemetry.formatAge(telemetry.updatedAtMs))
                                 }

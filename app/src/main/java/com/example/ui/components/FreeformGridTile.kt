@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.cast.CastReceiverState
 import com.example.core.link.DeviceLinkState
 import com.example.core.link.PeerDeviceTelemetry
 import com.example.core.link.transports.LinkTransportState
@@ -42,6 +43,8 @@ fun FreeformGridDeckTile(
     onToggleQuickSettingById: (String) -> Unit,
     onSelectQuickOptionKey: (String) -> Unit,
     onExecuteDeviceAction: (String) -> Unit = {},
+    castReceiverState: CastReceiverState = CastReceiverState(),
+    onCastAction: (String) -> Unit = {},
     isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -53,7 +56,8 @@ fun FreeformGridDeckTile(
         adbTelemetry = adbTelemetry,
         localTelemetry = localTelemetry,
         streamTelemetry = streamTelemetry,
-        adbState = adbState
+        adbState = adbState,
+        castReceiverState = castReceiverState
     )
     val featureIcon = remember(deck.feature) { iconForFreeformFeature(deck.feature) }
     val tileConfig = remember(deck) {
@@ -70,6 +74,7 @@ fun FreeformGridDeckTile(
             FreeformDeckFeature.MEDIA_DECK -> DockTileWidgetStyle.MEDIA_CONTROLS
             FreeformDeckFeature.QUICK_TOGGLE -> DockTileWidgetStyle.QUICK_TOGGLES
             FreeformDeckFeature.HARDWARE_MONITOR -> DockTileWidgetStyle.HARDWARE_MONITOR
+            FreeformDeckFeature.CAST_CONTROL -> DockTileWidgetStyle.CAST_CONTROLS
             FreeformDeckFeature.CONTROL_SHORTCUT,
             FreeformDeckFeature.STREAM_SHORTCUT,
             FreeformDeckFeature.TERMINAL_ACTION,
@@ -126,6 +131,8 @@ fun FreeformGridDeckTile(
                 onToggleAutoBrightness = onToggleAutoBrightness,
                 onToggleQuickSettingById = onToggleQuickSettingById,
                 onExecuteDeviceAction = onExecuteDeviceAction,
+                castReceiverState = castReceiverState,
+                onCastAction = onCastAction,
                 testTagPrefix = "freeform_${deck.id}"
             )
             if (orientation == DockTileOrientation.HORIZONTAL && deck.feature == FreeformDeckFeature.HARDWARE_MONITOR) {

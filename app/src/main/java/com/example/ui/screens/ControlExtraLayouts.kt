@@ -274,10 +274,11 @@ private fun sendMediaNavAction(
     adbKey: Int,
     onHidKeyTap: (Byte, Byte) -> Unit,
     onDispatchRemoteDesktopInput: (RemoteMode, String) -> Unit,
-    onAdbKey: (Int) -> Unit
+    onAdbKey: (Int) -> Unit,
+    hidMods: Byte = 0
 ) {
     when (transport) {
-        ControlTransport.BLUETOOTH_HID -> onHidKeyTap(hidUsage, 0)
+        ControlTransport.BLUETOOTH_HID -> onHidKeyTap(hidUsage, hidMods)
         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Key adb=$adbKey")
         ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(adbKey)
     }
@@ -383,10 +384,10 @@ internal fun MediaStreamingDeck(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth().weight(0.8f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ExtraDeckTextKey("−30s", "str_rw30", { sendMediaNavAction(transport, activeRdMode, HidKeyMap.KEY_LEFT, 89, onHidKeyTap, onDispatchRemoteDesktopInput, onAdbKey) }, Modifier.weight(1f).fillMaxHeight())
+            ExtraDeckTextKey("−30s", "str_rw30", { sendMediaNavAction(transport, activeRdMode, HidKeyMap.KEY_LEFT, 89, onHidKeyTap, onDispatchRemoteDesktopInput, onAdbKey, hidMods = BluetoothHidController.MOD_SHIFT) }, Modifier.weight(1f).fillMaxHeight())
             ExtraDeckTextKey("−10s", "str_rw10", { sendMediaNavAction(transport, activeRdMode, HidKeyMap.KEY_LEFT, 21, onHidKeyTap, onDispatchRemoteDesktopInput, onAdbKey) }, Modifier.weight(1f).fillMaxHeight())
             ExtraDeckTextKey("+10s", "str_ff10", { sendMediaNavAction(transport, activeRdMode, HidKeyMap.KEY_RIGHT, 22, onHidKeyTap, onDispatchRemoteDesktopInput, onAdbKey) }, Modifier.weight(1f).fillMaxHeight())
-            ExtraDeckTextKey("+30s", "str_ff30", { sendMediaNavAction(transport, activeRdMode, HidKeyMap.KEY_RIGHT, 90, onHidKeyTap, onDispatchRemoteDesktopInput, onAdbKey) }, Modifier.weight(1f).fillMaxHeight())
+            ExtraDeckTextKey("+30s", "str_ff30", { sendMediaNavAction(transport, activeRdMode, HidKeyMap.KEY_RIGHT, 90, onHidKeyTap, onDispatchRemoteDesktopInput, onAdbKey, hidMods = BluetoothHidController.MOD_SHIFT) }, Modifier.weight(1f).fillMaxHeight())
         }
         Row(modifier = Modifier.fillMaxWidth().weight(0.9f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ExtraDeckTextKey("CC", "str_cc", { sendMediaNavAction(transport, activeRdMode, 0x06, 175, onHidKeyTap, onDispatchRemoteDesktopInput, onAdbKey) }, Modifier.weight(1f).fillMaxHeight())

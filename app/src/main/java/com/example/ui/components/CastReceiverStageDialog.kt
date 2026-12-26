@@ -1,9 +1,12 @@
 package com.example.ui.components
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.BatteryManager
+import android.webkit.WebView
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -70,6 +73,9 @@ import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.VolumeUp
 import com.example.ui.theme.MonoTextStyle
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Full-screen Cast Receiver Stage overlay supporting:
@@ -194,6 +200,7 @@ private fun CastStandbyStage(
     onStartReceiver: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     Box(
         modifier = modifier
             .verticalScroll(rememberScrollState())
@@ -205,11 +212,77 @@ private fun CastStandbyStage(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    nowMillis = System.currentTimeMillis()
+                    delay(15_000L)
+                }
+            }
+            val batteryPct = remember(context, nowMillis) {
+                val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                    ?.takeIf { it in 0..100 }
+            }
+            val clockText = remember(nowMillis) {
+                SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMillis))
+            }
+            val dateText = remember(nowMillis) {
+                SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(nowMillis))
+            }
+
+            // Ambient Desk Kiosk clock + telemetry bar
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFF141C29),
+                border = BorderStroke(1.dp, Color(0xFF28354A)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cast_stage_ambient_clock_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = clockText,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF2F6FF)
+                        )
+                        Text(
+                            text = dateText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF9EB0CC)
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        TelemetryPill(
+                            label = if (state.lanIp.isNotBlank()) state.lanIp else "LAN Offline",
+                            dotColor = if (state.running) Color(0xFF4ADE80) else Color(0xFF64748B),
+                            containerColor = Color(0xFF1D283A)
+                        )
+                        if (batteryPct != null) {
+                            Text(
+                                text = "Battery $batteryPct%",
+                                style = MonoTextStyle,
+                                color = Color(0xFF9EB0CC),
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             Icon(
                 imageVector = Icons.Filled.Cast,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size(36.dp)
             )
             Text(
                 text = state.config.deviceName,
@@ -220,7 +293,7 @@ private fun CastStandbyStage(
             )
             Text(
                 text = if (state.running) {
-                    "Ready to receive AirPlay, Cast/DIAL, DLNA, Miracast, or browser Web Cast on ${state.lanIp.ifBlank { "your Wi-Fi network" }}."
+                    "Ready to receive AirPlay, Cast/DIAL, DLNA, or Web Caster streams on ${state.lanIp.ifBlank { "your Wi-Fi network" }}."
                 } else {
                     "Receiver is currently stopped. Start it to advertise on your Wi-Fi network."
                 },
@@ -332,6 +405,19 @@ private fun CastActiveMediaStage(
     onStopMedia: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var webViewStageRef by remember(media.id) { mutableStateOf<WebView?>(null) }
+
+    LaunchedEffect(media.id, media.webControlNonce) {
+        val wv = webViewStageRef ?: return@LaunchedEffect
+        val cmd = media.webControlCommand ?: return@LaunchedEffect
+        val js = when (cmd) {
+            "play" -> "document.querySelectorAll('video,audio').forEach(function(e){try{e.play();}catch(_){}});"
+            "pause" -> "document.querySelectorAll('video,audio').forEach(function(e){try{e.pause();}catch(_){}});"
+            else -> "document.querySelectorAll('video,audio').forEach(function(e){try{if(e.paused)e.play();else e.pause();}catch(_){}});"
+        }
+        runCatching { wv.evaluateJavascript(js, null) }
+    }
+
     Column(modifier = modifier) {
         Box(
             modifier = Modifier
@@ -372,6 +458,7 @@ private fun CastActiveMediaStage(
                             initialUrl = media.url.orEmpty(),
                             proxyRule = null,
                             autoSyncUrl = true,
+                            onWebViewReady = { webViewStageRef = it },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -380,11 +467,37 @@ private fun CastActiveMediaStage(
                 CastMediaType.VIDEO,
                 CastMediaType.AUDIO,
                 CastMediaType.MIRROR_STREAM -> {
-                    CastNativeMediaPlayer(
-                        media = media,
-                        onUpdatePlaybackTelemetry = onUpdatePlaybackTelemetry,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (media.type == CastMediaType.AUDIO && media.url.isNullOrBlank()) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MusicNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(64.dp)
+                            )
+                            Text(
+                                text = media.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color(0xFFF2F6FF),
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = if (media.isPlaying) "Streaming AirPlay RAOP PCM Audio" else "Paused",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF9EB0CC)
+                            )
+                        }
+                    } else {
+                        CastNativeMediaPlayer(
+                            media = media,
+                            onUpdatePlaybackTelemetry = onUpdatePlaybackTelemetry,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }
@@ -436,7 +549,7 @@ private fun CastActiveMediaStage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (media.type == CastMediaType.VIDEO || media.type == CastMediaType.AUDIO) {
+                    if (media.type == CastMediaType.VIDEO || media.type == CastMediaType.AUDIO || media.type == CastMediaType.WEB_APP) {
                         Button(
                             onClick = onTogglePlayPause,
                             modifier = Modifier
@@ -450,18 +563,22 @@ private fun CastActiveMediaStage(
                             Spacer(Modifier.width(6.dp))
                             Text(if (media.isPlaying) "Pause" else "Play")
                         }
-                        Icon(
-                            imageVector = Icons.Filled.VolumeUp,
-                            contentDescription = "Volume",
-                            tint = Color(0xFF9EB0CC),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Slider(
-                            value = media.volume,
-                            onValueChange = onSetVolume,
-                            valueRange = 0f..1f,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (media.type == CastMediaType.VIDEO || media.type == CastMediaType.AUDIO) {
+                            Icon(
+                                imageVector = Icons.Filled.VolumeUp,
+                                contentDescription = "Volume",
+                                tint = Color(0xFF9EB0CC),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Slider(
+                                value = media.volume,
+                                onValueChange = onSetVolume,
+                                valueRange = 0f..1f,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
@@ -551,7 +668,14 @@ private fun CastNativeMediaPlayer(
                         playbackError = "Playback error ($what/$extra) — tap Open Externally above for VLC/MX."
                         true
                     }
-                    media.url?.let { setVideoURI(Uri.parse(it)) }
+                    media.url?.let { rawUrl ->
+                        val headers = media.referer?.takeIf { it.isNotBlank() }?.let { mapOf("Referer" to it) }
+                        if (headers != null) {
+                            setVideoURI(Uri.parse(rawUrl), headers)
+                        } else {
+                            setVideoURI(Uri.parse(rawUrl))
+                        }
+                    }
                     videoViewRef = this
                 }
             },

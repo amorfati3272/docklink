@@ -140,7 +140,7 @@ fun VncSetupSection(
         // Rows 1-2: Client routing + merged LAN/Tailnet/WireGuard route chips + actions (tight -10dp overlap matching Moonlight)
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((-10).dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             // Row 1: Client Routing Chip + Merged IP Route Chips (embedded mode only)
             if (showRoutingChips || !preferExternal) {
@@ -630,7 +630,7 @@ fun VncDisplaySettingsSection(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((-8).dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             // Row 1: Scale + Color Depth + Encoding + Cursor / LowDelay
             Row(
@@ -773,7 +773,19 @@ fun VncDisplaySettingsSection(
                     selected = vncConfig.viewOnly,
                     label = "View Only",
                     icon = Icons.Filled.Monitor,
-                    onClick = { onUpdateConfig { it.copy(viewOnly = !it.viewOnly) } },
+                    onClick = {
+                        onUpdateConfig {
+                            val nextViewOnly = !it.viewOnly
+                            val nextInputMode = if (nextViewOnly) {
+                                VncInputMode.VIEW_ONLY
+                            } else if (it.inputMode == VncInputMode.VIEW_ONLY) {
+                                VncInputMode.DIRECT_TOUCH
+                            } else {
+                                it.inputMode
+                            }
+                            it.copy(viewOnly = nextViewOnly, inputMode = nextInputMode)
+                        }
+                    },
                     testTag = "vnc_feat_view_only"
                 )
                 PipelineFeatureChip(

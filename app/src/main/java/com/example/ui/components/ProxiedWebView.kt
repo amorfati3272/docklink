@@ -43,7 +43,7 @@ private data class PendingWebViewSslPrompt(
 /**
  * Hardened WebView wrapper with automatic WebView ProxyController routing
  * (for Embedded Tailnet / Embedded WireGuard local HTTP bridges), HTTP(S)-only
- * navigation filtering, optional Web Video Caster media sniffing & ad/popup blocking,
+ * navigation filtering, optional Web Caster media sniffing & ad/popup blocking,
  * and a user-confirmed SSL prompt for private LAN / Tailnet self-signed certificates.
  */
 @SuppressLint("SetJavaScriptEnabled")

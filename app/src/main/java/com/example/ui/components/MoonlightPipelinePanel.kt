@@ -199,7 +199,7 @@ fun MoonlightSetupSection(
         // Rows 1–2: Client routing + Auto (with inline LAN chips) / Tailnet / WireGuard + actions + multi-host switcher
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((-10).dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             // Row 1: Client Routing Chip + Auto (merged LAN) / Tailnet / WireGuard route tabs
             if (showRoutingChips || showEmbeddedControls) {

@@ -49,6 +49,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -847,7 +848,7 @@ private fun DockLinkApp(
                                         icon = {
                                             Icon(
                                                 imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = label
+                                                contentDescription = null
                                             )
                                         },
                                         label = {
@@ -891,7 +892,7 @@ private fun DockLinkApp(
                                         icon = {
                                             Icon(
                                                 imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = label
+                                                contentDescription = if (showRailLabels) null else label
                                             )
                                         },
                                         label = if (showRailLabels) {
@@ -906,6 +907,11 @@ private fun DockLinkApp(
                                         } else {
                                             null
                                         },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        ),
                                         modifier = Modifier.testTag("nav_rail_${dest.route}")
                                     )
                                 }
@@ -1054,12 +1060,13 @@ private fun DockLinkApp(
                 embeddedWireGuardState = embeddedWireGuardState,
                 adbDeviceConnected = adbState == com.example.core.model.AdbConnectionState.CONNECTED,
                 adbDeviceLabel = connectedEndpoint,
-                onCastToLocalStage = { url, title, mime ->
+                onCastToLocalStage = { url, title, mime, referer ->
                     viewModel.closeBuiltInBrowser()
                     viewModel.castReceiverDelegate.castManualUrl(
                         url = url,
                         title = title,
                         mimeType = mime,
+                        referer = referer,
                         openStage = true
                     )
                 },

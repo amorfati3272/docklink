@@ -479,6 +479,11 @@ internal fun encodeExtraRemoteConfig(cfg: com.example.core.remotedesktop.ExtraRe
     put("chromeRemoteAudio", cfg.chromeRemoteAudio)
     put("disabledProtocols", org.json.JSONArray(cfg.disabledProtocols.toList()))
     put("hiddenProtocols", org.json.JSONArray(cfg.hiddenProtocols.toList()))
+    if (cfg.routingByProtocol.isNotEmpty()) {
+        val routingObj = JSONObject()
+        cfg.routingByProtocol.forEach { (protoId, pref) -> routingObj.put(protoId, pref.id) }
+        put("routingByProtocol", routingObj)
+    }
 }.toString()
 
 internal fun decodeExtraRemoteConfig(raw: String): com.example.core.remotedesktop.ExtraRemoteConfig {
@@ -551,7 +556,20 @@ internal fun decodeExtraRemoteConfig(raw: String): com.example.core.remotedeskto
             chromeRemoteFullScreen = o.optBoolean("chromeRemoteFullScreen", true),
             chromeRemoteAudio = o.optBoolean("chromeRemoteAudio", true),
             disabledProtocols = disabledSet,
-            hiddenProtocols = hiddenSet
+            hiddenProtocols = hiddenSet,
+            routingByProtocol = buildMap {
+                val routingObj = o.optJSONObject("routingByProtocol")
+                if (routingObj != null) {
+                    val keys = routingObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = routingObj.optString(k)
+                        if (k.isNotBlank() && v.isNotBlank()) {
+                            put(k, com.example.core.modules.ClientRoutingPreference.fromId(v))
+                        }
+                    }
+                }
+            }
         )
     }.getOrDefault(com.example.core.remotedesktop.ExtraRemoteConfig())
 }

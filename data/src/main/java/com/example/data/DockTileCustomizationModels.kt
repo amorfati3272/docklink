@@ -40,6 +40,7 @@ enum class DockTileWidgetStyle(
     SLIDERS_MIX("sliders", "Sliders & Quick", "Volume & brightness swipe bars"),
     POWER_DEVICE("power_device", "Power & Lock", "Battery, Saver toggle, Screenshot & Lock"),
     DISPLAY_SHORTCUTS("display_shortcuts", "Display & Rotate", "Dark Mode, Night Light, Auto Bright & Rotate"),
+    CAST_CONTROLS("cast", "Cast & Web Caster", "Receiver toggle, Stage, Web Caster, Play/Pause & Stop"),
     ACTIONS_PAD("actions", "Action Pad", "Direct mode, input or shell triggers");
 
     companion object {
@@ -186,6 +187,12 @@ enum class FreeformDeckFeature(
         label = "Device Action",
         description = "Ring device, screenshot, lock screen or jump directly to Link",
         defaultActionLabel = "Run Action"
+    ),
+    CAST_CONTROL(
+        id = "cast",
+        label = "Cast & Web Caster",
+        description = "Start Cast Receiver, open Stage, launch Web Caster or control playback",
+        defaultActionLabel = "Open Stage"
     );
 
     companion object {
@@ -231,6 +238,7 @@ data class FreeformDockDeck(
             FreeformDeckFeature.STREAM_SHORTCUT -> "virtual_display"
             FreeformDeckFeature.TERMINAL_ACTION -> "status"
             FreeformDeckFeature.LINK_JUMP -> "ring"
+            FreeformDeckFeature.CAST_CONTROL -> "open_stage"
         }
 
         fun optionsForFeature(feature: FreeformDeckFeature): List<FreeformOptionChoice> = when (feature) {
@@ -281,6 +289,13 @@ data class FreeformDockDeck(
                 FreeformOptionChoice("battery_saver", "Battery Saver"),
                 FreeformOptionChoice("wake_pc", "Wake PC (WoL)"),
                 FreeformOptionChoice("open_link", "Open Link")
+            )
+            FreeformDeckFeature.CAST_CONTROL -> listOf(
+                FreeformOptionChoice("open_stage", "Open Stage"),
+                FreeformOptionChoice("web_caster", "Web Caster"),
+                FreeformOptionChoice("toggle_receiver", "Start / Stop Receiver"),
+                FreeformOptionChoice("play_pause", "Play / Pause"),
+                FreeformOptionChoice("stop_cast", "Stop Media")
             )
         }
 
